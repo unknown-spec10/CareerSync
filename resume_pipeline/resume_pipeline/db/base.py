@@ -1,22 +1,31 @@
+import os
+
 from sqlalchemy import Column, JSON
 from sqlalchemy.orm import declarative_base
+
+# SQLite has no pgvector type: the demo profile stores embeddings as JSON.
+_SQLITE_BACKEND = os.environ.get("DB_BACKEND", "").lower() == "sqlite"
 
 # pgvector SQLAlchemy integration — provides the Vector column type.
 # If pgvector Python binding is not installed, fall back gracefully to JSON.
 try:
+    if _SQLITE_BACKEND:
+        raise ImportError("sqlite backend uses JSON embeddings")
     from pgvector.sqlalchemy import Vector as _PGVector  # type: ignore
     _PGVECTOR_AVAILABLE = True
 except ImportError:
     _PGVECTOR_AVAILABLE = False
     _PGVector = None  # type: ignore
-    import warnings
-    warnings.warn(
-        "pgvector Python binding not installed. "
-        "Run: pip install pgvector  "
-        "The embedding column will be defined as JSON until the binding is installed.",
-        ImportWarning,
-        stacklevel=1,
-    )
+    if not _SQLITE_BACKEND:
+        import warnings
+
+        warnings.warn(
+            "pgvector Python binding not installed. "
+            "Run: pip install pgvector  "
+            "The embedding column will be defined as JSON until the binding is installed.",
+            ImportWarning,
+            stacklevel=1,
+        )
 
 # Local ONNX Runtime MiniLM model (all-MiniLM-L6-v2, see
 # core/minilm_onnx.py::EMBEDDING_DIM) emits 384-dim vectors, which is

@@ -112,7 +112,14 @@ async def startup_event():
         logger.info("DB DSN resolved (credentials masked): host=%s db=%s user=%s",
                     _mask(settings.PG_HOST), _mask(settings.PG_DB), _mask(settings.PG_USER))
 
-        if IS_SUPABASE:
+        if settings.DB_BACKEND.lower() == "sqlite":
+            # Demo profile: the schema is created from the models, no network,
+            # no CREATE DATABASE dance.
+            from .db import init_db
+
+            init_db()
+            logger.info("✓ SQLite demo database ready at %s", settings.SQLITE_PATH)
+        elif IS_SUPABASE:
             # Supabase: database is cloud-managed — skip CREATE DATABASE entirely
             logger.info("Supabase detected — skipping CREATE DATABASE (cloud-managed)")
             from .db import init_db
@@ -155,6 +162,15 @@ async def startup_event():
         try:
             from sqlalchemy import text
             from .db import SessionLocal
+            from .db import engine as _schema_engine
+
+            if _schema_engine.dialect.name == "sqlite":
+                # SQLite builds its schema from the models via create_all; the
+                # PostgreSQL DDL below (enum types, ivfflat, pg_index) is
+                # meaningless there. Raising into the broad handler keeps this
+                # block unchanged and silent.
+                raise RuntimeError("sqlite profile: schema comes from create_all")
+
             with SessionLocal() as db_session:
                 try:
                     db_session.execute(text("ALTER TYPE activity_type ADD VALUE 'recommendation_refresh'"))

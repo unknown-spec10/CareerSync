@@ -177,6 +177,11 @@ class Settings(BaseSettings):
     PG_POOL_TIMEOUT: int = 10
     PG_POOL_RECYCLE: int = 300
 
+    # --- Database backend (postgres | sqlite) ---
+    # sqlite is the demo profile: one file, no network, single instance.
+    DB_BACKEND: str = "postgres"
+    SQLITE_PATH: str = "/app/data/careersync.db"
+
     # Email verification codes (blank = code defaults: 6 digits / 30 minutes).
     VERIFICATION_CODE_LENGTH: int = 6
     VERIFICATION_CODE_TTL_MINUTES: int = 30
@@ -446,52 +451,65 @@ IS_SUPABASE: bool = (
 
 # ============================================================================
 # CI_SKIP_DB_VALIDATION: when set to 'true', skip all DB connection checks.
-# This allows unit tests to import the package without a live PostgreSQL instance.
+# This allows unit tests to import the package without a live database.
 # NEVER set this in production — the app will fail to start with no DB.
 # ============================================================================
 _skip_db_validation: bool = os.environ.get("CI_SKIP_DB_VALIDATION", "").lower() in ("1", "true", "yes")
 
-# SQLite is intentionally unsupported for this deployment profile.
-if not _skip_db_validation:
+# ============================================================================
+# Database backend selection.
+#   postgres (default): PG_DSN / PG_* variables, managed Supabase or Cloud SQL.
+#   sqlite:             a single file DB baked into the image. Demo profile only —
+#                       one writer, no concurrent instances, ephemeral writes.
+# ============================================================================
+if settings.DB_BACKEND.lower() == "sqlite":
+    # The demo keeps everything in one file: zero network round trips, which is
+    # what makes the dashboards fast. The file is baked into the image and
+    # copied to a writable path at boot (see docker-entrypoint.py).
+    settings.PG_DSN = f"sqlite:///{settings.SQLITE_PATH}"
+    IS_SUPABASE = False
+elif not _skip_db_validation:
+    # Postgres profile — validate and build the DSN from parts.
     if settings.PG_DSN and settings.PG_DSN.startswith("sqlite"):
-        raise RuntimeError("SQLite DSN is not supported. Configure PostgreSQL via PG_DSN or PG_* variables.")
-
-# Build DSN from parts if PG_DSN not explicitly set
-if not _skip_db_validation and not settings.PG_DSN:
-    missing_fields = []
-    if not settings.PG_HOST:
-        missing_fields.append("PG_HOST")
-    if not settings.PG_USER:
-        missing_fields.append("PG_USER")
-    if not settings.PG_DB:
-        missing_fields.append("PG_DB")
-
-    if missing_fields:
-        missing = ", ".join(missing_fields)
         raise RuntimeError(
-            f"Missing PostgreSQL configuration: {missing}. "
-            "Set PG_DSN or provide PG_HOST, PG_USER, and PG_DB."
+            "SQLite DSN set without DB_BACKEND=sqlite. Set DB_BACKEND=sqlite to use it."
         )
 
-    host = settings.PG_HOST
-    port = settings.PG_PORT or 5432
-    user = settings.PG_USER
-    pwd_raw = settings.PG_PASSWORD or ""
-    pwd = quote_plus(pwd_raw)
-    dbname = settings.PG_DB
+    if not settings.PG_DSN:
+        missing_fields = []
+        if not settings.PG_HOST:
+            missing_fields.append("PG_HOST")
+        if not settings.PG_USER:
+            missing_fields.append("PG_USER")
+        if not settings.PG_DB:
+            missing_fields.append("PG_DB")
 
-    if IS_SUPABASE:
-        # Supabase session pooler requires SSL + gssencmode=disable
-        # gssencmode=disable prevents Kerberos negotiation which Supabase pooler rejects
-        settings.PG_DSN = (
-            f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
-            f"?sslmode=require&gssencmode=disable"
-        )
+        if missing_fields:
+            missing = ", ".join(missing_fields)
+            raise RuntimeError(
+                f"Missing PostgreSQL configuration: {missing}. "
+                "Set PG_DSN or provide PG_HOST, PG_USER, and PG_DB."
+            )
+
+        host = settings.PG_HOST
+        port = settings.PG_PORT or 5432
+        user = settings.PG_USER
+        pwd_raw = settings.PG_PASSWORD or ""
+        pwd = quote_plus(pwd_raw)
+        dbname = settings.PG_DB
+
+        if IS_SUPABASE:
+            # Supabase session pooler requires SSL + gssencmode=disable
+            # gssencmode=disable prevents Kerberos negotiation which Supabase pooler rejects
+            settings.PG_DSN = (
+                f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
+                f"?sslmode=require&gssencmode=disable"
+            )
+        else:
+            settings.PG_DSN = (
+                f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
+            )
     else:
-        settings.PG_DSN = (
-            f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
-        )
-elif not _skip_db_validation and settings.PG_DSN:
-    # If an explicit PG_DSN was provided, still detect Supabase from it
-    IS_SUPABASE = "supabase.co" in settings.PG_DSN or "supabase.com" in settings.PG_DSN
+        # If an explicit PG_DSN was provided, still detect Supabase from it
+        IS_SUPABASE = "supabase.co" in settings.PG_DSN or "supabase.com" in settings.PG_DSN
 

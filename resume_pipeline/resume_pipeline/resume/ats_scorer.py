@@ -74,23 +74,12 @@ def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Ses
             if name:
                 target_skills.append(name.lower().strip())
     elif db:
-        # Dynamic market demand list: fetch all required skills from active approved jobs
+        # Market demand baseline: the top skills across active jobs. Scanning
+        # every active job's required_skills is ~2 MB of row payload, so the
+        # derived ranking is cached for 10 minutes instead of recomputed on
+        # every dashboard load.
         try:
-            from ..db import Job, active_job_criteria
-            now = datetime.datetime.utcnow()
-            active_jobs = db.query(Job).filter(*active_job_criteria(now)).all()
-            
-            market_skills = []
-            for j in active_jobs:
-                for s in j.required_skills or []:
-                    name = s.get("name", "") if isinstance(s, dict) else str(s)
-                    if name:
-                        market_skills.append(name.lower().strip())
-            
-            from collections import Counter
-            counts = Counter(market_skills)
-            # Take top 15 most in-demand skills as baseline
-            target_skills = [item[0] for item in counts.most_common(15)]
+            target_skills = _market_top_skills(db)
         except Exception:
             target_skills = []
 

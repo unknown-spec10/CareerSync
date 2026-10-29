@@ -93,3 +93,6 @@ Thumbs.db
 
 # Cloud Run deploy artifacts (derived from local .env, never committed)
 deploy/cloudrun/.generated/
+
+# Seeded demo SQLite (contains production sample rows) — never commit
+resume_pipeline/data/

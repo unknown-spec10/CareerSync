@@ -34,7 +34,28 @@ if _ci_skip_db:
     )
     Base.metadata.create_all(bind=engine)
 else:
-    if IS_SUPABASE:
+    if settings.PG_DSN.startswith("sqlite"):
+        # Demo profile: a single file on local disk. No network round trips, so
+        # queries cost microseconds. Writes are per-instance and do not survive
+        # a container restart — acceptable for a demo, never for production.
+        from sqlalchemy import event
+
+        engine = create_engine(
+            settings.PG_DSN,
+            echo=False,
+            future=True,
+            connect_args={"check_same_thread": False},
+        )
+
+        @event.listens_for(engine, "connect")
+        def _sqlite_pragmas(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    elif IS_SUPABASE:
         # If a full PG_DSN or DATABASE_URL is set directly (e.g., in Render), use it.
         # Ensure it's prefixed with postgresql+psycopg2:// and has query options.
         _env_db_url = os.environ.get("DATABASE_URL") or settings.DATABASE_URL or settings.PG_DSN
