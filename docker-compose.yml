@@ -111,10 +111,6 @@ services:
       # --- Job recommendation: only MAX_RECOMMENDATIONS is env-read ---
       # (live weights live in constants.py JOB_RECOMMENDATION_WEIGHTS).
       MAX_RECOMMENDATIONS: ${MAX_RECOMMENDATIONS:-10}
-      # --- RAG ---
-      # Candidate pool bounds (only read by pgvector-backed retrieval paths).
-      VECTOR_RETRIEVAL_TOP_K: ${VECTOR_RETRIEVAL_TOP_K:-200}
-      VECTOR_RETRIEVAL_MIN_CANDIDATES: ${VECTOR_RETRIEVAL_MIN_CANDIDATES:-20}
       # --- Storage backends (local | gcs) ---
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
       GCS_BUCKET_NAME: ${GCS_BUCKET_NAME:-mine-career-guidance-bucket}
@@ -135,8 +131,6 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       FILE_STORAGE_PATH: /app/data/raw_files
       ASYNC_PARSE_ENABLED: ${ASYNC_PARSE_ENABLED:-true}
-      # Skip heavy RAG warm-up on small boxes; RAG lazy-loads on first query.
-      RAG_PRELOAD_ON_STARTUP: "false"
     ports:
       # Loopback-only: kept for SSH-tunnel debugging (ssh -L 8000:localhost:8000)
       # so no plaintext API port is exposed publicly; Caddy is the only public

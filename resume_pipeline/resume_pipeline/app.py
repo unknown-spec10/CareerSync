@@ -31,7 +31,6 @@ from .routers.jobs import router as jobs_router
 from .routers.applications import router as applications_router
 from .routers.recommendations import router as recommendations_router
 from .routers.credits import router as credits_router
-from .routers.rag import router as rag_router
 from .routers.misc import router as misc_router
 from .routers.admin import router as admin_router
 
@@ -82,7 +81,6 @@ app.include_router(jobs_router)
 app.include_router(applications_router)
 app.include_router(recommendations_router)
 app.include_router(credits_router)
-app.include_router(rag_router)
 app.include_router(misc_router)
 app.include_router(admin_router)
 
@@ -242,36 +240,6 @@ async def startup_event():
         except Exception as e:
             logger.warning(f"Startup job-expiry sweep failed: {e}")
 
-        # Initialize RAG system (lazy initialization on first query, but pre-initialize if possible)
-        try:
-            from .rag.rag_service import get_rag_service
-            rag_service = get_rag_service()
-            
-            # Optional: Initialize on startup to avoid first-query latency
-            # Comment out if you prefer lazy initialization for faster startup
-            if settings.RAG_PRELOAD_ON_STARTUP:
-                logger.info("Pre-initializing RAG system (docs indexing may take a few seconds)...")
-                init_success = rag_service.initialize(force_rebuild=False)
-                if init_success:
-                    logger.info("✓ RAG system initialized successfully")
-                else:
-                    logger.warning("⚠ RAG system initialization failed, will retry on first query")
-            else:
-                logger.info("RAG system will initialize on first query (lazy mode)")
-            
-            # Start file watcher for automatic doc rebuild
-            watcher_started = rag_service.start_file_watcher()
-            if watcher_started:
-                logger.info("✓ Documentation file watcher started")
-            else:
-                logger.warning("⚠ File watcher not available (watchdog may not be installed)")
-                
-        except ImportError:
-            logger.warning("RAG system not available (rag module not found)")
-        except Exception as e:
-            logger.error(f"Error initializing RAG system: {e}")
-            # Don't fail startup if RAG fails - it's optional
-        
     except Exception as e:
         logger.error(f"Database initialization failed: {e}")
         raise
@@ -279,18 +247,7 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    """Graceful shutdown - stop file watcher and cleanup"""
-    try:
-        from .rag.rag_service import get_rag_service
-        rag_service = get_rag_service()
-        
-        # Stop file watcher
-        rag_service.stop_file_watcher()
-        logger.info("✓ Documentation file watcher stopped")
-        
-    except Exception as e:
-        logger.warning(f"Error during RAG shutdown: {e}")
-    
+    """Graceful shutdown - cleanup"""
     logger.info("Application shutdown completed")
 
 

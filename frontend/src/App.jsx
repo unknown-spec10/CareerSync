@@ -24,7 +24,6 @@ import MyLearningPathsPage from './pages/MyLearningPathsPage'
 import TransactionHistoryPage from './pages/TransactionHistoryPage'
 import UpgradePage from './pages/UpgradePage'
 import MyApplicationsPage from './pages/MyApplicationsPage'
-import AskPage from './pages/AskPage'
 import AdminDashboardPage from './pages/AdminDashboardPage'
 import AdminUsersPage from './pages/AdminUsersPage'
 import AdminJobsPage from './pages/AdminJobsPage'
@@ -34,7 +33,6 @@ import ErrorBoundary from './components/ErrorBoundary'
 import api from './config/api'
 import secureStorage from './utils/secureStorage'
 import { getAuthToken } from './utils/authToken'
-import { Sparkles } from 'lucide-react'
 import DashboardLayout from './components/DashboardLayout'
 import { useTheme } from './hooks/useTheme'
 
@@ -57,7 +55,6 @@ function AppContent() {
   
   const hideNavbarPaths = ['/login', '/register', '/verify-email', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password']
   const showNavbar = !hideNavbarPaths.includes(location.pathname) && !isDashboardPath
-  const showAssistantLauncher = location.pathname === '/'
 
   const mainRoutes = (
     <Routes>
@@ -72,7 +69,6 @@ function AppContent() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/job/:jobId" element={<JobDetailsPage />} />
-          <Route path="/ask" element={<AskPage />} />
 
           {/* Student Routes */}
           <Route
@@ -225,15 +221,6 @@ function AppContent() {
           mainRoutes
         )}
       </main>
-      {showAssistantLauncher && (
-        <Link
-          to="/ask"
-          aria-label="Open AI assistant"
-          className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg shadow-primary-600/25 transition-transform duration-200 hover:scale-105 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-400 focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-slate-900"
-        >
-          <Sparkles className="h-6 w-6" />
-        </Link>
-      )}
       {!isDashboardPath && <Footer />}
     </div>
   )

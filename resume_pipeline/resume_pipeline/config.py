@@ -185,12 +185,6 @@ class Settings(BaseSettings):
     # ============================================================================
     MAX_RECOMMENDATIONS: int = 10           # Maximum recommendations to return
     
-    # RAG System Configuration
-    RAG_PRELOAD_ON_STARTUP: bool = False    # Pre-initialize RAG on startup (vs lazy init on first query)
-
-    VECTOR_RETRIEVAL_TOP_K: int = 200
-    VECTOR_RETRIEVAL_MIN_CANDIDATES: int = 20
-
     # Async parsing pipeline
     ASYNC_PARSE_ENABLED: bool = True
 
