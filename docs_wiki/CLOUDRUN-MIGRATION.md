@@ -90,6 +90,7 @@ See `deploy/cloudrun/README.md` and `deploy/cloudrun/deploy.sh`.
 - Pre-existing: `job_embeddings_cache.embedding` is `json`, not `vector`, so
   `CREATE INDEX … USING ivfflat (embedding vector_cosine_ops)` fails every boot
   (warning only).
-- Pre-existing frontend test failures in the copied tree (LoginPage OAuth error
-  text, "See more" pagination timing) — unrelated to these changes; `frontend/src`
-  is untouched except the removed `/ask` page.
+- Frontend tests are **flaky, not broken**: a first run showed 6 failures in
+  `src/pages/LoginPage.test.jsx` (OAuth exchange error text), and two follow-up
+  runs were fully green (29 files / 171 tests). Load-sensitive async timing in
+  the existing tests; `frontend/src` is untouched except the removed `/ask` page.
