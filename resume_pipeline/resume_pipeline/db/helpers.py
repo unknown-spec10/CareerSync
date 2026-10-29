@@ -55,7 +55,16 @@ else:
                     dsn += "&sslmode=require"
                 if "gssencmode=" not in dsn:
                     dsn += "&gssencmode=disable"
-            engine = create_engine(dsn, echo=False, future=True)
+            engine = create_engine(
+                dsn,
+                echo=False,
+                future=True,
+                pool_size=settings.PG_POOL_SIZE,
+                max_overflow=settings.PG_MAX_OVERFLOW,
+                pool_timeout=settings.PG_POOL_TIMEOUT,
+                pool_pre_ping=True,
+                pool_recycle=settings.PG_POOL_RECYCLE,
+            )
         else:
             # Use URL.create() to avoid any string-parsing issues with special chars in username/password.
             # Read directly from OS env vars as the ultimate source of truth.
@@ -73,9 +82,27 @@ else:
                 database=_pg_db,
                 query={"sslmode": "require", "gssencmode": "disable"},
             )
-            engine = create_engine(_url, echo=False, future=True)
+            engine = create_engine(
+                _url,
+                echo=False,
+                future=True,
+                pool_size=settings.PG_POOL_SIZE,
+                max_overflow=settings.PG_MAX_OVERFLOW,
+                pool_timeout=settings.PG_POOL_TIMEOUT,
+                pool_pre_ping=True,
+                pool_recycle=settings.PG_POOL_RECYCLE,
+            )
     else:
-        engine = create_engine(settings.PG_DSN, echo=False, future=True)
+        engine = create_engine(
+            settings.PG_DSN,
+            echo=False,
+            future=True,
+            pool_size=settings.PG_POOL_SIZE,
+            max_overflow=settings.PG_MAX_OVERFLOW,
+            pool_timeout=settings.PG_POOL_TIMEOUT,
+            pool_pre_ping=True,
+            pool_recycle=settings.PG_POOL_RECYCLE,
+        )
 
 SessionLocal = sessionmaker(bind=engine)
 

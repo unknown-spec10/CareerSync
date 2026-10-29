@@ -78,6 +78,7 @@ from .helpers import (
     init_db,
     active_job_criteria,
 )
+from .rate_limit import RateLimitState
 
 __all__ = [
     # base
@@ -124,6 +125,8 @@ __all__ = [
     # mentors
     "Mentor",
     "MentorRequest",
+    # rate limit
+    "RateLimitState",
     # helpers
     "engine",
     "SessionLocal",

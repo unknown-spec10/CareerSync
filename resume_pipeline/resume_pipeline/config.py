@@ -161,12 +161,21 @@ class Settings(BaseSettings):
 
     # YouTube Data API v3 (for Learning Path resource discovery) — single key.
     YOUTUBE_DATA_API_KEY: str = ""
-    
+
     # CORS Origins - configurable for cloud deployments
     # In development: localhost:3000 and localhost:5173
     # In production: add your frontend domain, Cloud Run domain, etc.
     # Format: comma-separated list
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
+
+    # Rate limiting
+    RATE_LIMIT_DB_BACKED: bool = True
+
+    # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
+    PG_POOL_SIZE: int = 2
+    PG_MAX_OVERFLOW: int = 3
+    PG_POOL_TIMEOUT: int = 10
+    PG_POOL_RECYCLE: int = 300
 
     # Email verification codes (blank = code defaults: 6 digits / 30 minutes).
     VERIFICATION_CODE_LENGTH: int = 6
