@@ -32,8 +32,13 @@ RUN npm run build
 # =============================================================================
 FROM nginx:1.27-alpine AS runtime
 
+# Same API base as the bundle gets; injected into the CSP connect-src so the
+# browser is allowed to call it (http://localhost:8000 locally, https://… in prod).
+ARG VITE_API_URL=""
+
 # Only the server block is ours; it replaces the image's stock default server.
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+RUN sed -i "s|__API_ORIGIN__|${VITE_API_URL}|g" /etc/nginx/conf.d/default.conf
 
 # Cloud Run runs containers as an arbitrary non-root uid and this image drops
 # to the built-in `nginx` user (USER below). Non-root nginx cannot write its
