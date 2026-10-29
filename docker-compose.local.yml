@@ -29,6 +29,9 @@ services:
       # Browser talks to the nginx frontend on :3000, so CORS must allow it.
       CORS_ORIGINS: ${LOCAL_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       FRONTEND_URL: ${LOCAL_FRONTEND_URL:-http://localhost:3000}
+      # OAuth redirect_uri is built from BACKEND_URL — must point at this local
+      # backend, not the production host, or Google finishes the login on prod.
+      BACKEND_URL: ${LOCAL_API_URL:-http://localhost:8000}
       # Local disk storage inside the container (no GCS, no fuse mount).
       STORAGE_BACKEND: local
       GCP_PROJECT: ""

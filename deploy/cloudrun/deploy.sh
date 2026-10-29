@@ -16,6 +16,10 @@
 set -euo pipefail
 
 PROJECT=${PROJECT:-gen-lang-client-0977081292}
+# us-central1 per the org standard (other Cloud Run services live there).
+# Measured: us-central1 -> Supabase (Incheon, AWS ap-northeast-2) TCP connect ~160 ms,
+# vs ~140 ms from Kolkata and ~2 ms from Seoul. Every DB round trip pays it, so the
+# dashboard handlers must run their queries CONCURRENTLY, not in sequence.
 REGION=${REGION:-us-central1}
 REPO=${REPO:-careersync}
 API_SERVICE=${API_SERVICE:-careersync-api}

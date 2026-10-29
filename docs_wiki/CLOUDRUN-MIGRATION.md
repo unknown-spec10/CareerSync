@@ -74,6 +74,34 @@ Verified against the real Supabase database:
   `report_failure()` flipped the row to `OPEN`, and a **second limiter instance**
   immediately saw `allow_call=False` — cross-instance breaker confirmed
 
+## Latency budget (measured 2026-10-29)
+
+Supabase lives in **Incheon, South Korea** (AWS `ap-northeast-2`; the pooler resolves
+to `aws-1-ap-northeast-2.pooler.supabase.com`). Raw TCP connect times measured with
+`socket.connect` to the pooler on :5432:
+
+| From | TCP connect / round trip |
+|---|---|
+| Cloud Run target region `us-central1` (measured on the `career-sync` VM) | **158–163 ms** |
+| Local dev machine, Kolkata | **137–142 ms** |
+| `asia-northeast3` (Seoul), same metro as the DB | ~2 ms (not yet measured, same-region) |
+
+Consequences:
+
+- Every DB round trip costs ~160 ms from `us-central1`. A handler that runs 7
+  queries sequentially (e.g. `/api/admin/overview`) therefore spends ~1.1 s in
+  pure network wait; the student dashboard (5 API calls, 1–3 queries each) is
+  ~1.5–3 s on a cold cache.
+- Server-side query cost is negligible: `EXPLAIN ANALYZE count(*) from users`
+  is 2.4 ms on 2,014 rows, `jobs` is 2,115 rows / 2.1 MB.
+- The one-off ~2.7 s on the first query after a process starts is TLS/connection
+  set-up to the pooler, not query time. `init_db()` at startup warms it.
+
+So dashboard latency is `round trips × ~160 ms`. Fixes, in order of value:
+concurrent queries inside a handler (collapses N round trips to ~1), then
+per-card endpoints so the UI paints as results land, then short-TTL caching for
+aggregates that tolerate staleness.
+
 ## Deploy
 
 See `deploy/cloudrun/README.md` and `deploy/cloudrun/deploy.sh`.
