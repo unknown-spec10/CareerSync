@@ -84,8 +84,9 @@ See `deploy/cloudrun/README.md` and `deploy/cloudrun/deploy.sh`.
   ONNX model pre-baked at build).
 - **Upload → parse end-to-end not yet run** — it writes an applicant and spends
   an LLM call against the shared production DB, so it waits on the owner's OK.
-- Job listing takes ~3.6 s from India against Supabase; that latency stacks on
-  top of a cold instance. Not a regression, worth profiling before a live demo.
+- Job listing was ~3.6 s from India against Supabase because the handler lazily
+  loaded `job.employer` per row (~130 ms × 20 round trips). Fixed with
+  `joinedload(Job.employer)`; measured 0.69–1.55 s after the change.
 - Pre-existing: `job_embeddings_cache.embedding` is `json`, not `vector`, so
   `CREATE INDEX … USING ivfflat (embedding vector_cosine_ops)` fails every boot
   (warning only).
