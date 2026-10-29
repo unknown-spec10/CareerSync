@@ -2,9 +2,9 @@ import React, { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-react'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
-import Spinner from '../components/Spinner'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
+import Spinner from '../../../shared/components/Spinner'
 
 export default function VerifyCodePage() {
   const navigate = useNavigate()

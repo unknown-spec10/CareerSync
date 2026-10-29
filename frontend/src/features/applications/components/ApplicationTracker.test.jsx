@@ -3,11 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ApplicationTracker from './ApplicationTracker'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn() },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const applications = [
   { job_title: 'Frontend Dev', company: 'Acme', status: 'interviewing', applied_at: '2026-08-01' },

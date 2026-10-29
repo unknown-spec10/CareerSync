@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Check, Sparkles, Mail, ArrowRight, Zap, Building, Loader2 } from 'lucide-react'
 
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function UpgradePage() {
   const [loading, setLoading] = useState(true)

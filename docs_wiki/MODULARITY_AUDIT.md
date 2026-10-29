@@ -7,27 +7,27 @@ Line counts verified locally (`python -c`, UTF-8, per-line count). Paths relativ
 
 | Lines | File | Verdict | Reasoning |
 |---:|---|---|---|
-| 1362 | `resume_pipeline/scripts/seed_database.py` | keep | Dev-only seed script, never shipped; splitting it adds indirection with zero reuse benefit. |
-| 1027 | `resume_pipeline/resume_pipeline/routers/auth.py` | **split** | Auth + OAuth + profile + password-reset + avatar handling in one router; separate into `auth_session.py`, `auth_password.py`, `auth_oauth.py` for separation of concerns. |
-| 919 | `resume_pipeline/resume_pipeline/db.py` | **split** | 31 tables in one model file; group into `models_identity.py`, `models_jobs.py`, `models_interview.py`, `models_credits.py` so domains evolve independently. |
-| 826 | `resume_pipeline/resume_pipeline/rag/rag_service.py` | **split** | Gemini client, RAG orchestration, and singleton wiring in one file; extract the client so the service is testable without network. |
-| 730 | `resume_pipeline/resume_pipeline/resume/extractors.py` | keep | Cohesive set of pure section-extractors with no shared state; splitting fragments a single responsibility. |
-| 708 | `resume_pipeline/resume_pipeline/learning/generator.py` | **split** | YouTube search, video ranking, and path-building are three reusable stages forced into one module. |
-| 685 | `resume_pipeline/tests/test_interview.py` | **split** | 14 tests spanning lifecycle, abandon, and intelligence; group into `test_interview_lifecycle.py` / `test_interview_edge.py` for targeted runs. |
-| 641 | `resume_pipeline/resume_pipeline/interview/sessions.py` | **split** | Nine route groups (start/answer/state/results/abandon/history/finish/intelligence); extract abandon + history into their own routers. |
-| 558 | `resume_pipeline/resume_pipeline/core/credit_service.py` | watch | Single-service cohesion is correct today; split only if premium-limit rules keep growing. |
-| 519 | `resume_pipeline/resume_pipeline/routers/resume.py` | watch | Upload → parse → details flow is cohesive; approaching split threshold, revisit past ~650 lines. |
-| 507 | `resume_pipeline/resume_pipeline/core/llm_router.py` | keep | Adapters plus one router singleton is the intended seam; one file keeps the swap surface obvious. |
-| 494 | `resume_pipeline/resume_pipeline/schemas.py` | watch | ~35 Pydantic models still navigable; split by domain once it crosses ~600 lines. |
-| 478 | `resume_pipeline/resume_pipeline/rag/query_engine.py` | keep | Single `QueryEngine` responsibility; size comes from rate-limit bookkeeping, not mixed concerns. |
-| 475 | `resume_pipeline/resume_pipeline/interview/generator.py` | keep | Question-generation pipeline reads top-to-bottom as one algorithm; no reuse case for fragments. |
-| 467 | `resume_pipeline/tests/test_parsing.py` | keep | Pure unit tests for one pipeline; cohesive by definition. |
-| 462 | `resume_pipeline/resume_pipeline/rag/file_watcher.py` | keep | Tracker + handler + watcher form one file-watching abstraction; correct reuse boundary. |
-| 433 | `resume_pipeline/resume_pipeline/recommendation/ranking.py` | keep | Staged-pipeline steps share one `RankingContext`; splitting would scatter the data flow. |
-| 424 | `resume_pipeline/resume_pipeline/routers/profile.py` | watch | Six student-scoped routes, cohesive today; split if employer/college logic ever returns. |
-| 415 | `resume_pipeline/resume_pipeline/interview/service.py` | watch | Session helpers orbit one session lifecycle; extract only when a second consumer appears. |
-| 414 | `resume_pipeline/resume_pipeline/recommendation/explainer.py` | keep | Explanation generation (prompt + fallback + offline path) is one replaceable strategy. |
-| 408 | `resume_pipeline/resume_pipeline/core/storage.py` | keep | Three backends behind one interface is textbook reuse; the file *is* the abstraction. |
+| 1362 | `backend/scripts/seed_database.py` | keep | Dev-only seed script, never shipped; splitting it adds indirection with zero reuse benefit. |
+| 1027 | `backend/app/routers/auth.py` | **split** | Auth + OAuth + profile + password-reset + avatar handling in one router; separate into `auth_session.py`, `auth_password.py`, `auth_oauth.py` for separation of concerns. |
+| 919 | `backend/app/db.py` | **split** | 31 tables in one model file; group into `models_identity.py`, `models_jobs.py`, `models_interview.py`, `models_credits.py` so domains evolve independently. |
+| 826 | `backend/app/rag/rag_service.py` | **split** | Gemini client, RAG orchestration, and singleton wiring in one file; extract the client so the service is testable without network. |
+| 730 | `backend/app/resume/extractors.py` | keep | Cohesive set of pure section-extractors with no shared state; splitting fragments a single responsibility. |
+| 708 | `backend/app/learning/generator.py` | **split** | YouTube search, video ranking, and path-building are three reusable stages forced into one module. |
+| 685 | `backend/tests/test_interview.py` | **split** | 14 tests spanning lifecycle, abandon, and intelligence; group into `test_interview_lifecycle.py` / `test_interview_edge.py` for targeted runs. |
+| 641 | `backend/app/interview/sessions.py` | **split** | Nine route groups (start/answer/state/results/abandon/history/finish/intelligence); extract abandon + history into their own routers. |
+| 558 | `backend/app/core/credit_service.py` | watch | Single-service cohesion is correct today; split only if premium-limit rules keep growing. |
+| 519 | `backend/app/routers/resume.py` | watch | Upload → parse → details flow is cohesive; approaching split threshold, revisit past ~650 lines. |
+| 507 | `backend/app/core/llm_router.py` | keep | Adapters plus one router singleton is the intended seam; one file keeps the swap surface obvious. |
+| 494 | `backend/app/schemas.py` | watch | ~35 Pydantic models still navigable; split by domain once it crosses ~600 lines. |
+| 478 | `backend/app/rag/query_engine.py` | keep | Single `QueryEngine` responsibility; size comes from rate-limit bookkeeping, not mixed concerns. |
+| 475 | `backend/app/interview/generator.py` | keep | Question-generation pipeline reads top-to-bottom as one algorithm; no reuse case for fragments. |
+| 467 | `backend/tests/test_parsing.py` | keep | Pure unit tests for one pipeline; cohesive by definition. |
+| 462 | `backend/app/rag/file_watcher.py` | keep | Tracker + handler + watcher form one file-watching abstraction; correct reuse boundary. |
+| 433 | `backend/app/recommendation/ranking.py` | keep | Staged-pipeline steps share one `RankingContext`; splitting would scatter the data flow. |
+| 424 | `backend/app/routers/profile.py` | watch | Six student-scoped routes, cohesive today; split if employer/college logic ever returns. |
+| 415 | `backend/app/interview/service.py` | watch | Session helpers orbit one session lifecycle; extract only when a second consumer appears. |
+| 414 | `backend/app/recommendation/explainer.py` | keep | Explanation generation (prompt + fallback + offline path) is one replaceable strategy. |
+| 408 | `backend/app/core/storage.py` | keep | Three backends behind one interface is textbook reuse; the file *is* the abstraction. |
 
 Backend verdicts: **split 6, keep 10, watch 5.**
 
@@ -60,9 +60,9 @@ Frontend verdicts: **split 6, keep 9, watch 3.**
 
 | # | Finding | Evidence | Benefit × effort |
 |---|---|---|---|
-| D1 | Orphan `VectorStoreStub` — `resume_pipeline/resume_pipeline/resume/vector_store_stub.py:4` | Repo-wide grep `VectorStoreStub` returns only the definition; zero importers. | **High benefit / trivial effort** — delete the file. |
+| D1 | Orphan `VectorStoreStub` — `backend/app/resume/vector_store_stub.py:4` | Repo-wide grep `VectorStoreStub` returns only the definition; zero importers. | **High benefit / trivial effort** — delete the file. |
 | D2 | Orphan debug script — `resume_pipeline/debug.py` (ad-hoc `compute_recommendations(1, db)`) | Grep `from .debug\|import debug` → zero importers. | **High / trivial** — delete. |
-| D3 | `drop_all_tables()` with no callers — `resume_pipeline/resume_pipeline/db.py:904` | Repo-wide grep returns only the definition (`init_db` alongside it is live). Destructive dev-only helper. | **High / trivial** — delete the function. |
+| D3 | `drop_all_tables()` with no callers — `backend/app/db.py:904` | Repo-wide grep returns only the definition (`init_db` alongside it is live). Destructive dev-only helper. | **High / trivial** — delete the function. |
 | D4 | Copy-pasted unused imports in every router import block (e.g. `routers/auth.py:3,4,6,11-16`: `BackgroundTasks`, `Form`, `JSONResponse`, `FileResponse`, `joinedload`, `HumanReview`, `Mentor`, `InterviewSchedule`, … match import lines only) | Grep per name within the file returns import lines only; same block duplicated in `resume.py`, `rag.py`, `profile.py`, `misc.py`, `jobs.py`. | **Medium / small** — one lint pass (`ruff --select F401`) across `routers/`. |
 | D5 | Stale feature flags `RAG_ENABLE_FILE_WATCHER` (`config.py:216`), `USE_VECTOR_RETRIEVAL` (`config.py:219`) | Repo-wide grep returns only the definitions; zero consumers. | **Medium / small** — remove or wire up; dead flags mislead readers. |
 | D6 | Dead ORM models `Mentor`, `MentorRequest`, `InterviewSchedule`, `InterviewFeedback` (`db.py:749,767,786,807`) | Hits only in `db.py` definitions/relationships and copy-pasted router import blocks; zero queries or routes. Mentor/employer flows were removed. | **Medium / medium** — needs an Alembic revision dropping the tables; keep as reserved schema if the flows may return. |

@@ -115,6 +115,49 @@ So dashboard latency is `round trips × ~160 ms`. What actually works, measured:
 4. Then per-card endpoints / SSE for LLM-backed cards, and short-TTL caching for
    aggregates that tolerate staleness.
 
+## Demo profile: SQLite instead of Postgres
+
+The demo runs on a **single SQLite file baked into the image**, not Postgres.
+Measured on the same endpoints, same code:
+
+| Endpoint | Postgres (Supabase, ~160 ms RTT) | SQLite file |
+|---|---|---|
+| `GET /api/jobs` | 690–1,550 ms | **7–26 ms** |
+| `GET /api/admin/overview` | 690–1,279 ms | **3 ms** warm (127 ms first call) |
+| `GET /api/admin/users` | 566 ms | **6 ms** |
+| `GET /api/admin/jobs` | 562 ms | **10 ms** |
+| `GET /api/admin/audit-logs` | 559 ms | **5 ms** |
+
+What that buys and costs:
+
+- **Buys:** the whole class of network-latency problems disappears; dashboards go
+  from seconds to tens of milliseconds, and the scorecard's market-demand scan
+  is now a local read instead of pulling 2 MB over the wire.
+- **Costs:** exactly one instance may run (`--max-instances=1`), writes are
+  per-instance and vanish when the instance recycles, and there is no
+  concurrency control across processes. It is a demo profile, not a data store.
+
+How the file gets there: `backend/data/demo.db` is produced by
+`backend/scripts/seed_demo_db.py`, which copies a small coherent slice
+(20 users / 10 employers / 20 jobs / applicants + their credits, uploads and
+parsed records) out of production with read-only SELECTs. The Dockerfile bakes
+it at `/app/demo.db`; `docker-entrypoint.py` copies it to `$SQLITE_PATH`
+(`/tmp/careersync.db`) on first boot because Cloud Run mounts the image
+read-only.
+
+Other deliberate simplifications in this profile:
+
+- **Resume parsing runs inside the upload request** (`ASYNC_PARSE_ENABLED=false`).
+  No `BackgroundTasks` (throttled after the response) and no Cloud Tasks (needs
+  the SDK, a queue and a service account) — the request owns the CPU for its
+  whole duration.
+- **Runtime dependencies pruned** to what the SQLite profile actually imports:
+  no `psycopg2`, `alembic`, `pgvector`, `watchdog` or `google-cloud-*` SDKs;
+  `pytest`/`pytest-asyncio` moved to `requirements-dev.txt`. `psycopg2` remains
+  a dev dependency because the seed script reads Postgres.
+- **Backend layout flattened**: `resume_pipeline/resume_pipeline/` →
+  `backend/app/`, entrypoint `app.main:app`, tests and scripts beside it.
+
 ## Deploy
 
 See `deploy/cloudrun/README.md` and `deploy/cloudrun/deploy.sh`.

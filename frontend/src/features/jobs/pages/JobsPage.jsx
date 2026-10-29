@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import SafeMarkdown from '../components/SafeMarkdown'
+import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   Briefcase,
   MapPin,
@@ -20,16 +20,16 @@ import {
   Zap,
   Send
 } from 'lucide-react'
-import { useDebounce } from '../hooks/useDebounce'
+import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
-import { useRecommendations } from '../hooks/useRecommendations'
-import api from '../config/api'
-import { DEBOUNCE_DELAYS } from '../config/constants'
-import secureStorage from '../utils/secureStorage'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { getApiError } from '../utils/apiError'
-import { checkSkillMatch, formatBreakdownLabel } from '../utils/skillMatch'
+import { useRecommendations } from '../../recommendations/hooks/useRecommendations'
+import api from '../../../shared/api/api'
+import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { getApiError } from '../../../shared/utils/apiError'
+import { checkSkillMatch, formatBreakdownLabel } from '../../../shared/utils/skillMatch'
 import JobCard, { jobMarkdownComponents } from '../components/JobCard'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'

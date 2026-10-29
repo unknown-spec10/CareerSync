@@ -49,12 +49,12 @@ To run this repository locally:
 1. **Database**: Spin up PostgreSQL on port `5432` with a database named `resumes`.
 2. **Backend**:
    ```powershell
-   cd resume_pipeline
+   cd backend
    ..\myenv\Scripts\Activate.ps1
    pip install -r requirements.txt
    python scripts/init_db.py
    python scripts/seed_database.py
-   uvicorn resume_pipeline.app:app --reload --port 8000
+   uvicorn app.main:app --reload --port 8000
    ```
 3. **Frontend**:
    ```powershell

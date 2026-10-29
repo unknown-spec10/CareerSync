@@ -7,7 +7,7 @@ The platform is a monorepo with two active product roles:
 - Student
 - Recruiter (`employer` in backend code and database)
 
-The system is PostgreSQL-only. The legacy college domain has been removed from runtime code and should be removed from existing databases with the migration utility in [resume_pipeline/scripts/drop_college_domain.py](../../resume_pipeline/scripts/drop_college_domain.py).
+The system is PostgreSQL-only. The legacy college domain has been removed from runtime code and should be removed from existing databases with the migration utility in [backend/scripts/drop_college_domain.py](../../backend/scripts/drop_college_domain.py).
 
 ## Repository Layout
 
@@ -47,7 +47,7 @@ Career Guidence/
 
 ### API Layer
 
-The FastAPI entrypoint is [resume_pipeline/resume_pipeline/app.py](../../resume_pipeline/resume_pipeline/app.py).
+The FastAPI entrypoint is [backend/app/app.py](../../backend/app/app.py).
 
 Key responsibilities:
 
@@ -59,7 +59,7 @@ Key responsibilities:
 
 ### Persistence Layer
 
-The SQLAlchemy models live in [resume_pipeline/resume_pipeline/db/](../../resume_pipeline/resume_pipeline/db/).
+The SQLAlchemy models live in [backend/app/db/](../../backend/app/db/).
 
 Important active entities:
 
@@ -78,20 +78,20 @@ There is no supported SQLite, MySQL, Firestore, or college-domain runtime path.
 
 Key backend services:
 
-- Resume parsing in [resume_pipeline/resume_pipeline/resume](../../resume_pipeline/resume_pipeline/resume)
-- Interview workflows in [resume_pipeline/resume_pipeline/interview](../../resume_pipeline/resume_pipeline/interview)
+- Resume parsing in [backend/app/resume](../../backend/app/resume)
+- Interview workflows in [backend/app/interview](../../backend/app/interview)
   (lifecycle routes in `sessions.py`, streaming/voice routes in `streaming.py`,
   shared helpers in `common.py`, thin aggregator in `router.py`; chat-provider
   generation/scoring via `llm_router` with the hardcoded fallback bank)
-- Learning paths in [resume_pipeline/resume_pipeline/learning](../../resume_pipeline/resume_pipeline/learning)
+- Learning paths in [backend/app/learning](../../backend/app/learning)
   (`generator.py` + `router.py`; serves `/api/learning-paths/*` and the
   `/api/interview/generate-learning-path/{session_id}` trigger at unchanged paths)
-- Job recommendation logic in [resume_pipeline/resume_pipeline/recommendation](../../resume_pipeline/resume_pipeline/recommendation)
-- Credit accounting in [resume_pipeline/resume_pipeline/core](../../resume_pipeline/resume_pipeline/core)
+- Job recommendation logic in [backend/app/recommendation](../../backend/app/recommendation)
+- Credit accounting in [backend/app/core](../../backend/app/core)
 
 ### Model Selection (capability-based, provider-agnostic)
 
-`resume_pipeline/resume_pipeline/core/llm_router.py` is a small provider-adapter
+`backend/app/core/llm_router.py` is a small provider-adapter
 registry. One adapter per live provider (`GroqAdapter` for chat + STT,
 `OpenCodeAdapter` for primary chat) exposes
 `chat()` / `stream()` (+ `transcribe()` on the Groq adapter for STT). Callers

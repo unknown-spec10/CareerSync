@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import useAuth from './useAuth'
-import { getAuthToken, __resetAuthTokenForTests } from '../utils/authToken'
+import { getAuthToken, __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -12,7 +12,7 @@ vi.mock('../config/api', () => ({
   },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const enc = (v) => btoa(JSON.stringify(v))
 const futureToken = () => `h.${enc({ exp: Math.floor(Date.now() / 1000) + 3600 })}.s`

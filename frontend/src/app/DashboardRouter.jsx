@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import secureStorage from '../utils/secureStorage'
-import { getDashboardPath } from '../utils/navigation'
+import secureStorage from '../shared/utils/secureStorage'
+import { getDashboardPath } from '../shared/utils/navigation'
 
 export default function DashboardRouter() {
   const navigate = useNavigate()

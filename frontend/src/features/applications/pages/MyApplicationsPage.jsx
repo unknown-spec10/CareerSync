@@ -5,11 +5,11 @@ import {
   Send, PartyPopper, ChevronRight, BrainCircuit, Clock,
   ArrowRight, Zap, User, TrendingUp
 } from 'lucide-react'
-import api from '../config/api'
+import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { getApiError } from '../utils/apiError'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { getApiError } from '../../../shared/utils/apiError'
 
 // Column definitions
 const COLUMNS = [

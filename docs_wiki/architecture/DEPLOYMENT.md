@@ -150,7 +150,7 @@ Set this variable in the **Vercel Project Dashboard → Settings → Environment
 > `.github/workflows/ci-cd.yml`). The documented deploy path is the **manual GCE
 > bring-up**: `deploy/gcp/BRINGUP.md` (startup script `deploy/gcp/user-data.sh`),
 > the single root `docker-compose.yml` (backend + Caddy TLS), and
-> `resume_pipeline/Dockerfile`.
+> `backend/Dockerfile`.
 
 For teams utilizing managed services, the platform is structured to run the database on **Supabase**, the React frontend SPA on **Vercel**, and the FastAPI backend API on a small **GCP e2-small VM** (see `deploy/gcp/BRINGUP.md` for the console click path, IP, start/stop, and warm-up checklist).
 
@@ -293,7 +293,7 @@ We have established a fully automated CI/CD pipeline at `.github/workflows/ci-cd
    `deploy/docker/docker-compose.prod.yml` were deleted, and there is no
    automated GCP equivalent (no new CI infrastructure invented). The documented
    deploy path is the manual GCE bring-up in `deploy/gcp/BRINGUP.md` (root
-   `.env` + root `docker-compose.yml` + `resume_pipeline/Dockerfile`). The
+   `.env` + root `docker-compose.yml` + `backend/Dockerfile`). The
    disabled job's reference script is kept updated to that layout
    (`docker compose --env-file .env pull` / `up -d --force-recreate`, 30 s
    wait, non-fatal `verify_data.py` check).

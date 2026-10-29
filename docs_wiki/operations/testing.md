@@ -6,14 +6,14 @@ Authoritative guide to running and understanding the test suites for the Career 
 
 ## Backend Test Suite (pytest)
 
-Tests live in `resume_pipeline/tests/`. Most suites are deterministic unit/regression tests; none depend on live external LLM APIs.
+Tests live in `backend/tests/`. Most suites are deterministic unit/regression tests; none depend on live external LLM APIs.
 
 ### Environment Variables for Test Runs
 
 | Variable | Purpose |
 |---|---|
 | `GEMINI_MOCK_MODE=true` | Stub all LLM calls. Required for deterministic runs. |
-| `CI_SKIP_DB_VALIDATION=true` | Activates the in-memory SQLite stub in `resume_pipeline/db.py`: a single shared database with the full schema created from the ORM models. Lets DB-backed suites run without PostgreSQL. |
+| `CI_SKIP_DB_VALIDATION=true` | Activates the in-memory SQLite stub in `backend/app/db`: a single shared database with the full schema created from the ORM models. Lets DB-backed suites run without PostgreSQL. |
 | `SECRET_KEY=...` | Any value ≥ 32 chars; required by config validation. |
 
 ### Canonical Commands (from `resume_pipeline/`, venv active)

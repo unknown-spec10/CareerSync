@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import secureStorage, { checkSessionValidity } from '../utils/secureStorage'
-import { getAuthToken, setAuthToken, clearAuthToken } from '../utils/authToken'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import secureStorage, { checkSessionValidity } from '../../../shared/utils/secureStorage'
+import { getAuthToken, setAuthToken, clearAuthToken } from '../../../shared/utils/authToken'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 /**
  * Custom hook for authentication with token expiration handling

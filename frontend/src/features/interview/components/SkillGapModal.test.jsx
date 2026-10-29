@@ -3,13 +3,13 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SkillGapModal from './SkillGapModal'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
   apiUrl: (path) => `http://backend.test${path}`,
 }))
 
-import api from '../config/api'
-import { __resetAuthTokenForTests } from '../utils/authToken'
+import api from '../../../shared/api/api'
+import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 
 const GAP_JSON = {
   skills: [

@@ -2,9 +2,9 @@ import React, { useState } from 'react'
 import { motion } from 'framer-motion'
 import { Mail, AlertTriangle, CheckCircle, ArrowLeft } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import Spinner from '../components/Spinner'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import Spinner from '../../../shared/components/Spinner'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function ResendVerificationPage() {
   const [email, setEmail] = useState('')

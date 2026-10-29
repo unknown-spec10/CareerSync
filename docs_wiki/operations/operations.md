@@ -15,7 +15,7 @@ Always activate the virtual environment before installing dependencies or runnin
 .\myenv\Scripts\Activate.ps1
 
 # 2. Navigate to backend directory
-cd resume_pipeline
+cd backend
 
 # 3. Install dependencies
 pip install -r requirements.txt
@@ -30,7 +30,7 @@ python scripts/seed_database.py
 python scripts/verify_data.py
 
 # 7. Start the FastAPI development server
-uvicorn resume_pipeline.app:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 ### Frontend (React + Vite)
@@ -111,7 +111,7 @@ graph LR
 ```
 
 ### AWS EC2 Backend Deployment
-* **Containerization**: The backend is package-built inside a Docker container (refer to `resume_pipeline/Dockerfile`).
+* **Containerization**: The backend is package-built inside a Docker container (refer to `backend/Dockerfile`).
 * **Supabase Connection**: Docker containers use discrete `PG_*` environment variables instead of `PG_DSN` to prevent problems with passwords containing special characters (which can break inline URL parsing).
 * **Supabase pooler host**: Deployed using region-specific Supabase poolers (e.g., `aws-1-ap-south-1.pooler.supabase.com`). Using incorrect pooler regions will cause database connection errors.
 * **CORS Settings**: Any newly added domains (e.g. staging subdomains) must be explicitly allowed under `CORS_ORIGINS` inside the backend's runtime configuration.

@@ -18,7 +18,7 @@ Purpose: Equip AI coding agents to be immediately productive in this repo by doc
   4. Interview/assessment feature adds skill verification & score boost (up to 15 points)
 
 ## Key Directories & Files
-- **Backend** (`resume_pipeline/resume_pipeline/`):
+- **Backend** (`backend/app/`):
   - `app.py` — Thin composition root: app wiring, CORS, startup/shutdown, router registration (handlers live in `routers/`).
   - `db.py` — SQLAlchemy models (18 tables): User, Applicant, Upload, LLMParsedRecord, College, Employer, Job, Interview*, Credit*, etc.
   - `config.py` — Settings loaded from `.env` (OpenCode/DeepSeek key, Groq STT key, PG DSN, JWT secret, skill taxonomy path, Google API keys).
@@ -52,7 +52,7 @@ Purpose: Equip AI coding agents to be immediately productive in this repo by doc
     ```
   - Start server:
     ```powershell
-    uvicorn resume_pipeline.app:app --reload --port 8000
+    uvicorn app.main:app --reload --port 8000
     ```
 - Frontend:
   ```powershell

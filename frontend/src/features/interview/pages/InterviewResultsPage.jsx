@@ -6,10 +6,10 @@ import {
   AlertCircle, CheckCircle, Loader2, ArrowLeft, Sparkles, AlertTriangle
 } from 'lucide-react'
 import useResultsPolling from '../hooks/useResultsPolling'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import api, { apiUrl } from '../config/api'
-import secureStorage from '../utils/secureStorage'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import api, { apiUrl } from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
 import SkillGapModal from '../components/SkillGapModal'
 
 const SCORE_COLORS = [

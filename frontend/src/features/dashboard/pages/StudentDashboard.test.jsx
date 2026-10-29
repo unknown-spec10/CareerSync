@@ -4,12 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import StudentDashboard from './StudentDashboard'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-import api from '../config/api'
-import { __resetAuthTokenForTests } from '../utils/authToken'
+import api from '../../../shared/api/api'
+import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 
 const enc = (v) => btoa(JSON.stringify(v))
 

@@ -5,7 +5,7 @@ import {
   User, Sparkles, BookOpen, Sun, Moon 
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import api from '../config/api'
+import api from '../api/api'
 import secureStorage from '../utils/secureStorage'
 import { useTheme } from '../hooks/useTheme'
 

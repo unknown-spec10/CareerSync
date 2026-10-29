@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AdminJobsPage from './AdminJobsPage'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const pendingJob = {
   id: 11,

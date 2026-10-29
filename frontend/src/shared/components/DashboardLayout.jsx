@@ -6,7 +6,7 @@ import {
   Menu, X, Bell, Sun, Moon, Coins, ChevronRight, ChevronLeft, Shield,
   ShieldCheck, Users, ClipboardList
 } from 'lucide-react'
-import api from '../config/api'
+import api from '../api/api'
 import secureStorage from '../utils/secureStorage'
 
 const HEADER_TITLES = {

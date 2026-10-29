@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../config/api'
-import secureStorage from '../utils/secureStorage'
-import { getApiError } from '../utils/apiError'
-import { normalizeMatchScore } from '../utils/skillMatch'
+import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { getApiError } from '../../../shared/utils/apiError'
+import { normalizeMatchScore } from '../../../shared/utils/skillMatch'
 
 // Personalized recommendation pipeline for students: recommendations,
 // cooldown/bypass flow, candidate attributes, and credit balance.

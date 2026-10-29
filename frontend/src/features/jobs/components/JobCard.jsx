@@ -1,6 +1,6 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import SafeMarkdown from './SafeMarkdown'
+import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   Briefcase,
   MapPin,
@@ -12,7 +12,7 @@ import {
   Send,
   Check
 } from 'lucide-react'
-import { checkSkillMatch } from '../utils/skillMatch'
+import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 
 // Markdown renderers shared by the card body and the job-details modal.
 export const jobMarkdownComponents = {

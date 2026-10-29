@@ -13,7 +13,7 @@ The Career Guidance backend suffers from several classic database performance bo
 
 ### Finding 1: N+1 Queries in `/api/applicants` Endpoint
 
-- **File Path**: `resume_pipeline/resume_pipeline/app.py`
+- **File Path**: `backend/app/app.py`
 - **Line Numbers**: 1631–1672 (specifically line 1654)
 - **Root Cause**: The route handler queries paginated `Applicant` records and then, for each applicant, executes a separate query to fetch their `LLMParsedRecord`.
 - **Code snippet (Current)**:
@@ -56,7 +56,7 @@ The Career Guidance backend suffers from several classic database performance bo
 
 ### Finding 2: Multiple N+1 Queries in Recommendation Engine (`compute_recommendations`)
 
-- **File Path**: `resume_pipeline/resume_pipeline/recommendation/engine.py`
+- **File Path**: `backend/app/recommendation/engine.py`
 - **Line Numbers**: 125–285
 - **Root Cause**: The scoring engine loops through all `active_jobs` (up to hundreds of jobs) for a single applicant and triggers three separate query-loop patterns:
   1. **Job Recommendation Cache Lookup (Lines 188–191)**: Queries `JobRecommendation` one-by-one to inspect cached explanations.
@@ -121,7 +121,7 @@ The Career Guidance backend suffers from several classic database performance bo
 
 ### Finding 3: N+1 Queries in New Job Recommendation Backfilling (`compute_recommendations_for_new_job`)
 
-- **File Path**: `resume_pipeline/resume_pipeline/recommendation/engine.py`
+- **File Path**: `backend/app/recommendation/engine.py`
 - **Line Numbers**: 288–438
 - **Root Cause**: When backfilling recommendations for a new job:
   1. The code fetches all applicants using `db.query(Applicant).join(LLMParsedRecord).all()` but fails to eagerly load `parsed_record`. During pipeline execution, accessing `applicant.parsed_record` triggers an N+1 query loop.
@@ -150,7 +150,7 @@ The Career Guidance backend suffers from several classic database performance bo
 
 ### Finding 4: Embedding Cache Redundant DB Queries & Critical Collision Bug
 
-- **File Path**: `resume_pipeline/resume_pipeline/recommendation/embedder.py`
+- **File Path**: `backend/app/recommendation/embedder.py`
 - **Line Numbers**: 94–175
 - **Root Cause**:
   1. **Redundant Queries**: `get_applicant_embedding` is called twice per job (for skills and full document matching) and runs a database query to `ApplicantEmbedding` every single time, leading to `2 * len(active_jobs)` identical database requests for the same applicant. Similarly, `get_job_embedding` queries the database individually for each job inside the loop.
@@ -191,7 +191,7 @@ The Career Guidance backend suffers from several classic database performance bo
 
 ### Finding 5: N+1 Queries in Skill Normalizer pgvector Lookups
 
-- **File Path**: `resume_pipeline/resume_pipeline/resume/skill_normalizer.py`
+- **File Path**: `backend/app/resume/skill_normalizer.py`
 - **Line Numbers**: 335–350
 - **Root Cause**: During semantic normalizer pass 2, the engine queries the nearest canonical skill using native pgvector cosine similarity inside a loop for each unmatched skill.
 - **Impact**: Executes a separate database query for each skill that requires semantic matching.

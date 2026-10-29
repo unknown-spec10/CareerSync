@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import useResultsPolling from './useResultsPolling'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn() },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 describe('useResultsPolling — evaluation recovery contract', () => {
   beforeEach(() => {

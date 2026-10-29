@@ -23,7 +23,7 @@ Date: 2026-10-24. Task: implement 3 scalability proposals from INTERVIEW_ARCHITE
 - [x] Docs touch-up
 
 ## Final numbers (2026-10-24)
-- New: resume_pipeline/tests/test_interview_scale.py — 11 passed.
+- New: backend/tests/test_interview_scale.py — 11 passed.
 - Interview scope (scale + interview + learning_path + evaluation_recovery + abandon + llm_router + circuit_breaker + retrieval_rerank + refactor_proof): 72 passed, 2 failed — the 2 failures are test_interview_refactor_proof route-enumeration, a pre-existing FastAPI 0.162 `_IncludedRouter` env artifact (routes serve fine via TestClient; was failing identically at baseline).
 - Full backend (minus test_api/migrations/storage): 215 passed, 12 failed, 1 skipped. Baseline: 196 passed, 20 failed. All 12 remaining failures are pre-existing env issues, also failing at baseline: local_embedder x8 (local embedding backend not installed), refactor_proof x2 (above), parsing gcs x1 (google-cloud-storage namespace), security_followups x1 (bcrypt 72-byte limit). boto3 install during this session fixed 8 previously-failing tests (profile_picture x4, secfix x1, perimeter x3).
 - Frontend vitest: 21 files, 116 passed (one transient InterviewPage failure on first full run passed in isolation and on rerun — flaky, file untouched by this change).

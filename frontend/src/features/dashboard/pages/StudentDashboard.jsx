@@ -7,13 +7,13 @@ import {
   X, Coins, Award, Sparkles, Play, ArrowRight, Mic, ChevronRight
 } from 'lucide-react'
 
-import api from '../config/api'
-import secureStorage from '../utils/secureStorage'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { SkeletonStats } from '../components/SkeletonLoader'
-import Spinner from '../components/Spinner'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
+import Spinner from '../../../shared/components/Spinner'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function StudentDashboard() {
   const navigate = useNavigate()

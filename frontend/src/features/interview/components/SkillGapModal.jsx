@@ -5,11 +5,11 @@ import {
   Code, AlertCircle, Loader2, Youtube, Terminal, Award, 
   Activity, Check, ExternalLink, Zap, Lightbulb, Compass, Award as MedalIcon
 } from 'lucide-react'
-import api, { apiUrl } from '../config/api'
-import secureStorage from '../utils/secureStorage'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from './Toast'
-import { getApiError } from '../utils/apiError'
+import api, { apiUrl } from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function SkillGapModal({ 
   isOpen, 

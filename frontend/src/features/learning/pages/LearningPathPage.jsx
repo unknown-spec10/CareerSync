@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import api from '../config/api'
+import api from '../../../shared/api/api'
 import { BookOpen, ExternalLink, Code, Video, FileText, Award, Target, ArrowRight, X, Check } from 'lucide-react'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
 
 const LearningPathPage = () => {
   const { pathId } = useParams()

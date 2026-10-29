@@ -3,11 +3,11 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import CandidateIntelligencePage from './CandidateIntelligencePage'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn() },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const profilePayload = {
   sessions_count: 3,

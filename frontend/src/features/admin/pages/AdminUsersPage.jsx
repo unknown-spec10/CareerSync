@@ -11,26 +11,26 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import AdminPageHeader from '../components/admin/AdminPageHeader'
-import AdminPagination from '../components/admin/AdminPagination'
-import AdminStatusBadge from '../components/admin/AdminStatusBadge'
-import AdminEmptyState from '../components/admin/AdminEmptyState'
-import ConfirmDialog from '../components/ConfirmDialog'
-import { SkeletonTable } from '../components/SkeletonLoader'
-import Spinner from '../components/Spinner'
-import { ToastContainer } from '../components/Toast'
-import { useDebounce } from '../hooks/useDebounce'
-import { useToast } from '../hooks/useToast'
-import { DEBOUNCE_DELAYS, PAGINATION } from '../config/constants'
-import { getApiError } from '../utils/apiError'
+import AdminPageHeader from '../components/AdminPageHeader'
+import AdminPagination from '../components/AdminPagination'
+import AdminStatusBadge from '../components/AdminStatusBadge'
+import AdminEmptyState from '../components/AdminEmptyState'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
+import Spinner from '../../../shared/components/Spinner'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { useDebounce } from '../../../shared/hooks/useDebounce'
+import { useToast } from '../../../shared/hooks/useToast'
+import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
+import { getApiError } from '../../../shared/utils/apiError'
 import { formatDate, formatDateTime } from '../utils/formatDate'
-import secureStorage from '../utils/secureStorage'
+import secureStorage from '../../../shared/utils/secureStorage'
 import {
   adjustAdminCredits,
   getAdminCreditTransactions,
   getAdminUsers,
   updateAdminUser,
-} from '../services/adminApi'
+} from '../api/adminApi'
 
 const PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
 const TRANSACTION_LIMIT = 100

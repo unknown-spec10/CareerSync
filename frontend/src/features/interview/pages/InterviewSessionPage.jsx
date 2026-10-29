@@ -9,9 +9,9 @@ import useInterviewSession from '../hooks/useInterviewSession'
 import useAudioRecorder, { MAX_RECORD_SECONDS } from '../hooks/useAudioRecorder'
 import VoiceWaveform from '../components/VoiceWaveform'
 import { speakQuestion, stopSpeech, isTtsSupported } from '../utils/speech'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import Spinner from '../components/Spinner'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import Spinner from '../../../shared/components/Spinner'
 
 const AUTOSAVE_KEY = 'interview_draft_'
 const ANSWER_MAX_LENGTH = 5000 // mirrors schemas.py AnswerRequest max_length

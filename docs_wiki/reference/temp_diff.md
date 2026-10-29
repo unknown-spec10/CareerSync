@@ -209,7 +209,7 @@ index b4090dc..f6ed1e0 100644
 -- FastAPI Backend: `resume_pipeline/`
 -- React Frontend: `frontend/`
 -- Target Report: `docs/security_audit_report.md`
-+- **Backend (FastAPI)**: Python 3.11 web service with SQLAlchemy ORM using PostgreSQL/SQLite. Uses repositories in `resume_pipeline/repos/` and database configuration in `resume_pipeline/db.py`.
++- **Backend (FastAPI)**: Python 3.11 web service with SQLAlchemy ORM using PostgreSQL/SQLite. Uses repositories in `resume_pipeline/repos/` and database configuration in `backend/app/db`.
 +- **Frontend (React/Vite)**: React SPA with routes, components (like `JobsPage`, `StudentProfile`), styling with Tailwind CSS, and global state/hooks.
  
  ## Milestones
@@ -321,7 +321,7 @@ index ed087bb..2a5b2ce 100644
  
 -- **Service ID**: `srv-d6pgciqa214c7397rv8g`
 -- **Owner ID**: `tea-d6pff6qa214c7397d3fg`
--- **Runtime**: Docker (`resume_pipeline/Dockerfile`), build context: repo root
+-- **Runtime**: Docker (`backend/Dockerfile`), build context: repo root
 -- **Auto-deploy**: enabled on push to `main`
 -- **`PG_DSN` is NOT set** — DSN is built from parts in `config.py` using `quote_plus`
 +- **Deployment context**: Dockerized container running from the repository context.
@@ -378,7 +378,7 @@ index ed087bb..2a5b2ce 100644
 +- **`config.py`** uses `model_config = SettingsConfigDict(env_file=None)` — pydantic-settings loads from OS environment variables injected into the container/shell on production.
  - **`db.py`** uses `SQLAlchemy URL.create()` for Supabase connections to avoid string-parsing issues with special characters in passwords.
  - **`IS_SUPABASE`** flag in `config.py` is auto-detected from `PG_HOST` containing `supabase.co` or `supabase.com`; controls SSL mode and startup behaviour.
- - **Docker build context** is the repo root (`Dockerfile` at `resume_pipeline/Dockerfile`); all `COPY` paths must use the `resume_pipeline/` prefix.
+ - **Docker build context** is the repo root (`Dockerfile` at `backend/Dockerfile`); all `COPY` paths must use the `resume_pipeline/` prefix.
 @@ -341,9 +307,7 @@ FRONTEND_URL=https://career-guidance-frontend-pcjn.onrender.com
  ### Common Deployment Pitfalls
  
@@ -472,7 +472,7 @@ index a32875a..fdef3ad 100644
 -* **Runtime**: `Python`
 -* **Root Directory**: `resume_pipeline`
 -* **Build Command**: `pip install -r requirements.txt`
--* **Start Command**: `uvicorn resume_pipeline.app:app --host 0.0.0.0 --port $PORT`
+-* **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 -* **Health Check Path**: `/health` (tells Render to check if the app is online at this route; prevents container restart loops)
 -
 -#### Render Environment Variables
@@ -6181,7 +6181,7 @@ index 05dde2e..0000000
 -    runtime: python
 -    rootDir: resume_pipeline
 -    buildCommand: pip install -r requirements.txt
--    startCommand: uvicorn resume_pipeline.app:app --host 0.0.0.0 --port $PORT
+-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
 -    plan: free
 -    healthCheckPath: /health
 -    envVars:
@@ -6240,10 +6240,10 @@ index 6f67991..fd09708 100644
 diff --git a/resume_pipeline/.rag_cache/vector_store.pkl b/resume_pipeline/.rag_cache/vector_store.pkl
 index 32d77b9..ad98345 100644
 Binary files a/resume_pipeline/.rag_cache/vector_store.pkl and b/resume_pipeline/.rag_cache/vector_store.pkl differ
-diff --git a/resume_pipeline/resume_pipeline/app.py b/resume_pipeline/resume_pipeline/app.py
+diff --git a/backend/app/app.py b/backend/app/app.py
 index cfc79be..9e223b2 100644
---- a/resume_pipeline/resume_pipeline/app.py
-+++ b/resume_pipeline/resume_pipeline/app.py
+--- a/backend/app/app.py
++++ b/backend/app/app.py
 @@ -572,6 +572,176 @@ async def get_current_user_info(current_user = Depends(get_current_user)):
      return current_user
  
@@ -6462,10 +6462,10 @@ index cfc79be..9e223b2 100644
          
          job_count = len(result.get('job_recommendations', []))
          
-diff --git a/resume_pipeline/resume_pipeline/config.py b/resume_pipeline/resume_pipeline/config.py
+diff --git a/backend/app/config.py b/backend/app/config.py
 index 6445a1a..b9424e6 100644
---- a/resume_pipeline/resume_pipeline/config.py
-+++ b/resume_pipeline/resume_pipeline/config.py
+--- a/backend/app/config.py
++++ b/backend/app/config.py
 @@ -102,6 +102,9 @@ class Settings(BaseSettings):
      # Google Search API for skill taxonomy builder
      GOOGLE_API_KEY: str | None = None
@@ -6476,10 +6476,10 @@ index 6445a1a..b9424e6 100644
      
      # Gmail SMTP for email verification
      GMAIL_USER: str | None = None
-diff --git a/resume_pipeline/resume_pipeline/db.py b/resume_pipeline/resume_pipeline/db.py
+diff --git a/backend/app/db.py b/backend/app/db.py
 index b22f3bc..0965ec2 100644
---- a/resume_pipeline/resume_pipeline/db.py
-+++ b/resume_pipeline/resume_pipeline/db.py
+--- a/backend/app/db.py
++++ b/backend/app/db.py
 @@ -191,6 +191,7 @@ class JobEmbeddingsCache(Base):
      __tablename__ = 'job_embeddings_cache'
  
@@ -6488,10 +6488,10 @@ index b22f3bc..0965ec2 100644
      embedding = _vector_column(GEMINI_EMBEDDING_DIM)  # vector(3072) via pgvector
      computed_at = Column(DateTime, default=datetime.datetime.utcnow)
  
-diff --git a/resume_pipeline/resume_pipeline/interview/evaluator.py b/resume_pipeline/resume_pipeline/interview/evaluator.py
+diff --git a/backend/app/interview/evaluator.py b/backend/app/interview/evaluator.py
 index ac9f713..48f88e9 100644
---- a/resume_pipeline/resume_pipeline/interview/evaluator.py
-+++ b/resume_pipeline/resume_pipeline/interview/evaluator.py
+--- a/backend/app/interview/evaluator.py
++++ b/backend/app/interview/evaluator.py
 @@ -164,6 +164,34 @@ def _evaluate_with_groq(
  # Streaming hint — sent before showing next question on weak answer
  # ---------------------------------------------------------------------------
@@ -6578,10 +6578,10 @@ index ac9f713..48f88e9 100644
              yield f"data: {json.dumps({'token': chunk})}\n\n"
          
      except Exception as e:
-diff --git a/resume_pipeline/resume_pipeline/interview/router.py b/resume_pipeline/resume_pipeline/interview/router.py
+diff --git a/backend/app/interview/router.py b/backend/app/interview/router.py
 index 349f8ea..a8e5cf3 100644
---- a/resume_pipeline/resume_pipeline/interview/router.py
-+++ b/resume_pipeline/resume_pipeline/interview/router.py
+--- a/backend/app/interview/router.py
++++ b/backend/app/interview/router.py
 @@ -5,7 +5,7 @@ All interview endpoints. Registered in app.py via include_router.
  import logging
  import uuid
@@ -6648,10 +6648,10 @@ index 349f8ea..a8e5cf3 100644
              delta = chunk.choices[0].delta.content
              if delta:
                  accumulated_tokens.append(delta)
-diff --git a/resume_pipeline/resume_pipeline/rag/rag_service.py b/resume_pipeline/resume_pipeline/rag/rag_service.py
+diff --git a/backend/app/rag/rag_service.py b/backend/app/rag/rag_service.py
 index faa0c8b..4ff3a20 100644
---- a/resume_pipeline/resume_pipeline/rag/rag_service.py
-+++ b/resume_pipeline/resume_pipeline/rag/rag_service.py
+--- a/backend/app/rag/rag_service.py
++++ b/backend/app/rag/rag_service.py
 @@ -77,8 +77,8 @@ class GeminiRAGClient:
          Generate a response using Gemini API (async wrapper for sync call).
          Returns (response, error).
@@ -6663,10 +6663,10 @@ index faa0c8b..4ff3a20 100644
      
      def generate_sync(
          self,
-diff --git a/resume_pipeline/resume_pipeline/recommendation/embedder.py b/resume_pipeline/resume_pipeline/recommendation/embedder.py
+diff --git a/backend/app/recommendation/embedder.py b/backend/app/recommendation/embedder.py
 index 83e8ca8..00a54d8 100644
---- a/resume_pipeline/resume_pipeline/recommendation/embedder.py
-+++ b/resume_pipeline/resume_pipeline/recommendation/embedder.py
+--- a/backend/app/recommendation/embedder.py
++++ b/backend/app/recommendation/embedder.py
 @@ -35,6 +35,8 @@ class Embedder:
          if not api_key:
              logger.warning("GEMINI_API_KEY is empty in settings.")
@@ -6773,10 +6773,10 @@ index 83e8ca8..00a54d8 100644
          return vector
  
      def get_cached_applicant_embedding_raw(self, applicant_id: int) -> list[float] | None:
-diff --git a/resume_pipeline/resume_pipeline/recommendation/engine.py b/resume_pipeline/resume_pipeline/recommendation/engine.py
+diff --git a/backend/app/recommendation/engine.py b/backend/app/recommendation/engine.py
 index e7d17d3..2ce8bf0 100644
---- a/resume_pipeline/resume_pipeline/recommendation/engine.py
-+++ b/resume_pipeline/resume_pipeline/recommendation/engine.py
+--- a/backend/app/recommendation/engine.py
++++ b/backend/app/recommendation/engine.py
 @@ -1,6 +1,7 @@
  import logging
  import datetime
@@ -6951,10 +6951,10 @@ index e7d17d3..2ce8bf0 100644
  
                  explanation = None
                  explanation_source = None
-diff --git a/resume_pipeline/resume_pipeline/recommendation/scorers/personalization_scorer.py b/resume_pipeline/resume_pipeline/recommendation/scorers/personalization_scorer.py
+diff --git a/backend/app/recommendation/scorers/personalization_scorer.py b/backend/app/recommendation/scorers/personalization_scorer.py
 index 2e6d2cb..890fdd5 100644
---- a/resume_pipeline/resume_pipeline/recommendation/scorers/personalization_scorer.py
-+++ b/resume_pipeline/resume_pipeline/recommendation/scorers/personalization_scorer.py
+--- a/backend/app/recommendation/scorers/personalization_scorer.py
++++ b/backend/app/recommendation/scorers/personalization_scorer.py
 @@ -15,15 +15,22 @@ class PersonalizationScorer:
  
      def __init__(self, db: Session):

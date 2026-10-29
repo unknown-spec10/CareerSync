@@ -42,6 +42,33 @@ def source_engine():
     return create_engine(url, future=True)
 
 
+def normalize_demo_data(dst) -> None:
+    """Make the copied slice presentable as a live demo.
+
+    Production rows carry real timestamps: every job in the sample has already
+    expired, so the public listing (status='approved' AND expires_at in the
+    future) would come back empty. Stagger created_at over the last three weeks
+    and push expires_at out, so the demo shows an active board.
+    """
+    import datetime as dt
+
+    from sqlalchemy import text as sql_text
+
+    now = dt.datetime.utcnow()
+    with dst.begin() as conn:
+        job_ids = [row[0] for row in conn.execute(sql_text("select id from jobs order by id"))]
+        for index, job_id in enumerate(job_ids):
+            created = now - dt.timedelta(days=(index % 21) + 1, hours=index % 7)
+            expires = now + dt.timedelta(days=60)
+            conn.execute(
+                sql_text(
+                    "update jobs set status='approved', created_at=:created, "
+                    "expires_at=:expires where id=:job_id"
+                ),
+                {"created": created, "expires": expires, "job_id": job_id},
+            )
+
+
 def main() -> int:
     if settings.DB_BACKEND.lower() != "sqlite":
         print("Refusing to run: set DB_BACKEND=sqlite so the target is the SQLite file.")
@@ -153,6 +180,9 @@ def main() -> int:
 
     total = sum(copied.values())
     print(f"\ntotal rows copied: {total}  ->  {settings.SQLITE_PATH}")
+
+    normalize_demo_data(dst)
+    print("normalized demo timestamps (jobs approved + future expiry)")
 
     # Verify the slice actually answers the dashboard queries.
     from sqlalchemy import func, text

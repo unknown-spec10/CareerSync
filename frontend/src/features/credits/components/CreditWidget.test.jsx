@@ -3,11 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import CreditWidget from './CreditWidget'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const balance = {
   current_credits: 42,

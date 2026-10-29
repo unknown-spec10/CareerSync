@@ -33,14 +33,14 @@ Career Guidence/
 ├── deploy/                # Deployment helpers (no env files, no compose overlays)
 │   ├── docker/
 │   │   ├── build-and-push.ps1
-│   │   └── build-and-push.sh    # Backend image → Docker Hub (repo-root context, resume_pipeline/Dockerfile)
+│   │   └── build-and-push.sh    # Backend image → Docker Hub (repo-root context, backend/Dockerfile)
 │   ├── gcp/
 │   │   ├── BRINGUP.md           # Manual GCE demo-VM bring-up (the documented deploy path)
 │   │   └── user-data.sh         # GCE startup script (non-secret config; container entrypoint loads Secret Manager; NO VM .env)
 │   └── scripts/                 # Empty (legacy redeploy/dual-DB scripts removed)
 ├── docker-compose.yml     # Single backend-only compose (Supabase DB, Vercel frontend)
 ├── .env / .env.example    # Single env source (no .env.docker, frontend/.env*, deploy/aws/*.env.*)
-├── resume_pipeline/Dockerfile  # Backend-only image (repo-root build context)
+├── backend/Dockerfile  # Backend-only image (repo-root build context)
 ├── .dockerignore          # Single root ignore (frontend/resume_pipeline variants removed)
 ├── frontend/              # React 18 + Vite 5 + Tailwind CSS (JavaScript/JSX) — student-scoped pages only (employer/admin/mentor/analytics pages removed; see docs_wiki/PAGE_API_AUDIT.md)
 ├── resume_pipeline/       # FastAPI backend (Python 3.11)
@@ -78,7 +78,7 @@ Career Guidence/
 pip install -r requirements.txt
 
 # Start dev server (auto-reload)
-uvicorn resume_pipeline.app:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 
 # Database management
 python scripts/init_db.py        # DESTRUCTIVE: drops & recreates all tables (dev ONLY)
@@ -149,7 +149,7 @@ pytest tests/test_parsing.py::test_cgpa_normalization -v -s
   (retrieval recall ≥95%, stable ranking order).
 - `test_api.py` — a single live-key OpenCode connectivity smoke test only; it is NOT an
   integration suite and is the ONLY module excluded from CI.
-- `probe_semantic_indexing_strategy.py` and `probe_smtp_password_reset.py` (in `resume_pipeline/tests/`) are interactive
+- `probe_semantic_indexing_strategy.py` and `probe_smtp_password_reset.py` (in `backend/tests/`) are interactive
   CLI probe scripts (collect zero pytest tests); run manually, never via pytest.
 - CI additionally verifies `alembic upgrade head` twice against a disposable PostgreSQL 16
   service container (idempotency + real PG DDL coverage). See `.github/workflows/ci-cd.yml`.
@@ -347,7 +347,7 @@ import StatusBadge from '../components/StatusBadge'
 - **`config.py`** uses `model_config = SettingsConfigDict(env_file=None)` — pydantic-settings loads from OS environment variables injected into the container/shell on production.
 - **`db/`** uses `SQLAlchemy URL.create()` for Supabase connections to avoid string-parsing issues with special characters in passwords.
 - **`IS_SUPABASE`** flag in `config.py` is auto-detected from `PG_HOST` containing `supabase.co` or `supabase.com`; controls SSL mode and startup behaviour.
-- **Docker build context** is the repo root (`Dockerfile` at `resume_pipeline/Dockerfile`); all `COPY` paths must use the `resume_pipeline/` prefix.
+- **Docker build context** is the repo root (`Dockerfile` at `backend/Dockerfile`); all `COPY` paths must use the `resume_pipeline/` prefix.
 - **Do not bake `.env` into the Docker image** — `.dockerignore` at repo root excludes it.
 
 ### Common Deployment Pitfalls

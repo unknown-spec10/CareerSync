@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import api from '../config/api'
-import secureStorage from '../utils/secureStorage'
+import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
 import { BookOpen, Calendar, ChevronRight, Target, Clock, Check, Trash2, RotateCcw } from 'lucide-react'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import ConfirmDialog from '../components/ConfirmDialog'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 
 const MyLearningPathsPage = () => {
     const navigate = useNavigate()

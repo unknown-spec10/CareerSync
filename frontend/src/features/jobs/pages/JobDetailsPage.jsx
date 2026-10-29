@@ -1,17 +1,17 @@
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useParams, useNavigate } from 'react-router-dom'
-import SafeMarkdown from '../components/SafeMarkdown'
+import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
   Check, AlertCircle, Loader2, CheckCircle, Send
 } from 'lucide-react'
-import api from '../config/api'
-import secureStorage from '../utils/secureStorage'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { getApiError } from '../utils/apiError'
-import { checkSkillMatch } from '../utils/skillMatch'
+import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { getApiError } from '../../../shared/utils/apiError'
+import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 
 const jobMarkdownComponents = {
   h1: ({ children }) => <h1 className="text-sm font-bold text-ink mb-2">{children}</h1>,

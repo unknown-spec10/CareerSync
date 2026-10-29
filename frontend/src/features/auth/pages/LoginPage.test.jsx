@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -13,9 +13,9 @@ vi.mock('../config/api', () => ({
   API_BASE_URL: '',
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
-import { __resetAuthTokenForTests } from '../utils/authToken'
+import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 
 function LocationProbe() {
   const location = useLocation()

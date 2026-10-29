@@ -5,7 +5,7 @@
 
 ## 1. Actual architecture as built
 
-### 1.1 Module map (all under `resume_pipeline/resume_pipeline/`)
+### 1.1 Module map (all under `backend/app/`)
 
 | Module | Role (verified) |
 |---|---|

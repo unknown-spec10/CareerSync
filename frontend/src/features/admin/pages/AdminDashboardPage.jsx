@@ -12,21 +12,21 @@ import {
   Upload,
   Users,
 } from 'lucide-react'
-import AdminPageHeader from '../components/admin/AdminPageHeader'
-import AdminStatCard from '../components/admin/AdminStatCard'
-import AdminPagination from '../components/admin/AdminPagination'
-import AdminEmptyState from '../components/admin/AdminEmptyState'
-import { SkeletonStats } from '../components/SkeletonLoader'
-import { ToastContainer } from '../components/Toast'
-import { useToast } from '../hooks/useToast'
-import { getApiError } from '../utils/apiError'
+import AdminPageHeader from '../components/AdminPageHeader'
+import AdminStatCard from '../components/AdminStatCard'
+import AdminPagination from '../components/AdminPagination'
+import AdminEmptyState from '../components/AdminEmptyState'
+import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { useToast } from '../../../shared/hooks/useToast'
+import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
-import { PAGINATION } from '../config/constants'
+import { PAGINATION } from '../../../shared/constants/constants'
 import {
   getAdminAuditLogs,
   getAdminConfig,
   getAdminOverview,
-} from '../services/adminApi'
+} from '../api/adminApi'
 
 const AUDIT_PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
 

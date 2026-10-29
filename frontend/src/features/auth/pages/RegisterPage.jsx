@@ -5,12 +5,12 @@ import {
   Mail, Lock, User, Phone, AlertTriangle,
   CheckCircle, KeyRound, Eye, EyeOff, Sparkles, Sun, Moon, ArrowRight
 } from 'lucide-react'
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import Spinner from '../components/Spinner'
-import { getApiError } from '../utils/apiError'
-import { useTheme } from '../hooks/useTheme'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import Spinner from '../../../shared/components/Spinner'
+import { getApiError } from '../../../shared/utils/apiError'
+import { useTheme } from '../../../shared/hooks/useTheme'
 
 export default function RegisterPage() {
   const navigate = useNavigate()

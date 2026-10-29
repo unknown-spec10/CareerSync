@@ -29,14 +29,14 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import ConfirmDialog from '../components/ConfirmDialog'
-import Spinner from '../components/Spinner'
-import secureStorage from '../utils/secureStorage'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Spinner from '../../../shared/components/Spinner'
+import secureStorage from '../../../shared/utils/secureStorage'
 import { calculateProfileCompletion } from '../utils/profileCompletion'
-import { getApiError } from '../utils/apiError'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function StudentProfile() {
   const navigate = useNavigate()

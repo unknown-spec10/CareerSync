@@ -37,7 +37,7 @@ The system is PostgreSQL-only. The legacy college domain and older multi-databas
 For databases created from older builds, run:
 
 ```powershell
-cd resume_pipeline
+cd backend
 python scripts/drop_college_domain.py
 ```
 

@@ -49,7 +49,7 @@ graph TD
 ## 2. Backend Data Harvesting Pipelines
 
 ### A. Current LLM Router (`llm_router.py`) — opencode-primary switch (October 2026 cutover)
-All LLM requests are routed through the thread-safe singleton, [LLMRouter](file:///d:/Career%20Guidence/resume_pipeline/resume_pipeline/core/llm_router.py). The removed telemetry machinery (request/token counters, rate-limit header interception, 429 cooldown epochs, `get_stats`/`reset_stats`) is described in the historical note below and no longer exists:
+All LLM requests are routed through the thread-safe singleton, [LLMRouter](file:///d:/Career%20Guidence/backend/app/core/llm_router.py). The removed telemetry machinery (request/token counters, rate-limit header interception, 429 cooldown epochs, `get_stats`/`reset_stats`) is described in the historical note below and no longer exists:
 
 1. **Routing**: capability slots (`chat` / `explanation`) each resolve to a
    single configured provider — default `opencode` (DeepSeek). Exactly one
@@ -111,7 +111,7 @@ Vector indexing coverage statistics map database rows to vector database records
 
 ## 3. Telemetry API Endpoints
 
-All telemetry endpoints are hosted in [app.py](file:///d:/Career%20Guidence/resume_pipeline/resume_pipeline/app.py) and gated by role checks:
+All telemetry endpoints are hosted in [app.py](file:///d:/Career%20Guidence/backend/app/app.py) and gated by role checks:
 
 | HTTP Method | Route | Security Guard | Purpose |
 |---|---|---|---|

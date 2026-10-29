@@ -2,7 +2,7 @@
 
 **Project:** Career Guidance AI  
 **Scope:** Replace Gemini/Google Custom Search with a free, self-contained stack for YouTube resource discovery  
-**Status:** Implemented — `resume_pipeline/resume_pipeline/learning/generator.py` + `resume_pipeline/resume_pipeline/learning/router.py` serving `/api/learning-paths/*` and `POST /api/interview/generate-learning-path/{session_id}` (moved out of `interview/` in the router-split refactor; `interview/learning_path_generator.py` remains only as a backward-compat shim). This document is the original design spec; where it conflicts with code, the code is authoritative, e.g. credit cost.
+**Status:** Implemented — `backend/app/learning/generator.py` + `backend/app/learning/router.py` serving `/api/learning-paths/*` and `POST /api/interview/generate-learning-path/{session_id}` (moved out of `interview/` in the router-split refactor; `interview/learning_path_generator.py` remains only as a backward-compat shim). This document is the original design spec; where it conflicts with code, the code is authoritative, e.g. credit cost.
 
 ---
 
@@ -188,7 +188,7 @@ InterviewAnswer scores + missing_concepts populated by Groq evaluator
 
 ## 5. New Files to Create
 
-### `resume_pipeline/resume_pipeline/learning/generator.py`
+### `backend/app/learning/generator.py`
 
 (moved here from `interview/learning_path_generator.py` during the router-split
 refactor; the old path is now a backward-compat shim re-exporting this module).
@@ -214,7 +214,7 @@ Orchestrator. Calls the four functions above in order. Handles caching (checks i
 
 ---
 
-### Routes in `resume_pipeline/resume_pipeline/learning/router.py`
+### Routes in `backend/app/learning/router.py`
 
 (moved here from `interview/router.py` during the router-split refactor; all
 paths, methods, and guards unchanged)
@@ -475,14 +475,14 @@ Return a pre-built "maintenance path" — a standard set of general resources fo
 ## 14. Module File Structure After Implementation
 
 ```
-resume_pipeline/resume_pipeline/learning/
+backend/app/learning/
 ├── __init__.py                    (exports router + interview_learning_router)
 ├── generator.py                   (moved from interview/ — core of this feature)
 └── router.py                      (owns /api/learning-paths/* CRUD and the
                                      POST /api/interview/generate-learning-path/{session_id}
                                      trigger at its original path)
 
-resume_pipeline/resume_pipeline/interview/
+backend/app/interview/
 ├── __init__.py                    (existing — exports router)
 ├── sessions.py                    (lifecycle routes, split out of router.py)
 ├── streaming.py                   (streaming/voice routes, split out of router.py)

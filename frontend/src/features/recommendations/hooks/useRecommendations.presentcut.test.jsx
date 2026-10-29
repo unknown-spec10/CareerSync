@@ -2,16 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { useRecommendations } from './useRecommendations'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-vi.mock('../utils/secureStorage', () => ({
+vi.mock('../../../shared/utils/secureStorage', () => ({
   default: { getItem: vi.fn(), setItem: vi.fn() },
 }))
 
-import api from '../config/api'
-import secureStorage from '../utils/secureStorage'
+import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 

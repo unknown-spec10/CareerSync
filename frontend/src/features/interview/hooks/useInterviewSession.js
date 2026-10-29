@@ -3,9 +3,9 @@
  * Handles session start, answer submission, crash recovery, and session abandonment.
  */
 import { useState, useCallback, useEffect, useRef } from 'react'
-import api, { apiUrl } from '../config/api'
-import secureStorage from '../utils/secureStorage'
-import { getApiError } from '../utils/apiError'
+import api, { apiUrl } from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const INITIAL_STATE = {
   sessionId: null,

@@ -5,11 +5,11 @@ import {
   Sparkles, Award, TrendingUp, Clock, AlertTriangle, ArrowRight,
   Shield, BrainCircuit, UserCheck, MessageSquare, Zap, BookOpen, Layers, CheckCircle
 } from 'lucide-react'
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import { SkeletonStats, SkeletonCard } from '../components/SkeletonLoader'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function CandidateIntelligencePage() {
   const navigate = useNavigate()

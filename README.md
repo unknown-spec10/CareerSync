@@ -2,7 +2,7 @@
 
 An advanced, premium AI-powered career guidance platform designed to orchestrate intelligent resume parsing, semantic skill normalization, job recommendation, and interactive mock interview practice with live AI feedback.
 
-> **Note:** The college-suitability domain was removed from the codebase (see `resume_pipeline/scripts/drop_college_domain.py`); older documents referencing college grading are obsolete. Live/real-time WebSocket interviews remain a documented proposal (see `docs_wiki/architecture/LIVE_INTERVIEW_ARCHITECTURE.md`) and are **not implemented**.
+> **Note:** The college-suitability domain was removed from the codebase (see `backend/scripts/drop_college_domain.py`); older documents referencing college grading are obsolete. Live/real-time WebSocket interviews remain a documented proposal (see `docs_wiki/architecture/LIVE_INTERVIEW_ARCHITECTURE.md`) and are **not implemented**.
 
 ---
 
@@ -63,7 +63,7 @@ Career Guidence/
 │   └── scripts/                      # Empty (legacy redeploy/dual-DB scripts removed)
 ├── docker-compose.yml          # Single backend-only compose: backend API on :8000 (Supabase DB, Vercel frontend)
 ├── .env / .env.example         # Single env source (root only)
-├── resume_pipeline/Dockerfile  # Backend-only image
+├── backend/Dockerfile  # Backend-only image
 ├── .dockerignore               # Single root ignore
 ├── frontend/                   # React 18 + Vite 5 + Tailwind CSS + Framer Motion (JavaScript/JSX)
 │   ├── src/
@@ -172,7 +172,7 @@ python scripts/verify_data.py        :: integrity check
 
 #### 4. Run Development Server
 ```cmd
-uvicorn resume_pipeline.app:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 #### 5. Frontend UI Setup
@@ -225,7 +225,7 @@ The relational layout consists of **31 PostgreSQL tables** built using SQLAlchem
 *   **Interview Engine**: `interview_sessions`, `interview_questions`, `interview_answers`, `learning_paths`, `skill_assessments`, `system_configurations`
 *   **Networking**: `mentors`, `mentor_requests`, `interview_schedules`, `interview_feedbacks`
 
-> The former college-portal tables (`colleges`, `college_eligibility`, etc.) were removed; run `resume_pipeline/scripts/drop_college_domain.py` to purge them from pre-existing databases.
+> The former college-portal tables (`colleges`, `college_eligibility`, etc.) were removed; run `backend/scripts/drop_college_domain.py` to purge them from pre-existing databases.
 
 ---
 
@@ -235,7 +235,7 @@ To ensure fair-use protection and safeguard against massive API cost overruns:
 
 *   **Base Allocation**: 60 credits allocated on user creation.
 *   **Automatic Refills**: Full credit reset every 7 days (caps at a 120-credit cumulative ceiling).
-*   **Execution Costs** (authoritative source: `resume_pipeline/resume_pipeline/constants.py` `CREDIT_CONFIG`):
+*   **Execution Costs** (authoritative source: `backend/app/constants.py` `CREDIT_CONFIG`):
     *   *Full Mock Session*: 10 Credits
     *   *Micro Practice Answer*: 1 Credit
     *   *Coding Question*: 1 Credit *(priced/metered only — no coding-question endpoint exists yet)*

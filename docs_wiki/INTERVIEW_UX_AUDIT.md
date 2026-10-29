@@ -4,7 +4,7 @@
 `frontend/src/pages/InterviewResultsPage.jsx` (results), `frontend/src/hooks/useInterviewSession.js`,
 `frontend/src/hooks/useAudioRecorder.js`, `frontend/src/hooks/useResultsPolling.js`,
 `frontend/src/hooks/useStreamingText.js`, `frontend/src/utils/speech.js`, `frontend/src/components/VoiceWaveform.jsx`,
-vs backend `resume_pipeline/resume_pipeline/interview/sessions.py`, `streaming.py`, `service.py`, `schemas.py`,
+vs backend `backend/app/interview/sessions.py`, `streaming.py`, `service.py`, `schemas.py`,
 `common.py`, `evaluator.py`, `limiter.py`. **Read-only audit; no source files changed.**
 
 **InterviewFeedbackPage:** does not exist. Confirmed: no file matches `*Feedback*` under `frontend/src`,

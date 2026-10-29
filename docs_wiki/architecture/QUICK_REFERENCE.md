@@ -5,9 +5,9 @@
 ### Backend
 
 ```powershell
-cd resume_pipeline
+cd backend
 ..\myenv\Scripts\Activate.ps1
-uvicorn resume_pipeline.app:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 ### Frontend
@@ -92,7 +92,7 @@ POST /api/credit/check
 ### Backend tests
 
 ```powershell
-cd resume_pipeline
+cd backend
 pytest tests/ -q
 ```
 

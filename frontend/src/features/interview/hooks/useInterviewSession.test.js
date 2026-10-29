@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import useInterviewSession from './useInterviewSession'
 
-vi.mock('../config/api', () => ({
+vi.mock('../../../shared/api/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -10,7 +10,7 @@ vi.mock('../config/api', () => ({
   apiUrl: (path) => `http://backend.test${path}`,
 }))
 
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -2,11 +2,11 @@ import React, { useState } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Lock, KeyRound, AlertTriangle, CheckCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react'
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import Spinner from '../components/Spinner'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import Spinner from '../../../shared/components/Spinner'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate()

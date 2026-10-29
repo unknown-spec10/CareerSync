@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export const MAX_RECORD_SECONDS = 55 // cap stays under the 60s axios timeout
 

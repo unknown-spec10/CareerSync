@@ -2,15 +2,15 @@
 
 ## Observation
 - Modified codebase files audited:
-  - `resume_pipeline/resume_pipeline/app.py`
-  - `resume_pipeline/resume_pipeline/config.py`
-  - `resume_pipeline/resume_pipeline/db.py`
-  - `resume_pipeline/resume_pipeline/interview/evaluator.py`
-  - `resume_pipeline/resume_pipeline/interview/router.py`
-  - `resume_pipeline/resume_pipeline/rag/rag_service.py`
-  - `resume_pipeline/resume_pipeline/recommendation/embedder.py`
-  - `resume_pipeline/resume_pipeline/recommendation/engine.py`
-  - `resume_pipeline/resume_pipeline/recommendation/scorers/personalization_scorer.py`
+  - `backend/app/app.py`
+  - `backend/app/config.py`
+  - `backend/app/db.py`
+  - `backend/app/interview/evaluator.py`
+  - `backend/app/interview/router.py`
+  - `backend/app/rag/rag_service.py`
+  - `backend/app/recommendation/embedder.py`
+  - `backend/app/recommendation/engine.py`
+  - `backend/app/recommendation/scorers/personalization_scorer.py`
   - `frontend/src/pages/StudentProfile.jsx`
   - `frontend/src/pages/JobsPage.jsx`
 - New file audited: `frontend/src/components/DashboardLayout.jsx`
@@ -39,7 +39,7 @@
 ## Verification Method
 1. Run backend tests:
    ```powershell
-   cd resume_pipeline
+   cd backend
    ..\myenv\Scripts\pytest tests/ -v
    ```
    Expect all 103 unit tests to pass.

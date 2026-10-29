@@ -3,7 +3,7 @@
 #   docker compose -f docker-compose.local.yml up --build
 #
 # backend  -> http://localhost:8000  (FastAPI, SQLite file baked into the image)
-# frontend -> http://localhost:3000  (nginx serving the built SPA)
+# frontend -> http://localhost:8090  (3000/3100 are taken by another local app)  (nginx serving the built SPA)
 #
 # The backend image ships a seeded SQLite database (backend/data/demo.db,
 # copied from a small production slice). The entrypoint copies it to
@@ -34,8 +34,8 @@ services:
       CLOUD_TASKS_ENABLED: "false"
       RATE_LIMIT_DB_BACKED: "true"
       # Browser talks to the nginx frontend on :3000, so CORS must allow it.
-      CORS_ORIGINS: ${LOCAL_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      FRONTEND_URL: ${LOCAL_FRONTEND_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${LOCAL_CORS_ORIGINS:-http://localhost:8090,http://127.0.0.1:8090}
+      FRONTEND_URL: ${LOCAL_FRONTEND_URL:-http://localhost:8090}
       # OAuth redirect_uri is built from BACKEND_URL.
       BACKEND_URL: ${LOCAL_API_URL:-http://localhost:8000}
     volumes:
@@ -60,7 +60,7 @@ services:
     image: careersync-web:local
     container_name: careersync-web-local
     ports:
-      - "3000:8080"
+      - "8090:8080"
     depends_on:
       - backend
     restart: unless-stopped

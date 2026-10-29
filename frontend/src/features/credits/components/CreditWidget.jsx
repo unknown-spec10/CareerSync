@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Coins, TrendingUp, Clock, AlertCircle, Zap, Award, X } from 'lucide-react'
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const CreditWidget = ({ compact = false }) => {
   const [credits, setCredits] = useState(null)

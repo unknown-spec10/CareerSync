@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { CheckCircle, XCircle, Loader2, Mail } from 'lucide-react'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 export default function EmailVerificationPage() {
   const [searchParams] = useSearchParams()

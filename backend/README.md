@@ -71,7 +71,7 @@ Key resume endpoints: `POST /upload` and `POST /api/upload/resume` (save raw fil
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn resume_pipeline.app:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 Notes:
@@ -83,4 +83,4 @@ Notes:
 
 ## Database
 
-SQLAlchemy models for PostgreSQL are defined in `resume_pipeline/db.py`. Apply schema changes with `alembic upgrade head` (additive, non-destructive). `scripts/init_db.py` drops and recreates the schema — development only, never against a real database.
+SQLAlchemy models for PostgreSQL are defined in `backend/app/db`. Apply schema changes with `alembic upgrade head` (additive, non-destructive). `scripts/init_db.py` drops and recreates the schema — development only, never against a real database.

@@ -14,18 +14,18 @@ The supported implementation model is:
 
 ### New endpoints
 
-- Add routes in [resume_pipeline/resume_pipeline/routers/](../resume_pipeline/resume_pipeline/routers/) (one module per domain, shared helpers in `deps.py`); `app.py` is only the composition root.
+- Add routes in [backend/app/routers/](../backend/app/routers/) (one module per domain, shared helpers in `deps.py`); `app.py` is only the composition root.
 - Protect role-specific endpoints with the existing auth and role checks.
-- Keep request and response shapes aligned with [resume_pipeline/resume_pipeline/schemas.py](../resume_pipeline/resume_pipeline/schemas.py).
+- Keep request and response shapes aligned with [backend/app/schemas.py](../backend/app/schemas.py).
 
 ### New persistence changes
 
-- Add or update SQLAlchemy models in [resume_pipeline/resume_pipeline/db.py](../resume_pipeline/resume_pipeline/db.py).
+- Add or update SQLAlchemy models in [backend/app/db.py](../backend/app/db.py).
 - Do not add alternative storage backends or repository layers (the legacy `repos/` layer was deleted).
 
 ### Recommendation features
 
-- Extend only the job recommendation pipeline in [resume_pipeline/resume_pipeline/recommendation](../resume_pipeline/resume_pipeline/recommendation).
+- Extend only the job recommendation pipeline in [backend/app/recommendation](../backend/app/recommendation).
 - Do not reintroduce college recommendation paths or payload keys.
 
 ### Recruiter-facing features
@@ -59,7 +59,7 @@ When adding a new script:
 If working against an older local database, run the cleanup script before debugging code behavior:
 
 ```powershell
-cd resume_pipeline
+cd backend
 python scripts/drop_college_domain.py
 ```
 
@@ -70,7 +70,7 @@ This is required when the database still contains old college tables or the remo
 Backend:
 
 ```powershell
-cd resume_pipeline
+cd backend
 pytest tests/ -q
 ```
 

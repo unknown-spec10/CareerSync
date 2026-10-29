@@ -112,7 +112,7 @@ Test results:
    CWE: CWE-605 (https://cwe.mitre.org/data/definitions/605.html)
    More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b104_hardcoded_bind_all_interfaces.html
    Location: D:\Career Guidence\resume_pipeline\resume_pipeline\app.py:4226:13
-4225	        "resume_pipeline.app:app",
+4225	        "app.main:app",
 4226	        host="0.0.0.0",
 4227	        port=port,
 

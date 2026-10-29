@@ -69,7 +69,7 @@ Values are never recorded here — key names only.
 |---|---|
 | `docker compose --env-file .env config -q` | pass (local-dev flow) |
 | `docker compose config -q` (no `.env`, VM-style blanks) | pass |
-| Backend image build (`docker build -f resume_pipeline/Dockerfile .`) | pass; `google-cloud-secret-manager` present in image |
+| Backend image build (`docker build -f backend/Dockerfile .`) | pass; `google-cloud-secret-manager` present in image |
 | Entrypoint in image, `GCP_PROJECT` unset | exec passthrough verified |
 | Entrypoint `GCP_PROJECT` set, lib missing (host) | fails loudly with install message; exit 1 |
 | Alembic heads | single head `0007_security_attempts` |

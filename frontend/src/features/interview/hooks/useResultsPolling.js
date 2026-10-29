@@ -4,8 +4,8 @@
  * is abandoned. Non-complete payloads are never treated as results.
  */
 import { useState, useEffect, useRef, useCallback } from 'react'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const BASE_INTERVAL_MS = 2000
 const MAX_INTERVAL_MS = 10000

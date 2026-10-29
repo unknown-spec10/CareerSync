@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Briefcase, CheckCircle, Clock, XCircle, X, TrendingUp } from 'lucide-react'
-import api from '../config/api'
+import api from '../../../shared/api/api'
 
 const ApplicationTracker = ({ jobApps = [], compact = false }) => {
     const [showModal, setShowModal] = useState(false)

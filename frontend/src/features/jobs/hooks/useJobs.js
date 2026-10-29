@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import api from '../config/api'
-import { getApiError } from '../utils/apiError'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 // Paginated public job listings for non-student browsing.
 // Logic moved verbatim from JobsPage.jsx; only active when `enabled`.

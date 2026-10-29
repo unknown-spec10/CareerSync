@@ -289,7 +289,7 @@ its own with backoff; if it has been failing for a long while, nudge it with
 
 ### 6e. Drift rule
 
-If you add a new `Settings` field in `resume_pipeline/resume_pipeline/config.py`:
+If you add a new `Settings` field in `backend/app/config.py`:
 add the same key to the root `.env.example` (blank + comment), to the
 `environment:` whitelist in root `docker-compose.yml`, and — only if it is a
 credential — to `REQUIRED_SECRETS`/`OPTIONAL_SECRETS` in

@@ -5,10 +5,10 @@ import {
   Clock, ArrowRight, RefreshCw, ChevronLeft, Award, Play, Mic,
   Smile, ShieldAlert, AlertTriangle
 } from 'lucide-react'
-import api from '../config/api'
-import { useToast } from '../hooks/useToast'
-import { ToastContainer } from '../components/Toast'
-import Spinner from '../components/Spinner'
+import api from '../../../shared/api/api'
+import { useToast } from '../../../shared/hooks/useToast'
+import { ToastContainer } from '../../../shared/components/Toast'
+import Spinner from '../../../shared/components/Spinner'
 import useInterviewSession from '../hooks/useInterviewSession'
 
 const INTERVIEW_TYPES = [
