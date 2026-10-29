@@ -1,0 +1,33 @@
+# Build artifacts and local noise — never send these to the Docker daemon.
+node_modules
+dist
+.git
+.gitignore
+.vscode
+.idea
+
+# Vercel-only leftovers
+.vercel
+vercel.json
+
+# Screenshots / browser test output
+screenshots*
+*.png
+!public/**/*.png
+
+# Docs and logs
+*.md
+*.log
+npm-debug.log*
+yarn-error.log*
+logs
+
+# Local env files (the API URL is passed as a build ARG instead)
+.env
+.env.*
+!.env.example
+
+# Editor / OS cruft
+.DS_Store
+Thumbs.db
+*.swp
