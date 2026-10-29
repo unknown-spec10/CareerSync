@@ -172,8 +172,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_DB_BACKED: bool = True
 
     # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
-    PG_POOL_SIZE: int = 2
-    PG_MAX_OVERFLOW: int = 3
+    PG_POOL_SIZE: int = 3
+    PG_MAX_OVERFLOW: int = 4
     PG_POOL_TIMEOUT: int = 10
     PG_POOL_RECYCLE: int = 300
 

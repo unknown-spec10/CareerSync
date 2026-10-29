@@ -97,10 +97,23 @@ Consequences:
 - The one-off ~2.7 s on the first query after a process starts is TLS/connection
   set-up to the pooler, not query time. `init_db()` at startup warms it.
 
-So dashboard latency is `round trips × ~160 ms`. Fixes, in order of value:
-concurrent queries inside a handler (collapses N round trips to ~1), then
-per-card endpoints so the UI paints as results land, then short-TTL caching for
-aggregates that tolerate staleness.
+So dashboard latency is `round trips × ~160 ms`. What actually works, measured:
+
+1. **Remove round trips, not "add concurrency".** Running independent queries on
+   separate pooled sessions was measured and is *counter-productive* on this
+   pooler: 2 queries in one session = 275 ms, the same 2 on separate sessions =
+   553–1269 ms, 5 on separate sessions = 1255 ms vs ~690 ms serial. Every
+   checkout pays connection validation (~140–190 ms), so fan-out multiplies the
+   very thing it was meant to hide. `core/db_concurrency.py` was written, measured,
+   and deleted.
+2. **Consolidate statements.** `admin/overview`'s seven aggregates are now one
+   statement of correlated sub-selects (135 ms instead of ~1,300 ms); warm
+   endpoint time went 1,279 ms → 690 ms with the two row-set reads that SQLite
+   compatibility keeps separate.
+3. **Kill N+1s** — the single biggest win so far: `GET /api/jobs` 3.6 s → 0.7 s,
+   `/api/admin/jobs` same class of bug (~20 employer round trips per page).
+4. Then per-card endpoints / SSE for LLM-backed cards, and short-TTL caching for
+   aggregates that tolerate staleness.
 
 ## Deploy
 

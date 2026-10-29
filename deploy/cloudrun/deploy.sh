@@ -101,8 +101,8 @@ GCS_PROJECT_ID: "${PROJECT}"
 FILE_STORAGE_PATH: "/tmp/raw_files"
 ASYNC_PARSE_ENABLED: "true"
 RATE_LIMIT_DB_BACKED: "true"
-PG_POOL_SIZE: "2"
-PG_MAX_OVERFLOW: "3"
+PG_POOL_SIZE: "3"
+PG_MAX_OVERFLOW: "4"
 PG_POOL_TIMEOUT: "10"
 PG_POOL_RECYCLE: "300"
 CLOUD_TASKS_ENABLED: "true"
@@ -138,7 +138,7 @@ gcloud run deploy "$API_SERVICE" \
   --image "${AR}/api:${TAG}" --region "$REGION" \
   --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
   --allow-unauthenticated --port 8080 \
-  --cpu 1 --memory 2Gi --concurrency 20 --timeout 900 \
+  --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
   --min-instances 0 --max-instances "$MAX_INSTANCES" \
   --env-vars-file "$OUT_DIR/env.api.yaml" \
   --set-secrets "$SECRETS" --quiet

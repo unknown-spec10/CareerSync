@@ -106,31 +106,54 @@ async def admin_overview(
     db: Session = Depends(get_db),
 ):
     """Counts of users/applicants/uploads, jobs grouped by status, credit
-    totals, plus the latest audit rows and recent security attempts."""
-    users_total = db.query(func.count(User.id)).scalar() or 0
-    applicants_total = db.query(func.count(Applicant.id)).scalar() or 0
-    uploads_total = db.query(func.count(Upload.id)).scalar() or 0
+    totals, plus the latest audit rows and recent security attempts.
 
-    jobs_by_status: dict[str, int] = {}
-    for job_status, count in db.query(Job.status, func.count(Job.id)).group_by(Job.status).all():
-        jobs_by_status[str(job_status)] = int(count)
+    The scalar aggregates are fetched as ONE statement: the database is remote
+    (~140-190 ms per round trip), so seven sequential `select count(*)` calls
+    cost ~1.3 s while a single statement of correlated sub-selects costs ~140 ms.
+    Every extra round trip is pure latency, not work.
+    """
+    from sqlalchemy import select
 
-    credit_totals = (
-        db.query(
-            func.count(CreditAccount.id),
-            func.coalesce(func.sum(CreditAccount.current_credits), 0),
-            func.coalesce(func.sum(CreditAccount.total_earned), 0),
-            func.coalesce(func.sum(CreditAccount.total_spent), 0),
-        ).first()
-        or (0, 0, 0, 0)
+    job_status_counts = [
+        func.count(Job.id).filter(Job.status == status_value).label(f"jobs_{status_value}")
+        for status_value in VALID_JOB_STATUSES
+    ]
+    aggregates = select(
+        select(func.count(User.id)).scalar_subquery().label("users_total"),
+        select(func.count(Applicant.id)).scalar_subquery().label("applicants_total"),
+        select(func.count(Upload.id)).scalar_subquery().label("uploads_total"),
+        select(func.count(CreditAccount.id)).scalar_subquery().label("credit_accounts"),
+        select(func.coalesce(func.sum(CreditAccount.current_credits), 0))
+        .scalar_subquery()
+        .label("credits_current"),
+        select(func.coalesce(func.sum(CreditAccount.total_earned), 0))
+        .scalar_subquery()
+        .label("credits_earned"),
+        select(func.coalesce(func.sum(CreditAccount.total_spent), 0))
+        .scalar_subquery()
+        .label("credits_spent"),
+        *job_status_counts,
     )
+    agg = db.execute(aggregates).one()._mapping
 
-    latest_audits = (
-        db.query(AuditLog).order_by(desc(AuditLog.id)).limit(10).all()
-    )
+    # Two row-set reads remain: they cannot be folded into the statement above
+    # without a JSON aggregate, which SQLite (used by the test suite) lacks.
+    latest_audits = db.query(AuditLog).order_by(desc(AuditLog.id)).limit(10).all()
     recent_attempts = (
         db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
     )
+
+    users_total = agg["users_total"] or 0
+    applicants_total = agg["applicants_total"] or 0
+    uploads_total = agg["uploads_total"] or 0
+    credit_totals = (
+        agg["credit_accounts"],
+        agg["credits_current"],
+        agg["credits_earned"],
+        agg["credits_spent"],
+    )
+    jobs_by_status = {s: int(agg[f"jobs_{s}"] or 0) for s in VALID_JOB_STATUSES}
 
     return {
         "users_total": int(users_total),
@@ -241,9 +264,19 @@ async def admin_list_jobs(
             detail=f"Invalid status. Must be one of: {', '.join(VALID_JOB_STATUSES)}",
         )
     skip, limit = _clamp_pagination(skip, limit)
+    # joinedload: the response reads job.employer for every row; lazy loading
+    # costs one round trip per row (~160 ms each → ~3.2 s for 20 rows).
+    from sqlalchemy.orm import joinedload
+
     base = db.query(Job).filter(Job.status == status_filter)
     total = base.count()
-    jobs = base.order_by(desc(Job.created_at)).offset(skip).limit(limit).all()
+    jobs = (
+        base.options(joinedload(Job.employer))
+        .order_by(desc(Job.created_at))
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     out = []
     for job in jobs:
         company = job.employer.company_name if getattr(job, "employer", None) else None
