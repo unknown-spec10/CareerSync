@@ -83,7 +83,7 @@ def main() -> int:
     ids: Dict[str, List[int]] = {}
     copied: Dict[str, int] = {}
 
-    def take(session, table_name: str, limit: int, where=None):
+    def fetch(session, table_name: str, limit: int, where=None):
         table = metadata.tables[table_name]
         stmt = select(table).limit(limit)
         if where is not None:
@@ -91,30 +91,67 @@ def main() -> int:
             for condition in conditions:
                 stmt = stmt.where(condition)
             stmt = stmt.limit(limit)
-        rows = [dict(r) for r in session.execute(stmt).mappings().all()]
-        if rows:
-            with dst.begin() as d:
-                d.execute(table.insert(), rows)
-            ids[table_name] = [r.get("id") for r in rows if r.get("id") is not None]
+        return [dict(r) for r in session.execute(stmt).mappings().all()]
+
+    def insert_rows(table_name: str, rows):
+        if not rows:
+            copied[table_name] = 0
+            print(f"  {table_name:<24}   0 rows")
+            return rows
+        table = metadata.tables[table_name]
+        with dst.begin() as d:
+            d.execute(table.insert(), rows)
+        ids[table_name] = [r.get("id") for r in rows if r.get("id") is not None]
         copied[table_name] = len(rows)
         print(f"  {table_name:<24} {len(rows):>3} rows")
         return rows
 
+    def take(session, table_name: str, limit: int, where=None):
+        return insert_rows(table_name, fetch(session, table_name, limit, where))
+
     with src.connect() as s:
         print("copying:")
-        take(s, "users", LIMIT)
-        take(s, "employers", max(5, LIMIT // 2))
-        take(
-            s,
-            "canonical_skills",
-            LIMIT,
+
+        # Choose applicants that actually have interview history, so the
+        # dashboard's interview card and history page are not empty. Fall back
+        # to arbitrary applicants when production has none.
+        applicants_tbl = metadata.tables["applicants"]
+        sessions_tbl = metadata.tables["interview_sessions"]
+        with_history = (
+            s.execute(select(sessions_tbl.c.applicant_id).distinct().limit(500)).scalars().all()
         )
-        take(
+        applicant_rows = fetch(
             s,
             "applicants",
             LIMIT,
-            metadata.tables["applicants"].c.user_id.in_(ids.get("users", [])),
+            applicants_tbl.c.id.in_(with_history) if with_history else None,
         )
+        if not applicant_rows:
+            applicant_rows = fetch(s, "applicants", LIMIT)
+
+        employer_rows = fetch(s, "employers", max(5, LIMIT // 2))
+        admin_rows = fetch(s, "users", 5, metadata.tables["users"].c.role == "admin")
+
+        # users must exist before applicants/employers (FK), and we need the
+        # employer and admin accounts too — otherwise the demo has no admin
+        # login and no company rows.
+        user_ids = set()
+        for row in applicant_rows + employer_rows + admin_rows:
+            if row.get("user_id"):
+                user_ids.add(row["user_id"])
+            if row.get("id") and row is not None and "role" in row:
+                user_ids.add(row["id"])
+
+        take(
+            s,
+            "users",
+            max(len(user_ids), LIMIT),
+            metadata.tables["users"].c.id.in_(list(user_ids)),
+        )
+        insert_rows("applicants", applicant_rows)
+        insert_rows("employers", employer_rows)
+
+        take(s, "canonical_skills", LIMIT)
         take(
             s,
             "jobs",
@@ -174,6 +211,23 @@ def main() -> int:
             "interview_sessions",
             LIMIT,
             metadata.tables["interview_sessions"].c.applicant_id.in_(ids.get("applicants", [])),
+        )
+        take(
+            s,
+            "interview_questions",
+            LIMIT * 4,
+            metadata.tables["interview_questions"].c.session_id.in_(ids.get("interview_sessions", [])),
+        )
+        take(
+            s,
+            "interview_answers",
+            LIMIT * 4,
+            [
+                metadata.tables["interview_answers"].c.session_id.in_(ids.get("interview_sessions", [])),
+                metadata.tables["interview_answers"].c.question_id.in_(
+                    ids.get("interview_questions", [])
+                ),
+            ],
         )
         take(s, "audit_logs", 10)
         take(s, "system_configurations", 10)
