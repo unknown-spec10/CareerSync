@@ -1,20 +1,94 @@
 # Cloud Run Migration
 
+The demo build in this folder targets Google Cloud Run (two services) instead of
+the single GCE VM. This file records what changed and what has actually been
+verified — keep it honest: unverified items stay listed as gaps.
+
+## What changed vs the VM build
+
+| Area | VM build | This build | Why |
+|---|---|---|---|
+| RAG subsystem | `rag/` package, `/api/rag/*`, `/ask` page, `.rag_cache` | **removed entirely** | corpus never existed (`./docs` absent) so it indexed nothing; it also 500'd on `PermissionError: /app/resume_pipeline/.rag_cache`. Embeddings (MiniLM ONNX) kept — semantic matching still uses them |
+| Resume parse | `BackgroundTasks` after the response | `POST /internal/parse` driven by **Cloud Tasks**, `BackgroundTasks` as fallback | Cloud Run throttles CPU once the response is sent; post-response work stalls or dies |
+| AI rate limiter | in-process pacing + breaker | state in `rate_limit_state` table (`RATE_LIMIT_DB_BACKED`) | N instances each had their own budget → N× provider RPM and a breaker that only knew local failures |
+| DB pool | SQLAlchemy defaults (5 + 10) | `PG_POOL_SIZE=2`, `PG_MAX_OVERFLOW=3`, `pool_pre_ping`, `pool_recycle=300` | 5 instances × 15 connections would exhaust Supabase |
+| Files | gcsfuse mount + `STORAGE_BACKEND=local` | `STORAGE_BACKEND=gcs`, `FILE_STORAGE_PATH=/tmp/raw_files` | no fuse on Cloud Run; the GCS client path already existed |
+| TLS / DNS / IP | Caddy + DuckDNS + ephemeral IP refresh + firewall rules | none | platform-provided https URL; the whole class of DNS/cert bugs disappears |
+| Frontend | Vercel | `frontend/Dockerfile` → nginx on 8080, `VITE_API_URL` baked at build | one deployable image per service |
+
 ## Resume parse dispatch
 
-Flow (Cloud Tasks enabled):
-1. Upload/resume parse request triggers enqueue via `create_parse_task(applicant_id, applicant_dir)`.
-2. Google Cloud Tasks POSTs to `{CLOUD_TASKS_TARGET_URL}/internal/parse` with JSON `{"applicant_id", "applicant_dir"}`.
-3. `/internal/parse` authenticates (X-Internal-Token if `CLOUD_TASKS_SECRET` set, else Google OIDC with audience = `CLOUD_TASKS_TARGET_URL` when enabled), runs `parse_resume_task` in a threadpool, returns result.
+Flow with `CLOUD_TASKS_ENABLED=true`:
 
-Local fallback:
-- If `CLOUD_TASKS_ENABLED=false` (default) or dispatch fails, the routers fall back to FastAPI `BackgroundTasks` calling `parse_resume_task` directly (unchanged local behavior). Upload/parse never fail due to queue issues.
+1. Upload (or `POST /parse/{id}`) calls `dispatch_parse_task()` (`tasks/dispatch.py`).
+2. `tasks/cloud_tasks.py` enqueues an HTTP task: `POST {CLOUD_TASKS_TARGET_URL}/internal/parse`,
+   body `{applicant_id, applicant_dir}`, OIDC token for `CLOUD_TASKS_SERVICE_ACCOUNT`
+   with `audience = CLOUD_TASKS_TARGET_URL`.
+3. `/internal/parse` (`routers/internal.py`) authenticates (shared secret header
+   or verified OIDC), runs `parse_resume_task` via `run_in_threadpool`, returns
+   the result. Cloud Tasks retries the request on 5xx.
 
-Required env vars (Cloud Run):
-- `CLOUD_TASKS_ENABLED=true`
-- `CLOUD_TASKS_PROJECT`
-- `CLOUD_TASKS_LOCATION` (default `us-central1`)
-- `CLOUD_TASKS_QUEUE` (default `career-sync-parse`)
-- `CLOUD_TASKS_TARGET_URL` (service base URL, used as OIDC audience)
-- `CLOUD_TASKS_SERVICE_ACCOUNT` (for OIDC token)
-- `CLOUD_TASKS_SECRET` (optional shared secret; if set, must match `X-Internal-Token`)
+Safety properties:
+
+- With `CLOUD_TASKS_ENABLED=false` the route returns **404** — no unauthenticated
+  parse trigger is reachable on a public URL, and the endpoint is excluded from
+  the OpenAPI schema.
+- Any dispatch failure (queue missing, permissions, network) logs a warning and
+  falls back to `BackgroundTasks`, so an upload never fails because of the queue.
+  On Cloud Run that fallback is best-effort only — the queue must be healthy.
+
+Required env: `CLOUD_TASKS_ENABLED`, `CLOUD_TASKS_PROJECT`, `CLOUD_TASKS_LOCATION`,
+`CLOUD_TASKS_QUEUE`, `CLOUD_TASKS_TARGET_URL`, `CLOUD_TASKS_SERVICE_ACCOUNT`,
+optional `CLOUD_TASKS_SECRET`.
+
+## Rate limiting across instances
+
+`core/rate_limiter.py` keeps the same public API (`acquire`, `acquire_sync`,
+`allow_call`, `report_success`, `report_failure`, `groq_limiter`,
+`opencode_limiter`) but stores pacing and breaker state in `rate_limit_state`.
+Each operation runs one short transaction: `SELECT … FOR UPDATE`, compute, write,
+commit — then sleeps **outside** the transaction. If the DB is unreachable the
+class logs once and degrades to the original in-process behaviour.
+
+Auth brute-force lockouts were already DB-backed (`security_attempts`), so they
+were left alone; the remaining in-memory IP guards in `routers/deps.py` are a
+soft DoS check only.
+
+## Local run (what was verified)
+
+```bash
+docker compose -f docker-compose.local.yml up --build
+# api  http://localhost:8000   (real Dockerfile, STORAGE_BACKEND=local, CLOUD_TASKS_ENABLED=false)
+# web  http://localhost:3000   (nginx :8080, VITE_API_URL=http://localhost:8000)
+```
+
+Verified against the real Supabase database:
+
+- `/health` 200, `/api/jobs` 200, `/docs` 200
+- `/internal/parse` → 404 while Cloud Tasks is disabled
+- OpenAPI: 70 paths, no `/api/rag/*`, no `/internal/*`
+- CORS preflight from `http://localhost:3000` allowed
+- web `/` 200, `/health` → `ok`, `/student/dashboard` 200 (SPA fallback),
+  bundle contains exactly one `localhost:8000`
+- rate limiter on the real DB: pacing honoured (~0.7 s gap at 60 rpm),
+  `report_failure()` flipped the row to `OPEN`, and a **second limiter instance**
+  immediately saw `allow_call=False` — cross-instance breaker confirmed
+
+## Deploy
+
+See `deploy/cloudrun/README.md` and `deploy/cloudrun/deploy.sh`.
+
+## Open gaps
+
+- **Cold start unmeasured** until the first Cloud Run deploy (1.44 GB API image,
+  ONNX model pre-baked at build).
+- **Upload → parse end-to-end not yet run** — it writes an applicant and spends
+  an LLM call against the shared production DB, so it waits on the owner's OK.
+- Job listing takes ~3.6 s from India against Supabase; that latency stacks on
+  top of a cold instance. Not a regression, worth profiling before a live demo.
+- Pre-existing: `job_embeddings_cache.embedding` is `json`, not `vector`, so
+  `CREATE INDEX … USING ivfflat (embedding vector_cosine_ops)` fails every boot
+  (warning only).
+- Pre-existing frontend test failures in the copied tree (LoginPage OAuth error
+  text, "See more" pagination timing) — unrelated to these changes; `frontend/src`
+  is untouched except the removed `/ask` page.

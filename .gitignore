@@ -90,3 +90,6 @@ resume_pipeline/resume_pipeline/interview/subtopic_taxonomy.json
 *.swo
 *.ds_store
 Thumbs.db
+
+# Cloud Run deploy artifacts (derived from local .env, never committed)
+deploy/cloudrun/.generated/
