@@ -188,6 +188,15 @@ class Settings(BaseSettings):
     # Async parsing pipeline
     ASYNC_PARSE_ENABLED: bool = True
 
+    # Cloud Tasks (resume parse dispatch) — Cloud Run only; leave blank for local BackgroundTasks
+    CLOUD_TASKS_ENABLED: bool = False  # Enable Cloud Tasks dispatch for resume parsing
+    CLOUD_TASKS_PROJECT: str = ""  # GCP project ID for Cloud Tasks
+    CLOUD_TASKS_LOCATION: str = "us-central1"  # Region of the Cloud Tasks queue
+    CLOUD_TASKS_QUEUE: str = "career-sync-parse"  # Queue name for parse tasks
+    CLOUD_TASKS_TARGET_URL: str = ""  # Base URL of the service (audience for OIDC)
+    CLOUD_TASKS_SERVICE_ACCOUNT: str = ""  # Service account email for OIDC token
+    CLOUD_TASKS_SECRET: str = ""  # Shared secret for X-Internal-Token header
+
 # ── AI Input Limits ───────────────────────────────────────────────
 AI_INPUT_CONFIG = {
     # Max characters sent to any LLM for resume structuring

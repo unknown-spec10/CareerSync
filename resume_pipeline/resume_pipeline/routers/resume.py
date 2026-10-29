@@ -256,12 +256,16 @@ async def upload_resume(
         parse_task_id = None
         if settings.ASYNC_PARSE_ENABLED:
             try:
-                from ..embedding_tasks import parse_resume_task
+                from ..tasks.dispatch import dispatch_parse_task
 
-                applicant_dir_str = f"resumes/{applicant_id}" if settings.STORAGE_BACKEND == "gcs" else str(DATA_ROOT / "resumes" / applicant_id)
-                background_tasks.add_task(parse_resume_task, applicant_id, applicant_dir_str)
-                parse_task_id = applicant_id
-                logger.info("Queued parse task via BackgroundTasks for applicant %s", applicant_id)
+                applicant_dir_str = (
+                    f"resumes/{applicant_id}"
+                    if settings.STORAGE_BACKEND == "gcs"
+                    else str(DATA_ROOT / "resumes" / applicant_id)
+                )
+                parse_task_id = dispatch_parse_task(
+                    applicant_id, applicant_dir_str, background_tasks
+                )
             except Exception as exc:
                 logger.warning("Could not auto-queue parse task for %s: %s", applicant_id, exc)
         
@@ -336,15 +340,17 @@ async def parse_applicant(
     # Use ?sync=true to force in-process parsing for debugging/rollback.
     if settings.ASYNC_PARSE_ENABLED and not sync:
         try:
-            from ..embedding_tasks import parse_resume_task
+            from ..tasks.dispatch import dispatch_parse_task
 
-            background_tasks.add_task(parse_resume_task, applicant_id, applicant_dir_str)
-            return JSONResponse({
-                "status": "queued",
-                "applicant_id": applicant_id,
-                "parse_task_id": applicant_id,
-                "message": "Parse job queued.",
-            })
+            parse_task_id = dispatch_parse_task(applicant_id, applicant_dir_str, background_tasks)
+            return JSONResponse(
+                {
+                    "status": "queued",
+                    "applicant_id": applicant_id,
+                    "parse_task_id": parse_task_id,
+                    "message": "Parse job queued.",
+                }
+            )
         except Exception as e:
             logger.warning("Failed to queue parse task for %s: %s", applicant_id, e)
             logger.warning("Falling back to sync parse for %s", applicant_id)

@@ -33,6 +33,7 @@ from .routers.recommendations import router as recommendations_router
 from .routers.credits import router as credits_router
 from .routers.misc import router as misc_router
 from .routers.admin import router as admin_router
+from .routers.internal import router as internal_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -83,6 +84,7 @@ app.include_router(recommendations_router)
 app.include_router(credits_router)
 app.include_router(misc_router)
 app.include_router(admin_router)
+app.include_router(internal_router)
 
 
 @app.get("/")

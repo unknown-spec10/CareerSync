@@ -56,6 +56,7 @@ google-cloud-storage>=2.14.0
 # Container entrypoint: GCP Secret Manager runtime secret loading (VM service account).
 # Unused (and never imported) when GCP_PROJECT is unset — local compose untouched.
 google-cloud-secret-manager>=2.20.0
+google-cloud-tasks>=2.16.0
 
 # Testing
 pytest>=9.0.1
