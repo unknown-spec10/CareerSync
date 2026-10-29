@@ -6,6 +6,27 @@ An advanced, premium AI-powered career guidance platform designed to orchestrate
 
 ---
 
+## 🧪 This folder is the CareerSync **demo profile**
+
+Built to run as a single-instance Cloud Run demo, not as production:
+
+- **Layout:** `backend/app/` is the FastAPI package (flat, entrypoint
+  `app.main:app`), with `backend/tests` and `backend/scripts` beside it.
+  Frontend is feature-first: `frontend/src/{app,shared,features}`.
+- **Database:** a SQLite file baked into the image from `backend/data/demo.db` —
+  a small coherent slice of production (20 users, 20 jobs, their applicants,
+  credits, uploads and parsed records). **One instance only**: writes live in
+  that instance's `/tmp` and reset when it recycles. Re-seed with
+  `backend/scripts/seed_demo_db.py`.
+- **Removed for the demo:** Postgres, RAG, Cloud Tasks. Resume parsing runs
+  inside the upload request; embeddings run locally via ONNX MiniLM.
+- **Local run:** `docker compose -f docker-compose.local.yml up --build`
+  → API on `:8000`, web on `:8090`.
+- **Deploy:** `./deploy/cloudrun/deploy.sh` (see `deploy/cloudrun/README.md`).
+- **Change log + measurements:** `docs_wiki/CLOUDRUN-MIGRATION.md`.
+
+---
+
 ## 🌟 What's New
 
 ### Student-Only Rebuild (October 2026) — Rule-Based Parser, Router Split, Scope Cut
