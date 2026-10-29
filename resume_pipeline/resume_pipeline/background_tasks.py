@@ -1,0 +1,221 @@
+"""Background task processing using FastAPI BackgroundTasks.
+
+This module provides utilities for running long-running tasks asynchronously
+without blocking the API response.
+"""
+
+import logging
+import threading
+from typing import Optional, Dict, Any, List
+from datetime import datetime
+from .config import settings
+from .db import SessionLocal, AuditLog
+
+logger = logging.getLogger(__name__)
+
+
+class BackgroundTaskRunner:
+    """Handles background task execution with error handling and logging."""
+    
+    @staticmethod
+    def log_task_start(task_name: str, details: Optional[Dict[str, Any]] = None):
+        """Log the start of a background task."""
+        logger.info(f"Background task started: {task_name}", extra={"details": details or {}})
+    
+    @staticmethod
+    def log_task_complete(task_name: str, details: Optional[Dict[str, Any]] = None):
+        """Log successful completion of a background task."""
+        logger.info(f"Background task completed: {task_name}", extra={"details": details or {}})
+    
+    @staticmethod
+    def log_task_error(task_name: str, error: Exception, details: Optional[Dict[str, Any]] = None):
+        """Log background task error."""
+        logger.error(f"Background task failed: {task_name} - {error}", extra={"details": details or {}})
+    
+    @staticmethod
+    def audit_log(action: str, target_type: str, target_id: int, user_id: Optional[int], details: Dict[str, Any]):
+        """Create an audit log entry in the background."""
+        db = SessionLocal()
+        try:
+            audit = AuditLog(
+                action=action,
+                target_type=target_type,
+                target_id=target_id,
+                user_id=user_id,
+                details=details,
+                created_at=datetime.utcnow()
+            )
+            db.add(audit)
+            db.commit()
+            logger.info(f"Audit log created: {action} on {target_type}#{target_id}")
+        except Exception as e:
+            logger.error(f"Failed to create audit log: {e}")
+            db.rollback()
+        finally:
+            db.close()
+
+
+def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
+    """
+    Persist newly discovered skills (from append_new_skills) directly to canonical_skills.
+    Skips skills already present (by display_name) and returns the count inserted.
+    """
+    from .db import CanonicalSkill
+
+    if not added:
+        return 0
+
+    demand_to_score = {
+        "very_high": 1.0,
+        "high": 0.8,
+        "medium": 0.6,
+        "low": 0.3,
+        "very_low": 0.1,
+        "unknown": 0.0,
+    }
+
+    db = SessionLocal()
+    inserted = 0
+    try:
+        for skill_key, meta in added.items():
+            display_name = meta.get("display_name", skill_key)
+            demand_level = str(meta.get("market_demand", "unknown")).lower()
+
+            existing = db.query(CanonicalSkill).filter(
+                CanonicalSkill.name == display_name
+            ).first()
+
+            if not existing:
+                db.add(CanonicalSkill(
+                    name=display_name,
+                    category=meta.get("category", "other"),
+                    aliases=[skill_key] if skill_key.lower() != display_name.lower() else [],
+                    demand_level=demand_level,
+                    market_score=demand_to_score.get(demand_level, 0.0),
+                ))
+                inserted += 1
+
+        db.commit()
+        logger.info("_sync_new_skills_to_db: inserted %d new canonical skills", inserted)
+    except Exception as e:
+        logger.error("_sync_new_skills_to_db failed: %s", e)
+        db.rollback()
+    finally:
+        db.close()
+
+    return inserted
+
+
+def expand_unrecognized_skills(unrecognized: List[str]) -> None:
+    """
+    For skills that failed both fuzzy (Pass 1) and semantic (Pass 2) normalization,
+    this function:
+      1. Calls SkillTaxonomyBuilder.append_new_skills() to search Google for market
+         relevance and classify each new skill.
+      2. Writes the results to the taxonomy JSON files (for persistence).
+      3. Syncs the newly discovered skills into the canonical_skills DB table so
+         future resumes can match against them immediately.
+
+    Designed to be called in a daemon thread after parse_resume_task() completes.
+    Safe to skip if Google API keys are not configured — skills are still persisted
+    to the JSON taxonomy with zero relevance score (better than nothing).
+    """
+    if not unrecognized:
+        return
+
+    BackgroundTaskRunner.log_task_start(
+        "expand_unrecognized_skills",
+        {"count": len(unrecognized), "skills": unrecognized[:10]},
+    )
+
+    try:
+        from .resume.skill_taxonomy_builder import SkillTaxonomyBuilder
+
+        builder = SkillTaxonomyBuilder()
+
+        if not builder.api_key or not builder.search_engine_id:
+            logger.warning(
+                "expand_unrecognized_skills: GOOGLE_API_KEY or GOOGLE_SEARCH_ENGINE_ID "
+                "not configured — skills will be added to taxonomy with zero relevance score."
+            )
+
+        added = builder.append_new_skills(
+            new_skills=unrecognized,
+            mapping_path=settings.SKILL_TAXONOMY_PATH,
+            metadata_path=settings.SKILL_TAXONOMY_METADATA_PATH,
+        )
+
+        if added:
+            inserted = _sync_new_skills_to_db(added)
+            BackgroundTaskRunner.log_task_complete(
+                "expand_unrecognized_skills",
+                {"taxonomy_added": len(added), "db_inserted": inserted},
+            )
+        else:
+            logger.info(
+                "expand_unrecognized_skills: all %d skills already in taxonomy",
+                len(unrecognized),
+            )
+
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error("expand_unrecognized_skills", e)
+
+
+def expand_unrecognized_skills_background(unrecognized: List[str]) -> None:
+    """
+    Fire expand_unrecognized_skills() in a daemon thread so the parse pipeline
+    is not blocked waiting for Google Search API responses.
+    """
+    if not unrecognized:
+        return
+    t = threading.Thread(
+        target=expand_unrecognized_skills,
+        args=(unrecognized,),
+        daemon=True,
+        name="taxonomy-expander",
+    )
+    t.start()
+    logger.info(
+        "expand_unrecognized_skills_background: spawned thread for %d skills",
+        len(unrecognized),
+    )
+
+
+def cleanup_expired_jobs_async():
+    """
+    Mark approved jobs whose expires_at has passed as 'expired'.
+
+    Public listings already filter on ``expires_at > now``, so this sweep is a
+    consistency measure: it transitions jobs out of the active set explicitly.
+    Safe to run repeatedly (idempotent). Triggered at app startup and via the
+    admin endpoint POST /api/admin/jobs/expire-sweep.
+    """
+    from .db import Job
+    from sqlalchemy import update
+
+    BackgroundTaskRunner.log_task_start("cleanup_expired_jobs")
+
+    db = SessionLocal()
+    try:
+        now = datetime.utcnow()
+        result = db.execute(
+            update(Job)
+            .where(
+                Job.status == 'approved',
+                Job.expires_at.isnot(None),
+                Job.expires_at <= now,
+            )
+            .values(status='expired')
+        )
+        db.commit()
+        expired_count = result.rowcount or 0
+
+        BackgroundTaskRunner.log_task_complete("cleanup_expired_jobs", {"expired_count": expired_count})
+        return expired_count
+
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error("cleanup_expired_jobs", e)
+        db.rollback()
+        return 0
+    finally:
+        db.close()

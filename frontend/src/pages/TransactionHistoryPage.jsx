@@ -1,0 +1,219 @@
+import React, { useState, useEffect } from 'react'
+import { motion } from 'framer-motion'
+import { ArrowUp, ArrowDown, Gift, Clock, Filter, RefreshCw } from 'lucide-react'
+import api from '../config/api'
+
+const TransactionHistoryPage = () => {
+  const [transactions, setTransactions] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [filter, setFilter] = useState('all') // 'all', 'spend', 'refill', 'bonus'
+
+  useEffect(() => {
+    fetchTransactions()
+  }, [])
+
+  const fetchTransactions = async () => {
+    try {
+      setLoading(true)
+      const response = await api.get('/api/credits/transactions')
+      setTransactions(response.data)
+    } catch (error) {
+      console.error('Error fetching transactions:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const filteredTransactions = transactions.filter(tx => {
+    if (filter === 'all') return true
+    return tx.transaction_type === filter
+  })
+
+  const getTypeIcon = (type) => {
+    switch (type) {
+      case 'spend':
+        return <ArrowDown className="w-5 h-5 text-red-500" />
+      case 'refill':
+        return <RefreshCw className="w-5 h-5 text-green-500" />
+      case 'bonus':
+        return <Gift className="w-5 h-5 text-yellow-500" />
+      default:
+        return <Clock className="w-5 h-5 text-ink-subtle" />
+    }
+  }
+
+  const getTypeColor = (type) => {
+    switch (type) {
+      case 'spend':
+        return 'text-red-600 bg-red-50 border-red-200'
+      case 'refill':
+        return 'text-green-600 bg-green-50 border-green-200'
+      case 'bonus':
+        return 'text-yellow-600 bg-yellow-50 border-yellow-200'
+      default:
+        return 'text-ink-muted bg-surface-sunken border-hairline'
+    }
+  }
+
+  const getActivityLabel = (activityType) => {
+    const labels = {
+      full_interview: 'Full Interview',
+      micro_session: 'Micro Practice',
+      coding_question: 'Coding Question',
+      project_idea: 'Project Idea',
+      weekly_refill: 'Weekly Refill',
+      improvement_bonus: 'Improvement Bonus',
+      admin_adjustment: 'Admin Adjustment',
+      initial_credit: 'Initial Credits'
+    }
+    return labels[activityType] || activityType
+  }
+
+  if (loading) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-8">
+        <div className="surface-card p-6">
+          <div className="animate-pulse space-y-4">
+            <div className="h-6 bg-surface-sunken rounded-card w-1/4"></div>
+            {[...Array(5)].map((_, i) => (
+              <div key={i} className="h-20 bg-surface-sunken rounded-card"></div>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-8 text-ink font-body">
+      <div className="mb-8">
+        <p className="eyebrow mb-2">Credits</p>
+        <h1 className="app-page-title mb-2">Credit Transaction History</h1>
+        <p className="app-page-subtitle">Track your credit usage, refills, and bonuses</p>
+      </div>
+
+      {/* Filter Buttons */}
+      <div className="surface-card p-4 mb-6">
+        <div className="flex items-center space-x-2">
+          <Filter className="w-5 h-5 text-ink-subtle" />
+          <span className="text-caption font-medium text-ink-muted">Filter:</span>
+          <div className="flex space-x-2">
+            {['all', 'spend', 'refill', 'bonus'].map(type => (
+              <button
+                key={type}
+                onClick={() => setFilter(type)}
+                className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
+              >
+                {type.charAt(0).toUpperCase() + type.slice(1)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Transactions List */}
+      <div className="surface-card overflow-hidden">
+        {filteredTransactions.length > 0 ? (
+          <div className="divide-y divide-hairline">
+            {filteredTransactions.map((tx) => (
+              <motion.div
+                key={tx.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+ className="p-4 hov-surface transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-4 flex-1">
+                    <div className={`p-2 rounded-card border ${getTypeColor(tx.transaction_type)}`}>
+                      {getTypeIcon(tx.transaction_type)}
+                    </div>
+                    <div className="flex-1">
+                      <div className="font-semibold text-ink">
+                        {getActivityLabel(tx.activity_type)}
+                      </div>
+                      <div className="text-caption text-ink-muted">
+                        {new Date(tx.created_at).toLocaleString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit'
+                        })}
+                      </div>
+                      {tx.notes && (
+                        <div className="text-caption text-ink-muted mt-1">{tx.notes}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div
+                      className={`text-title-lg font-bold ${
+                        tx.transaction_type === 'spend'
+                          ? 'text-red-600'
+                          : 'text-green-600'
+                      }`}
+                    >
+                      {tx.transaction_type === 'spend' ? '-' : '+'}
+                      {Math.abs(tx.amount)}
+                    </div>
+                    <div className="text-caption text-ink-muted">
+                      Balance: {tx.balance_after}
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-12 text-ink-muted">
+            <Clock className="w-12 h-12 mx-auto mb-4 opacity-50" />
+            <p>No transactions found</p>
+            {filter !== 'all' && (
+              <button
+                onClick={() => setFilter('all')}
+                className="mt-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
+              >
+                Clear filter
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Summary Card */}
+      {transactions.length > 0 && (
+        <div className="mt-6 rounded-panel bg-primary-800 p-6 text-white shadow-soft-sm">
+          <h3 className="text-title mb-4">Summary</h3>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <div className="text-caption text-white/80">Total Spent</div>
+              <div className="text-title-lg font-bold">
+                {transactions
+                  .filter(tx => tx.transaction_type === 'spend')
+                  .reduce((sum, tx) => sum + Math.abs(tx.amount), 0)}
+              </div>
+            </div>
+            <div>
+              <div className="text-caption text-white/80">Total Refilled</div>
+              <div className="text-title-lg font-bold">
+                {transactions
+                  .filter(tx => tx.transaction_type === 'refill')
+                  .reduce((sum, tx) => sum + tx.amount, 0)}
+              </div>
+            </div>
+            <div>
+              <div className="text-caption text-white/80">Total Bonuses</div>
+              <div className="text-title-lg font-bold">
+                {transactions
+                  .filter(tx => tx.transaction_type === 'bonus')
+                  .reduce((sum, tx) => sum + tx.amount, 0)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default TransactionHistoryPage
