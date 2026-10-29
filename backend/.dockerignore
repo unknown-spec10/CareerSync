@@ -1,0 +1,12 @@
+# Build context is backend/ — keep it minimal.
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+tests/
+scripts/
+data/*
+!data/demo.db
+*.md
+*.log
+.env
+.env.*

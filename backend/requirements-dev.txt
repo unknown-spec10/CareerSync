@@ -1,0 +1,10 @@
+# Development / maintenance only — never installed into the runtime image.
+#
+# psycopg2 is here because scripts/seed_demo_db.py reads the production
+# PostgreSQL slice; the demo runtime itself is SQLite.
+
+-r requirements.txt
+
+pytest>=8.0
+pytest-asyncio>=0.23
+psycopg2-binary>=2.9.11

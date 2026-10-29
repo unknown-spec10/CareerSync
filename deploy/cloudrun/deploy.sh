@@ -125,10 +125,10 @@ SECRETS="PG_PASSWORD=PG_PASSWORD:latest,SECRET_KEY=SECRET_KEY:latest,ADMIN_PASSW
 # ---------------------------------------------------------------------------
 log "building api image ${TAG}"
 if [ "$BUILD" = "cloudbuild" ]; then
-  gcloud builds submit --tag "${AR}/api:${TAG}" -f resume_pipeline/Dockerfile . --quiet
+  gcloud builds submit --tag "${AR}/api:${TAG}" backend --quiet
 else
   gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-  docker build -f resume_pipeline/Dockerfile -t "${AR}/api:${TAG}" .
+  docker build -t "${AR}/api:${TAG}" backend
   docker push "${AR}/api:${TAG}"
 fi
 

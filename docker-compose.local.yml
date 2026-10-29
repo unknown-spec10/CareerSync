@@ -1,46 +1,45 @@
-# Local-only stack for the Cloud Run demo build.
+# Local stack for the Cloud Run demo build.
 #
 #   docker compose -f docker-compose.local.yml up --build
 #
-# backend  -> http://localhost:8000  (FastAPI, image from resume_pipeline/Dockerfile)
-# frontend -> http://localhost:3000  (nginx serving the built SPA from frontend/Dockerfile)
+# backend  -> http://localhost:8000  (FastAPI, SQLite file baked into the image)
+# frontend -> http://localhost:3000  (nginx serving the built SPA)
 #
-# Differences from the VM compose (docker-compose.yml):
-#   * no Caddy, no DuckDNS, no gcsfuse mount — TLS/DNS are the platform's job in prod
-#   * storage stays on the `local` backend and writes into a named volume
-#   * frontend is built here, not on Vercel
+# The backend image ships a seeded SQLite database (backend/data/demo.db,
+# copied from a small production slice). The entrypoint copies it to
+# /tmp/careersync.db at boot, so writes are container-local and reset on
+# recreate — this profile is a single-instance demo, not a data store.
 #
-# Secrets come from the root .env (git-ignored). Never commit or print it.
+# No Postgres, no gcsfuse, no Caddy: TLS/DNS are the platform's job in prod.
 
 services:
   backend:
     build:
-      context: .
-      dockerfile: resume_pipeline/Dockerfile
+      context: ./backend
+      dockerfile: Dockerfile
     image: careersync-backend:local
     container_name: careersync-backend-local
-    command: uvicorn resume_pipeline.app:app --host 0.0.0.0 --port 8000 --workers 1
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
     env_file:
       - .env
     environment:
-      # --- overrides that must win over .env for a local box ---
+      # --- overrides that win over .env for the demo profile ---
       APP_ENV: local
       PORT: 8000
+      DB_BACKEND: sqlite
+      SQLITE_PATH: /tmp/careersync.db
+      STORAGE_BACKEND: local
+      FILE_STORAGE_PATH: /tmp/raw_files
+      GCP_PROJECT: ""
+      CLOUD_TASKS_ENABLED: "false"
+      RATE_LIMIT_DB_BACKED: "true"
       # Browser talks to the nginx frontend on :3000, so CORS must allow it.
       CORS_ORIGINS: ${LOCAL_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       FRONTEND_URL: ${LOCAL_FRONTEND_URL:-http://localhost:3000}
-      # OAuth redirect_uri is built from BACKEND_URL — must point at this local
-      # backend, not the production host, or Google finishes the login on prod.
+      # OAuth redirect_uri is built from BACKEND_URL.
       BACKEND_URL: ${LOCAL_API_URL:-http://localhost:8000}
-      # Local disk storage inside the container (no GCS, no fuse mount).
-      STORAGE_BACKEND: local
-      GCP_PROJECT: ""
-      # Parse via FastAPI BackgroundTasks locally; Cloud Tasks is prod-only.
-      CLOUD_TASKS_ENABLED: "false"
-      ASYNC_PARSE_ENABLED: "true"
     volumes:
-      - local_raw_files:/app/data/raw_files
-      - ./resume_pipeline/logs:/app/logs
+      - careersync_uploads:/tmp/raw_files
     ports:
       - "8000:8000"
     healthcheck:
@@ -67,4 +66,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  local_raw_files:
+  careersync_uploads:

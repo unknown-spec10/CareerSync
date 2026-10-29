@@ -1,0 +1,51 @@
+{
+  "react": [
+    "hooks - useState internals",
+    "hooks - useEffect cleanup",
+    "hooks - useCallback and useMemo",
+    "hooks - custom hooks patterns",
+    "performance - reconciliation",
+    "performance - lazy loading",
+    "performance - memo and PureComponent",
+    "patterns - compound components",
+    "patterns - render props",
+    "patterns - context vs props drilling",
+    "concurrent - Suspense",
+    "concurrent - transitions",
+    "testing - React Testing Library",
+    "state management - Redux vs Zustand"
+  ],
+  "python": [
+    "decorators - custom wrappers",
+    "generators - yield and lazy evaluation",
+    "concurrency - asyncio event loops",
+    "concurrency - multithreading vs multiprocessing",
+    "memory management - garbage collection and reference counting",
+    "metaprogramming - metaclasses",
+    "data structures - dict internals and hashing",
+    "dunder methods - custom magic method overloading",
+    "testing - unittest and pytest fixtures",
+    "typing - static typing hints and TypeVars"
+  ],
+  "sql": [
+    "indexing - B-Trees and Hash Indexes",
+    "joins - hash joins vs loop joins vs merge joins",
+    "transactions - ACID and isolation levels",
+    "query optimization - EXPLAIN query plans",
+    "aggregation - window functions",
+    "schema design - normalization (1NF to BCNF)",
+    "locking - shared vs exclusive locks and deadlocks"
+  ],
+  "system design": [
+    "scalability - horizontal vs vertical scaling",
+    "databases - SQL vs NoSQL architectural choice",
+    "databases - sharding and replication topologies",
+    "caching - Redis eviction policies and caching strategies",
+    "caching - CDN architecture and edge caching",
+    "messaging - message queues (Kafka vs RabbitMQ)",
+    "api design - REST vs GraphQL vs gRPC",
+    "api design - rate limiting algorithms",
+    "reliability - circuit breakers and retries",
+    "reliability - load balancing algorithms"
+  ]
+}

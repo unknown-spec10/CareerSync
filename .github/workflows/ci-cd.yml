@@ -72,7 +72,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-          cache-dependency-path: resume_pipeline/requirements.txt
+          cache-dependency-path: backend/requirements-dev.txt
 
       - name: Install System Dependencies
         run: |
@@ -80,14 +80,14 @@ jobs:
           sudo apt-get install -y poppler-utils tesseract-ocr libmagic1
 
       - name: Install Python Dependencies
-        working-directory: resume_pipeline
+        working-directory: backend
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
 
       # Unit/regression suites run against an in-memory SQLite stub configured
-      # inside resume_pipeline/db.py (CI_SKIP_DB_VALIDATION=true).
+      # inside backend/app/db (CI_SKIP_DB_VALIDATION=true).
       - name: Run Pytest Test Suite
-        working-directory: resume_pipeline
+        working-directory: backend
         env:
           PYTHONPATH: .
           CI_SKIP_DB_VALIDATION: "true"
@@ -95,23 +95,6 @@ jobs:
         run: |
           python -m pytest tests/ -q \
             --ignore=tests/test_api.py
-
-      # Migration verification: apply the full additive chain to a fresh
-      # PostgreSQL database. test_api.py stays excluded everywhere — it is a
-      # live OpenCode API connectivity smoke test, not a deterministic suite.
-      - name: Verify Alembic Migrations (0001 -> head) on PostgreSQL
-        working-directory: resume_pipeline
-        env:
-          PYTHONPATH: .
-          PG_HOST: localhost
-          PG_PORT: 5432
-          PG_USER: postgres
-          PG_PASSWORD: postgres
-          PG_DB: career_guidance_ci
-          SECRET_KEY: "test_secret_key_at_least_32_characters_long_for_signing_jwt"
-        run: |
-          python -m alembic upgrade head
-          python -m alembic upgrade head  # idempotency check
 
   docker-build-push:
     name: Docker Build & Push to Docker Hub
@@ -134,8 +117,8 @@ jobs:
       - name: Build and Push Backend Image
         uses: docker/build-push-action@v5
         with:
-          context: .
-          file: resume_pipeline/Dockerfile
+          context: backend
+          file: backend/Dockerfile
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/career-guidance-backend:latest

@@ -1,0 +1,78 @@
+# Backend image. Build context is this directory:
+#   docker build -t careersync-backend backend/
+#
+# Everything in app/ is the application package; the seeded SQLite file in
+# data/demo.db is baked in read-only and copied to a writable path at boot
+# (see docker-entrypoint.py), because Cloud Run mounts the image read-only.
+
+# ─── Stage 1: Builder ─────────────────────────────────────────
+FROM python:3.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+# gcc is needed only to compile pinned wheels (bcrypt, etc.); dropped after build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Isolated venv keeps the runtime layer clean and owned by the app user.
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Pre-bake the MiniLM ONNX graph + tokenizer into the HF cache so cold starts
+# skip the HuggingFace download. Runs the same loader the app uses.
+ENV HF_HOME=/opt/hf-cache
+COPY app/core/minilm_onnx.py /tmp/minilm_onnx.py
+RUN python /tmp/minilm_onnx.py
+
+# ─── Stage 2: Runtime ─────────────────────────────────────────
+FROM python:3.11-slim
+
+# poppler-utils — pdf2image needs pdftoppm (PDF→image for offline OCR)
+# tesseract-ocr — pytesseract OCR fallback for scanned resumes
+# libmagic1    — native file-type sniffing by parsing libs
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    poppler-utils \
+    tesseract-ocr \
+    libmagic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 appuser \
+    && mkdir -p /app/data/raw_files /opt/hf-cache \
+    && chown -R appuser:appuser /app /opt/hf-cache
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/hf-cache /opt/hf-cache
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/opt/hf-cache \
+    PORT=8000 \
+    DB_BACKEND=sqlite \
+    DEMO_DB_PATH=/app/demo.db \
+    SQLITE_PATH=/tmp/careersync.db \
+    FILE_STORAGE_PATH=/tmp/raw_files
+
+WORKDIR /app
+
+COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser docker-entrypoint.py ./
+# Read-only seed; the entrypoint copies it to $SQLITE_PATH on first boot.
+COPY --chown=appuser:appuser data/demo.db /app/demo.db
+
+USER appuser
+
+EXPOSE 8000
+
+# /health never touches the DB — safe for fast cold-start probing.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request, os; port=os.getenv('PORT','8000'); urllib.request.urlopen(f'http://localhost:{port}/health', timeout=5)"
+
+# Entrypoint: optionally loads GCP Secret Manager values when GCP_PROJECT is
+# set, always prepares the SQLite demo database, then execs the command.
+ENTRYPOINT ["python", "docker-entrypoint.py"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
