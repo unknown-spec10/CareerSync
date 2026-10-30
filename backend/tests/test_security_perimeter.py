@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 # Ensure package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app, get_current_user_optional, get_db
+from app.main import app, get_current_user_optional, get_db
 from app.auth import get_current_user
 from app.interview.router import get_db as interview_get_db
 from app.db import (

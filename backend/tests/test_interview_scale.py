@@ -24,7 +24,7 @@ from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.app import app
+from app.main import app
 from app.auth import get_current_user
 from app.db import (
     Applicant,

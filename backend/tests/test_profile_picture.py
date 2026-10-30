@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 # Ensure package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app, get_current_user, get_current_user_optional, get_db
+from app.main import app, get_current_user, get_current_user_optional, get_db
 from app.db import Base, User
 from app.config import settings
 

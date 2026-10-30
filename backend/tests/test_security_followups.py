@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app, get_db
+from app.main import app, get_db
 from app.auth import (
     create_access_token, decode_access_token, _token_is_revoked,
 )

@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app, get_db, _clear_code_attempts, _record_failed_code_attempt
+from app.main import app, get_db, _clear_code_attempts, _record_failed_code_attempt
 from app.db import Base, User
 
 engine = create_engine(

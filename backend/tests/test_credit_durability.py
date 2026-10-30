@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app, get_db
+from app.main import app, get_db
 from app.auth import get_current_user
 from app.db import (
     Base, User, Applicant, CreditAccount, CreditTransaction,

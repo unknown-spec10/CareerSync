@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app
+from app.main import app
 from app.auth import get_current_user
 from app.interview.router import get_db as interview_get_db, MAX_EVAL_RETRIES
 from app.db import (

@@ -23,7 +23,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.app import app
+from app.main import app
 from app.auth import get_current_user
 from app.db import (
     Base,

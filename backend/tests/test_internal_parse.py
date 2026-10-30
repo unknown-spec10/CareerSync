@@ -6,7 +6,7 @@ os.environ.setdefault("GEMINI_MOCK_MODE", "true")
 
 from fastapi.testclient import TestClient
 
-from app.app import app
+from app.main import app
 
 
 def test_internal_parse_requires_auth_when_enabled(monkeypatch):
