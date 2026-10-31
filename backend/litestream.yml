@@ -1,0 +1,17 @@
+# Litestream configuration for the demo backend.
+#
+# Retention is a config-file setting in v0.3 (the CLI has no flag for it), so
+# the replica is only bounded when Litestream runs with this file.
+#
+#   snapshot-interval          full compressed DB copy every 24h
+#   retention                  keep 72h of snapshots + WAL, then compact
+#   retention-check-interval   prune roughly hourly
+#
+# Paths come from the container environment (Litestream expands ${VAR}).
+dbs:
+  - path: ${SQLITE_PATH}
+    snapshot-interval: 24h
+    retention: 72h
+    retention-check-interval: 1h
+    replicas:
+      - url: ${LITESTREAM_REPLICA_URL}

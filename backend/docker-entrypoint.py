@@ -211,11 +211,22 @@ def _restore_from_replica() -> bool:
     return False
 
 
+LITESTREAM_CONFIG = "/etc/litestream.yml"
+
+
 def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
-    """Run the app under ``litestream replicate -exec`` so WAL changes stream out."""
+    """Run the app under ``litestream replicate -exec`` so WAL changes stream out.
+
+    The config file is preferred over positional arguments because retention and
+    snapshot cadence are only configurable there — the CLI ignores them, and an
+    unbounded replica grows with every restart.
+    """
     replica = _replica_url()
     if not replica or not _sqlite_profile():
         return list(command)
+    if os.path.exists(LITESTREAM_CONFIG):
+        return ["litestream", "replicate", "-config", LITESTREAM_CONFIG,
+                "-exec", shlex.join(command)]
     db_path = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
     return ["litestream", "replicate", "-exec", shlex.join(command), db_path, replica]
 

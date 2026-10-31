@@ -72,6 +72,8 @@ WORKDIR /app
 
 COPY --chown=appuser:appuser app/ ./app/
 COPY --chown=appuser:appuser docker-entrypoint.py ./
+# Litestream retention/interval policy (bounded replica growth).
+COPY --chown=appuser:appuser litestream.yml /etc/litestream.yml
 # Read-only seed; the entrypoint copies it to $SQLITE_PATH on first boot.
 COPY --chown=appuser:appuser data/demo.db /app/demo.db
 
