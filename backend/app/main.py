@@ -164,6 +164,19 @@ async def startup_event():
             from .db import SessionLocal
             from .db import engine as _schema_engine
 
+            # Columns added after the demo snapshot was baked: create_all()
+            # never adds columns to existing tables, so both backends need this.
+            for statement in (
+                "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
+                "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
+            ):
+                try:
+                    with _schema_engine.begin() as _conn:
+                        _conn.execute(text(statement))
+                    logger.info("✓ added missing column: %s", statement.split("ADD COLUMN ")[-1])
+                except Exception:
+                    pass  # already present
+
             if _schema_engine.dialect.name == "sqlite":
                 # SQLite builds its schema from the models via create_all; the
                 # PostgreSQL DDL below (enum types, ivfflat, pg_index) is
