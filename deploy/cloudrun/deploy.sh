@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy the CareerSync demo to Cloud Run: one API service + one web service.
 #
-#   ./deploy/cloudrun/deploy.sh                    # build images locally and push
-#   BUILD=cloudbuild ./deploy/cloudrun/deploy.sh   # build the API image on Cloud Build
+#   ./deploy/cloudrun/deploy.sh    # build both images locally, push to Docker Hub,
+#                                 # deploy Cloud Run from docker.io
 #
 # Demo profile facts (see docs_wiki/CLOUDRUN-MIGRATION.md):
 #   * SQLite database baked into the image, copied to /tmp at boot
@@ -17,16 +17,20 @@ set -euo pipefail
 PROJECT=${PROJECT:-gen-lang-client-0977081292}
 # us-central1 per the org standard (other Cloud Run services live there).
 REGION=${REGION:-us-central1}
-REPO=${REPO:-careersync}
+# Docker Hub only: Artifact Registry is deliberately not used (it bills per GB
+# and adds nothing here). Images are public, so Cloud Run pulls them with no
+# registry credentials at all.
+DH_USER=${DH_USER:-deepdocker2023}
+API_IMAGE=${API_IMAGE:-careersync-api}
+WEB_IMAGE=${WEB_IMAGE:-careersync-web}
 API_SERVICE=${API_SERVICE:-careersync-api}
 WEB_SERVICE=${WEB_SERVICE:-careersync-web}
 RUN_SA=${RUN_SA:-careersync-run}
 TAG=${TAG:-$(date +%Y%m%d-%H%M%S)}
-BUILD=${BUILD:-local}
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-AR="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}"
+DH="${DH_USER}"
 OUT_DIR="deploy/cloudrun/.generated"
 mkdir -p "$OUT_DIR"
 
@@ -36,15 +40,9 @@ log "project ${PROJECT} / region ${REGION}"
 gcloud config set project "$PROJECT" --quiet
 
 log "enabling APIs"
-for api in run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-           secretmanager.googleapis.com; do
+for api in run.googleapis.com secretmanager.googleapis.com; do
   gcloud services enable "$api" --quiet
 done
-
-log "artifact registry repo ${REPO}"
-gcloud artifacts repositories describe "$REPO" --location="$REGION" >/dev/null 2>&1 ||
-  gcloud artifacts repositories create "$REPO" --repository-format=docker \
-    --location="$REGION" --description="CareerSync demo images"
 
 log "runtime service account ${RUN_SA}"
 gcloud iam service-accounts describe "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" >/dev/null 2>&1 ||
@@ -103,18 +101,17 @@ SECRETS="SECRET_KEY=SECRET_KEY:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest,OPENC
 # API image + service
 # ---------------------------------------------------------------------------
 log "building api image ${TAG}"
-if [ "$BUILD" = "cloudbuild" ]; then
-  gcloud builds submit --tag "${AR}/api:${TAG}" backend --quiet
-else
-  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-  docker build -t "${AR}/api:${TAG}" backend
-  docker push "${AR}/api:${TAG}"
-fi
+# buildx with --provenance=false --oci-mediatypes=false is REQUIRED: a default
+# BuildKit push adds an attestation entry to an OCI image index, and Cloud Run's
+# mirror then reports "Image not found" even though Docker Hub serves it.
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --output type=image,name="${DH}/${API_IMAGE}:latest",push=true,oci-mediatypes=false   -f backend/Dockerfile backend
+docker tag "${DH}/${API_IMAGE}:latest" "${DH}/${API_IMAGE}:${TAG}"
+docker push "${DH}/${API_IMAGE}:${TAG}"
 
 write_env_file "" ""
 log "deploying ${API_SERVICE}"
 gcloud run deploy "$API_SERVICE" \
-  --image "${AR}/api:${TAG}" --region "$REGION" \
+  --image "${DH}/${API_IMAGE}:${TAG}" --region "$REGION" \
   --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
   --allow-unauthenticated --port 8080 \
   --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
@@ -129,12 +126,13 @@ log "api url ${API_URL}"
 # Web image + service (Vite bakes the API URL at build time)
 # ---------------------------------------------------------------------------
 log "building web image ${TAG}"
-docker build --build-arg VITE_API_URL="$API_URL" -t "${AR}/web:${TAG}" frontend
-docker push "${AR}/web:${TAG}"
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --build-arg VITE_API_URL="$API_URL"   --output type=image,name="${DH}/${WEB_IMAGE}:latest",push=true,oci-mediatypes=false   -f frontend/Dockerfile frontend
+docker tag "${DH}/${WEB_IMAGE}:latest" "${DH}/${WEB_IMAGE}:${TAG}"
+docker push "${DH}/${WEB_IMAGE}:${TAG}"
 
 log "deploying ${WEB_SERVICE}"
 gcloud run deploy "$WEB_SERVICE" \
-  --image "${AR}/web:${TAG}" --region "$REGION" \
+  --image "${DH}/${WEB_IMAGE}:${TAG}" --region "$REGION" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
   --min-instances 0 --max-instances 3 --quiet
 
