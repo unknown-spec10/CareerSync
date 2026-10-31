@@ -39,3 +39,7 @@ numpy>=1.26.0
 # Matching / recommendation scoring
 rapidfuzz>=3.14.5
 scikit-learn==1.4.0
+
+# Cloud object storage (STORAGE_BACKEND=gcs). Imported lazily by
+# app/core/storage.py, so it is only needed when the backend is "gcs".
+google-cloud-storage>=2.14.0

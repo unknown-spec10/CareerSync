@@ -70,11 +70,15 @@ write_env_file() { # $1=api url (may be empty)  $2=web url (may be empty)
     [ -n "${val:-}" ] && printf '%s: "%s"\n' "$key" "${val//\"/\\\"}" >> "$f"
   done
   cat >> "$f" <<EOF
-PORT: "8080"
 DB_BACKEND: "sqlite"
 SQLITE_PATH: "/tmp/careersync.db"
 DEMO_DB_PATH: "/app/demo.db"
-STORAGE_BACKEND: "local"
+# Uploads go to the demo bucket, never the live app's bucket. Cloud Run's /tmp
+# is per-instance and dies with the container, so object storage is the only
+# durable place for resumes and avatars.
+STORAGE_BACKEND: "gcs"
+GCS_BUCKET_NAME: "careersync-demo-uploads"
+GCS_PROJECT_ID: "${PROJECT}"
 FILE_STORAGE_PATH: "/tmp/raw_files"
 # Demo profile: parse inline in the upload request. BackgroundTasks and Cloud
 # Tasks both need CPU outside a request, which Cloud Run throttles away.
