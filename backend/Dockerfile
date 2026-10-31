@@ -41,8 +41,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libmagic1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 10001 appuser \
-    && mkdir -p /app/data/raw_files /opt/hf-cache \
-    && chown -R appuser:appuser /app /opt/hf-cache
+    && mkdir -p /app/data/raw_files /opt/hf-cache /tmp/raw_files \
+    && chown -R appuser:appuser /app /opt/hf-cache /tmp/raw_files
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /opt/hf-cache /opt/hf-cache

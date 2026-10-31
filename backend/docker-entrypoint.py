@@ -145,12 +145,34 @@ def _prepare_sqlite_database() -> None:
     _log(f"seeded sqlite database: {source} -> {target}")
 
 
+def _prepare_storage() -> None:
+    """Ensure the upload directory exists and is writable by this process.
+
+    A named volume mounted over a path that the image did not create arrives
+    root-owned, and every upload then dies with a 500 ("Failed to save
+    uploaded file") while /health stays green. Creating the path in the image
+    fixes the ownership; this check makes the failure obvious when it does.
+    """
+    path = os.environ.get("FILE_STORAGE_PATH", "/tmp/raw_files")
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, ".write-probe")
+        with open(probe, "w", encoding="utf-8") as handle:
+            handle.write("ok")
+        os.remove(probe)
+    except Exception as exc:  # noqa: BLE001
+        uid = getattr(os, "getuid", lambda: -1)()
+        _fail(f"storage path {path} is not writable by uid {uid}: {exc}")
+    _log(f"storage path ready: {path}")
+
+
 def main(argv: Sequence[str]) -> "None":
     command = list(argv)
     if not command:
         _fail("no command supplied to entrypoint (expected uvicorn ...)")
 
     _prepare_sqlite_database()
+    _prepare_storage()
 
     project = (os.environ.get("GCP_PROJECT") or "").strip()
     if not project:
