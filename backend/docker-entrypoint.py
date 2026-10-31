@@ -20,6 +20,8 @@ contains a secret file; the VM never keeps a local ``.env``.
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 import sys
 from typing import List, Optional, Sequence
 
@@ -166,11 +168,64 @@ def _prepare_storage() -> None:
     _log(f"storage path ready: {path}")
 
 
+def _replica_url() -> str:
+    """Litestream replica URL (empty = replication disabled)."""
+    return (os.environ.get("LITESTREAM_REPLICA_URL") or "").strip()
+
+
+def _sqlite_profile() -> bool:
+    return (os.environ.get("DB_BACKEND") or "").lower() == "sqlite"
+
+
+def _restore_from_replica() -> bool:
+    """Restore the newest snapshot before the app opens the database.
+
+    Cloud Run's /tmp is per-instance, so without this every cold start starts
+    from the baked seed and silently drops the writes made by the previous
+    instance. A missing replica (first boot) is normal — the baked seed is used.
+    """
+    replica = _replica_url()
+    if not replica or not _sqlite_profile():
+        return False
+
+    target = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
+    command = [
+        "litestream", "restore",
+        "-if-db-not-exists", "-if-replica-exists",
+        "-o", target, replica,
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=180)
+    except Exception as exc:  # noqa: BLE001
+        _log(f"litestream restore unavailable ({exc}); starting from the baked seed")
+        return False
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        _log(f"litestream restore rc={result.returncode}: {detail[-1] if detail else 'no output'}")
+        return False
+    if os.path.exists(target):
+        _log(f"restored sqlite database from {replica} -> {target}")
+        return True
+    _log(f"no replica at {replica} yet — starting from the baked seed")
+    return False
+
+
+def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
+    """Run the app under ``litestream replicate -exec`` so WAL changes stream out."""
+    replica = _replica_url()
+    if not replica or not _sqlite_profile():
+        return list(command)
+    db_path = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
+    return ["litestream", "replicate", "-exec", shlex.join(command), db_path, replica]
+
+
 def main(argv: Sequence[str]) -> "None":
     command = list(argv)
     if not command:
         _fail("no command supplied to entrypoint (expected uvicorn ...)")
 
+    _restore_from_replica()
     _prepare_sqlite_database()
     _prepare_storage()
 
@@ -181,7 +236,10 @@ def main(argv: Sequence[str]) -> "None":
         _log(f"GCP_PROJECT={project} — loading secrets from Secret Manager.")
         _load_secrets(project)
 
-    os.execvp(command[0], command)
+    final_command = _wrap_with_litestream(command)
+    if final_command[0] == "litestream":
+        _log(f"replicating {os.environ.get('SQLITE_PATH')} -> {_replica_url()}")
+    os.execvp(final_command[0], final_command)
 
 
 if __name__ == "__main__":

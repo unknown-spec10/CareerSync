@@ -29,6 +29,16 @@ ENV HF_HOME=/opt/hf-cache
 COPY app/core/minilm_onnx.py /tmp/minilm_onnx.py
 RUN python /tmp/minilm_onnx.py
 
+# Litestream streams the SQLite WAL to object storage so the demo's writes
+# survive Cloud Run's ephemeral /tmp. Fetched here because the runtime stage
+# stays slim and ships no curl.
+ARG LITESTREAM_VERSION=0.3.13
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz" \
+    | tar -xz -C /usr/local/bin litestream \
+    && chmod +x /usr/local/bin/litestream \
+    && rm -rf /var/lib/apt/lists/*
+
 # ─── Stage 2: Runtime ─────────────────────────────────────────
 FROM python:3.11-slim
 
@@ -46,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /opt/hf-cache /opt/hf-cache
+COPY --from=builder /usr/local/bin/litestream /usr/local/bin/litestream
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
