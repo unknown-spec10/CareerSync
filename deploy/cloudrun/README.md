@@ -8,9 +8,18 @@ Two services, one image each. No VM, no Caddy, no DuckDNS, no Postgres.
 | `careersync-web` | `frontend/Dockerfile` | 8080 | nginx serving the built SPA, `VITE_API_URL` baked at build |
 
 `deploy.sh` is one-shot and idempotent — rerun it for every release. It creates
-the Artifact Registry repo and runtime service account if missing, builds both
-images, deploys the API, then the web, then rewrites the API env with the final
-URLs (CORS, OAuth redirect base).
+the runtime service account if missing, builds both images, deploys the API,
+then the web, then rewrites the API env with the final URLs (CORS, OAuth
+redirect base).
+
+**Registry split (important):** the API image goes to Docker Hub
+(`deepdocker2023/careersync-api`); the web image is the only one kept in
+Artifact Registry. Cloud Run cannot resolve our public Docker Hub repositories
+through `mirror.gcr.io` — every deploy attempt fails with
+`Image 'mirror.gcr.io/…' not found`, regardless of tag, digest or manifest
+format — so anything it must pull reliably has to live in a GCP registry. API
+deploys from Docker Hub succeed on retry because Cloud Run reuses the cached
+digest.
 
 ## One-time prerequisites
 
