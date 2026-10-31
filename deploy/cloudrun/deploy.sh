@@ -88,6 +88,9 @@ RATE_LIMIT_DB_BACKED: "true"
 # Litestream: restore on boot, stream WAL segments continuously. Without this
 # every cold start would reset the demo to the baked snapshot.
 LITESTREAM_REPLICA_URL: "gcs://careersync-demo-uploads/sqlite"
+# The Go gateway models spend the token budget on reasoning_content and return
+# empty content without this — which the app treats as "no LLM" and falls back.
+OPENCODE_DISABLE_REASONING: "true"
 BACKEND_URL: "${api_url}"
 FRONTEND_URL: "${web_url}"
 CORS_ORIGINS: "${web_url}"
