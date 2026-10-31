@@ -22,6 +22,11 @@ REGION=${REGION:-us-central1}
 # registry credentials at all.
 DH_USER=${DH_USER:-deepdocker2023}
 API_IMAGE=${API_IMAGE:-careersync-api}
+# The web image is the ONLY thing kept in Artifact Registry: Cloud Run cannot
+# fetch our public Docker Hub repos through mirror.gcr.io ("Image not found"),
+# so the API lives on Docker Hub (worked on retry) and the SPA does not.
+AR_REPO=${AR_REPO:-careersync}
+AR_WEB="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}"
 WEB_IMAGE=${WEB_IMAGE:-careersync-web}
 API_SERVICE=${API_SERVICE:-careersync-api}
 WEB_SERVICE=${WEB_SERVICE:-careersync-web}
@@ -125,14 +130,19 @@ log "api url ${API_URL}"
 # ---------------------------------------------------------------------------
 # Web image + service (Vite bakes the API URL at build time)
 # ---------------------------------------------------------------------------
+log "artifact registry repo ${AR_REPO} (web image only)"
+gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" >/dev/null 2>&1 ||
+  gcloud artifacts repositories create "$AR_REPO" --repository-format=docker     --location="$REGION" --description="CareerSync demo web image"
+gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
 log "building web image ${TAG}"
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --build-arg VITE_API_URL="$API_URL"   --output type=image,name="${DH}/${WEB_IMAGE}:latest",push=true,oci-mediatypes=false   -f frontend/Dockerfile frontend
-docker tag "${DH}/${WEB_IMAGE}:latest" "${DH}/${WEB_IMAGE}:${TAG}"
-docker push "${DH}/${WEB_IMAGE}:${TAG}"
+docker build --build-arg VITE_API_URL="$API_URL"   -t "${AR_WEB}/web:${TAG}" -t "${AR_WEB}/web:latest" frontend
+docker push "${AR_WEB}/web:${TAG}"
+docker push "${AR_WEB}/web:latest"
 
 log "deploying ${WEB_SERVICE}"
 gcloud run deploy "$WEB_SERVICE" \
-  --image "${DH}/${WEB_IMAGE}:${TAG}" --region "$REGION" \
+  --image "${AR_WEB}/web:${TAG}" --region "$REGION" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
   --min-instances 0 --max-instances 3 --quiet
 
