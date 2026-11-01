@@ -314,15 +314,16 @@ import StatusBadge from '../components/StatusBadge'
 
 | Component | Host / Provider | Details / Settings |
 |---|---|---|
-| Frontend (React) | Vercel | Static SPA deployment |
-| Backend (FastAPI) | AWS EC2 | FastAPI python service running in Docker container |
+| Frontend (React) | Cloud Run `careersync-web` | nginx image in Artifact Registry, port 8080 |
+| Backend (FastAPI) | Cloud Run `careersync-api` (demo) / GCE VM (production) | Docker Hub image, SQLite + Litestream on the demo |
 | Database | SQLite file + Litestream (demo) / Supabase Postgres (production) | Demo: `DB_BACKEND=sqlite`, replicated to `gs://careersync-demo-uploads/sqlite` |
 
-### AWS EC2 Backend Service
+### API service (Cloud Run)
 
-- **Deployment context**: Dockerized container running from the repository context.
-- **Port mapping**: External port `8000` is bound to container port `8000`.
-- **`PG_DSN` is NOT set**: Derived dynamically from `PG_*` variables inside `config.py` using `quote_plus` to avoid issues with special password characters.
+- **Deployment**: `deploy/cloudrun/deploy.sh` — builds and pushes the image, deploys a revision with `--no-traffic` behind a canary tag, health-checks `/health` and `/health/deep`, then shifts traffic and rolls back if the shift does not serve 200.
+- **Port**: container listens on `8080` (`PORT` is reserved by Cloud Run and must never be set in the env file).
+- **Limits**: `--max-instances=1` is mandatory — the SQLite file lives in `/tmp` per instance, and Litestream replicates it to `gs://careersync-demo-uploads/sqlite`.
+- **`PG_DSN` is NOT set**: derived from `PG_*` inside `config.py` using `quote_plus`; `DB_BACKEND=sqlite` swaps it for `sqlite:///$SQLITE_PATH`.
 
 ### Web service (Cloud Run)
 
@@ -330,12 +331,11 @@ import StatusBadge from '../components/StatusBadge'
 - **SPA routing**: nginx `try_files … /index.html`; there is no `vercel.json` in this fork (Vercel was retired for the demo).
 - **`VITE_API_URL`**: baked at image build time with the Cloud Run API URL; `frontend/nginx.conf` also templates it into the CSP `connect-src` (`__API_ORIGIN__`), which is what made login work after the CSP blocked it.
 
-### Supabase Database
+### Database
 
-- **Session pooler host**: `aws-1-ap-south-1.pooler.supabase.com` (port `5432` or transaction pooler port `6543`).
-- **Username**: `postgres.taalckzdvzxaigpdseme` (standard Supabase pooler credentials format).
-- **Database**: `postgres`
-- Migration strategy: **Alembic** (`alembic.ini` + `alembic/`), wired to the app's PG settings. Baseline migration `0001_baseline` is a non-destructive `create_all(checkfirst=True)`; all schema changes after it must be incremental revisions. Apply with `alembic upgrade head`. Legacy destructive scripts (`scripts/init_db.py`, drop/recreate migrators) are dev-only and must never run against real databases.
+- **Demo**: SQLite file (`DB_BACKEND=sqlite`, `SQLITE_PATH=/tmp/careersync.db`), seeded from `backend/data/demo.db`, restored from the Litestream replica on cold start.
+- **Production**: managed Postgres reached through `PG_*` (Supabase pooler on 5432/6543). Credentials come from Secret Manager, never from a file on the box.
+- **Schema**: created by SQLAlchemy at boot (`Base.metadata.create_all`). There is **no Alembic** in this fork — no `alembic.ini`, no migrations directory. `scripts/init_db.py` drops and recreates everything and is dev-only.
 
 ### Key Deployment Conventions
 

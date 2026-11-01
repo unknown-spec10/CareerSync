@@ -1,5 +1,13 @@
 # Career Guidance AI — Deployment & Infrastructure Guide
 
+> **Which path applies to this fork?**
+> This repository is the **demo profile** and deploys to **Cloud Run** — see
+> [`deploy/cloudrun/README.md`](../../deploy/cloudrun/README.md). The GCP-VM and
+> Vercel sections further down describe the **production** repository and are kept
+> here for reference only. For the demo: two services (`careersync-api`,
+> `careersync-web`), SQLite + Litestream for storage, GCS for uploads,
+> `--max-instances=1`, and health checks at `/health` and `/health/deep`.
+
 This document outlines the deployment model, infrastructure assumptions, configuration details, and verification steps for transitioning the Career Guidance AI platform to staging and production environments.
 
 ---
@@ -88,15 +96,13 @@ is not bound by another service. (The frontend dev server uses port `3000` via
    ```cmd
    docker compose --env-file .env up -d --build
    ```
-3. Seed the sample database (run this once, from `resume_pipeline/`):
+3. Seed the demo database (run this once, from `backend/`):
    ```cmd
-   alembic upgrade head
-   python scripts/seed_database.py
+   python scripts/seed_demo_db.py
+   python scripts/set_demo_password.py --email you@example.com
    ```
-   or against the running container:
-   ```cmd
-   docker compose exec backend python scripts/seed_database.py
-   ```
+   The local profile already runs on SQLite (`DB_BACKEND=sqlite`) and creates its
+   schema at boot — there is no Alembic in this fork.
 4. Access the applications:
    - **Frontend UI (dev)**: `http://localhost:3000` (`npm run dev` in `frontend/`)
    - **Backend API**: `http://localhost:8000`
@@ -114,10 +120,10 @@ Our production deployment environment is split across **Supabase** (database), a
    > [!CRITICAL]
    > **Special Characters in Database Passwords**:
    > Prefer the discrete `PG_*` fields in the root `.env` (config.py derives the DSN with `quote_plus`) instead of pasting a raw DSN — this avoids SQLAlchemy/psycopg2 parsing failures on special characters (e.g. `@`, `&`, `#`). If you must use `PG_DSN`, percent-encode them (e.g. `@` -> `%40`, `&` -> `%26`).
-3. Apply the schema with Alembic (from `resume_pipeline/`), then seed:
+3. Apply the schema, then seed. This fork has no Alembic — the schema is created
+   from the SQLAlchemy models at boot:
    ```cmd
-   alembic upgrade head
-   python scripts/seed_database.py
+   python backend/scripts/seed_demo_db.py
    ```
    > `scripts/init_db.py` **drops and recreates the entire schema** — development only, never against a real database.
 
@@ -238,7 +244,7 @@ startup-script variables and secrets from Secret Manager):
   ```bash
   docker compose logs -f caddy
   ```
-* **Database Seeding** (schema itself is managed by Alembic — `alembic upgrade head` from `resume_pipeline/`; legacy `init_db.py` is dev-only and must never run against a real database):
+* **Database Seeding** (production reference only — that repo manages its schema with Alembic; this fork creates it from the SQLAlchemy models at boot and seeds with `backend/scripts/seed_demo_db.py`):
   ```bash
   docker compose exec backend python scripts/seed_database.py
   ```
