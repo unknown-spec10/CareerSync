@@ -96,3 +96,6 @@ deploy/cloudrun/.generated/
 
 # Seeded demo SQLite (contains production sample rows) — never commit
 resume_pipeline/data/
+
+# Local OpenCode project skills (personal, not shared)
+.opencode/
