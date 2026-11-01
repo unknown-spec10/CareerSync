@@ -144,7 +144,16 @@ deploy_traffic_gated() {
   done
   [ "$status" = "True" ] || { log "FAILED: ${revision} never became ready"; return 1; }
 
-  canary_url="$(gcloud run services describe "$service" --region "$REGION"     --format="value(status.traffic[?tag='${tag}'].url)" 2>/dev/null || true)"
+  canary_url=""
+  for _ in $(seq 1 8); do
+    canary_url="$(gcloud run services describe "$service" --region "$REGION" \
+      --format="value(status.traffic[?tag='${tag}'].url)" 2>/dev/null || true)"
+    [ -n "$canary_url" ] && break
+    sleep 10
+  done
+  if [ -z "$canary_url" ]; then
+    log "WARN: tag ${tag} has no URL yet; cannot pre-check the canary"
+  fi
   if [ -n "$canary_url" ]; then
     for path in /health /health/deep; do
       deep="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
@@ -156,8 +165,28 @@ deploy_traffic_gated() {
     done
   fi
 
+  prev="$(gcloud run services describe "$service" --region "$REGION" \
+    --format='value(status.traffic[?percent==`100`].revisionName)' 2>/dev/null | head -1)"
   log "shifting 100% traffic to ${revision}"
   gcloud run services update-traffic "$service" --region "$REGION" --to-latest --quiet >/dev/null
+
+  # Verify through the public URL: a revision can be Ready and still fail to
+  # serve (bad entrypoint, missing secret). Roll back instead of leaving it live.
+  service_url="$(gcloud run services describe "$service" --region "$REGION" \
+    --format='value(status.url)' 2>/dev/null || true)"
+  live="000"
+  for _ in $(seq 1 12); do
+    live="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${service_url}/health" || echo 000)"
+    [ "$live" = "200" ] && break
+    sleep 10
+  done
+  if [ "$live" != "200" ] && [ -n "$prev" ] && [ "$prev" != "$revision" ]; then
+    log "FAILED: ${revision} serving ${live} after shift — rolling back to ${prev}"
+    gcloud run services update-traffic "$service" --region "$REGION" \
+      --to-revisions "${prev}=100" --quiet >/dev/null
+    return 1
+  fi
+  log "${revision} live (${live})"
   gcloud run services update-traffic "$service" --region "$REGION" --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
 }
 
