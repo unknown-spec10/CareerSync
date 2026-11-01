@@ -130,7 +130,7 @@ Deploy the React frontend SPA onto [Vercel](https://vercel.com) directly from th
 * **Root Directory**: `frontend`
 * **Build Command**: `npm run build`
 * **Output Directory**: `dist`
-* **Routing Rewrites (`vercel.json`)**: Configured automatically at `frontend/vercel.json` to route all SPA routes back to `/index.html` to avoid 404 reload issues.
+* **Routing rewrites**: handled by `frontend/nginx.conf` inside the web container (`try_files $uri $uri/ /index.html`). `frontend/vercel.json` was removed with the Vercel deployment — Cloud Run is the only target.
 
 #### Vercel Environment Variables
 

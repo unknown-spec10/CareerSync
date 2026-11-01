@@ -4,7 +4,7 @@ FastAPI backend for applicant intake, resume parsing, job recommendations, inter
 
 ## Resume parser (rule-based, offline)
 
-No LLMs, no network calls. The deterministic pipeline in `resume_pipeline/resume/`:
+No LLMs, no network calls. The deterministic pipeline in `app/resume/`:
 
 ```
 ingest.py → preprocess_ocr.py (scanned pages only) → segmenter.py
@@ -21,7 +21,7 @@ ingest.py → preprocess_ocr.py (scanned pages only) → segmenter.py
 
 ## Recommendation pipeline (staged, student scope)
 
-Two-stage retrieval plus ranking with a shared facade in `resume_pipeline/recommendation/`:
+Two-stage retrieval plus ranking with a shared facade in `app/recommendation/`:
 
 ```
 retrieval.py → ranking.py → reranking.py → service.py
@@ -51,7 +51,8 @@ retrieval.py → ranking.py → reranking.py → service.py
   (persistence always holds every reranked row).
 - `precompute.py` — embed-once helpers: applicant vectors at parse time
   (`embedding_tasks.parse_resume_task`), job vectors at posting time
-  (`generate_job_embedding_task`), via the existing `Embedder` + pgvector path.
+  (`generate_job_embedding_task`), via the existing `Embedder` path (pgvector on
+Postgres, JSON-encoded vectors on the SQLite demo profile).
   Request-time scoring reads stored vectors (cache hits); any miss degrades to
   the TF-IDF fallback instead of blocking.
 - `engine.py` / `recommendation_service.py` — thin backward-compatible shims
@@ -59,7 +60,7 @@ retrieval.py → ranking.py → reranking.py → service.py
 
 ## Routes
 
-`resume_pipeline/app.py` is a thin composition root (app wiring, CORS, startup/shutdown). All handlers live in `resume_pipeline/routers/` (`auth`, `profile`, `resume`, `jobs`, `applications`, `recommendations`, `credits`, `rag`, `misc`) with shared helpers in `routers/deps.py`. There is no `repos/` layer.
+`app/main.py` is a thin composition root (app wiring, CORS, startup/shutdown). All handlers live in `app/routers/` (`auth`, `profile`, `resume`, `jobs`, `applications`, `recommendations`, `credits`, `admin`, `media`, `internal`) with shared helpers in `routers/deps.py`. There is no `repos/` layer and no `rag/` package — RAG was removed from this fork.
 
 Key resume endpoints: `POST /upload` and `POST /api/upload/resume` (save raw file, SHA256 content hash, return `applicant_id`), `POST /parse/{applicant_id}` (ownership-gated parse trigger), `GET /api/applicant/{applicant_id}`.
 
@@ -83,4 +84,4 @@ Notes:
 
 ## Database
 
-SQLAlchemy models for PostgreSQL are defined in `backend/app/db`. Apply schema changes with `alembic upgrade head` (additive, non-destructive). `scripts/init_db.py` drops and recreates the schema — development only, never against a real database.
+SQLAlchemy models are defined in `backend/app/db`. There is no Alembic in this fork: the schema is created by `Base.metadata.create_all` at boot, and the demo SQLite file is rebuilt with `backend/scripts/seed_demo_db.py`. `scripts/init_db.py` drops and recreates the schema — development only, never against a real database.

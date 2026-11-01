@@ -59,12 +59,12 @@ soft DoS check only.
 ```bash
 docker compose -f docker-compose.local.yml up --build
 # api  http://localhost:8000   (real Dockerfile, STORAGE_BACKEND=local, CLOUD_TASKS_ENABLED=false)
-# web  http://localhost:3000   (nginx :8080, VITE_API_URL=http://localhost:8000)
+# web  http://localhost:8090   (nginx :8080, VITE_API_URL=http://localhost:8000)
 ```
 
-Verified against the real Supabase database:
+Verified against the local SQLite demo database:
 
-- `/health` 200, `/api/jobs` 200, `/docs` 200
+- `/health` 200, `/health/deep` 200 (db + storage), `/api/jobs` 200, `/docs` 200
 - `/internal/parse` → 404 while Cloud Tasks is disabled
 - OpenAPI: 70 paths, no `/api/rag/*`, no `/internal/*`
 - CORS preflight from `http://localhost:3000` allowed

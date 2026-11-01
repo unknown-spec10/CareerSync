@@ -8,9 +8,10 @@ Two services, one image each. No VM, no Caddy, no DuckDNS, no Postgres.
 | `careersync-web` | `frontend/Dockerfile` | 8080 | nginx serving the built SPA, `VITE_API_URL` baked at build |
 
 `deploy.sh` is one-shot and idempotent — rerun it for every release. It creates
-the runtime service account if missing, builds both images, deploys the API,
-then the web, then rewrites the API env with the final URLs (CORS, OAuth
-redirect base).
+the runtime service account if missing, builds and pushes both images (API →
+Docker Hub, web → Artifact Registry), deploys each revision without traffic
+behind a canary tag, health-checks it, then shifts traffic — rolling back if the
+shift does not serve 200.
 
 **Registry split (important):** the API image goes to Docker Hub
 (`deepdocker2023/careersync-api`); the web image is the only one kept in

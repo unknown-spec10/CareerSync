@@ -20,55 +20,51 @@ When working in this repository, read the OpenWiki quickstart first, then follow
 
 ## Project Overview
 
-Monorepo: Python FastAPI backend (`resume_pipeline/`) + React/Vite frontend (`frontend/`).
+Monorepo: Python FastAPI backend (`backend/`, entry point `app.main:app`) + React/Vite frontend (`frontend/`).
 
-Core workflow: Upload resume → Parse with the rule-based offline engine (no LLMs) → Store in PostgreSQL → Generate job recommendations → Support interview practice → Credit-gated premium features.
+Core workflow: Upload resume → Parse with the rule-based offline engine (no LLMs) → Store in SQLite (demo) / PostgreSQL (production) → Generate job recommendations → Support interview practice → Credit-gated premium features.
 
 ---
 
 ## Repository Layout
 
 ```
-Career Guidence/
-├── deploy/                # Deployment helpers (no env files, no compose overlays)
-│   ├── docker/
-│   │   ├── build-and-push.ps1
-│   │   └── build-and-push.sh    # Backend image → Docker Hub (repo-root context, backend/Dockerfile)
-│   ├── gcp/
-│   │   ├── BRINGUP.md           # Manual GCE demo-VM bring-up (the documented deploy path)
-│   │   └── user-data.sh         # GCE startup script (non-secret config; container entrypoint loads Secret Manager; NO VM .env)
-│   └── scripts/                 # Empty (legacy redeploy/dual-DB scripts removed)
-├── docker-compose.yml     # Single backend-only compose (Supabase DB, Vercel frontend)
-├── .env / .env.example    # Single env source (no .env.docker, frontend/.env*, deploy/aws/*.env.*)
-├── backend/Dockerfile  # Backend-only image (repo-root build context)
-├── .dockerignore          # Single root ignore (frontend/resume_pipeline variants removed)
-├── frontend/              # React 18 + Vite 5 + Tailwind CSS (JavaScript/JSX) — student-scoped pages only (employer/admin/mentor/analytics pages removed; see docs_wiki/PAGE_API_AUDIT.md)
-├── resume_pipeline/       # FastAPI backend (Python 3.11)
-│   ├── resume_pipeline/   # Main package
-│   │   ├── app.py         # Thin composition root: app wiring, CORS, startup/shutdown, router registration
-│   │   ├── routers/       # Route handlers: auth/ package (session, oauth, password_reset, verification), profile, resume, jobs, applications, recommendations, credits, rag, misc (+ deps.py shared helpers)
-│   │   ├── db/            # SQLAlchemy models (32 tables, 16 PG enums) + session helpers
-│   │   ├── config.py      # Settings from .env via pydantic-settings
-│   │   ├── schemas.py     # Pydantic v2 request/response models
-│   │   ├── auth.py        # JWT + bcrypt; require_role() guard
-│   │   ├── utils.py       # File save/hash, XSS sanitization
-│   │   ├── resume/        # Rule-based offline parsing: ingest, preprocess_ocr, segmenter, extractors, rule_parser; parse_service.py is a thin facade; skill taxonomy + unrecognized-skills review queue (no llm_groq.py / llm_gemini.py / preprocessor.py)
-│   │   ├── interview/     # Lifecycle routes in sessions.py (start/answer/state/results/finish/abandon/active/history/candidate-intelligence) + streaming routes in streaming.py (hint/feedback/skill-gap SSE, Whisper transcribe, session questions) + shared helpers in common.py; router.py is a thin aggregator re-exporting the combined router. generator.py / evaluator.py / service.py boundaries unchanged (DeepSeek-via-OpenCode generation/scoring via llm_router + hardcoded fallback bank). interview/learning_path_generator.py is a backward-compat shim.
-│   │   ├── learning/        # Top-level learning paths: generator.py (YouTube + DeepSeek-via-OpenCode planning, credit-capped) + router.py (`/api/learning-paths/*` CRUD and the `/api/interview/generate-learning-path/{session_id}` trigger, same paths as before)
-│   │   ├── core/          # CreditService, abstract interfaces, llm_router
-│   │   ├── recommendation/# Staged student pipeline: retrieval.py (TF-IDF candidates over active jobs) → ranking.py (heavy scorers + aggregator over retrieved ~100) → reranking.py (diversity/freshness/interview/explanations) → service.py facade get_recommendations(applicant_id, purpose=...); engine.py + recommendation_service.py are backward-compatible shims
-│   │   ├── rag/           # BM25 + TF-IDF hybrid retrieval over repo docs (no FAISS), DeepSeek RAG Q&A via llm_router
-│   ├── tests/             # pytest test suite
-│   └── scripts/           # DB init/seed/verify helpers
-├── data/raw_files/        # Per-applicant file storage (app_<uuid>/)
-└── README.md
+CareerSync-demo/
+├── backend/                  # FastAPI backend (Python 3.12)
+│   ├── app/
+│   │   ├── main.py           # Composition root: CORS, startup, routers, /health + /health/deep
+│   │   ├── routers/          # auth/ (session, oauth, password_reset, verification), profile, resume,
+│   │   │                     #   jobs, applications, recommendations, credits, admin, media, internal
+│   │   ├── core/             # config, storage (local + GCS), llm_router (call budget), rate limiter, interfaces
+│   │   ├── db/               # SQLAlchemy models + session (Postgres or SQLite via DB_BACKEND)
+│   │   ├── resume/           # rule-based offline parsing pipeline
+│   │   ├── recommendation/   # retrieval → ranking → reranking → service
+│   │   ├── interview/        # sessions, streaming (SSE), generator/evaluator
+│   │   ├── learning/         # learning-path generation
+│   │   └── tasks/            # Cloud Tasks parse dispatch
+│   ├── scripts/              # seed_demo_db, set_demo_password, verify_llm_cost_guards, backfills
+│   ├── tests/
+│   ├── data/demo.db          # seeded SQLite slice baked into the image
+│   ├── docker-entrypoint.py  # Secret Manager load, Litestream restore, storage probe
+│   └── Dockerfile            # multi-stage; ships litestream
+├── frontend/                 # React 18 + Vite 5 + Tailwind (JS/JSX), student-scoped pages
+│   ├── src/app/              # shell, routing, providers
+│   ├── src/features/         # feature modules
+│   ├── src/shared/           # shared UI, hooks, API client
+│   ├── nginx.conf            # SPA fallback + CSP __API_ORIGIN__
+│   └── Dockerfile            # node build → nginx on :8080
+├── deploy/cloudrun/          # deploy.sh (canary + traffic gate) + README
+├── docker-compose.local.yml  # Local profile: API :8000, web :8090, SQLite
+├── .env.example              # env template (never commit .env)
+├── data/raw_files/           # local file storage for the plain-venv path
+└── docs_wiki/                # architecture, operations, deployment notes
 ```
 
 ---
 
 ## Build / Dev Commands
 
-### Backend (run from `resume_pipeline/` with venv active)
+### Backend (run from `backend/` with venv active)
 
 ```powershell
 # Activate virtual environment (Windows PowerShell)
@@ -80,13 +76,12 @@ pip install -r requirements.txt
 # Start dev server (auto-reload)
 uvicorn app.main:app --reload --port 8000
 
-# Database management
+# Database management (no Alembic in this fork)
+python scripts/seed_demo_db.py   # Rebuild backend/data/demo.db (SQLite demo slice)
+python scripts/set_demo_password.py --email you@example.com   # Set a demo login password
 python scripts/init_db.py        # DESTRUCTIVE: drops & recreates all tables (dev ONLY)
-alembic upgrade head             # Apply pending migrations (SAFE — use this for real DBs)
-alembic revision -m "..."        # Create a new incremental migration
-python scripts/seed_database.py  # Populate sample data
-python scripts/seed_canonical_skills.py  # Seed skill taxonomy + credit config keys
 python scripts/verify_data.py    # Verify data integrity
+python scripts/verify_llm_cost_guards.py   # 9 checks: cached analysis, retry bound, daily budget
 ```
 
 ### Frontend (run from `frontend/`)
@@ -106,7 +101,7 @@ npm run lint     # ESLint (zero warnings tolerance)
 ### Run all backend tests
 
 ```powershell
-# From resume_pipeline/ with venv active — matches CI exactly
+# From backend/ with venv active — matches CI exactly
 $env:GEMINI_MOCK_MODE="true"; $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py    # Quiet (canonical)
 pytest tests/ -v                               # Verbose
@@ -151,7 +146,7 @@ pytest tests/test_parsing.py::test_cgpa_normalization -v -s
   integration suite and is the ONLY module excluded from CI.
 - `probe_semantic_indexing_strategy.py` and `probe_smtp_password_reset.py` (in `backend/tests/`) are interactive
   CLI probe scripts (collect zero pytest tests); run manually, never via pytest.
-- CI additionally verifies `alembic upgrade head` twice against a disposable PostgreSQL 16
+- This fork has no Alembic; the demo schema is created by SQLAlchemy at boot and the SQLite file is seeded by `backend/scripts/seed_demo_db.py`
   service container (idempotency + real PG DDL coverage). See `.github/workflows/ci-cd.yml`.
 - Set `GEMINI_MOCK_MODE=true` in `.env` to stub LLM calls during testing.
 
@@ -227,8 +222,8 @@ Always use **relative imports** within the `resume_pipeline` package.
 ### Database patterns
 
 - Use `joinedload` to avoid N+1 queries when accessing related models.
-- New routes go in `resume_pipeline/routers/` (one module per domain, shared helpers in `routers/deps.py`) with `@require_role('student'|'employer'|'college')` guard; `app.py` only wires routers and startup/shutdown.
-- Extend `resume_pipeline/db/` for new models; update `schemas.py` for new Pydantic shapes.
+- New routes go in `app/routers/` (one module per domain, shared helpers in `routers/deps.py`) with `@require_role('student'|'employer'|'college')` guard; `main.py` only wires routers and startup/shutdown.
+- Extend `app/db/` for new models; update `app/schemas.py` for new Pydantic shapes.
 - Tune weights/costs in `config.py` module constants (the former `constants.py` was merged there), not inline.
 
 ---
@@ -321,7 +316,7 @@ import StatusBadge from '../components/StatusBadge'
 |---|---|---|
 | Frontend (React) | Vercel | Static SPA deployment |
 | Backend (FastAPI) | AWS EC2 | FastAPI python service running in Docker container |
-| Database | Supabase | PostgreSQL instances on port `5432` / pooler port `6543` |
+| Database | SQLite file + Litestream (demo) / Supabase Postgres (production) | Demo: `DB_BACKEND=sqlite`, replicated to `gs://careersync-demo-uploads/sqlite` |
 
 ### AWS EC2 Backend Service
 
@@ -329,11 +324,11 @@ import StatusBadge from '../components/StatusBadge'
 - **Port mapping**: External port `8000` is bound to container port `8000`.
 - **`PG_DSN` is NOT set**: Derived dynamically from `PG_*` variables inside `config.py` using `quote_plus` to avoid issues with special password characters.
 
-### Vercel Frontend Service
+### Web service (Cloud Run)
 
-- **Build config**: `npm run build` with output directory set to `dist`.
-- **`vercel.json`**: Routing rules rewrite all paths back to `/index.html` to allow React Router SPA client routing.
-- **`VITE_API_URL`**: Defined inside Vercel Dashboard env vars to point to the public IP/DNS of the EC2 backend: `http://<ec2-ip>:8000`.
+- **Build**: `frontend/Dockerfile` — node:22-alpine builds the SPA, nginx:1.27-alpine serves it on port 8080 as a non-root user.
+- **SPA routing**: nginx `try_files … /index.html`; there is no `vercel.json` in this fork (Vercel was retired for the demo).
+- **`VITE_API_URL`**: baked at image build time with the Cloud Run API URL; `frontend/nginx.conf` also templates it into the CSP `connect-src` (`__API_ORIGIN__`), which is what made login work after the CSP blocked it.
 
 ### Supabase Database
 
@@ -347,7 +342,7 @@ import StatusBadge from '../components/StatusBadge'
 - **`config.py`** uses `model_config = SettingsConfigDict(env_file=None)` — pydantic-settings loads from OS environment variables injected into the container/shell on production.
 - **`db/`** uses `SQLAlchemy URL.create()` for Supabase connections to avoid string-parsing issues with special characters in passwords.
 - **`IS_SUPABASE`** flag in `config.py` is auto-detected from `PG_HOST` containing `supabase.co` or `supabase.com`; controls SSL mode and startup behaviour.
-- **Docker build context** is the repo root (`Dockerfile` at `backend/Dockerfile`); all `COPY` paths must use the `resume_pipeline/` prefix.
+- **Docker build context** is `backend/` (`-f backend/Dockerfile backend`); `COPY` paths are relative to it (`app/`, `requirements.txt`).
 - **Do not bake `.env` into the Docker image** — `.dockerignore` at repo root excludes it.
 
 ### Common Deployment Pitfalls

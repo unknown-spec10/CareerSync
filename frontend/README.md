@@ -82,4 +82,4 @@ VITE_API_URL=http://localhost:8000
 npm run build
 ```
 
-The build output goes to `dist/`, ready for deployment (Vercel SPA with `vercel.json` rewrites).
+The build output goes to `dist/`; the container image (`frontend/Dockerfile`) serves it with nginx and rewrites SPA routes to `index.html`. There is no `vercel.json` in this fork.

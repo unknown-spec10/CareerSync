@@ -32,8 +32,8 @@ Built to run as a single-instance Cloud Run demo, not as production:
 ### Student-Only Rebuild (October 2026) — Rule-Based Parser, Router Split, Scope Cut
 
 1. **Resume parser is now fully rule-based and offline**: `resume/` runs a deterministic pipeline (`ingest.py` → `preprocess_ocr.py` → `segmenter.py` → `extractors.py` → `rule_parser.py`, with `parse_service.py` kept as a thin facade). No LLM calls in the parse path, no network access, no `llm_groq.py`/`llm_gemini.py` (deleted), no Vision OCR (scanned pages use local RapidOCR with Tesseract fallback), and no `groq`/`google-genai` pip dependencies. Skill matching is rapidfuzz Pass-1 against a backfilled `skill_taxonomy.json`; unrecognized skills append to a `unrecognized_skills_review.jsonl` curation queue. The retired cloud-embedding Pass-2 in `skill_normalizer.py` was removed.
-2. **Backend split into routers**: the `app.py` monolith is now a thin composition root (app wiring + startup/shutdown only); all route handlers live in `resume_pipeline/routers/` (`auth`, `profile`, `resume`, `jobs`, `applications`, `recommendations`, `credits`, `rag`, `misc`) with shared helpers in `routers/deps.py`.
-3. **Student-scoped cut**: `resume_pipeline/repos/` (orphaned repository pattern) deleted; 15 employer/admin/mentor/analytics frontend pages deleted (Employer*, AdminDashboard, JobModerationPage, UserManagementPage, TalentPool*, ApplicantDetailsPage, JobApplicantsPage, InterviewFeedbackPage, InterviewSchedulerPage, RecruitmentAnalyticsPage, NetworkHubPage); uncalled backend routes removed. Kept set is student-scoped — see `docs_wiki/PAGE_API_AUDIT.md` for the Keep/Cut source list.
+2. **Backend split into routers**: the `app.py` monolith is now a thin composition root (app wiring + startup/shutdown only); all route handlers live in `app/routers/` (`auth`, `profile`, `resume`, `jobs`, `applications`, `recommendations`, `credits`, `admin`, `media`, `internal`) with shared helpers in `routers/deps.py`. (In this fork the backend was later flattened from `resume_pipeline/resume_pipeline/` to `backend/app/`, and RAG was removed.)
+3. **Student-scoped cut**: the orphaned `repos/` layer was deleted; 15 employer/admin/mentor/analytics frontend pages deleted (Employer*, AdminDashboard, JobModerationPage, UserManagementPage, TalentPool*, ApplicantDetailsPage, JobApplicantsPage, InterviewFeedbackPage, InterviewSchedulerPage, RecruitmentAnalyticsPage, NetworkHubPage); uncalled backend routes removed. Kept set is student-scoped — see `docs_wiki/PAGE_API_AUDIT.md` for the Keep/Cut source list.
 4. **Suites re-measured**: backend `160 passed, 1 skipped` (`pytest tests/ -q --ignore=tests/test_api.py` under mock mode); frontend `88 passed across 14 files` (`npm test`).
 
 ### Completion Cycle (August 2026) — Security, Reliability & Honesty Hardening
@@ -74,41 +74,34 @@ Full per-feature status, known limitations, and deferred backlog: **`docs_wiki/I
 ## 📂 Repository Layout
 
 ```
-Career Guidence/
-├── deploy/                     # Deployment helpers (manual GCP path; no EC2/AWS files)
-│   ├── docker/
-│   │   └── build-and-push.ps1/.sh    # Build & push the backend image (repo-root context)
-│   ├── gcp/
-│   │   ├── BRINGUP.md                # Manual GCE demo-VM bring-up (Secret Manager only)
-│   │   └── user-data.sh              # GCE startup script (non-secret config; no VM .env)
-│   └── scripts/                      # Empty (legacy redeploy/dual-DB scripts removed)
-├── docker-compose.yml          # Single backend-only compose: backend API on :8000 (Supabase DB, Vercel frontend)
-├── .env / .env.example         # Single env source (root only)
-├── backend/Dockerfile  # Backend-only image
-├── .dockerignore               # Single root ignore
-├── frontend/                   # React 18 + Vite 5 + Tailwind CSS + Framer Motion (JavaScript/JSX)
-│   ├── src/
-│   │   ├── components/         # Reusable UI (CreditWidget, ApplicationTracker, etc. with Portals)
-│   │   ├── pages/              # Core views (StudentDashboard, LearningPaths, Interview flows)
-│   │   ├── hooks/              # useAuth, useInterviewSession, useToast, SSE consumers
-│   │   └── config/             # API base URL / axios instance, constants
-├── resume_pipeline/            # FastAPI backend (Python 3.11)
-│   ├── alembic.ini + alembic/  # Migrations (0001–0007, additive/non-destructive)
-│   ├── resume_pipeline/        # Main package
-│   │   ├── app.py              # Thin composition root: app wiring, CORS, startup/shutdown, router registration
-│   │   ├── routers/            # All route handlers: auth, profile, resume, jobs, applications, recommendations, credits, rag, misc, admin (+ deps.py shared helpers)
-│   │   ├── db/                 # SQLAlchemy models (32 tables, 16 PG enums) + session helpers
-│   │   ├── config.py           # Pydantic v2 settings (environment-injected; APP_ENV gate) + tuning constants
-│   │   ├── admin_seed.py       # Idempotent ADMIN_EMAIL/ADMIN_PASSWORD seed on startup
-│   │   ├── auth.py             # JWT (+iat revocation), bcrypt, require_role guard
-│   │   ├── resume/        # Rule-based offline parsing: ingest, preprocess_ocr (RapidOCR/Tesseract), segmenter, extractors, rule_parser; parse_service.py facade; skill taxonomy + review queue
-│   │   ├── interview/          # DeepSeek (opencode) generation/scoring via llm_router + hardcoded fallback bank
-│   │   ├── core/               # CreditService (atomic spend/refunds), storage, rate limiter, llm_router
-│   │   ├── rag/                # BM25 + TF-IDF hybrid retrieval over repo docs, DeepSeek RAG Q&A via llm_router
-│   │   ├── recommendation/     # Staged student pipeline: retrieval.py (TF-IDF candidates) → ranking.py (heavy scorers) → reranking.py (business rules) → service.py facade (purposes: jobs/skill_gaps/digest); engine.py + recommendation_service.py are compat shims
-│   ├── tests/                  # Pytest suite incl. security/credits/interview regression tests
-│   └── scripts/                # Seeding, verification, legacy one-off migration scripts
-└── README.md
+CareerSync-demo/
+├── backend/                        # FastAPI backend (entry point app.main:app)
+│   ├── app/
+│   │   ├── main.py                 # Composition root: CORS, startup, routers, /health + /health/deep
+│   │   ├── routers/                # auth, profile, resume, jobs, applications, recommendations,
+│   │   │                           #   credits, admin, media (avatar proxy), internal (Cloud Tasks)
+│   │   ├── core/                   # config, storage (local + GCS), llm_router (with call budget),
+│   │   │                           #   rate limiter (DB-backed), interfaces
+│   │   ├── db/                     # SQLAlchemy models + session; Postgres or SQLite via DB_BACKEND
+│   │   ├── resume/                 # rule-based offline parsing pipeline
+│   │   ├── recommendation/         # retrieval → ranking → reranking → service
+│   │   ├── interview/ learning/    # interview flows, learning paths
+│   │   └── tasks/                  # Cloud Tasks parse dispatch
+│   ├── scripts/                    # seed_demo_db.py, set_demo_password.py, verify_llm_cost_guards.py, …
+│   ├── tests/
+│   ├── data/demo.db                # seeded SQLite slice, baked into the image
+│   ├── docker-entrypoint.py        # Secret Manager load, Litestream restore, storage probe
+│   └── Dockerfile                  # multi-stage; ships the litestream binary
+├── frontend/                       # React 18 + Vite 5 + Tailwind
+│   ├── src/app/                    # app shell, routing, providers
+│   ├── src/features/               # feature modules (auth, student, employer, admin…)
+│   ├── src/shared/                 # shared UI, hooks, API client
+│   ├── nginx.conf                  # SPA fallback + CSP with __API_ORIGIN__ substitution
+│   └── Dockerfile                  # node build → nginx serve on :8080
+├── deploy/cloudrun/                # deploy.sh (canary + traffic gate) and its README
+├── docker-compose.local.yml        # local profile: API :8000, web :8090, SQLite
+├── .env.example                    # env template (never commit .env)
+└── docs_wiki/                      # architecture, operations, deployment notes
 ```
 
 ---
@@ -120,14 +113,14 @@ Career Guidence/
 - **Rule-based resume parser (offline, zero LLM calls)**: deterministic `ingest → preprocess_ocr → segmenter → extractors → rule_parser` pipeline; scanned PDFs via local RapidOCR/Tesseract; rapidfuzz skill matching against the taxonomy
 - **DeepSeek via OpenCode (required for chat)**: interview question generation/evaluation, learning-path structuring, RAG answers, and recommendation explanations via the single-provider `llm_router` (exactly one attempt per call; failures raise and callers recover via question bank / template / offline paths); the resume parser does not use it
 - **Groq (STT only)**: Whisper transcription via `llm_router.transcribe_audio`
-- **SQLAlchemy 2.0**: Modern database mapper
-- **Alembic**: Additive, non-destructive schema migrations (`alembic upgrade head`)
-- **psycopg2-binary**: PostgreSQL adapter
-- **PGVector**: Database vector columns used as embedding caches for the recommendation pipeline and semantic candidate search (similarity is computed in application code, not via in-database ANN queries)
-- **BM25 + TF-IDF Hybrid Retrieval**: Custom in-memory retrieval engine powering the RAG Q&A assistant over project documentation (no external vector DB)
+- **SQLAlchemy 2.0**: ORM and schema creation; no Alembic in this fork — the demo schema is created at boot and the SQLite file is rebuilt by `backend/scripts/seed_demo_db.py`
+- **SQLite (demo profile)**: `DB_BACKEND=sqlite`; embeddings are stored as JSON because SQLite has no vector type. Postgres deployments still use pgvector columns
+- **Litestream**: streams the SQLite WAL to `gs://careersync-demo-uploads/sqlite` (~1 s RPO, 24 h snapshots, 72 h retention) and restores on cold start
+- **Google Cloud Storage**: resume uploads (`resumes/`, 30-day lifecycle) and the SQLite replica
+- **Cloud Tasks**: resume parsing is dispatched as a task, because Cloud Run throttles CPU after the response returns
 - **Pydantic v2**: Structured runtime validation and settings management
 - **JWT + bcrypt**: Token-based authentication; tokens embed `iat` and are revoked after password change/reset
-- **smtplib**: Automated email verification with 6-digit verification code workflow
+- **smtplib**: verification and password-reset mail over STARTTLS on port 587 (465 hangs on the VM), sender from `GMAIL_USER`, password from Secret Manager
 
 ### Frontend
 - **React 18**: Dynamic component-driven interface
@@ -147,9 +140,18 @@ For a detailed multi-node deployment walkthrough, please review **`docs_wiki/arc
 ### ⚡ 5-Minute Local Dev Setup
 
 #### 1. Backend Server Setup
-Ensure PostgreSQL is running locally, then execute in Windows Command Prompt:
+The backend lives in `backend/` (entry point `app.main:app`). The fastest path is
+the local Docker profile — it uses SQLite, so there is no database to install:
+
+```bash
+docker compose -f docker-compose.local.yml up --build
+# api  http://localhost:8000
+# web  http://localhost:8090
+```
+
+For a bare venv instead:
 ```cmd
-cd "resume_pipeline"
+cd backend
 python -m venv ..\myenv
 call ..\myenv\Scripts\activate.bat
 pip install -r requirements.txt
@@ -181,20 +183,25 @@ FRONTEND_URL=http://localhost:3000
 CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 ```
 
-#### 3. Initialize & Seed PostgreSQL Database
+#### 3. Prepare the Database
+The demo profile ships a seeded SQLite file, so nothing to migrate:
+
 ```cmd
-alembic upgrade head                 :: create/evolve schema (SAFE — never drops data)
-python scripts/seed_database.py      :: sample users/jobs/applications
-python scripts/seed_canonical_skills.py  :: skill taxonomy + runtime config keys
-python scripts/verify_data.py        :: integrity check
+python backend/scripts/seed_demo_db.py   :: rebuild data/demo.db from production sample
 ```
 
-> `scripts/init_db.py` **drops and recreates the entire schema** — development only, never against a real database.
+The schema is created by SQLAlchemy on first boot (`DB_BACKEND=sqlite`,
+`SQLITE_PATH`). Alembic was dropped from this fork — the demo never migrates an
+existing database; the file is rebuilt instead.
 
 #### 4. Run Development Server
 ```cmd
+cd backend
 uvicorn app.main:app --reload --port 8000
 ```
+
+Health: `GET /health` is a static probe; `GET /health/deep` also checks the
+database and the storage backend and answers **503** when either is broken.
 
 #### 5. Frontend UI Setup
 Open a separate terminal window and execute:
@@ -209,35 +216,51 @@ npm run dev
 
 ---
 
-## ☁️ Deployment (GCP VM backend + Vercel frontend)
+## ☁️ Deployment (Cloud Run — this fork)
 
-The documented deploy path is the manual GCE bring-up in
-**`deploy/gcp/BRINGUP.md`** (e2-small, backend-only VM; Supabase stays external;
-frontend stays on Vercel).
+Two Cloud Run services, no VM, no Caddy, no DuckDNS, no Postgres:
 
-**Secrets (firm rule):** the VM keeps **no `.env` file**. Non-secret config is
-exported by `deploy/gcp/user-data.sh`; credentials are read inside the container
-at start by `resume_pipeline/docker-entrypoint.py` from **GCP Secret Manager**
-(`GCP_PROJECT` set → load `projects/$GCP_PROJECT/secrets/<NAME>/versions/latest`
-as the VM service account, fail loudly naming a missing secret). With
-`GCP_PROJECT` unset the entrypoint execs straight through, so local
-`docker compose --env-file .env up` is unchanged.
+| Service | Image source | Notes |
+|---|---|---|
+| `careersync-api` | Docker Hub `deepdocker2023/careersync-api` | SQLite file + Litestream replica, `--max-instances=1` |
+| `careersync-web` | Artifact Registry (only image kept there) | nginx serving the built SPA |
 
-Secret **names** (values never committed): `PG_PASSWORD`, `SECRET_KEY`,
-`ADMIN_EMAIL`, `ADMIN_PASSWORD` (required) plus optional `OPENCODE_API_KEY`,
-`GROQ_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_SEARCH_API_KEY`,
-`GOOGLE_CLIENT_SECRET`, `YOUTUBE_DATA_API_KEY`, `GMAIL_APP_PASSWORD`.
+**Live**
+- web `https://careersync-web-vhkjwky42a-uc.a.run.app`
+- api `https://careersync-api-vhkjwky42a-uc.a.run.app`
 
-**Vercel environment variables** (frontend project, Production): `VITE_API_URL`
-= backend origin, optionally `VITE_API_BASE_URL` (takes precedence in
-`frontend/src/config/api.js`). No other `VITE_*` variables are read. Build:
-`npm run build` → `dist`, SPA rewrites from `frontend/vercel.json`.
+**Why SQLite**: the demo reads a seeded file instead of Supabase Postgres — dashboards
+answered in 3–26 ms instead of 0.5–3 s over the 140–160 ms RTT. Durability comes from
+**Litestream**, which streams the SQLite WAL to `gs://careersync-demo-uploads/sqlite`
+(snapshot every 24 h, 72 h retention) and restores on cold start. Uploaded files go to
+the same bucket under `resumes/`.
+
+`deploy/cloudrun/deploy.sh` is the one-shot releaser: it builds and pushes both images,
+deploys a revision **without traffic** behind a canary tag, health-checks it at
+`/health` + `/health/deep`, and only then shifts traffic — rolling back if the shift
+does not serve 200. See `deploy/cloudrun/README.md` for the registry split and why the
+API image cannot live in Artifact Registry's mirror path.
+
+**Secrets**: no `.env` on the deployed services. Non-secret config is passed with
+`--env-vars-file`; credentials come from **Secret Manager** via `--set-secrets`
+(`SECRET_KEY`, `ADMIN_PASSWORD`, `OPENCODE_API_KEY`, `GROQ_API_KEY`,
+`GOOGLE_API_KEY`, `GOOGLE_SEARCH_API_KEY`, `GOOGLE_CLIENT_SECRET`,
+`GMAIL_APP_PASSWORD`, `YOUTUBE_DATA_API_KEY`).
+
+**Email**: verification and password-reset mail is sent over **STARTTLS on port 587**
+(465 is blocked outbound on the production VM, and Cloud Run instances hang on it).
+Sender address is `GMAIL_USER`; the app password lives only in Secret Manager.
+
+**Health & monitoring**: `/health` (static) and `/health/deep` (database + storage,
+503 on failure). Both demo endpoints and the production API are watched by Cloud
+Monitoring uptime checks every 60 s, with alert policies for check failure and for
+API 5xx spikes.
 
 ---
 
 ## 📊 Database Schema Summary
 
-The relational layout consists of **31 PostgreSQL tables** built using SQLAlchemy (16 native PG enums):
+The relational layout consists of **31 tables** built with SQLAlchemy (16 enums, native `ENUM` on Postgres and `VARCHAR` + check on the SQLite demo profile):
 
 *   **Core Accounts**: `users`, `applicants`, `uploads`, `llm_parsed_records`
 *   **Vector & Taxonomy**: `embeddings_index`, `applicant_embeddings`, `job_embeddings`, `job_embeddings_cache`, `canonical_skills`
@@ -286,7 +309,7 @@ npm run build
 
 Highlights: security perimeter, credit concurrency races, interview lifecycle/abandon beacon, evaluation recovery, rule-based parser golden/section/extractor bars, Alembic migration chain, plus Vitest (88 tests, 14 files) coverage of login, protected routes, credit widget, application tracker, interview session hooks, results polling, skill-gap → learning-path flow, and jobs/results pages. The employer/admin talent-search and user-management surfaces and their tests were removed in the October 2026 student-scope cut.
 
-> `tests/test_api.py` is a live OpenCode connectivity smoke test — excluded from CI by design. CI additionally validates `alembic upgrade head` against disposable PostgreSQL. See `docs_wiki/operations/testing.md`.
+> `tests/test_api.py` is a live OpenCode connectivity smoke test — excluded from CI by design. This fork has no Alembic: the demo schema is created by SQLAlchemy on boot and `backend/scripts/seed_demo_db.py` rebuilds the file. See `docs_wiki/operations/testing.md`.
 
 ---
 
