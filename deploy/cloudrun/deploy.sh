@@ -113,17 +113,62 @@ docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --o
 docker tag "${DH}/${API_IMAGE}:latest" "${DH}/${API_IMAGE}:${TAG}"
 docker push "${DH}/${API_IMAGE}:${TAG}"
 
-write_env_file "" ""
+# Reuse the URLs the services already publish. Re-running `gcloud run services
+# update` after the web deploy used to create a second API revision, which meant
+# a second instance restore + a second Litestream generation on every release.
+EXISTING_API_URL="$(gcloud run services describe "$API_SERVICE" --region "$REGION"   --format='value(status.url)' 2>/dev/null || true)"
+EXISTING_WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION"   --format='value(status.url)' 2>/dev/null || true)"
+write_env_file "$EXISTING_API_URL" "$EXISTING_WEB_URL"
+
+# Deploy a revision without traffic, prove it healthy, then shift traffic.
+#
+# Why: Cloud Run keeps the old revision alive while the new one boots. With a
+# SQLite file behind Litestream, both instances restore the database and start
+# their own replica generation, so a revision that comes up broken is only
+# discovered after users hit it. Routing 0% first means the old revision keeps
+# serving (and keeps writing) until the new one has answered a real health
+# check, and the shift is a single atomic step.
+deploy_traffic_gated() {
+  local service="$1" image="$2" tag="$3"; shift 3
+  local revision canary_url status deep
+
+  log "deploying ${service} without traffic (canary tag ${tag})"
+  gcloud run deploy "$service" --image "$image" --region "$REGION"     --no-traffic --tag "$tag" "$@" --quiet >/dev/null
+
+  revision="$(gcloud run services describe "$service" --region "$REGION"     --format='value(status.latestCreatedRevisionName)')"
+  log "waiting for ${revision} to become ready"
+  for _ in $(seq 1 60); do
+    status="$(gcloud run revisions describe "$revision" --region "$REGION"       --format='value(status.conditions[0].status)' 2>/dev/null || echo "")"
+    [ "$status" = "True" ] && break
+    sleep 5
+  done
+  [ "$status" = "True" ] || { log "FAILED: ${revision} never became ready"; return 1; }
+
+  canary_url="$(gcloud run services describe "$service" --region "$REGION"     --format="value(status.traffic[?tag='${tag}'].url)" 2>/dev/null || true)"
+  if [ -n "$canary_url" ]; then
+    for path in /health /health/deep; do
+      deep="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
+      log "canary ${path} -> ${deep}"
+      if [ "$path" = "/health" ] && [ "$deep" != "200" ]; then
+        log "FAILED: ${revision} unhealthy at ${canary_url}${path}; leaving traffic on the old revision"
+        return 1
+      fi
+    done
+  fi
+
+  log "shifting 100% traffic to ${revision}"
+  gcloud run services update-traffic "$service" --region "$REGION" --to-latest --quiet >/dev/null
+  gcloud run services update-traffic "$service" --region "$REGION" --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
+}
+
 log "deploying ${API_SERVICE}"
-gcloud run deploy "$API_SERVICE" \
-  --image "${DH}/${API_IMAGE}:${TAG}" --region "$REGION" \
+deploy_traffic_gated "$API_SERVICE" "${DH}/${API_IMAGE}:${TAG}" "api${TAG//[-.]/}" \
   --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
   --allow-unauthenticated --port 8080 \
   --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
   --min-instances 0 --max-instances 1 \
   --env-vars-file "$OUT_DIR/env.api.yaml" \
-  --set-secrets "$SECRETS" --quiet
-
+  --set-secrets "$SECRETS"
 API_URL="$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.url)')"
 log "api url ${API_URL}"
 
@@ -141,18 +186,22 @@ docker push "${AR_WEB}/web:${TAG}"
 docker push "${AR_WEB}/web:latest"
 
 log "deploying ${WEB_SERVICE}"
-gcloud run deploy "$WEB_SERVICE" \
-  --image "${AR_WEB}/web:${TAG}" --region "$REGION" \
+deploy_traffic_gated "$WEB_SERVICE" "${AR_WEB}/web:${TAG}" "web${TAG//[-.]/}" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
-  --min-instances 0 --max-instances 3 --quiet
+  --min-instances 0 --max-instances 3
 
 WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION" --format='value(status.url)')"
 log "web url ${WEB_URL}"
 
-log "updating ${API_SERVICE} env with final URLs"
-write_env_file "$API_URL" "$WEB_URL"
-gcloud run services update "$API_SERVICE" --region "$REGION" \
-  --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
+if [ -z "$EXISTING_API_URL" ] || [ -z "$EXISTING_WEB_URL" ] ||
+   [ "$EXISTING_API_URL" != "$API_URL" ] || [ "$EXISTING_WEB_URL" != "$WEB_URL" ]; then
+  log "service URLs changed - updating ${API_SERVICE} env (one extra revision)"
+  write_env_file "$API_URL" "$WEB_URL"
+  gcloud run services update "$API_SERVICE" --region "$REGION" \
+    --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
+else
+  log "service URLs unchanged - no extra API revision needed"
+fi
 
 cat <<EOF
 
