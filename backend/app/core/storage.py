@@ -233,11 +233,16 @@ class GCSFileStorage(FileStorage):
 
 
     def healthcheck(self):
-        """Verify the bucket is reachable with the current credentials."""
+        """Verify the bucket is readable with the current credentials.
+
+        Uses a one-object listing rather than bucket metadata: the runtime
+        account holds object permissions, not storage.buckets.get, and a probe
+        that needs a permission the app never uses would report a healthy
+        deployment as broken.
+        """
         try:
-            if self.bucket.exists():
-                return True, f"bucket {self.bucket_name} reachable"
-            return False, f"bucket {self.bucket_name} missing"
+            next(iter(self.bucket.list_blobs(max_results=1)), None)
+            return True, f"bucket {self.bucket_name} readable"
         except Exception as exc:  # noqa: BLE001
             return False, f"bucket {self.bucket_name}: {exc}"
 
