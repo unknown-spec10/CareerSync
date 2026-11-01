@@ -257,9 +257,10 @@ class GCSFileStorage(FileStorage):
             # Workload/service-account credentials from the metadata server carry
             # a token but no private key, so the signature has to come from the
             # IAM SignBlob API: pass the identity and its access token explicitly.
+            from google import auth as google_auth
             from google.auth.transport import requests as google_requests
 
-            creds, _ = _google_auth().default()
+            creds, _ = google_auth.default()
             if not getattr(creds, "token", None):
                 creds.refresh(google_requests.Request())
             sa_email = getattr(creds, "service_account_email", None)
