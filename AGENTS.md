@@ -101,7 +101,7 @@ npm run lint     # ESLint (zero warnings tolerance)
 ### Run all backend tests
 
 ```powershell
-# From backend/ with venv active — matches CI exactly
+# From backend/ with venv active — there is no CI, this is the release check
 $env:GEMINI_MOCK_MODE="true"; $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py    # Quiet (canonical)
 pytest tests/ -v                               # Verbose
@@ -154,7 +154,7 @@ pytest tests/test_parsing.py::test_cgpa_normalization -v -s
 
 ```powershell
 # From frontend/
-npm test          # Single run (matches CI)
+npm test          # Single run (release gate)
 npm run test:watch
 ```
 

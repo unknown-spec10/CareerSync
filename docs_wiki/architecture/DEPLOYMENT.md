@@ -277,7 +277,7 @@ This pulls the updated Docker Hub image and restarts the backend service cleanly
 ---
 
 ### 6. GitHub Actions Keep-Alive
-To prevent Supabase's free tier database from sleeping and organization projects from getting suspended due to inactivity, a workflow cron job is configured at `.github/workflows/keep-supabase-alive.yml`.
+To prevent Supabase's free tier database from sleeping and organization projects from getting suspended due to inactivity, a workflow cron job used to handle this; it was deleted with the rest of `.github/workflows/`.
 
 Ensure the curl command inside is set to ping your EC2 backend health check:
 ```yaml
@@ -287,31 +287,10 @@ Ensure the curl command inside is set to ping your EC2 backend health check:
 
 ---
 
-### 8. GitHub Actions CI/CD Pipeline Automation
-We have established a fully automated CI/CD pipeline at `.github/workflows/ci-cd.yml` that handles testing, building, and automated deployments.
-
-#### Pipeline Flow:
-1. **Frontend CI (Tests, Lint & Build)**: Verifies frontend changes on all Pull Requests and Pushes targeting `main` by installing dependencies, running the Vitest suite (`npm test`), checking code quality (`eslint`), and verifying compilation (`vite build`).
-2. **Backend CI (Tests & Migrations)**: Sets up Python 3.11, caches packages, installs the Python deps (ONNX Runtime embedding backend, no deep-learning framework), and runs the pytest suite under mock LLM conditions (`GEMINI_MOCK_MODE=true`) with the in-memory SQLite stub (`CI_SKIP_DB_VALIDATION=true`). Only `test_api.py` is excluded — it is a live OpenCode API connectivity smoke test, not a deterministic suite. A second step then verifies the full Alembic migration chain (`0001 → head`, run twice for idempotency) against a disposable PostgreSQL 16 service container, exercising PG-specific DDL that SQLite cannot.
-3. **Docker Build & Push**: On merging/pushing to the `main` branch, it builds the backend Docker image and pushes it to Docker Hub under two tags: `:latest` and a unique commit SHA tag `:${{ github.sha }}`.
-4. **EC2 SSH Deploy (DISABLED)**: The `ec2-deploy` job is parked with `if: false`
-   in `.github/workflows/ci-cd.yml` — `deploy/aws/` and
-   `deploy/docker/docker-compose.prod.yml` were deleted, and there is no
-   automated GCP equivalent (no new CI infrastructure invented). The documented
-   deploy path is the manual GCE bring-up in `deploy/gcp/BRINGUP.md` (root
-   `.env` + root `docker-compose.yml` + `backend/Dockerfile`). The
-   disabled job's reference script is kept updated to that layout
-   (`docker compose --env-file .env pull` / `up -d --force-recreate`, 30 s
-   wait, non-fatal `verify_data.py` check).
-
-#### Required GitHub Secrets:
-To activate this pipeline, navigate to your GitHub Repository -> **Settings -> Secrets and variables -> Actions** and create the following **Repository Secrets**:
-* `DOCKER_HUB_USERNAME`: Your Docker Hub username.
-* `DOCKER_HUB_TOKEN`: A Personal Access Token (PAT) generated in Docker Hub settings.
-* `EC2_HOST` / `EC2_USERNAME` / `EC2_SSH_KEY` (+ `EC2_DEPLOY_DIR`): Only consumed by the **disabled** `ec2-deploy` reference job and the keep-alive ping — not needed for the GCP manual path.
-
----
-
+### 8. Release process (manual — no CI)
+`.github/workflows/` was removed in both repositories. This fork releases with
+`deploy/cloudrun/deploy.sh` (canary deploy + traffic gate); the production repo builds and
+pushes the image by hand and pulls it on the VM. Tests are run locally before either.
 ## 🚦 Pre-Deployment Checklist
 
 Before promoting any build to production, ensure:

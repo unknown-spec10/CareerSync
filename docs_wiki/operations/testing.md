@@ -1,6 +1,6 @@
 # Testing & Verification
 
-Authoritative guide to running and understanding the test suites for the Career Guidance AI System — locally and in CI.
+Authoritative guide to running and understanding the test suites for the Career Guidance AI System. This fork has no CI: every suite here is run locally before a release.
 
 ---
 
@@ -19,7 +19,7 @@ Tests live in `backend/tests/`. Most suites are deterministic unit/regression te
 ### Canonical Commands (from `resume_pipeline/`, venv active)
 
 ```powershell
-# Full suite minus the live-API smoke test (matches CI)
+# Full suite minus the live-API smoke test (release gate)
 $env:GEMINI_MOCK_MODE="true"; $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 
