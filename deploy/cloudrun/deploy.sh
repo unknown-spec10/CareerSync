@@ -4,7 +4,7 @@
 #   ./deploy/cloudrun/deploy.sh    # build both images locally, push to Docker Hub,
 #                                 # deploy Cloud Run from docker.io
 #
-# Demo profile facts (see docs_wiki/CLOUDRUN-MIGRATION.md):
+# Demo profile facts (see docs/operations/deployment.md):
 #   * SQLite database baked into the image, copied to /tmp at boot
 #   * therefore max-instances = 1 and writes are lost on restart
 #   * resume parsing runs inside the upload request (no Cloud Tasks, no queue)
@@ -62,8 +62,7 @@ gcloud projects add-iam-policy-binding "$PROJECT" --quiet \
 CONFIG_KEYS="APP_ENV GOOGLE_CLIENT_ID GOOGLE_SEARCH_ENGINE_ID ADMIN_EMAIL GMAIL_USER \
 OPENCODE_API_BASE_URL OPENCODE_CHAT_MODEL MODEL_CHAT_PRIMARY_PROVIDER MODEL_CHAT_PRIMARY_NAME \
 MODEL_EXPLAIN_PRIMARY_PROVIDER MODEL_EXPLAIN_PRIMARY_NAME MODEL_STT_PROVIDER MODEL_STT_NAME \
-EMBEDDING_MODEL SEMANTIC_MATCHING_ENABLED SEMANTIC_SIMILARITY_THRESHOLD \
-MAX_RECOMMENDATIONS MAX_PARSE_TOKENS"
+EMBEDDING_MODEL MAX_RECOMMENDATIONS"
 
 write_env_file() { # $1=api url (may be empty)  $2=web url (may be empty)
   local api_url="$1" web_url="$2" f="$OUT_DIR/env.api.yaml"
@@ -83,10 +82,10 @@ STORAGE_BACKEND: "gcs"
 GCS_BUCKET_NAME: "careersync-demo-uploads"
 GCS_PROJECT_ID: "${PROJECT}"
 FILE_STORAGE_PATH: "/tmp/raw_files"
-# Demo profile: parse inline in the upload request. BackgroundTasks and Cloud
-# Tasks both need CPU outside a request, which Cloud Run throttles away.
+# Demo profile: no external queue exists — parsing runs inside the request and
+# POST /parse/{applicant_id}. BackgroundTasks and Cloud Tasks both need CPU
+# outside a request, which Cloud Run throttles away.
 ASYNC_PARSE_ENABLED: "false"
-CLOUD_TASKS_ENABLED: "false"
 RATE_LIMIT_DB_BACKED: "true"
 # Litestream: restore on boot, stream WAL segments continuously. Without this
 # every cold start would reset the demo to the baked snapshot.
@@ -155,10 +154,21 @@ deploy_traffic_gated() {
     log "WARN: tag ${tag} has no URL yet; cannot pre-check the canary"
   fi
   if [ -n "$canary_url" ]; then
+    # The shallow probe must answer immediately; the deep probe exercises the database and
+    # the storage backend, which can take a few seconds after the revision reports Ready, so
+    # it is polled. Both are gating: a revision whose database or storage mount is broken
+    # looks perfectly healthy on /health alone.
     for path in /health /health/deep; do
-      deep="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
-      log "canary ${path} -> ${deep}"
-      if [ "$path" = "/health" ] && [ "$deep" != "200" ]; then
+      code="000"
+      attempts=1
+      [ "$path" = "/health/deep" ] && attempts=6
+      for attempt in $(seq 1 "$attempts"); do
+        code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
+        [ "$code" = "200" ] && break
+        [ "$attempt" -lt "$attempts" ] && sleep 10
+      done
+      log "canary ${path} -> ${code}"
+      if [ "$code" != "200" ]; then
         log "FAILED: ${revision} unhealthy at ${canary_url}${path}; leaving traffic on the old revision"
         return 1
       fi
