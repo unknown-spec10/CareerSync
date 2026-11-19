@@ -22,6 +22,7 @@ from app.recommendation.aggregator import (
 )
 from app.recommendation.embedder import Embedder, GeminiEmbeddingUnavailable
 from app.recommendation.ranking import run_pipeline_for_applicant_job, compute_recommendations
+from app.core.time import utcnow
 
 
 class MockJob:
@@ -35,7 +36,7 @@ class MockJob:
         self.work_type = work_type
         self.min_experience_years = min_experience_years
         self.min_cgpa = min_cgpa
-        self.created_at = created_at or datetime.datetime.utcnow()
+        self.created_at = created_at or utcnow()
         self.applications = applications or []
         self.optional_skills = optional_skills or []
         self.status = "approved"
@@ -119,11 +120,11 @@ def test_personalization_scorer():
     fb1 = UserFeedback(applicant_id=10, job_id=1, action_type="apply")
     fb2 = UserFeedback(applicant_id=10, job_id=2, action_type="dismiss")
     
-    job1 = MockJob(1, "Backend Developer", "python postgresql", [], created_at=datetime.datetime.utcnow())
+    job1 = MockJob(1, "Backend Developer", "python postgresql", [], created_at=utcnow())
     job1.meta = MagicMock()
     job1.meta.tags = ["python", "backend"]
     
-    job2 = MockJob(2, "Frontend Developer", "react css html", [], created_at=datetime.datetime.utcnow())
+    job2 = MockJob(2, "Frontend Developer", "react css html", [], created_at=utcnow())
     job2.meta = MagicMock()
     job2.meta.tags = ["react", "frontend"]
     
@@ -151,7 +152,7 @@ def test_personalization_scorer():
         title="Senior Backend Python Engineer",
         description="Write backend code in Python",
         required_skills=[],
-        created_at=datetime.datetime.utcnow()
+        created_at=utcnow()
     )
     candidate_job_positive.meta = MagicMock()
     candidate_job_positive.meta.tags = ["python", "backend"]
@@ -164,7 +165,7 @@ def test_personalization_scorer():
         title="Junior React Frontend Developer",
         description="Saves details in UI",
         required_skills=[],
-        created_at=datetime.datetime.utcnow()
+        created_at=utcnow()
     )
     candidate_job_negative.meta = MagicMock()
     candidate_job_negative.meta.tags = ["react", "frontend"]
@@ -180,8 +181,8 @@ def test_temporal_scorer():
     scorer = TemporalScorer()
     
     # 1. Freshness Score
-    fresh_time = datetime.datetime.utcnow()
-    old_time = datetime.datetime.utcnow() - datetime.timedelta(days=30)
+    fresh_time = utcnow()
+    old_time = utcnow() - datetime.timedelta(days=30)
     
     score_fresh = scorer.freshness_score(fresh_time)
     score_old = scorer.freshness_score(old_time)
@@ -191,7 +192,7 @@ def test_temporal_scorer():
     
     # 2. Demand Modifier
     job_high_demand = MockJob(1, "Software Dev", "", [], applications=[1]*25)
-    job_low_demand = MockJob(2, "Old Dev", "", [], created_at=datetime.datetime.utcnow() - datetime.timedelta(days=50))
+    job_low_demand = MockJob(2, "Old Dev", "", [], created_at=utcnow() - datetime.timedelta(days=50))
     job_neutral = MockJob(3, "Neutral Dev", "", [], applications=[1]*5)
     
     assert scorer.demand_modifier(job_high_demand) == 0.05

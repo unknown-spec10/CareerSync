@@ -3,7 +3,6 @@ Interview System v2 — Background Evaluator
 Runs answer evaluation asynchronously via FastAPI BackgroundTasks.
 Also provides streaming generators for hints and per-question feedback.
 """
-import datetime
 import json
 import logging
 import random
@@ -17,6 +16,7 @@ from ..core.llm_router import llm_router
 from .common import MAX_EVAL_RETRIES
 from .prompts import EVALUATION_PROMPT, HINT_PROMPT, PERSONA_PROMPTS
 from .service import build_conversation_history
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ def run_evaluation(
         answer.strength = evaluation.get("strength", "")
         answer.missing_concepts = evaluation.get("missing_concepts", [])
         answer.status = "evaluated"
-        answer.evaluated_at = datetime.datetime.utcnow()
+        answer.evaluated_at = utcnow()
 
         # Populate hint only for weak answers (score < LOW_THRESHOLD)
         low_thresh = INTERVIEW_CONFIG_V2["ADAPTIVE_LOW_THRESHOLD"] / 100
@@ -197,7 +197,7 @@ def run_evaluation(
                     
                     session_obj.overall_score = overall
                     session_obj.status = "completed"
-                    session_obj.completed_at = datetime.datetime.utcnow()
+                    session_obj.completed_at = utcnow()
                     db.commit()
                     
                     from .candidate_intelligence import generate_longitudinal_profile

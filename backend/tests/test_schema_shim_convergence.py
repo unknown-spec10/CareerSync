@@ -9,6 +9,9 @@ Three guarantees are pinned here:
   filters on, instead of relying on the startup shim to add them later;
 * ``ensure_schema_shims`` is idempotent and, on a database built by
   ``create_all``, a no-op: same index set before and after;
+* the three retired tables (``interview_schedules``, ``interview_feedbacks``,
+  ``skill_assessments``) are gone from a fresh database and dropped by the shim
+  on an existing one, so a replica converges to the same 26-table schema;
 * the eleven settings the audit flagged as inert are gone from ``Settings`` —
   except ``SEMANTIC_SIMILARITY_THRESHOLD``, which a probe genuinely reads.
 
@@ -63,6 +66,15 @@ UNIQUE_INDEXES = {
     "applicants": "uq_applicants_user_id",
 }
 
+# Tables whose models were deleted because nothing in app/, scripts/ or tests/
+# read or wrote them. A fresh database must not create them, and the shim must
+# drop them from a database (or Litestream replica) that still carries them.
+RETIRED_TABLES = (
+    "interview_feedbacks",
+    "interview_schedules",
+    "skill_assessments",
+)
+
 
 def _private_engine():
     """A private, connection-backed in-memory database for one test only."""
@@ -97,6 +109,15 @@ def _all_indexes(engine) -> set[tuple[str, str]]:
             text("SELECT name, tbl_name FROM sqlite_master WHERE type='index'")
         ).all()
     return {(name, table) for name, table in rows}
+
+
+def _table_names(engine) -> set[str]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table' "
+                 "AND name NOT LIKE 'sqlite_%'")
+        ).all()
+    return {row[0] for row in rows}
 
 
 # --------------------------------------------------------------- create_all
@@ -207,6 +228,50 @@ def test_shim_repairs_a_database_that_predates_the_indexes(fresh_engine):
         assert _index_rows(fresh_engine, table)[index_name] == 1, (
             f"{index_name} was repaired but is not UNIQUE"
         )
+
+
+# --------------------------------------------------------------- retired tables
+
+
+def test_create_all_does_not_create_retired_tables(fresh_engine):
+    present = _table_names(fresh_engine)
+    for table in RETIRED_TABLES:
+        assert table not in present, (
+            f"{table} has no reader and no writer; create_all must not recreate it"
+        )
+
+
+def test_retired_model_classes_are_not_exported():
+    import app.db as db_package
+
+    for name in ("InterviewSchedule", "InterviewFeedback", "SkillAssessment"):
+        assert not hasattr(db_package, name), f"app.db still exports {name}"
+
+
+def test_shim_drops_retired_tables_and_converges(fresh_engine):
+    """An existing database still carrying the dead tables must end up with exactly
+    the tables the models define — no dead table left, no live one dropped."""
+    with fresh_engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE interview_schedules ("
+            "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
+        ))
+        connection.execute(text(
+            "CREATE TABLE interview_feedbacks ("
+            "id INTEGER NOT NULL PRIMARY KEY, "
+            "interview_schedule_id INTEGER REFERENCES interview_schedules (id))"
+        ))
+        connection.execute(text(
+            "CREATE TABLE skill_assessments ("
+            "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
+        ))
+    assert set(RETIRED_TABLES) <= _table_names(fresh_engine)
+
+    ensure_schema_shims(fresh_engine)
+
+    assert _table_names(fresh_engine) == set(Base.metadata.tables), (
+        "the shim must drop the retired tables and leave every live table alone"
+    )
 
 
 # --------------------------------------------------------------- settings list

@@ -36,7 +36,7 @@ npm test
 | `SECRET_KEY` (32+ chars) | JWT signing key | yes for stable tokens; without it `backend/app/auth.py` signs with a per-process ephemeral key |
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
-Measured 2026-11-18, Python 3.12, venv from `backend/requirements-dev.txt`: **536 passed,
+Measured 2026-11-18, Python 3.12, venv from `backend/requirements-dev.txt`: **569 passed,
 1 skipped**, exit 0, in about 1m50s. The skip is
 `tests/test_google_search.py::test_google_search_credentials`, a live Google Custom Search
 call that only runs when `RUN_LIVE_SEARCH=1` is set — it is an integration probe, not part of
@@ -55,7 +55,7 @@ quoting.
 
 ## Backend suites
 
--1 suite files (excluding the live-key `test_api.py`), all in `backend/tests/`. Adding
+70 suite files (excluding the live-key `test_api.py`), all in `backend/tests/`. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
 `app.interview` package initialiser imported the learning router back — so single-module runs
 were unreliable until that cycle was removed; `pytest tests/test_learning_path.py` alone now
@@ -172,7 +172,7 @@ change what the page claims.
 sit next to the code they cover. The `@` alias to `src/` exists in this config only —
 application code uses relative imports.
 
-Measured: **45 files, 317 tests, about 87 seconds** (re-run `npm test` to confirm; the counts move as
+Measured: **47 files, 332 tests, about 80 seconds** (re-run `npm test` to confirm; the counts move as
 coverage is added). Coverage is shared utilities (`api.test.js` pins the axios instance: bearer
 header, FormData content type, 401 redirect; `apiError.test.js` pins the one-string error contract;
 `logout.test.js` pins that logout clears memory, session mirror and header) and every routed

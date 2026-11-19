@@ -9,6 +9,7 @@ import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import EmptyState from '../../../shared/components/EmptyState'
 import { getApiError } from '../../../shared/utils/apiError'
 import ApplicationTracker, {
   groupApplicationsByLane,
@@ -197,10 +198,13 @@ export default function MyApplicationsPage() {
                     ))}
                   </div>
                 ) : recentActivity.length === 0 ? (
-                  <div className="p-8 text-center text-ink-subtle">
-                    <TrendingUp className="w-10 h-10 mx-auto mb-3 opacity-40" />
-                    <p>No activity yet. Start applying!</p>
-                  </div>
+                  <EmptyState
+                    icon={TrendingUp}
+                    title="No activity yet. Start applying!"
+                    className="p-8 text-center text-ink-subtle"
+                    iconClassName="w-10 h-10 mx-auto mb-3 opacity-40"
+                    titleClassName=""
+                  />
                 ) : (
                   <ul className="divide-y divide-hairline">
                     {recentActivity.map((item, idx) => {
@@ -272,10 +276,13 @@ export default function MyApplicationsPage() {
                   ))}
                 </div>
               ) : upcomingInterviews.length === 0 ? (
-                <div className="text-center py-6">
-                  <Calendar className="w-10 h-10 mx-auto mb-2 text-ink-subtle" />
-                  <p className="text-caption text-ink-subtle">No upcoming interviews</p>
-                </div>
+                <EmptyState
+                  icon={Calendar}
+                  title="No upcoming interviews"
+                  className="text-center py-6"
+                  iconClassName="w-10 h-10 mx-auto mb-2 text-ink-subtle"
+                  titleClassName="text-caption text-ink-subtle"
+                />
               ) : (
                 <ul className="space-y-4">
                   {upcomingInterviews.map((app, idx) => (

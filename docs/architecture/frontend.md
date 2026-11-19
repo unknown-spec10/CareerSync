@@ -43,6 +43,8 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, notifications, logout |
 | `frontend/src/shared/components/ErrorBoundary.jsx` | The only class component; catches render errors |
 | `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region) |
+| `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx` | The two status/empty primitives: `StatusBadge` (`variant` admin/lane/compact × five tones) and `EmptyState` (icon/title/description/action). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
+| `frontend/src/shared/api/endpoints.js` | The registry for the six non-axios endpoints (three SSE streams, `sendBeacon`, the OAuth redirect, the preview-token URL). A drift analyzer cannot see a `fetch`/`sendBeacon` call written inline; it can see this file |
 | `frontend/src/shared/components/Modal.jsx`, `ConfirmDialog.jsx`, `SafeMarkdown.jsx` | Native `<dialog>` primitives and sanitized markdown |
 | `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `utils/` |
 | `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. |

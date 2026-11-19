@@ -1,6 +1,7 @@
 import datetime
 import math
 from ...db import Job
+from ...core.time import utcnow
 
 
 class TemporalScorer:
@@ -15,7 +16,7 @@ class TemporalScorer:
         if not created_at:
             return 1.0
         # Calculate days since posting
-        delta = datetime.datetime.utcnow() - created_at
+        delta = utcnow() - created_at
         days = max(0, delta.days)
         # e^(-days / 30)
         return math.exp(-days / 30.0)
@@ -24,8 +25,8 @@ class TemporalScorer:
         """Compute the demand modifier based on application count and age."""
         app_count = len(job.applications) if job.applications else 0
 
-        created_at = job.created_at or datetime.datetime.utcnow()
-        delta = datetime.datetime.utcnow() - created_at
+        created_at = job.created_at or utcnow()
+        delta = utcnow() - created_at
         days_since_posted = max(0, delta.days)
 
         if app_count > 20:

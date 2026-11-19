@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { ArrowDown, Gift, Clock, Filter, RefreshCw, AlertTriangle } from 'lucide-react'
 import api from '../../../shared/api/api'
+import EmptyState from '../../../shared/components/EmptyState'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const TransactionHistoryPage = () => {
@@ -203,10 +204,13 @@ const TransactionHistoryPage = () => {
             ))}
           </div>
         ) : (
-          <div className="text-center py-12 text-ink-muted">
-            <Clock className="w-12 h-12 mx-auto mb-4 opacity-50" />
-            <p>No transactions found</p>
-            {filter !== 'all' && (
+          <EmptyState
+            icon={Clock}
+            title="No transactions found"
+            className="text-center py-12 text-ink-muted"
+            iconClassName="w-12 h-12 mx-auto mb-4 opacity-50"
+            titleClassName=""
+            action={filter !== 'all' && (
               <button type="button"
                 onClick={() => setFilter('all')}
                 className="mt-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
@@ -214,7 +218,7 @@ const TransactionHistoryPage = () => {
                 Clear filter
               </button>
             )}
-          </div>
+          />
         )}
       </div>
       )}

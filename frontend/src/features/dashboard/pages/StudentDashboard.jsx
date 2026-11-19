@@ -13,6 +13,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import Modal from '../../../shared/components/Modal'
+import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 
 export default function StudentDashboard() {
@@ -510,16 +511,16 @@ export default function StudentDashboard() {
                 <div className="flex flex-col gap-sm">
                   {jobApplications.slice(0, 3).map((app, index) => {
                     const status = app.status || 'applied'
-                    let badgeStyle = 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
+                    let tone = 'info'
                     let dotColor = 'bg-primary-600'
                     if (status.toLowerCase() === 'interviewing') {
-                      badgeStyle = 'bg-warning/10 text-warning border border-warning/20'
+                      tone = 'warning'
                       dotColor = 'bg-warning'
                     } else if (status.toLowerCase() === 'accepted') {
-                      badgeStyle = 'bg-success/10 text-success border border-success/20'
+                      tone = 'success'
                       dotColor = 'bg-success'
                     } else if (status.toLowerCase() === 'rejected') {
-                      badgeStyle = 'bg-surface-sunken text-ink-subtle border border-hairline'
+                      tone = 'neutral'
                       dotColor = 'bg-ink-subtle'
                     }
 
@@ -536,9 +537,7 @@ export default function StudentDashboard() {
                             </p>
                           </div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-pill text-[10px] font-bold uppercase tracking-[0.1em] ${badgeStyle}`}>
-                          {status}
-                        </span>
+                        <StatusBadge variant="compact" tone={tone} label={status} />
                       </div>
                     )
                   })}

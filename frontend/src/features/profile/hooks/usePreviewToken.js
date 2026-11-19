@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import api, { apiUrl } from '../../../shared/api/api'
+import api from '../../../shared/api/api'
+import { resumePreviewUrl } from '../../../shared/api/endpoints'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const PREVIEW_TOKEN_REFRESH_MS = 4 * 60 * 1000
 
-const buildPreviewUrl = (token) =>
-  token ? `${apiUrl('/api/student/resume/preview')}?token=${encodeURIComponent(token)}` : ''
+const buildPreviewUrl = (token) => resumePreviewUrl(token)
 
 /**
  * usePreviewToken — mint/refresh the short-lived resume preview token and drive

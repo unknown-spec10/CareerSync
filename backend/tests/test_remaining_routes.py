@@ -53,6 +53,7 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app, get_db  # noqa: E402
+from app.core.time import utcnow
 
 STUDENT_ID = 201
 EMPLOYER_USER_ID = 202
@@ -79,7 +80,7 @@ def _job(db, employer_id: int, title: str, *, skills=None, status: str = "approv
         work_type="remote",
         required_skills=skills,
         status=status,
-        expires_at=dt.datetime.utcnow() + dt.timedelta(days=30),
+        expires_at=utcnow() + dt.timedelta(days=30),
     )
     db.add(job)
     db.commit()
@@ -106,7 +107,7 @@ def env():
             id=UNVERIFIED_ID, email="unverified@example.com", password_hash=PASSWORD_HASH,
             role="student", name="Unverified", is_active=True, is_verified=False,
             verification_token="123456-deadbeef",
-            verification_token_created_at=dt.datetime.utcnow(),
+            verification_token_created_at=utcnow(),
         ),
     ])
     db.commit()
@@ -148,8 +149,8 @@ def env():
         current_credits=42,
         total_earned=52,
         total_spent=10,
-        last_refill_at=dt.datetime.utcnow(),
-        next_refill_at=dt.datetime.utcnow() + dt.timedelta(days=5),
+        last_refill_at=utcnow(),
+        next_refill_at=utcnow() + dt.timedelta(days=5),
         weekly_credit_limit=60,
         is_premium=False,
     )
@@ -179,7 +180,7 @@ def env():
         applicant_id=applicant.id,
         job_id=target_job.id,
         score=0.75,
-        computed_at=dt.datetime.utcnow(),
+        computed_at=utcnow(),
     )
     db.add(rec)
     db.commit()

@@ -10,11 +10,11 @@ from ..db import (
     JobMetadata,
 )
 from ..db import active_job_criteria
-import datetime
 from typing import Optional, cast
 from ..config import (
     API_MESSAGES,
 )
+from ..core.time import utcnow
 import logging
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ async def get_jobs(
     from sqlalchemy.orm import joinedload
     from ..db import Job, Employer
     
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     # joinedload: the response reads job.employer for every row, and lazy loading
     # costs one round trip per job (~130 ms each on a remote DB → ~2.7 s for 20).
     base_query = db.query(Job).options(joinedload(Job.employer)).filter(*active_job_criteria(now))
@@ -149,7 +149,7 @@ async def get_job_details(job_id: int, db: Session = Depends(get_db)):
     # while `/api/jobs` correctly hid it (see `active_job_criteria` in app/db/helpers.py).
     job = (
         db.query(Job)
-        .filter(Job.id == job_id, *active_job_criteria(datetime.datetime.utcnow()))
+        .filter(Job.id == job_id, *active_job_criteria(utcnow()))
         .first()
     )
     if not job:

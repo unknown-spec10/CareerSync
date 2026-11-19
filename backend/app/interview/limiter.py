@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..config import INTERVIEW_LIMITS
 from ..db import InterviewSession, InterviewAnswer
+from ..core.time import utcnow
 
 def check_session_start_limits(applicant_id: int, db: Session) -> None:
     """
@@ -11,7 +12,7 @@ def check_session_start_limits(applicant_id: int, db: Session) -> None:
     1. Rate Limit: Max 1 session per 5 minutes.
     2. Overall Limit: Max 3 sessions per day (24-hour sliding window).
     """
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     
     # 1. Rate Limit check (5 minutes)
     rate_window = datetime.timedelta(seconds=INTERVIEW_LIMITS['SESSION_START_WINDOW_SECONDS'])
@@ -56,7 +57,7 @@ def check_answer_submit_limits(applicant_id: int, db: Session) -> None:
     1. Rate Limit: Max 1 answer per 10 seconds.
     2. Overall Limit: Max 30 evaluations per day (24-hour sliding window).
     """
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     
     # 1. Rate Limit check (10 seconds)
     rate_window = datetime.timedelta(seconds=INTERVIEW_LIMITS['ANSWER_SUBMIT_WINDOW_SECONDS'])

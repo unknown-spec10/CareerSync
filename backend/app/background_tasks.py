@@ -6,9 +6,9 @@ without blocking the API response.
 
 import logging
 from typing import Optional, Dict, Any, List
-from datetime import datetime
 from .config import settings
 from .db import SessionLocal, AuditLog
+from .core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class BackgroundTaskRunner:
                 target_id=target_id,
                 user_id=user_id,
                 details=details,
-                created_at=datetime.utcnow()
+                created_at=utcnow()
             )
             db.add(audit)
             db.commit()
@@ -176,7 +176,7 @@ def cleanup_expired_jobs_async():
 
     db = SessionLocal()
     try:
-        now = datetime.utcnow()
+        now = utcnow()
         result = db.execute(
             update(Job)
             .where(

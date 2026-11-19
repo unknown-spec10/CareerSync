@@ -26,6 +26,7 @@ from app.resume.ats_scorer import (
     _project_link,
     score_resume,
 )
+from app.core.time import utcnow
 
 CAREER_KEYS = ("company", "title", "start_date", "end_date")
 
@@ -113,7 +114,7 @@ def job_db():
         session.add(Job(
             employer_id=employer.id, title="Role", description="d",
             required_skills=skills, status=status,
-            expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=days),
+            expires_at=utcnow() + datetime.timedelta(days=days),
         ))
         session.commit()
 

@@ -25,6 +25,7 @@ from app.recommendation.reranking import (
     normalize_display_scores,
     persist_recommendations,
 )
+from app.core.time import utcnow
 
 
 @pytest.fixture(name="db")
@@ -50,7 +51,7 @@ def _make_applicant(db, tag):
 
 def _make_job(db, employer, title):
     job = Job(employer_id=employer.id, title=title, status="approved",
-              expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=30))
+              expires_at=utcnow() + datetime.timedelta(days=30))
     db.add(job)
     db.flush()
     return job
@@ -98,7 +99,7 @@ def test_recompute_replaces_stale_rows(db):
 
     # Simulate a stale high row from an older run (job outside the fresh set).
     db.add(JobRecommendation(applicant_id=applicant.id, job_id=jobs[3].id,
-                             score=99.9, computed_at=datetime.datetime.utcnow(),
+                             score=99.9, computed_at=utcnow(),
                              engine_version="v2"))
     db.commit()
     assert len(_scores_for(db, applicant.id)) == 4

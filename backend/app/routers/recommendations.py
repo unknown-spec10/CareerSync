@@ -25,6 +25,7 @@ from ..recommendation.service import (
     split_present,
 )
 from .deps import authorize_applicant_access, resolve_applicant
+from ..core.time import utcnow
 import asyncio
 import logging
 
@@ -72,7 +73,7 @@ def cooldown_state(
         return None, False, None
 
     cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
-    elapsed_seconds = (datetime.datetime.utcnow() - last_computed).total_seconds()
+    elapsed_seconds = (utcnow() - last_computed).total_seconds()
     if elapsed_seconds < cooldown_hours * 3600:
         expires_at = last_computed + datetime.timedelta(hours=cooldown_hours)
         return last_computed, True, expires_at
@@ -196,7 +197,7 @@ async def generate_recommendations_for_applicant(
     If recommendations were computed recently, the user must set bypass_cooldown=True
     and spend 5 credits to force recalculation. Otherwise, refreshes are free.
     """
-    from ..core.credit_service import CreditService, InsufficientCreditsError
+    from ..core.credit_service import CreditService, InsufficientCreditsError, commit_credits
 
     # Validate applicant and parsed data
     applicant = db.query(Applicant).filter(Applicant.id == applicant_id).first()
@@ -244,6 +245,12 @@ async def generate_recommendations_for_applicant(
                 applicant_id,
                 'recommendation_refresh',
                 custom_cost=cost
+            )
+            # Eligibility may have staged writes (account/stats creation, a due
+            # refill, counter resets); the service only flushes, so the route commits
+            # — before the 402 return too, preserving the old service-side commit.
+            commit_credits(
+                db, context=f"recommendation eligibility for applicant {applicant_id}"
             )
             if not eligible:
                 raise HTTPException(status_code=402, detail=msg)
@@ -304,6 +311,11 @@ async def generate_recommendations_for_applicant(
         # Get updated credits summary
         credit_service = CreditService(db)
         summary = credit_service.get_account_summary(applicant_id)
+        # The summary may stage a due refill or counter resets; commit it as the old
+        # service-side commit did.
+        commit_credits(
+            db, context=f"recommendation credit summary for applicant {applicant_id}"
+        )
         credits_left = summary.get('current_credits', 0)
 
         # Return success with metadata and updated balance

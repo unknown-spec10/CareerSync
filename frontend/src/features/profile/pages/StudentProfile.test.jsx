@@ -24,6 +24,8 @@ const me = {
 }
 
 const parsedResume = {
+  applicant_id: 'app_profile000000000000000000000000',
+  id: 7,
   resume_filename: 'ada_resume.pdf',
   summary: 'Backend engineer with Python and React experience.',
   skills: ['Python', 'React'],
@@ -83,6 +85,9 @@ function mockProfileApi() {
     if (url === '/api/student/resume/scorecard') {
       const next = scorecardQueue.shift()
       return next ? next() : Promise.resolve({ data: scorecardPayload })
+    }
+    if (url.startsWith('/api/recommendations/')) {
+      return Promise.resolve({ data: { job_recommendations: [] } })
     }
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
@@ -162,6 +167,33 @@ describe('StudentProfile', () => {
     expect(screen.getByText('42')).toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalledWith('/api/auth/me')
     expect(api.get).not.toHaveBeenCalledWith('/api/credits/balance')
+  })
+
+  it('sends the opaque applicant_id, never the numeric DB id, to recommendations', async () => {
+    const opaque = 'app_' + 'b'.repeat(32)
+    resumePayload = { ...parsedResume, applicant_id: opaque, id: 7 }
+
+    renderPage()
+
+    await screen.findByDisplayValue('Ada Lovelace')
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith(`/api/recommendations/${opaque}`)
+    })
+    expect(api.get).not.toHaveBeenCalledWith('/api/recommendations/7')
+  })
+
+  it('does not send a stale numeric applicant_id in the opaque slot', async () => {
+    resumePayload = { ...parsedResume, applicant_id: 7, id: 7 }
+
+    renderPage()
+
+    await screen.findByDisplayValue('Ada Lovelace')
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/api/student/profile')
+    })
+    expect(
+      api.get.mock.calls.some(([url]) => url.startsWith('/api/recommendations/'))
+    ).toBe(false)
   })
 
   it('renders the parsed summary and skills plus a Download control', async () => {

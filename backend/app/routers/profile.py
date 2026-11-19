@@ -23,6 +23,7 @@ from ..auth import (
     require_role,
     decode_access_token,
 )
+from ..core.time import utcnow
 from pathlib import Path
 import logging
 import datetime as dt
@@ -37,7 +38,12 @@ async def get_student_profile(
     current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Get student resume profile with parsed data"""
+    """Get student resume profile with parsed data.
+
+    Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
+    ``app_<32 hex>`` string the API exposes; the integer ``applicants.id`` is
+    returned separately as ``id`` for callers that need the DB key.
+    """
 
     # Always use the latest applicant record linked to this user. `with_parsed` keeps the
     # parsed record in the same round trip — this handler serialises it below.
@@ -47,6 +53,7 @@ async def get_student_profile(
         # Return empty profile structure if no applicant found
         return {
             "applicant_id": None,
+            "id": None,
             "skills": [],
             "education": [],
             "experience": [],
@@ -64,7 +71,8 @@ async def get_student_profile(
     
     if not parsed:
         return {
-            "applicant_id": applicant.id,
+            "applicant_id": applicant.applicant_id,
+            "id": applicant.id,
             "skills": [],
             "education": [],
             "experience": [],
@@ -123,7 +131,8 @@ async def get_student_profile(
         profile_pic = avatar_public_url(current_user.id)
 
     return {
-        "applicant_id": applicant.id,
+        "applicant_id": applicant.applicant_id,
+        "id": applicant.id,
         "display_name": applicant.display_name or current_user.name,
         "skills": skills,
         "education": get_list("education", []),
@@ -386,7 +395,7 @@ async def update_student_job_application_status(
          raise HTTPException(status_code=409, detail="Can only accept or decline when an offer is active")
          
     application.status = status  # type: ignore
-    application.updated_at = dt.datetime.utcnow()  # type: ignore
+    application.updated_at = utcnow()  # type: ignore
     db.commit()
     
     # Audit log

@@ -51,6 +51,7 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app, get_db  # noqa: E402
+from app.core.time import utcnow
 
 STUDENT_ID = 401
 NO_PROFILE_ID = 402
@@ -77,7 +78,7 @@ def _job(db, employer_id: int, title: str, *, days_until_expiry: int = 30) -> Jo
         work_type="remote",
         required_skills=[{"name": "Python", "level": "required"}],
         status="approved",
-        expires_at=dt.datetime.utcnow() + dt.timedelta(days=days_until_expiry),
+        expires_at=utcnow() + dt.timedelta(days=days_until_expiry),
     )
     db.add(job)
     db.commit()
@@ -137,8 +138,8 @@ def env():
         current_credits=42,
         total_earned=52,
         total_spent=10,
-        last_refill_at=dt.datetime.utcnow(),
-        next_refill_at=dt.datetime.utcnow() + dt.timedelta(days=5),
+        last_refill_at=utcnow(),
+        next_refill_at=utcnow() + dt.timedelta(days=5),
         weekly_credit_limit=60,
         is_premium=False,
     ))

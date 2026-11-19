@@ -187,10 +187,8 @@ Code constants, not environment variables — edit `backend/app/config.py`:
   it completed. Only this route transitions — `GET /api/interview/skill-gap-analysis/{session_id}`
   used to share `build_full_results` and silently ended the interview it was analysing; it now uses
   the read-only `compute_results`.
-- `interview_schedules` / `interview_feedbacks` exist in `backend/app/db/interview.py` with no
-  route in this checkout writing them. (The duplicated `run_generator_in_thread` — one copy in
-  `common.py`, one in `evaluator.py` — has been removed; only the `evaluator.py` definition
-  survives, and it is the one the streaming endpoints use.)
+- The duplicated `run_generator_in_thread` — one copy in `common.py`, one in `evaluator.py` — has been
+  removed; only the `evaluator.py` definition survives, and it is the one the streaming endpoints use.
 
 ## Where to change it
 

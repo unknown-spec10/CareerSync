@@ -17,8 +17,8 @@ from ..schemas import (
 from ..auth import (
     get_current_user,
 )
+from ..core.time import utcnow
 import logging
-import datetime as dt
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def get_credit_balance(
     """
     Get current credit balance and usage statistics.
     """
-    from ..core.credit_service import CreditService
+    from ..core.credit_service import CreditService, commit_credits
     
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
@@ -59,6 +59,9 @@ def get_credit_balance(
     applicant_id_val = getattr(applicant, 'id', 0)
     
     summary = credit_service.get_account_summary(applicant_id_val)
+    # The service only stages (account creation, a due refill, counter resets); the
+    # route owns the boundary, exactly as the service's old internal commit did.
+    commit_credits(db, context=f"credit balance for applicant {applicant_id_val}")
     return summary
 
 
@@ -100,7 +103,7 @@ def get_credit_transactions(
             "balance_after": getattr(t, 'balance_after', 0),
             "activity_type": getattr(t, 'activity_type', None),
             "description": getattr(t, 'description', None),
-            "created_at": getattr(t, 'created_at', dt.datetime.utcnow())
+            "created_at": getattr(t, 'created_at', utcnow())
         }
         for t in transactions
     ]
@@ -115,7 +118,7 @@ def upgrade_to_premium(
     Upgrade student to premium tier.
     Sets is_premium to True, increases weekly limit to 300, and adjusts current credits to 300.
     """
-    from ..core.credit_service import CreditService
+    from ..core.credit_service import CreditService, commit_credits
     from ..db import CreditTransaction
     
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -157,10 +160,14 @@ def upgrade_to_premium(
         )
         db.add(transaction)
         
-    db.commit()
+    # The upgrade and its ledger row are one unit: the service only staged the
+    # account, so the route commits once (logging and re-raising on failure).
+    commit_credits(db, context=f"credit upgrade for applicant {applicant.id}")
     db.refresh(account)
     
-    return credit_service.get_account_summary(applicant.id)
+    summary = credit_service.get_account_summary(applicant.id)
+    commit_credits(db, context=f"credit upgrade summary for applicant {applicant.id}")
+    return summary
 
 
 @router.post("/api/credits/downgrade")
@@ -172,7 +179,7 @@ def downgrade_to_free(
     Downgrade student back to free tier.
     Resets is_premium to False, sets weekly limit to 60, and caps credits at 60.
     """
-    from ..core.credit_service import CreditService
+    from ..core.credit_service import CreditService, commit_credits
     from ..db import CreditTransaction
     
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -215,7 +222,11 @@ def downgrade_to_free(
         )
         db.add(transaction)
         
-    db.commit()
+    # The downgrade and its ledger row are one unit: the service only staged the
+    # account, so the route commits once (logging and re-raising on failure).
+    commit_credits(db, context=f"credit downgrade for applicant {applicant.id}")
     db.refresh(account)
     
-    return credit_service.get_account_summary(applicant.id)
+    summary = credit_service.get_account_summary(applicant.id)
+    commit_credits(db, context=f"credit downgrade summary for applicant {applicant.id}")
+    return summary

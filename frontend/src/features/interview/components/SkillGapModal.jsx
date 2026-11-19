@@ -5,8 +5,8 @@ import {
   Code, AlertTriangle, Loader2, 
   Activity, Check, ExternalLink, Zap, Lightbulb, Compass, Award as MedalIcon
 } from 'lucide-react'
-import api, { apiUrl } from '../../../shared/api/api'
-import secureStorage from '../../../shared/utils/secureStorage'
+import api from '../../../shared/api/api'
+import { fetchEndpoint } from '../../../shared/api/endpoints'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
@@ -113,11 +113,11 @@ export default function SkillGapModal({
     }
 
     try {
-      const token = secureStorage.getItem('token') || ''
-      const response = await fetch(apiUrl(`/api/interview/skill-gap-analysis/${sessionId}`), {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      })
+      const response = await fetchEndpoint(
+        'interviewSkillGap',
+        { sessionId },
+        { signal: controller.signal }
+      )
 
       if (isStale()) return
       if (!response.ok) {

@@ -8,7 +8,6 @@ Purposes share one pipeline with different rerank weights (no forks):
   skill_gaps — emphasizes missing-skill signals (LearningPathPage, SkillGapModal).
   digest     — lightweight top 5, cached/offline explanations only.
 """
-import datetime
 import logging
 from typing import Dict, List, Optional, Tuple
 
@@ -18,6 +17,7 @@ from ..db import Applicant, Job, JobRecommendation
 from ..resume import profile_view
 from .explainer import generate_employer_match_analysis, generate_explanation
 from .persistence import fetch_interview_score, retry_null_explanations
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def freshness_boost(job: Job, purpose: str) -> float:
     created_at = getattr(job, "created_at", None)
     if not created_at:
         return 0.0
-    days = max(0, (datetime.datetime.utcnow() - created_at).days)
+    days = max(0, (utcnow() - created_at).days)
     if days <= 7:
         return _FRESHNESS_BOOST_7D
     if days <= 30:
@@ -297,7 +297,7 @@ def persist_recommendations(
     top-by-score, so stale high rows must never survive a recompute.
     """
     normalize_display_scores(reranked)
-    now = datetime.datetime.utcnow()
+    now = utcnow()
 
     light = []
     try:

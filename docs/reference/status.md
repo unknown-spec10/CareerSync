@@ -16,8 +16,8 @@ cheaply, it belongs under [Unverified](#unverified) rather than in a green colum
 
 | Command | Result |
 |---|---|
-| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **536 passed, 1 skipped**, exit 0 |
-| `npm test` (frontend, Vitest) | **317 passed across 45 files**, exit 0 |
+| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **569 passed, 1 skipped**, exit 0 |
+| `npm test` (frontend, Vitest) | **332 passed across 47 files**, exit 0 |
 | `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 75 routes, no broken references |
 | Route surface | **75 routes** across 13 routers (`docs/reference/api.md`) |
 | Schema | **29 tables**, 15 native Postgres enum types |
@@ -29,7 +29,7 @@ two dozen failures that are environment artefacts, not regressions.
 
 ## Test reality
 
-The backend suite is **green** as of this pass: 536 passed, 1 skipped, 0 warnings, exit 0. The single skip
+The backend suite is **green** as of this pass: 569 passed, 1 skipped, 0 warnings, exit 0. The single skip
 is `tests/test_google_search.py::test_google_search_credentials`, an opt-in live Google Custom
 Search call that runs only when `RUN_LIVE_SEARCH=1` is set.
 
@@ -115,8 +115,6 @@ as working.
 |---|---|---|
 | Image uploads are rejected by the extension gate | `backend/app/routers/resume.py`, `backend/app/config.py` | **Deliberate.** `ALLOWED_EXTENSIONS` is `.pdf .docx .txt`; the OCR path (`preprocess_ocr.py`, `rule_parser._needs_ocr()`) can read images, but image formats are not offered until the OCR stack ships whole with the image, so an upload cannot be accepted and then silently produce nothing. |
 | A started interview is priced per question | `backend/app/interview/sessions.py` | **Intended behaviour, not a defect.** `POST /api/interview/start` charges `num_questions` (5–15, default 10); `CREDIT_CONFIG['FULL_MOCK_INTERVIEW_COST']` is the default question count, not a flat price. |
-| `GET /api/student/profile` returns the **numeric** applicant id under `applicant_id` | `backend/app/routers/profile.py` | Inconsistent with `GET /api/student/applicant`, which returns the opaque `app_<hex>` there (numeric under `id`), and with `docs/reference/glossary.md`. A client that carries `applicant_id` between the two routes gets a value the other rejects. |
-| Login refusals use two status codes | `backend/app/routers/auth/session.py` | Bad credentials and unknown email are **401**; a deactivated account and an unverified address are **403** with distinct messages. Defensible (authenticated-but-forbidden vs unauthenticated) but the client cannot branch on one code; the verification screen keys off the message text. |
 | `POST /api/auth/verify-email` always answers 410 | `backend/app/routers/auth/verification.py` | **Intentional**, but the route still appears in the API reference; do not "fix" it by enabling it. Use `/api/auth/verify-code`. No frontend route consumes it any more — the page was deleted. |
 
 ## Verified in this pass

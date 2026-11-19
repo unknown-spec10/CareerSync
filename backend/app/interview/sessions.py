@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..core.credit_service import CreditService
+from ..core.credit_service import CreditService, commit_credits
 from ..db import (
     InterviewAnswer,
     InterviewQuestion,
@@ -52,6 +52,7 @@ from .service import (
     get_weak_skills_for_sessions,
     mark_session_abandoned,
 )
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ def start_interview(
 
     # --- Check Exit/Abandon Suspension (Exit > 2 times per day) ---
     import datetime
-    exit_cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
+    exit_cutoff = utcnow() - datetime.timedelta(hours=24)
     abandoned_count = (
         db.query(InterviewSession)
         .filter(
@@ -150,6 +151,10 @@ def start_interview(
         activity_type="full_interview",
         custom_cost=cost
     )
+    # Eligibility may have staged writes (account/stats creation, a due refill,
+    # counter resets). The service only flushes, so the route commits — before the
+    # ineligible return too, preserving the old service-side commit.
+    commit_credits(db, context=f"interview eligibility for applicant {applicant_id}")
     if not eligible:
         raise HTTPException(status_code=402, detail=msg)
 
@@ -638,9 +643,8 @@ def finish_interview(
     session = get_owned_session(session_id, applicant, db)
 
     if session.status == "active":
-        import datetime
         session.status = "completed"
-        session.completed_at = datetime.datetime.utcnow()
+        session.completed_at = utcnow()
         db.commit()
 
     return {"status": "ok"}

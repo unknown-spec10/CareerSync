@@ -15,6 +15,7 @@ from sqlalchemy import func
 
 from ..config import CREDIT_CONFIG
 from ..db import CreditAccount, CreditTransaction, CreditUsageStats, SystemConfiguration
+from .time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +46,49 @@ def _premium_limit(account, premium_value: int, config_key: str) -> int:
     return premium_value if getattr(account, 'is_premium', False) else CREDIT_CONFIG[config_key]
 
 
+def commit_credits(db: Session, *, context: str) -> None:
+    """Commit the transaction the caller owns, logging and re-raising any failure.
+
+    Every ``CreditService`` writer only flushes (see the class docstring), so the
+    call site is the transaction boundary. Committing there must not turn a failed
+    commit into a success response: the error is logged with its traceback, the
+    session is rolled back so no half-applied state survives, and the exception is
+    re-raised for the route to answer honestly.
+    """
+    try:
+        db.commit()
+    except Exception:
+        logger.error("Credit transaction commit failed (%s); rolling back", context, exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            logger.error("Rollback failed after a credit commit error (%s)", context, exc_info=True)
+        raise
+
+
 class CreditService:
     """
     Service for managing interview credits and usage quotas.
+
+    Transaction contract: **the caller owns the transaction boundary.**
+
+    Every write method here — :meth:`get_or_create_account`, :meth:`check_and_refill`,
+    :meth:`reset_daily_stats_if_needed`, :meth:`reset_weekly_stats_if_needed`,
+    :meth:`check_eligibility`, :meth:`spend_credits`, :meth:`refund_credits`,
+    :meth:`add_bonus_credits` and :meth:`record_transaction` — only ``flush()``es what
+    it stages; none of them commit. A caller may therefore compose a spend (or a
+    refund, refill or account creation) with its own writes in one transaction and
+    roll the whole unit back if anything fails, which was impossible while each
+    method committed on its own. Call sites call :func:`commit_credits` once their
+    unit of work is complete.
+
+    The charge helpers are complete boundaries in themselves and commit where they
+    historically did: :meth:`charge_for_success` commits right after its spend, and
+    :meth:`charge_for_attempt` commits on entry (so the charge lands before the
+    work) and again after its compensating refund.
+
+    Read helpers that may write (``get_or_create_account``, ``check_and_refill``,
+    ``get_account_summary``) follow the same rule: their callers commit.
     """
     
     def __init__(self, db: Session):
@@ -63,7 +104,7 @@ class CreditService:
         
         if not account:
             # Calculate next refill date (7 days from now)
-            next_refill = datetime.datetime.utcnow() + datetime.timedelta(days=CREDIT_CONFIG['CREDITS_REFILL_DAYS'])
+            next_refill = utcnow() + datetime.timedelta(days=CREDIT_CONFIG['CREDITS_REFILL_DAYS'])
             
             account = CreditAccount(
                 applicant_id=applicant_id,
@@ -78,8 +119,11 @@ class CreditService:
             # Create usage stats
             stats = CreditUsageStats(account_id=account.id)
             self.db.add(stats)
-            
-            self.db.commit()
+
+            # The caller commits (class docstring). Flushing keeps the new stats row
+            # visible to the caller's next query even when its session disables
+            # autoflush, so a second stats row cannot be staged.
+            self.db.flush()
             self.db.refresh(account)
         
         return account
@@ -89,7 +133,7 @@ class CreditService:
         Check if refill is due and apply it.
         Returns True if refilled.
         """
-        now = datetime.datetime.utcnow()
+        now = utcnow()
         
         # Compare dates - handle SQLAlchemy column safely
         next_refill = getattr(account, 'next_refill_at', None)
@@ -119,15 +163,15 @@ class CreditService:
                     description=f"Weekly refill of {applied} credits"
                 )
                 self.db.add(transaction)
-            self.db.commit()
-            
+            self.db.flush()
+
             return True
         
         return False
     
     def reset_daily_stats_if_needed(self, stats: CreditUsageStats) -> None:
         """Reset daily counters if it's a new day."""
-        now = datetime.datetime.utcnow()
+        now = utcnow()
         last_reset = getattr(stats, 'last_daily_reset', None) or now
         
         # Check if last reset was yesterday or earlier
@@ -136,11 +180,11 @@ class CreditService:
             stats.micro_sessions_today = 0
             stats.coding_questions_today = 0
             stats.last_daily_reset = now
-            self.db.commit()
+            self.db.flush()
     
     def reset_weekly_stats_if_needed(self, stats: CreditUsageStats) -> None:
         """Reset weekly counters if 7 days have passed."""
-        now = datetime.datetime.utcnow()
+        now = utcnow()
         last_reset = getattr(stats, 'last_weekly_reset', None) or now
         
         days_diff = (now - last_reset).days
@@ -149,7 +193,7 @@ class CreditService:
             stats.full_interviews_this_week = 0
             stats.project_ideas_this_week = 0
             stats.last_weekly_reset = now
-            self.db.commit()
+            self.db.flush()
     
     def check_eligibility(
         self, 
@@ -176,7 +220,7 @@ class CreditService:
         if not stats:
             stats = CreditUsageStats(account_id=account.id)
             self.db.add(stats)
-            self.db.commit()
+            self.db.flush()  # Caller commits (class docstring)
             self.db.refresh(stats)
         
         # Reset counters if needed
@@ -206,8 +250,8 @@ class CreditService:
         # Check credit balance
         current_credits = getattr(account, 'current_credits', 0)
         if current_credits < cost:
-            next_refill = getattr(account, 'next_refill_at', datetime.datetime.utcnow())
-            days_until_refill = (next_refill - datetime.datetime.utcnow()).days
+            next_refill = getattr(account, 'next_refill_at', utcnow())
+            days_until_refill = (next_refill - utcnow()).days
             return False, f"Insufficient credits. Need {cost}, have {current_credits}. Refill in {days_until_refill} days.", {
                 'credits': current_credits,
                 'cost': cost,
@@ -234,7 +278,7 @@ class CreditService:
             'credits': account.current_credits,
             'cost': cost,
             'balance_after': account.current_credits - cost,
-            'next_refill_days': (account.next_refill_at - datetime.datetime.utcnow()).days
+            'next_refill_days': (account.next_refill_at - utcnow()).days
         }
         
         return True, "Eligible", context
@@ -255,6 +299,8 @@ class CreditService:
         UPDATE that only matches when the row still holds >= cost credits, so
         two concurrent requests can never both spend the same balance.
         Raises InsufficientCreditsError when the deduction is not possible.
+
+        Stages only: the caller commits (class docstring).
         """
         account = self.get_or_create_account(applicant_id)
         stats = self.db.query(CreditUsageStats).filter(
@@ -273,7 +319,9 @@ class CreditService:
             synchronize_session=False,
         )
         if not updated:
-            self.db.rollback()
+            # The conditional UPDATE matched no row, so nothing was written. Do not
+            # roll back: under the caller-owned transaction contract this method must
+            # not discard work the caller has staged around the spend.
             current = self.db.query(CreditAccount.current_credits).filter(
                 CreditAccount.id == account.id
             ).scalar() or 0
@@ -289,7 +337,7 @@ class CreditService:
 
             if activity_type == 'full_interview':
                 stats.full_interviews_this_week = getattr(stats, 'full_interviews_this_week', 0) + 1
-                stats.last_full_interview_at = datetime.datetime.utcnow()
+                stats.last_full_interview_at = utcnow()
 
         # Log transaction
         transaction = CreditTransaction(
@@ -303,7 +351,7 @@ class CreditService:
             description=description or f"Spent {cost} credits on {activity_type}"
         )
         self.db.add(transaction)
-        self.db.commit()
+        self.db.flush()  # Caller commits (class docstring)
         self.db.refresh(transaction)
 
         return transaction
@@ -324,6 +372,10 @@ class CreditService:
         every caller that persists an artefact before charging it. Any failure is
         logged with its traceback and re-raised, so the caller can undo its work and
         answer honestly rather than deliver unpaid work.
+
+        This helper is its own transaction boundary: it commits the spend (through
+        :func:`commit_credits`) before returning. A commit failure is rolled back,
+        logged and re-raised, so the caller's compensation still runs.
         """
         try:
             self.spend_credits(
@@ -333,6 +385,10 @@ class CreditService:
                 reference_id=reference_id,
                 reference_type=reference_type,
                 description=description,
+            )
+            commit_credits(
+                self.db,
+                context=f"charge_for_success({activity_type}, applicant={applicant_id})",
             )
         except Exception as exc:
             logger.error(
@@ -369,6 +425,12 @@ class CreditService:
         unchanged. If the body raises, the charge is refunded through
         :meth:`refund_credits` and the original exception is re-raised, so a caller
         can never keep an unpaid-for failure.
+
+        Transaction boundary: both legs are committed here — the spend before the
+        body runs (so the charge has landed even if the process dies mid-work) and
+        the refund after a failed body. The body itself still owns any writes it
+        stages, and a body failure does not roll them back; it is the refund that
+        is committed, exactly as before.
         """
         transaction = self.spend_credits(
             applicant_id=applicant_id,
@@ -377,6 +439,10 @@ class CreditService:
             reference_id=reference_id,
             reference_type=reference_type,
             description=description,
+        )
+        commit_credits(
+            self.db,
+            context=f"charge_for_attempt spend ({activity_type}, applicant={applicant_id})",
         )
         try:
             yield transaction
@@ -397,6 +463,13 @@ class CreditService:
                     applicant_id,
                     cost,
                     reason=f"{activity_type} failed after being charged",
+                )
+                commit_credits(
+                    self.db,
+                    context=(
+                        f"charge_for_attempt refund ({activity_type}, "
+                        f"applicant={applicant_id})"
+                    ),
                 )
                 logger.info(
                     "Refunded %s credits to applicant %s after %s failure",
@@ -427,6 +500,9 @@ class CreditService:
 
         Concurrency-safe: balance/earned counters are incremented with atomic
         UPDATE expressions (no lost updates under concurrent spend/refund).
+
+        Stages only: the caller commits (class docstring), so an adjustment and the
+        audit row describing it can share one transaction.
         """
         account = self.get_or_create_account(applicant_id)
         stats = self.db.query(CreditUsageStats).filter(
@@ -468,7 +544,7 @@ class CreditService:
             description=f"Admin bonus by {admin_email}: {reason}"
         )
         self.db.add(transaction)
-        self.db.commit()
+        self.db.flush()  # Caller commits (class docstring)
         self.db.refresh(transaction)
 
         return transaction
@@ -476,6 +552,9 @@ class CreditService:
     def get_account_summary(self, applicant_id: int) -> Dict:
         """
         Get complete account summary for dashboard display.
+
+        May stage writes (account/stats creation, a due refill, counter resets);
+        like every other method here it does not commit. The caller commits.
         """
         account = self.get_or_create_account(applicant_id)
         self.check_and_refill(account)
@@ -488,7 +567,7 @@ class CreditService:
             self.reset_daily_stats_if_needed(stats)
             self.reset_weekly_stats_if_needed(stats)
         
-        now = datetime.datetime.utcnow()
+        now = utcnow()
         next_refill = getattr(account, 'next_refill_at', now)
         days_until_refill = max(0, (next_refill - now).days)
         hours_until_refill = max(0, ((next_refill - now).seconds // 3600))
@@ -533,6 +612,8 @@ class CreditService:
     ) -> CreditTransaction:
         """
         Record a credit transaction (after credits already deducted).
+
+        Stages only: the caller commits (class docstring).
         """
         account = self.get_or_create_account(applicant_id)
         
@@ -552,7 +633,7 @@ class CreditService:
         if transaction_type == 'spend':
             account.total_spent = getattr(account, 'total_spent', 0) + abs(amount)
         
-        self.db.commit()
+        self.db.flush()  # Caller commits (class docstring)
         self.db.refresh(transaction)
         return transaction
     
@@ -568,6 +649,8 @@ class CreditService:
         Concurrency-safe: the increment is a single atomic UPDATE expression,
         mirroring spend_credits, so concurrent refunds/spends cannot lose
         updates via read-modify-write.
+
+        Stages only: the caller commits (class docstring).
         """
         account = self.get_or_create_account(applicant_id)
 
@@ -588,7 +671,7 @@ class CreditService:
             description=f"Refund: {reason}"
         )
         self.db.add(transaction)
-        self.db.commit()
+        self.db.flush()  # Caller commits (class docstring)
         self.db.refresh(transaction)
 
         return transaction

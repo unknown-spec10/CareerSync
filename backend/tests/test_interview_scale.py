@@ -43,6 +43,7 @@ from app.interview.common import (
     MAX_EVAL_RETRIES,
     wrap_sse_with_heartbeat,
 )
+from app.core.time import utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +449,7 @@ def test_youtube_cache_hit_avoids_repeat_calls(scale_env, monkeypatch):
     import datetime as dt
     acct = CreditAccount(
         applicant_id=applicant.id, current_credits=50, total_earned=50,
-        next_refill_at=dt.datetime.utcnow() + dt.timedelta(days=7),
+        next_refill_at=utcnow() + dt.timedelta(days=7),
         weekly_credit_limit=60,
     )
     db.add(acct)
@@ -555,7 +556,7 @@ def test_youtube_quota_exhaustion_keeps_labelled_template_fallback(scale_env, mo
     import datetime as dt
     acct = CreditAccount(
         applicant_id=applicant.id, current_credits=50, total_earned=50,
-        next_refill_at=dt.datetime.utcnow() + dt.timedelta(days=7),
+        next_refill_at=utcnow() + dt.timedelta(days=7),
         weekly_credit_limit=60,
     )
     db.add(acct)

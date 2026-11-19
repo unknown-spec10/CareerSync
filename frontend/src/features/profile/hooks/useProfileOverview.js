@@ -65,6 +65,17 @@ export const hasParsedResumeData = (data) => {
 }
 
 /**
+ * The opaque applicant key the API exposes (`app_<32 hex>`, AGENTS.md #1).
+ *
+ * `/api/student/profile` returns it under `applicant_id` and the integer DB key
+ * under `id`; the integer belongs only to endpoints that explicitly require an
+ * integer. A stale payload that still carries a number under `applicant_id` is
+ * ignored rather than sent in the opaque slot.
+ */
+export const profileApplicantKey = (resumeData) =>
+  typeof resumeData?.applicant_id === 'string' ? resumeData.applicant_id : null
+
+/**
  * useProfileOverview — the page's read model: identity (`/api/auth/me`), the
  * parsed resume blob (`/api/student/profile`), the credit balance
  * (`/api/credits/balance`) and the recommendation jobs that populate the
@@ -88,8 +99,8 @@ export const hasParsedResumeData = (data) => {
  *   - `editing` tells the draft seeding whether an unsaved edit is on screen:
  *     while it is, a background revalidation may only fill blank fields.
  *
- * Recommendations are keyed on `resumeData.applicant_id`, so they load once
- * when the id appears, not once per parse-poll tick.
+ * Recommendations are keyed on `resumeData.applicant_id` (the opaque string),
+ * so they load once when the id appears, not once per parse-poll tick.
  */
 export function useProfileOverview({ toast, editing = false }) {
   const [profile, setProfile] = useState(EMPTY_PROFILE)
@@ -175,10 +186,10 @@ export function useProfileOverview({ toast, editing = false }) {
 
   const refreshProfile = useCallback(() => refetchUser(), [refetchUser])
 
-  const refreshRecommendations = useCallback(async (applicantId) => {
-    if (!applicantId) return
+  const refreshRecommendations = useCallback(async (applicantKey) => {
+    if (!applicantKey) return
     try {
-      const recRes = await api.get(`/api/recommendations/${applicantId}`)
+      const recRes = await api.get(`/api/recommendations/${applicantKey}`)
       setRecommendations(recRes.data.job_recommendations || [])
     } catch (err) {
       // silent-ok: optional scorecard job selector; General Scan still works
@@ -232,9 +243,10 @@ export function useProfileOverview({ toast, editing = false }) {
     refreshResume()
   }, [refetchUser, refetchCredits, refreshResume])
 
-  // `applicant_id` is the only input: the parse poll replaces the resume object
-  // every few seconds and those copies carry the same id, so this fires once.
-  const applicantId = resumeData?.applicant_id
+  // `applicant_id` (opaque) is the only input: the parse poll replaces the
+  // resume object every few seconds and those copies carry the same opaque id,
+  // so this fires once. The numeric DB key stays out of request paths.
+  const applicantId = profileApplicantKey(resumeData)
 
   useEffect(() => {
     if (!applicantId) return

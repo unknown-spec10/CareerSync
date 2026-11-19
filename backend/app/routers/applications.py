@@ -17,6 +17,7 @@ from ..schemas import (
 from ..auth import (
     require_role,
 )
+from ..core.time import utcnow
 import logging
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,6 @@ async def apply_to_job(
     db: Session = Depends(get_db)
 ):
     """Student applies to a job"""
-    import datetime
 
     from ..db import Job, JobApplication
 
@@ -44,7 +44,7 @@ async def apply_to_job(
     # Filtering on status alone let a student apply to a job nobody could see.
     job = (
         db.query(Job)
-        .filter(Job.id == job_id, *active_job_criteria(datetime.datetime.utcnow()))
+        .filter(Job.id == job_id, *active_job_criteria(utcnow()))
         .first()
     )
     if not job:

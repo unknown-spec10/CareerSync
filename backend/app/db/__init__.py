@@ -13,8 +13,7 @@ Layout:
     jobs.py          Job, JobMetadata, JobRecommendation, JobApplication,
                      JobEmbedding, JobEmbeddingsCache, UserFeedback, HumanReview
     resume_models.py LLMParsedRecord, ApplicantEmbedding, CanonicalSkill
-    interview.py     InterviewSession, InterviewQuestion, InterviewAnswer,
-                     InterviewSchedule, InterviewFeedback, SkillAssessment, LearningPath
+    interview.py     InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath
     credits.py       CreditAccount, CreditTransaction, CreditUsageStats
     helpers.py       engine, SessionLocal, init_db, active_job_criteria
 """
@@ -54,9 +53,6 @@ from .interview import (
     InterviewSession,
     InterviewQuestion,
     InterviewAnswer,
-    InterviewSchedule,
-    InterviewFeedback,
-    SkillAssessment,
     LearningPath,
 )
 from .credits import (
@@ -104,9 +100,6 @@ __all__ = [
     "InterviewSession",
     "InterviewQuestion",
     "InterviewAnswer",
-    "InterviewSchedule",
-    "InterviewFeedback",
-    "SkillAssessment",
     "LearningPath",
     # credits
     "CreditAccount",

@@ -8,7 +8,7 @@
  *
  * Usage: node scripts/audit-ui-feedback.mjs [--json]
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -238,20 +238,154 @@ export function scanDirectory(srcDir = path.join(ROOT, 'src')) {
   return { filesScanned: files.length, rules }
 }
 
-function printReport({ filesScanned, rules }) {
+// ─────────────────────────────────────────────────── frontend API contract
+//
+// The drift check used to live only in `backend/scripts/code_health.py`, whose
+// regex can only see axios calls. Six endpoints never go through axios (three
+// SSE streams, the abandon beacon, the OAuth redirect and the resume preview),
+// so `shared/api/endpoints.js` declares them as `{ method, path }` literals.
+// Scanning that registry here closes the gap without moving the drift check
+// out of the frontend scripts.
+const API_CALL_RE = /(?:api|client|axios)\s*\.\s*(get|post|put|patch|delete)\s*\(\s*[`'"]([^`'"]+)/g
+const REGISTRY_ENTRY_RE = /(\w+)\s*:\s*\{\s*method:\s*['"]([A-Z]+)['"],\s*path:\s*['"]([^'"]+)['"]/g
+const PY_ROUTER_RE = /^(\w+)\s*=\s*APIRouter\(([^)]*)\)/gm
+const PY_ROUTE_RE = /@(\w+)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/g
+const PY_PREFIX_RE = /prefix\s*=\s*['"]([^'"]*)['"]/
+
+/** Same template normalisation as `code_health.py`: literals become `{p}`. */
+const routeTemplate = (route) =>
+  route
+    .split('?')[0]
+    .replace(/\/+$/, '')
+    .replace(/\$\{[^}]+\}/g, '{p}')
+    .replace(/\{[^}]+\}/g, '{p}')
+    .replace(/\/:[A-Za-z0-9_]+/g, '/{p}')
+    .replace(/\/\d+/g, '/{p}')
+
+function backendRouteTemplates(repoRoot) {
+  const appDir = path.join(repoRoot, 'backend', 'app')
+  if (!existsSync(appDir)) return null
+  const templates = new Set()
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const abs = path.join(dir, entry.name)
+    if (entry.isDirectory()) return walk(abs)
+    return entry.name.endsWith('.py') ? [abs] : []
+  })
+  for (const abs of walk(appDir)) {
+    const source = readFileSync(abs, 'utf8')
+    const prefixes = new Map()
+    for (const match of source.matchAll(PY_ROUTER_RE)) {
+      const prefix = match[2].match(PY_PREFIX_RE)
+      prefixes.set(match[1], prefix ? prefix[1] : '')
+    }
+    for (const match of source.matchAll(PY_ROUTE_RE)) {
+      const [, owner, method, sub] = match
+      if (!prefixes.has(owner)) continue
+      const prefix = prefixes.get(owner)
+      const full = sub.startsWith(prefix || '/api') ? sub : `${prefix}${sub}`
+      templates.add(`${method.toUpperCase()} ${routeTemplate(full)}`)
+    }
+  }
+  return templates
+}
+
+/**
+ * Count every frontend API call: axios call sites plus the registry's
+ * non-axios entries. `unmatched` is the drift report — a call whose method and
+ * path have no backend route template. Returns `backendRoutesFound: false`
+ * when the backend tree is absent, so a standalone frontend checkout still
+ * gets the registry coverage instead of a false drift claim.
+ */
+export function scanApiContract({ srcDir = path.join(ROOT, 'src'), repoRoot = path.resolve(ROOT, '..') } = {}) {
+  // Production call sites only: the test fixtures deliberately use fake paths
+  // (`/api/things`), and they are not part of the shipping API contract.
+  const axiosCalls = []
+  for (const abs of sourceFiles(srcDir).sort()) {
+    const file = path.relative(ROOT, abs).split(path.sep).join('/')
+    const source = readFileSync(abs, 'utf8')
+    for (const match of source.matchAll(API_CALL_RE)) {
+      axiosCalls.push({ method: match[1].toUpperCase(), path: match[2], file })
+    }
+  }
+
+  const registryCalls = []
+  const registryFile = path.join(srcDir, 'shared', 'api', 'endpoints.js')
+  if (existsSync(registryFile)) {
+    const file = path.relative(ROOT, registryFile).split(path.sep).join('/')
+    const source = readFileSync(registryFile, 'utf8')
+    for (const match of source.matchAll(REGISTRY_ENTRY_RE)) {
+      registryCalls.push({ name: match[1], method: match[2].toUpperCase(), path: match[3], file })
+    }
+  }
+
+  const calls = [...axiosCalls, ...registryCalls]
+  const templates = backendRouteTemplates(repoRoot)
+  const unmatched = templates
+    ? calls.filter((call) => {
+      if (call.path.startsWith('http')) return false
+      const candidate = routeTemplate(call.path)
+      if (templates.has(`${call.method} ${candidate}`)) return false
+      return ![...templates].some((route) => {
+        const [method, template] = route.split(' ')
+        return method === call.method && candidate.startsWith(template.replace(/\/+$/, ''))
+      })
+    })
+    : []
+
+  return {
+    axiosCalls,
+    registryCalls,
+    calls,
+    unmatched,
+    backendRoutesFound: Boolean(templates),
+  }
+}
+
+function printApiContract(result) {
+  const { axiosCalls, registryCalls, calls, unmatched, backendRoutesFound } = result
+  const detail = `${calls.length} calls (${axiosCalls.length} axios + ${registryCalls.length} registry)`
+  console.log(`API contract — ${detail}, ${unmatched.length} unmatched`)
+  console.log(`  coverage: ${registryCalls.length} non-axios endpoints now statically readable`)
+  if (!backendRoutesFound) console.log('  backend routes unavailable; registry coverage only')
+  if (unmatched.length) {
+    console.table(unmatched.map((call) => ({
+      method: call.method,
+      path: call.path,
+      file: call.file,
+    })))
+  }
+}
+
+function printReport({ filesScanned, rules }, apiContract) {
   const rows = RULES.flatMap((rule) => rules[rule].map((finding) => ({ rule, location: `${finding.file}:${finding.line}`, finding: finding.message })))
   console.log(`UI feedback audit — ${filesScanned} files scanned`)
   if (rows.length) console.table(rows)
   else console.log('No findings.')
   console.log('Totals per rule:')
   for (const rule of RULES) console.log(`  ${rule.padEnd(18)} ${rules[rule].length}`)
+  console.log('')
+  printApiContract(apiContract)
   console.log('\nexit code 0')
 }
 
 function main() {
   const result = scanDirectory()
-  if (process.argv.includes('--json')) console.log(JSON.stringify({ generatedAt: new Date().toISOString(), rules: result.rules }, null, 2))
-  else printReport(result)
+  const apiContract = scanApiContract()
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      rules: result.rules,
+      apiContract: {
+        checked: apiContract.calls.length,
+        axiosCalls: apiContract.axiosCalls.length,
+        registryCalls: apiContract.registryCalls.length,
+        unmatched: apiContract.unmatched,
+        backendRoutesFound: apiContract.backendRoutesFound,
+      },
+    }, null, 2))
+  } else {
+    printReport(result, apiContract)
+  }
 }
 
 if (process.argv[1] && process.argv[1].endsWith('audit-ui-feedback.mjs')) main()

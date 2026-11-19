@@ -26,7 +26,7 @@
 | `backend/app/interview/streaming.py` | `GET /api/interview/skill-gap-analysis/{session_id}` SSE that caches the analysis in `interview_sessions.study_plan` |
 | `backend/app/interview/service.py` | `get_weak_skills()` and `get_missing_concepts_summary()` — the generator's inputs |
 | `backend/app/interview/prompts.py` | `SKILL_GAP_ANALYSIS_PROMPT`, `LEARNING_PATH_QUERY_GENERATION_PROMPT` |
-| `backend/app/core/credit_service.py` | `check_eligibility()`, `spend_credits()`, `refund_credits()` |
+| `backend/app/core/credit_service.py` | `check_eligibility()`, `spend_credits()`, `refund_credits()`. The service **flushes**; the caller owns the transaction boundary (see `commit_credits`), so a spend composes with the writes around it |
 | `backend/app/core/llm_router.py` | Capability routing (`chat`), one attempt per call, daily call budget |
 | `backend/app/db/interview.py` | `LearningPath` model (`learning_paths` table) |
 | `backend/app/db/core.py` | `SystemConfiguration` — runtime overrides (`learning_path_generation_cost`, `learning_path_daily_limit`) |

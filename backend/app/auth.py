@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from .config import settings
+from .core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ def get_password_hash(password: str) -> str:
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """Create a JWT access token (embeds issued-at for revocation checks)."""
     to_encode = data.copy()
-    now = datetime.utcnow()
+    now = utcnow()
     to_encode.setdefault("iat", now)
     if expires_delta:
         expire = now + expires_delta

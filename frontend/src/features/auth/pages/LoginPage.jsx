@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Sun, Moon } from 'lucide-react'
-import api, { API_BASE_URL } from '../../../shared/api/api'
+import api from '../../../shared/api/api'
+import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { loadCurrentUser } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { setAuthToken } from '../../../shared/utils/authToken'
@@ -16,6 +17,31 @@ import { getDashboardPath } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
+
+// Refusal codes are defined once in `backend/app/routers/auth/refusals.py` and
+// carried either in the JSON body (`{detail, code}`) or, for the Google
+// callback redirect, in the query string (`?error=<prose>&code=<token>`).
+// Only a verified-address refusal gets the verification action; every other
+// code, and an older response with no code at all, keeps today's prose.
+const REFUSAL_CODES = new Set([
+  'invalid_credentials',
+  'login_method_mismatch',
+  'account_deactivated',
+  'email_not_verified',
+  'oauth_invalid_state',
+  'oauth_not_configured',
+  'oauth_exchange_failed',
+  'oauth_account_unavailable',
+  'oauth_no_email',
+  'oauth_userinfo_failed',
+  'oauth_callback_failed',
+])
+
+const isEmailNotVerified = (code, status, message) => {
+  if (code && REFUSAL_CODES.has(code)) return code === 'email_not_verified'
+  // One-line legacy fallback: older backends send only prose.
+  return status === 403 && /verif/i.test(message)
+}
 
 // The session entry DashboardLayout owns and renders, taken from the cache
 // registry so the key and its TTL cannot drift from the layout's.
@@ -154,7 +180,20 @@ export default function LoginPage() {
         } catch (err) {
           console.error('Failed to complete Google sign-in:', err)
           // The inline banner is the single channel for this failure.
-          setError(getApiError(err, 'Google sign-in failed. Please try again.'))
+          const message = getApiError(err, 'Google sign-in failed. Please try again.')
+          setError(message)
+          // Same JSON `code` contract as the password login. A Google address
+          // is normally verified, but an older/edge refusal still gets the
+          // verification action when it names an address we can prefill.
+          const emailForVerification = sanitizeEmail(
+            localStorage.getItem('remembered_email') || ''
+          )
+          setUnverifiedEmail(
+            isEmailNotVerified(err.response?.data?.code, err.response?.status, message) &&
+              emailForVerification
+              ? emailForVerification
+              : ''
+          )
           // The code is single-use and already spent — strip it from the URL
           // so reloading the page does not retry a dead code.
           navigate('/login', { replace: true })
@@ -167,6 +206,18 @@ export default function LoginPage() {
       const decodedError = decodeURIComponent(errorParam)
       // Inline banner only: no second copy of the same message.
       setError(decodedError)
+      // The Google callback redirect carries the same stable code beside the
+      // prose. It is authoritative when it is one we know; otherwise the prose
+      // fallback above decides (and simply shows no extra action).
+      const callbackCode = params.get('code') || ''
+      // The form is prefilled from `remembered_email` at mount, so that is the
+      // only address a redirect (no form interaction yet) can honestly name.
+      const emailForVerification = sanitizeEmail(localStorage.getItem('remembered_email') || '')
+      setUnverifiedEmail(
+        isEmailNotVerified(callbackCode, null, decodedError) && emailForVerification
+          ? emailForVerification
+          : ''
+      )
       // Clear error query param from URL
       navigate('/login', { replace: true })
     } else if (token) {
@@ -224,8 +275,7 @@ export default function LoginPage() {
   }, [location.search, navigate, completeLogin, openSession, commitLogin, refetchUser])
 
   const handleGoogleLogin = () => {
-    const base = API_BASE_URL || window.location.origin
-    window.location.href = `${base}/api/auth/google/login?role=${googleRole}`
+    window.location.href = oauthRedirectUrl(googleRole)
   }
 
   const handleSubmit = async (e) => {
@@ -266,9 +316,14 @@ export default function LoginPage() {
       // Inline banner is the single channel — a toast on top of it duplicated
       // the same failure (and is unreachable for screen-reader users twice).
       setError(errorMsg)
-      // Unverified accounts get a dead-end error from the API; give them the
-      // action that actually resolves it.
-      const unverified = err.response?.status === 403 && /verif/i.test(errorMsg)
+      // The refusal's machine-readable `code` is authoritative when present:
+      // only an unverified address gets the verification path. Older backends
+      // only send the prose, so the status + message check remains the fallback.
+      const unverified = isEmailNotVerified(
+        err.response?.data?.code,
+        err.response?.status,
+        errorMsg
+      )
       setUnverifiedEmail(unverified ? sanitizeEmail(formData.username) : '')
     } finally {
       setLoading(false)

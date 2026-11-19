@@ -26,6 +26,7 @@ from app.recommendation.retrieval import (
     retrieve_candidate_jobs,
 )
 from app.recommendation.scorers.tfidf_scorer import TfidfScorer
+from app.core.time import utcnow
 
 
 class MockJob:
@@ -40,7 +41,7 @@ class MockJob:
         self.location_state = location_state
         self.work_type = work_type
         self.min_experience_years = min_experience_years
-        self.created_at = created_at or datetime.datetime.utcnow()
+        self.created_at = created_at or utcnow()
         self.applications = []
         self.optional_skills = []
         self.status = "approved"
@@ -126,7 +127,7 @@ def test_rerank_jobs_purpose_preserves_ranking_order():
     applicant = make_applicant(["Python", "Django"])
     jobs = make_jobs()
     for j in jobs:
-        j.created_at = datetime.datetime.utcnow() - datetime.timedelta(days=60)
+        j.created_at = utcnow() - datetime.timedelta(days=60)
     scored = [(jobs[0], {"final_score": 0.9, "combined_skill_score": 0.9}, 90.0),
               (jobs[2], {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0)]
     mock_db = MagicMock()

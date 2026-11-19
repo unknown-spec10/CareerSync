@@ -8,8 +8,7 @@ import {
 import useResultsPolling from '../hooks/useResultsPolling'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
-import { apiUrl } from '../../../shared/api/api'
-import secureStorage from '../../../shared/utils/secureStorage'
+import { fetchEndpoint } from '../../../shared/api/endpoints'
 import SkillGapModal from '../components/SkillGapModal'
 
 const SCORE_COLORS = [
@@ -95,11 +94,11 @@ function QuestionAccordion({ item }) {
     setFeedbackLoading(true)
     setFeedbackError(null)
     try {
-      const token = secureStorage.getItem('token') || ''
-      const response = await fetch(apiUrl(`/api/interview/feedback/${item.question_id}`), {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      })
+      const response = await fetchEndpoint(
+        'interviewFeedback',
+        { questionId: item.question_id },
+        { signal: controller.signal }
+      )
       if (!response.ok || !response.body) {
         throw new Error(`Feedback request failed (HTTP ${response.status})`)
       }

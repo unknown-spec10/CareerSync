@@ -51,6 +51,7 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.interview.generator import select_subtopics_for_session  # noqa: E402
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -94,7 +95,7 @@ def _student(db, credits: int = 20, suffix: str = "attempt"):
         current_credits=credits,
         total_earned=credits,
         total_spent=0,
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
     )
     db.add(account)
     db.commit()
@@ -115,7 +116,7 @@ def _seed_cooldown(db, applicant) -> None:
         applicant_id=applicant.id,
         job_id=job.id,
         score=0.5,
-        computed_at=datetime.datetime.utcnow(),
+        computed_at=utcnow(),
         status="recommended",
     ))
     db.commit()
@@ -287,7 +288,7 @@ def test_subtopic_selection_uses_the_configured_weak_threshold(db, monkeypatch):
         key="dynamic_subtopic_taxonomy",
         value={"python": ["python - loops", "python - async"]},
     ))
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     for index, (subtopic, score, days_ago) in enumerate([
         ("python - loops", 0.55, 10),
         ("python - async", 0.45, 1),

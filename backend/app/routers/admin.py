@@ -5,7 +5,6 @@ Every endpoint requires the ``admin`` role via :func:`auth.require_role`.
 Read endpoints aggregate existing models; write endpoints record an
 :class:`db.AuditLog` row describing actor, action, and target.
 """
-import datetime as dt
 import logging
 from typing import Optional
 
@@ -30,6 +29,7 @@ from ..db import (
     User,
 )
 from ..schemas import AdminCreditAdjustment
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -63,18 +63,27 @@ def _write_audit(
     target_id: Optional[int],
     user_id: Optional[int],
     details: Optional[dict] = None,
+    *,
+    commit: bool = True,
 ) -> None:
-    """Insert an AuditLog row; never fails the admin write it describes."""
-    try:
-        db.add(
-            AuditLog(
-                action=action,
-                target_type=target_type,
-                target_id=target_id,
-                user_id=user_id,
-                details=details or {},
-            )
+    """Insert an AuditLog row; never fails the admin write it describes.
+
+    ``commit=False`` stages the row for a caller that is already inside a
+    transaction it owns (the credit adjustment endpoint), so the audited change
+    and its audit row commit — or roll back — together.
+    """
+    db.add(
+        AuditLog(
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            user_id=user_id,
+            details=details or {},
         )
+    )
+    if not commit:
+        return
+    try:
         db.commit()
     except Exception as e:
         logger.warning(f"Failed to create admin audit log ({action}): {e}")
@@ -380,7 +389,7 @@ def _transition_job_from_pending(
     if reason is not None:
         job.rejection_reason = reason  # type: ignore[assignment]
     job.reviewed_by = admin_user.id  # type: ignore[assignment]
-    job.reviewed_at = dt.datetime.utcnow()  # type: ignore[assignment]
+    job.reviewed_at = utcnow()  # type: ignore[assignment]
     db.commit()
     db.refresh(job)
     logger.info(f"Admin {admin_user.email} set job {job_id} status={new_status}")
@@ -475,8 +484,12 @@ async def admin_adjust_credits(
     Uses :meth:`CreditService.add_bonus_credits` — the same bonus-transaction
     path the student ``/api/credits/upgrade`` flow writes — so the balance
     update and the transaction row stay consistent.
+
+    The balance change and its :class:`AuditLog` row are committed as one
+    transaction: the service only flushes, so an audit write that fails rolls the
+    adjustment back instead of leaving it applied but unaudited.
     """
-    from ..core.credit_service import CreditService
+    from ..core.credit_service import CreditService, commit_credits
 
     applicant = db.query(Applicant).filter(Applicant.id == payload.applicant_id).first()
     if not applicant:
@@ -489,28 +502,41 @@ async def admin_adjust_credits(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Adjustment would make the balance negative",
         )
-    transaction = service.add_bonus_credits(
-        applicant.id,
-        payload.amount,
-        admin_email=getattr(current_user, "email", "admin"),
-        reason=payload.reason,
-    )
+    try:
+        transaction = service.add_bonus_credits(
+            applicant.id,
+            payload.amount,
+            admin_email=getattr(current_user, "email", "admin"),
+            reason=payload.reason,
+        )
+        _write_audit(
+            db,
+            action="admin_credit_adjust",
+            target_type="CreditAccount",
+            target_id=account.id,
+            user_id=current_user.id,
+            details={
+                "applicant_id": applicant.id,
+                "amount": payload.amount,
+                "reason": payload.reason,
+                "balance_after": getattr(account, "current_credits", None),
+            },
+            commit=False,
+        )
+        commit_credits(
+            db, context=f"admin credit adjustment for applicant {applicant.id}"
+        )
+    except Exception:
+        db.rollback()
+        logger.error(
+            "Admin credit adjustment for applicant %s failed; rolled back",
+            applicant.id,
+            exc_info=True,
+        )
+        raise
     db.refresh(account)
     logger.info(
         f"Admin {current_user.email} adjusted credits for applicant {applicant.id} by {payload.amount}"
-    )
-    _write_audit(
-        db,
-        action="admin_credit_adjust",
-        target_type="CreditAccount",
-        target_id=account.id,
-        user_id=current_user.id,
-        details={
-            "applicant_id": applicant.id,
-            "amount": payload.amount,
-            "reason": payload.reason,
-            "balance_after": getattr(account, "current_credits", None),
-        },
     )
     created = getattr(transaction, "created_at", None)
     return {

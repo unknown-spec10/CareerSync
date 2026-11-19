@@ -34,6 +34,7 @@ from ..config import settings, IS_SUPABASE, MAX_FILE_SIZE_MB
 
 
 from ..db import Applicant
+from ..core.time import utcnow
 
 
 from pathlib import Path
@@ -94,7 +95,7 @@ CODE_ATTEMPT_WINDOW_SECONDS = 900  # 15 minutes
 def _prune_attempts(db: Session, key: str) -> None:
     """Delete expired attempt rows for this key."""
     from ..db import SecurityAttempt
-    cutoff = dt.datetime.utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
+    cutoff = utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
     db.query(SecurityAttempt).filter(
         SecurityAttempt.attempt_key == key,
         SecurityAttempt.created_at < cutoff,
@@ -103,7 +104,7 @@ def _prune_attempts(db: Session, key: str) -> None:
 
 def _count_attempts(db: Session, key: str) -> int:
     from ..db import SecurityAttempt
-    cutoff = dt.datetime.utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
+    cutoff = utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
     return db.query(SecurityAttempt).filter(
         SecurityAttempt.attempt_key == key,
         SecurityAttempt.created_at >= cutoff,

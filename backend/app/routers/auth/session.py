@@ -4,14 +4,18 @@
 Part of the former ``routers/auth.py`` monolith, split for separation of
 concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
-from fastapi import APIRouter, File, UploadFile, HTTPException, Depends, Body, status
+from fastapi import (
+    APIRouter, Body, Depends, File, HTTPException, Request, Response,
+    UploadFile, status,
+)
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from pathlib import Path
-import datetime as dt
 import logging
 import secrets
-from typing import Optional
+from typing import Awaitable, Callable, NoReturn, Optional
 
 from ...api_deps import get_db
 from ...utils import sanitize_text, sanitize_filename, validate_email
@@ -44,7 +48,16 @@ def _looks_like_image(content: bytes, file_ext: str) -> bool:
     return False
 
 
-router = APIRouter()
+# Login refusals live in one shared module so OAuth answers the same vocabulary.
+from .refusals import (  # noqa: E402  (grouped with the router construction below)
+    CodedRefusalRoute,
+    LoginRefusal,
+    LOGIN_REFUSAL_STATUS,
+    refuse_login,
+)
+from ...core.time import utcnow
+
+router = APIRouter(route_class=CodedRefusalRoute)
 
 
 # ============================================================
@@ -112,7 +125,7 @@ async def register(
             is_active=True,
             is_verified=False,
             verification_token=verification_secret,
-            verification_token_created_at=dt.datetime.utcnow()
+            verification_token_created_at=utcnow()
         )
         db.add(new_user)
         db.commit()
@@ -158,29 +171,29 @@ async def login(
     # Find user
     user = db.query(User).filter(User.email == email).first()
     if not user:
-        raise HTTPException(status_code=401, detail="Incorrect email or password")
+        refuse_login("invalid_credentials", "Incorrect email or password")
 
     # Provider-created accounts hold no password. Ask the user to use the
     # method they signed up with — the message never names that method.
     from ...auth import LOGIN_METHOD_MISMATCH_MESSAGE, has_password
 
     if not has_password(user):
-        raise HTTPException(status_code=400, detail=LOGIN_METHOD_MISMATCH_MESSAGE)
+        refuse_login("login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE)
 
     # Verify password
     password_hash = getattr(user, 'password_hash', '')
     if not verify_password(form_data.password, password_hash):
-        raise HTTPException(status_code=401, detail="Incorrect email or password")
+        refuse_login("invalid_credentials", "Incorrect email or password")
 
     is_active = getattr(user, 'is_active', True)
     if not is_active:
-        raise HTTPException(status_code=403, detail="Account is deactivated")
+        refuse_login("account_deactivated", "Account is deactivated")
 
     # Require email verification before issuing tokens
     if not getattr(user, 'is_verified', False):
-        raise HTTPException(
-            status_code=403,
-            detail="Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification."
+        refuse_login(
+            "email_not_verified",
+            "Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification.",
         )
 
     # Create access token (sub must be string for JWT)

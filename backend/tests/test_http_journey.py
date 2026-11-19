@@ -32,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import app.api_deps as api_deps  # noqa: E402
 import app.main as main_module  # noqa: E402
-from app.auth import decode_access_token, get_current_user, get_password_hash  # noqa: E402
+from app.auth import (
+    OAUTH_PASSWORD_SENTINEL, decode_access_token, get_current_user, get_password_hash,
+)  # noqa: E402
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -46,6 +48,7 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
+from app.core.time import utcnow
 
 STUDENT_ID = 101
 EMPLOYER_USER_ID = 102
@@ -53,6 +56,7 @@ UNVERIFIED_ID = 103
 INACTIVE_ID = 104
 
 STUDENT_EMAIL = "student@example.com"
+OAUTH_ONLY_EMAIL = "oauth-only@example.com"
 PASSWORD = "correct-horse-battery-staple"
 # One bcrypt hash shared by every account: hashing per row would add seconds to collection.
 PASSWORD_HASH = get_password_hash(PASSWORD)
@@ -106,6 +110,12 @@ def env():
             id=INACTIVE_ID, email="inactive@example.com", password_hash=PASSWORD_HASH,
             role="student", name="Inactive", is_active=False, is_verified=True,
         ),
+        # Provider-created account: no password, so the password flow must refuse
+        # it as a method mismatch (400) rather than as bad credentials.
+        User(
+            id=105, email=OAUTH_ONLY_EMAIL, password_hash=OAUTH_PASSWORD_SENTINEL,
+            role="student", name="OAuth Only", is_active=True, is_verified=True,
+        ),
     ])
     db.commit()
 
@@ -153,8 +163,8 @@ def env():
             current_credits=42,
             total_earned=52,
             total_spent=10,
-            last_refill_at=dt.datetime.utcnow(),
-            next_refill_at=dt.datetime.utcnow() + dt.timedelta(days=5),
+            last_refill_at=utcnow(),
+            next_refill_at=utcnow() + dt.timedelta(days=5),
             weekly_credit_limit=60,
             is_premium=False,
         ),
@@ -174,12 +184,12 @@ def env():
 
     active = _job(
         db, employer.id, "Active role",
-        expires_at=dt.datetime.utcnow() + dt.timedelta(days=30),
+        expires_at=utcnow() + dt.timedelta(days=30),
     )
     no_expiry = _job(db, employer.id, "No expiry role", expires_at=None)
     expired = _job(
         db, employer.id, "Expired role",
-        expires_at=dt.datetime.utcnow() - dt.timedelta(days=1),
+        expires_at=utcnow() - dt.timedelta(days=1),
     )
     pending = _job(db, employer.id, "Pending role", status="pending")
 
@@ -270,6 +280,7 @@ def test_login_rejects_a_wrong_password(env):
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Incorrect email or password"
+    assert response.json()["code"] == "invalid_credentials"
 
 
 def test_login_rejects_an_unknown_email(env):
@@ -279,6 +290,7 @@ def test_login_rejects_an_unknown_email(env):
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Incorrect email or password"
+    assert response.json()["code"] == "invalid_credentials"
 
 
 def test_login_rejects_a_deactivated_account(env):
@@ -289,6 +301,7 @@ def test_login_rejects_a_deactivated_account(env):
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "Account is deactivated"
+    assert response.json()["code"] == "account_deactivated"
 
 
 def test_login_refuses_an_unverified_account(env):
@@ -299,6 +312,35 @@ def test_login_refuses_an_unverified_account(env):
     )
     assert response.status_code == 403
     assert response.json()["detail"].startswith("Email not verified")
+    assert response.json()["code"] == "email_not_verified"
+
+
+@pytest.mark.parametrize(
+    "email,password,expected_status,expected_code,expected_detail_prefix",
+    [
+        ("student@example.com", "not-the-password", 401, "invalid_credentials",
+         "Incorrect email or password"),
+        ("nobody@example.com", PASSWORD, 401, "invalid_credentials",
+         "Incorrect email or password"),
+        ("inactive@example.com", PASSWORD, 403, "account_deactivated",
+         "Account is deactivated"),
+        ("unverified@example.com", PASSWORD, 403, "email_not_verified",
+         "Email not verified"),
+        (OAUTH_ONLY_EMAIL, PASSWORD, 400, "login_method_mismatch",
+         "This email is already registered"),
+    ],
+)
+def test_login_refusal_status_and_code_pairs(
+    env, email, password, expected_status, expected_code, expected_detail_prefix
+):
+    """The machine-readable code is pinned to its status; prose is unchanged."""
+    response = env["client"].post(
+        "/api/auth/login", data={"username": email, "password": password}
+    )
+    assert response.status_code == expected_status
+    body = response.json()
+    assert body["code"] == expected_code
+    assert body["detail"].startswith(expected_detail_prefix)
 
 
 # ------------------------------------------------------------------ GET /api/jobs + detail
@@ -380,7 +422,9 @@ def test_student_profile_serves_parsed_data(env):
     response = env["client"].get("/api/student/profile")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["applicant_id"] == env["applicant"].id
+    # Contract: the opaque string is `applicant_id`; the DB key is `id`.
+    assert body["applicant_id"] == env["applicant"].applicant_id
+    assert body["id"] == env["applicant"].id
     assert body["display_name"] == "Ada Student"
     assert [skill["name"] for skill in body["skills"]] == ["Python", "SQL"]
     assert body["education"][0]["degree"] == "B.Tech"

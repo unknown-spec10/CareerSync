@@ -1,9 +1,9 @@
 import re
-import datetime
 from collections import Counter
 from sqlalchemy.orm import Session
 
 from . import profile_view
+from ..core.time import utcnow
 
 
 # Per-engine cache for the market baseline: (engine id, limit) -> (monotonic time, skills).
@@ -52,7 +52,7 @@ def _market_top_skills(db: Session, limit: int = 20) -> list:
     counts: Counter = Counter()
     rows = (
         db.query(Job.required_skills)
-        .filter(*active_job_criteria(datetime.datetime.utcnow()))
+        .filter(*active_job_criteria(utcnow()))
         .all()
     )
     for (skills,) in rows:

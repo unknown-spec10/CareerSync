@@ -4,7 +4,6 @@ Uses the current ranking pipeline's run_pipeline_for_applicant_job with embeddin
 forced unavailable (deterministic TF-IDF + structured path, no network).
 Output: tests/golden_recommendations.json — per-applicant ranked job order.
 """
-import datetime
 import json
 import os
 import sys
@@ -21,6 +20,7 @@ from app.recommendation.scorers.temporal_scorer import TemporalScorer
 from app.recommendation.scorers.document_scorer import DocumentScorer
 from app.recommendation.embedder import GeminiEmbeddingUnavailable
 from app.db import Applicant, LLMParsedRecord
+from app.core.time import utcnow
 
 
 class MockJob:
@@ -37,7 +37,7 @@ class MockJob:
         self.work_type = work_type
         self.min_experience_years = min_experience_years
         self.min_cgpa = min_cgpa
-        self.created_at = created_at or datetime.datetime.utcnow()
+        self.created_at = created_at or utcnow()
         self.applications = applications or []
         self.optional_skills = optional_skills or []
         self.status = "approved"

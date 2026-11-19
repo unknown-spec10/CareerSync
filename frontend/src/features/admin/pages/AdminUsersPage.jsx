@@ -13,7 +13,7 @@ import {
 import AdminPageHeader from '../components/AdminPageHeader'
 import AdminPagination from '../components/AdminPagination'
 import AdminStatusBadge from '../components/AdminStatusBadge'
-import AdminEmptyState from '../components/AdminEmptyState'
+import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
@@ -256,7 +256,7 @@ export default function AdminUsersPage() {
             <SkeletonTable rows={5} columns={5} />
           </div>
         ) : users.length === 0 ? (
-          <AdminEmptyState
+          <EmptyState
             icon={Users}
             title="No users found"
             description="Try a different email or name, or clear the search."

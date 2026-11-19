@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.main import app, get_db, _clear_code_attempts, _record_failed_code_attempt
 from app.db import Base, User
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -40,9 +41,9 @@ def fixture_env():
             role="student", name="Codes", is_active=True,
             is_verified=False,
             verification_token="123456-deadbeef",
-            verification_token_created_at=dt.datetime.utcnow(),
+            verification_token_created_at=utcnow(),
             password_reset_token="654321",
-            password_reset_expires=dt.datetime.utcnow() + dt.timedelta(minutes=30),
+            password_reset_expires=utcnow() + dt.timedelta(minutes=30),
         )
         db.add(user)
         db.commit()
@@ -206,6 +207,6 @@ def test_forgot_password_short_reset_ttl(env):
     user = env["db"].query(User).filter(User.email == "codes@example.com").first()
     env["db"].refresh(user)
     assert user.password_reset_token
-    remaining = user.password_reset_expires - dt.datetime.utcnow()
+    remaining = user.password_reset_expires - utcnow()
     assert remaining <= dt.timedelta(minutes=11)
     assert remaining > dt.timedelta(minutes=0)

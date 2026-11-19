@@ -41,6 +41,7 @@ from app.db import (
     InterviewSession,
     User,
 )
+from app.core.time import utcnow
 
 STATS = {
     "vid_good": {"view_count": 200_000, "like_count": 15_000, "duration_seconds": 2_700},
@@ -69,7 +70,7 @@ def _seed_session(db) -> InterviewSession:
 
     account = CreditAccount(
         applicant_id=applicant.id, current_credits=50, total_earned=50,
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
         weekly_credit_limit=60,
     )
     db.add(account)

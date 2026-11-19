@@ -4,7 +4,7 @@
 import random
 import sys
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -30,12 +30,12 @@ from app.db import (  # noqa: E402
     InterviewAnswer,
     InterviewQuestion,
     InterviewSession,
-    SkillAssessment,
     CreditTransaction,
     CreditUsageStats,
     CreditAccount,
     init_db
 )
+from app.core.time import utcnow
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("seed_database")
@@ -1054,7 +1054,6 @@ def clear_database(db):
     db.query(InterviewAnswer).delete()
     db.query(InterviewQuestion).delete()
     db.query(InterviewSession).delete()
-    db.query(SkillAssessment).delete()
     
     # 5. Purge credit system tables
     db.query(CreditTransaction).delete()
@@ -1152,8 +1151,8 @@ def ensure_resume_artifacts(db, applicant: Applicant, skill_names):
             current_credits=60,
             total_earned=60,
             total_spent=0,
-            last_refill_at=datetime.utcnow(),
-            next_refill_at=datetime.utcnow() + timedelta(days=7),
+            last_refill_at=utcnow(),
+            next_refill_at=utcnow() + timedelta(days=7),
             weekly_credit_limit=60,
             is_premium=False
         )
@@ -1211,7 +1210,7 @@ def seed_jobs(db, employers):
             required_skills=req_skills,
             optional_skills=opt_skills,
             status="approved",
-            expires_at=datetime.utcnow() + timedelta(days=60),
+            expires_at=utcnow() + timedelta(days=60),
         )
         db.add(job)
         db.flush()

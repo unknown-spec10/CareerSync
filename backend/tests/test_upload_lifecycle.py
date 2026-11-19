@@ -36,6 +36,7 @@ from app.config import settings  # noqa: E402
 from app.core.storage import LocalFileStorage  # noqa: E402
 from app.db import Applicant, Base, LLMParsedRecord, Upload, User  # noqa: E402
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
+from app.resume import uploads  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 
 STUDENT_A = 1
@@ -206,3 +207,63 @@ def test_a_storage_failure_maps_to_the_historical_500(env, monkeypatch):
     response = _upload(env)
     assert response.status_code == 500
     assert response.json()["detail"] == "Failed to save uploaded file"
+
+
+# ---------------------------------------------------------------------------
+# The parsing steps ``_upsert_applicant`` is composed from are pure functions, so
+# their edge cases are pinned here directly: no route, no session, no storage root.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "location, expected",
+    [
+        ("Pune, Maharashtra", ("Pune", "Maharashtra")),
+        ("Pune", ("Pune", None)),                                # no comma: city only
+        ("  Pune  ,   Maharashtra  ", ("Pune", "Maharashtra")),  # extra whitespace
+        ("Pune, Maharashtra, India", ("Pune", "Maharashtra")),   # third part ignored
+        ("Pune,", ("Pune", "")),
+        (", Maharashtra", ("", "Maharashtra")),
+        ("", ("", None)),                                        # empty string
+        ("   ", ("", None)),
+        (None, ("", None)),                                      # omitted location
+        (123, (None, None)),                                     # non-string: ignored
+    ],
+)
+def test_location_fields_splits_a_city_and_state(location, expected):
+    # An empty or omitted location keeps the historical empty-string city (see
+    # ``_contact_fields``): this stays a pure refactor, values included.
+    assert uploads._location_fields(location) == expected
+
+
+@pytest.mark.parametrize(
+    "preferences, expected",
+    [
+        (None, None),
+        ("", None),
+        ("Pune, Mumbai", ["Pune", "Mumbai"]),
+        ("  Pune ,, Mumbai ", ["Pune", "Mumbai"]),
+        ('["Pune", "Remote"]', ["Pune", "Remote"]),
+        (42, None),  # non-string: ignored
+    ],
+)
+def test_preferred_locations_accepts_json_or_a_csv_string(preferences, expected):
+    assert uploads._preferred_locations(preferences) == expected
+
+
+def test_contact_fields_composes_the_parsed_columns():
+    assert uploads._contact_fields("Bengaluru, Karnataka", "Remote") == {
+        "location_city": "Bengaluru",
+        "location_state": "Karnataka",
+        "preferred_locations": ["Remote"],
+    }
+
+
+def test_contact_fields_defaults_to_no_contact_information():
+    # ``location_city`` keeps the historical "" for an upload with no location; the
+    # applicant column is nullable, so this is the value existing rows already hold.
+    assert uploads._contact_fields() == {
+        "location_city": "",
+        "location_state": None,
+        "preferred_locations": None,
+    }

@@ -5,7 +5,6 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
-import datetime as dt
 import logging
 import secrets
 
@@ -19,6 +18,7 @@ from ..deps import (
     _code_attempts_exceeded,
     _email_throttle_count,
 )
+from ...core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ async def resend_verification_email(request: Request, email: str = Body(..., emb
     # Generate new token/code depending on mode
     base_code = generate_verification_code(settings.VERIFICATION_CODE_LENGTH or 6, digits_only=True)
     user.verification_token = f"{base_code}-{secrets.token_hex(3)}"  # type: ignore
-    user.verification_token_created_at = dt.datetime.utcnow()  # type: ignore
+    user.verification_token_created_at = utcnow()  # type: ignore
     db.commit()
 
     # Send email

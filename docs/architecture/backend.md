@@ -47,7 +47,10 @@ of its own.
 4. **Handler.** Validate, load with `joinedload` where relations are read, delegate to the
    domain package, write once, return a Pydantic model.
 5. **Failure.** Raise `HTTPException` with an explicit status: 401 auth, 403 ownership,
-   402 insufficient credits, 409 state conflict, 429 throttled.
+   402 insufficient credits, 409 state conflict, 429 throttled. Auth refusals also carry a stable
+   `code` (`backend/app/routers/auth/refusals.py`) so clients branch on the token, never on the
+   prose: `invalid_credentials` (401), `account_deactivated` / `email_not_verified` (403),
+   `login_method_mismatch` (400), and the `oauth_*` family for the Google callback/exchange.
 
 ## Routers
 

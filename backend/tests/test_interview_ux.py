@@ -34,6 +34,7 @@ from app.db import (
     InterviewAnswer,
 )
 from app.api_deps import get_db as interview_get_db
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -109,7 +110,7 @@ def fixture_authed_client(env):
 
 def _backdate_answers(env):
     """Push existing answers outside the 10s submit rate-limit window."""
-    old = datetime.datetime.utcnow() - datetime.timedelta(seconds=30)
+    old = utcnow() - datetime.timedelta(seconds=30)
     for a in env["db"].query(InterviewAnswer).filter_by(session_id=env["session"].id).all():
         a.created_at = old
     env["db"].commit()

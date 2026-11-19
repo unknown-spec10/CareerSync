@@ -33,6 +33,7 @@ import JobCard, { jobMarkdownComponents } from '../components/JobCard'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
+import EmptyState from '../../../shared/components/EmptyState'
 
 export default function JobsPage() {
   const navigate = useNavigate()
@@ -518,18 +519,26 @@ export default function JobsPage() {
         )}
 
         {!loading && displayJobs.length === 0 && !fetchError && (
-          <div className="surface-card mt-10 p-10 text-center">
-            <Briefcase className="w-12 h-12 text-ink-subtle mx-auto mb-3" />
-            <h3 className="app-section-title">No Recommendations / Jobs Found</h3>
-            <p className="text-body text-ink-muted mt-2">Try adjusting your filters or clearing them to broaden results.</p>
-            <button
-              onClick={resetFilters}
- className="app-btn-secondary app-btn-sm mt-5 inline-flex items-center gap-2"
-            >
-              <FilterX className="w-4 h-4" />
-              Clear All Filters
-            </button>
-          </div>
+          <EmptyState
+            icon={Briefcase}
+            title="No Recommendations / Jobs Found"
+            description="Try adjusting your filters or clearing them to broaden results."
+            titleAs="h3"
+            className="surface-card mt-10 p-10 text-center"
+            iconClassName="w-12 h-12 text-ink-subtle mx-auto mb-3"
+            titleClassName="app-section-title"
+            descriptionClassName="text-body text-ink-muted mt-2"
+            action={(
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="app-btn-secondary app-btn-sm mt-5 inline-flex items-center gap-2"
+              >
+                <FilterX className="w-4 h-4" />
+                Clear All Filters
+              </button>
+            )}
+          />
         )}
       </div>
 

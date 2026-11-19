@@ -6,7 +6,6 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 from typing import Dict, Optional, Tuple
-import datetime as dt
 import hashlib
 import hmac
 import logging
@@ -14,13 +13,15 @@ import secrets
 import time
 
 from ...api_deps import get_db
+from .refusals import CodedRefusalRoute, refuse_login
 from ...config import settings
 from ...auth import get_password_hash, create_access_token
 from ..deps import rate_limit
+from ...core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=CodedRefusalRoute)
 
 # OAuth state + exchange-code TTLs (10 minutes each).
 OAUTH_STATE_TTL_SECONDS = 600
@@ -93,6 +94,19 @@ def _redeem_oauth_exchange(code: str) -> int:
     if time.time() > exp:
         raise ValueError("expired exchange code")
     return user_id
+
+
+def _login_error_url(code: str, message: str) -> str:
+    """Build the frontend error redirect with a stable code beside the prose.
+
+    The client branches on ``code``; ``error`` stays for humans and for any cached link.
+    """
+    import urllib.parse
+
+    return (
+        f"{settings.FRONTEND_URL}/login?error={urllib.parse.quote(message)}"
+        f"&code={urllib.parse.quote(code)}"
+    )
 
 
 @router.get("/api/auth/google/login")
@@ -170,7 +184,7 @@ def _resolve_oauth_user(db, *, email, subject, name, role, provider):
             is_active=True,
             is_verified=True,
             verification_token=None,
-            verification_token_created_at=dt.datetime.utcnow(),
+            verification_token_created_at=utcnow(),
             login_method=provider,
             login_subject=subject,
         )
@@ -231,8 +245,9 @@ async def google_callback(
             role = verify_oauth_state(state)
         except ValueError as exc:
             logger.warning("Rejecting Google OAuth callback with invalid state: %s", exc)
-            error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote(
-                "Invalid or expired login request. Please try signing in again."
+            error_url = _login_error_url(
+                "oauth_invalid_state",
+                "Invalid or expired login request. Please try signing in again.",
             )
             from fastapi.responses import RedirectResponse
             return RedirectResponse(url=error_url)
@@ -240,7 +255,9 @@ async def google_callback(
     # Check if Google Client ID is configured
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
         # Redirect to frontend with error
-        error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote("Google OAuth is not configured on this server.")
+        error_url = _login_error_url(
+            "oauth_not_configured", "Google OAuth is not configured on this server."
+        )
         from fastapi.responses import RedirectResponse
         return RedirectResponse(url=error_url)
 
@@ -262,7 +279,9 @@ async def google_callback(
             token_response = await client.post(token_url, data=token_data, timeout=10.0)
             if token_response.status_code != 200:
                 logger.error(f"Google OAuth token exchange failed: {token_response.text}")
-                error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote("Failed to retrieve access token from Google.")
+                error_url = _login_error_url(
+            "oauth_exchange_failed", "Failed to retrieve access token from Google."
+        )
                 from fastapi.responses import RedirectResponse
                 return RedirectResponse(url=error_url)
 
@@ -275,7 +294,9 @@ async def google_callback(
             userinfo_response = await client.get(userinfo_url, headers=headers, timeout=10.0)
             if userinfo_response.status_code != 200:
                 logger.error(f"Google Userinfo API failed: {userinfo_response.text}")
-                error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote("Failed to fetch user details from Google.")
+                error_url = _login_error_url(
+            "oauth_userinfo_failed", "Failed to fetch user details from Google."
+        )
                 from fastapi.responses import RedirectResponse
                 return RedirectResponse(url=error_url)
 
@@ -284,7 +305,9 @@ async def google_callback(
             name = user_info.get("name") or user_info.get("given_name") or email.split("@")[0]
 
             if not email:
-                error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote("Google account email is required.")
+                error_url = _login_error_url(
+            "oauth_no_email", "Google account email is required."
+        )
                 from fastapi.responses import RedirectResponse
                 return RedirectResponse(url=error_url)
 
@@ -303,8 +326,8 @@ async def google_callback(
                 )
             except LoginMethodMismatch:
                 from ...auth import LOGIN_METHOD_MISMATCH_MESSAGE
-                mismatch_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote(
-                    LOGIN_METHOD_MISMATCH_MESSAGE
+                mismatch_url = _login_error_url(
+                    "login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE
                 )
                 from fastapi.responses import RedirectResponse
                 return RedirectResponse(url=mismatch_url)
@@ -319,7 +342,9 @@ async def google_callback(
 
     except Exception as e:
         logger.error(f"Error during Google OAuth callback processing: {e}")
-        error_url = f"{settings.FRONTEND_URL}/login?error=" + urllib.parse.quote(f"Authentication error: {str(e)}")
+        error_url = _login_error_url(
+            "oauth_callback_failed", f"Authentication error: {str(e)}"
+        )
         from fastapi.responses import RedirectResponse
         return RedirectResponse(url=error_url)
 
@@ -346,16 +371,15 @@ async def google_exchange(
     try:
         user_id = _redeem_oauth_exchange(code)
     except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired exchange code. Please sign in again.",
+        refuse_login(
+            "oauth_exchange_failed", "Invalid or expired exchange code. Please sign in again."
         )
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not getattr(user, "is_active", True):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account is no longer available. Please sign in again.",
+        refuse_login(
+            "oauth_account_unavailable",
+            "Account is no longer available. Please sign in again.",
         )
 
     access_token = create_access_token(data={"sub": str(user.id), "role": user.role})

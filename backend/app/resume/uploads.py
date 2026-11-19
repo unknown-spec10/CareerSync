@@ -306,6 +306,116 @@ def _resolve_duplicate(
     return None
 
 
+def _location_fields(location: Any) -> Tuple[Optional[str], Optional[str]]:
+    """Split ``"City, State"`` into its two parts, touching no database.
+
+    Only the first two comma-separated parts are kept — the upload form asks for a
+    city and a state, and a third part was always ignored. An omitted or empty
+    location has always been stored as ``("", None)``; that is preserved here so this
+    stays a pure refactor. A non-string (unreachable from the route, which types the
+    field as ``Optional[str]``) is logged and treated as not supplied rather than
+    raising halfway through a write.
+    """
+    if location is None:
+        return "", None
+    if not isinstance(location, str):
+        logger.warning("Ignoring non-string upload location %r", location)
+        return None, None
+
+    parts = [part.strip() for part in location.split(",")]
+    state = parts[1] if len(parts) > 1 else None
+    return parts[0], state
+
+
+def _preferred_locations(preferences: Any) -> Any:
+    """Parse ``preferences``: a JSON value first, else a comma-separated string.
+
+    The form accepts both shapes (the frontend has sent each), so ``'["Pune"]'``
+    and ``"Pune, Mumbai"`` must both work. Falsy input means "not supplied".
+    """
+    if not preferences:
+        return None
+    if not isinstance(preferences, str):
+        logger.warning("Ignoring non-string upload preferences %r", preferences)
+        return None
+    try:
+        return json.loads(preferences)
+    except (json.JSONDecodeError, TypeError):
+        return [loc.strip() for loc in preferences.split(",") if loc.strip()]
+
+
+def _contact_fields(
+    location: Optional[str] = None, preferences: Optional[str] = None
+) -> Dict[str, Any]:
+    """The applicant contact columns one upload can set, parsed but not written."""
+    city, state = _location_fields(location)
+    return {
+        "location_city": city,
+        "location_state": state,
+        "preferred_locations": _preferred_locations(preferences),
+    }
+
+
+def _write_applicant(
+    *,
+    db: Session,
+    user_id: int,
+    applicant_id: str,
+    existing_applicant: Optional[Applicant],
+    contact: Dict[str, Any],
+) -> Applicant:
+    """Apply the contact columns to the applicant row (creating it) and flush for its id."""
+    if existing_applicant is not None:
+        applicant = existing_applicant
+        applicant.location_city = contact["location_city"]
+        applicant.location_state = contact["location_state"]
+        applicant.preferred_locations = contact["preferred_locations"]
+    else:
+        applicant = Applicant(
+            user_id=user_id,
+            applicant_id=applicant_id,
+            display_name=f"Applicant {applicant_id[:8]}",
+            location_city=contact["location_city"],
+            location_state=contact["location_state"],
+            preferred_locations=contact["preferred_locations"],
+        )
+    db.add(applicant)
+    db.flush()  # Get the ID
+    return applicant
+
+
+def _upsert_upload_row(
+    *,
+    db: Session,
+    applicant: Applicant,
+    files: _StoredFiles,
+    replace_existing: bool,
+) -> Upload:
+    """Write the resume row, deleting this applicant's previous resume row first."""
+    if replace_existing:
+        # The per-applicant unique index is on (applicant_id, file_hash), so a
+        # re-upload with different bytes would otherwise accumulate rows that the
+        # profile view has to disambiguate.
+        db.query(Upload).filter(
+            Upload.applicant_id == applicant.id,
+            Upload.file_type == "resume",
+        ).delete()
+
+    upload = Upload(
+        applicant_id=applicant.id,
+        file_name=files.file_name,
+        file_type="resume",
+        storage_path=str(files.storage_path),
+        file_hash=files.resume_hash,
+    )
+    db.add(upload)
+    logger.info(
+        "✓ Saved applicant %s to database (ID: %s)",
+        applicant.applicant_id, applicant.id,
+    )
+    return upload
+
+
 def _upsert_applicant(
     *,
     db: Session,
@@ -316,78 +426,30 @@ def _upsert_applicant(
     location: Optional[str],
     preferences: Optional[str],
 ) -> Tuple[Applicant, Upload]:
-    """Write the applicant and its resume row, bootstrap credits, and commit."""
+    """Write the applicant and resume rows in order, bootstrap credits, then commit.
+
+    One transaction: a failure rolls it all back and reports the historical 500 —
+    with no applicant row, a 200 would hand back an ``applicant_id`` that resolves
+    to nothing.
+    """
+    contact = _contact_fields(location, preferences)
     try:
-        # Extract location parts
-        location_parts = (location or "").split(",")
-        city = location_parts[0].strip() if location_parts else None
-        state = location_parts[1].strip() if len(location_parts) > 1 else None
-
-        # Preferences are accepted as a JSON array or a comma-separated string.
-        preferred_locs = None
-        if preferences:
-            try:
-                preferred_locs = json.loads(preferences)
-            except (json.JSONDecodeError, TypeError):
-                preferred_locs = [
-                    loc.strip() for loc in preferences.split(",") if loc.strip()
-                ]
-
-        if existing_applicant is not None:
-            applicant = existing_applicant
-            applicant.location_city = city
-            applicant.location_state = state
-            applicant.preferred_locations = preferred_locs
-            db.add(applicant)
-        else:
-            applicant = Applicant(
-                user_id=user_id,
-                applicant_id=applicant_id,
-                display_name=f"Applicant {applicant_id[:8]}",
-                location_city=city,
-                location_state=state,
-                preferred_locations=preferred_locs,
-            )
-            db.add(applicant)
-        db.flush()  # Get the ID
-
-        # Cleanup the older resume row when updating an existing profile. The
-        # per-applicant unique index is on (applicant_id, file_hash), so a
-        # re-upload with different bytes would otherwise accumulate rows that
-        # the profile view has to disambiguate.
-        if existing_applicant is not None:
-            db.query(Upload).filter(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-            ).delete()
-
-        upload = Upload(
-            applicant_id=applicant.id,
-            file_name=files.file_name,
-            file_type="resume",
-            storage_path=str(files.storage_path),
-            file_hash=files.resume_hash,
+        applicant = _write_applicant(
+            db=db, user_id=user_id, applicant_id=applicant_id,
+            existing_applicant=existing_applicant, contact=contact,
         )
-        db.add(upload)
-
-        logger.info(
-            "✓ Saved applicant %s to database (ID: %s)", applicant_id, applicant.id
+        upload = _upsert_upload_row(
+            db=db, applicant=applicant, files=files,
+            replace_existing=existing_applicant is not None,
         )
-
-        # Credit account bootstrap goes through the service: it uses the configured
-        # weekly allowance and refill window instead of literals, and it also
+        # The service uses the configured weekly allowance and refill window, and
         # creates the CreditUsageStats row an inline version omitted.
         CreditService(db).get_or_create_account(applicant.id)
         db.commit()
         return applicant, upload
     except Exception as exc:
         db.rollback()
-        # A failed write means there is no applicant row. Reporting 200/"ok" would
-        # hand the client an `applicant_id` that resolves to nothing, so every later
-        # call would either 404 or silently create a second applicant.
-        logger.error(
-            "Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True
-        )
+        logger.error("Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True)
         raise UploadError(500, "Upload could not be saved. Please try again.") from exc
 
 

@@ -9,6 +9,7 @@ import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import EmptyState from '../../../shared/components/EmptyState'
 import useInterviewSession from '../hooks/useInterviewSession'
 
 const INTERVIEW_TYPES = [
@@ -429,7 +430,12 @@ export default function InterviewPage() {
                 </button>
               </div>
             ) : history.length === 0 ? (
-              <div className="text-center py-6 text-xs text-ink-muted">No sessions completed yet. Launch your first round!</div>
+              <EmptyState
+                title="No sessions completed yet. Launch your first round!"
+                titleAs="div"
+                className="text-center py-6"
+                titleClassName="text-xs text-ink-muted"
+              />
             ) : (
               <div className="space-y-sm">
                 {history.slice(0, 4).map((session, index) => {

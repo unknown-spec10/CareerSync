@@ -35,6 +35,7 @@ from app.db import (
 )
 from app.learning import generator as generator_module
 from app.learning.generator import generate_learning_path
+from app.core.time import utcnow
 
 
 @pytest.fixture()
@@ -64,7 +65,7 @@ def _seed(db):
         applicant_id=applicant.id,
         current_credits=50,
         total_earned=50,
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
         weekly_credit_limit=60,
     )
     db.add(account)

@@ -24,6 +24,7 @@ from app.interview.service import (
     build_full_results,
     mark_session_abandoned
 )
+from app.core.time import utcnow
 
 @pytest.fixture(scope="module")
 def db():
@@ -332,7 +333,7 @@ def test_exit_suspension_logic(db, test_user_and_applicant):
     
     # 1. Start with clean slate: check abandoned count
     import datetime
-    exit_cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
+    exit_cutoff = utcnow() - datetime.timedelta(hours=24)
     initial_count = db.query(InterviewSession).filter(
         InterviewSession.applicant_id == applicant.id,
         InterviewSession.status == "abandoned",
@@ -522,7 +523,6 @@ def test_rate_limiter_session_and_answers(db, test_user_and_applicant):
 
 def test_candidate_intelligence(db, test_user_and_applicant):
     """Test generating and updating Longitudinal Candidate Profile."""
-    import datetime
     user, applicant = test_user_and_applicant
     
     # 1. Create a completed session
@@ -555,7 +555,7 @@ def test_candidate_intelligence(db, test_user_and_applicant):
     
     session.overall_score = 0.80
     session.status = "completed"
-    session.completed_at = datetime.datetime.utcnow()
+    session.completed_at = utcnow()
     db.commit()
     
     # 2. Invoke Candidate Intelligence generator
@@ -622,7 +622,6 @@ def test_coordinate_selection_and_cooldown(db, test_user_and_applicant):
         select_subtopics_for_session,
         select_coordinate_for_subtopic
     )
-    import datetime
 
     # 1. Test coordinate selection for a brand-new subtopic (should return surface, conceptual, and empty past list)
     lvl, ctx, past = select_coordinate_for_subtopic(applicant.id, "Nonexistent Subtopic", db)

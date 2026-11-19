@@ -20,6 +20,7 @@ from app.auth import (
 from app.db import (
     Base, User, Applicant,
 )
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -59,7 +60,7 @@ def test_token_revoked_after_password_change(env):
 
     # Token issued BEFORE the credential change
     old_payload = decode_access_token(create_access_token({"sub": str(user.id)}))
-    user.password_changed_at = __import__("datetime").datetime.utcnow() + __import__("datetime").timedelta(seconds=5)
+    user.password_changed_at = utcnow() + __import__("datetime").timedelta(seconds=5)
     db.commit()
 
     assert _token_is_revoked(old_payload, user) is True
@@ -70,7 +71,7 @@ def test_token_valid_when_issued_after_change(env):
     db = env["db"]
     user = env["user"]
 
-    user.password_changed_at = datetime.datetime.utcnow() - datetime.timedelta(hours=1)
+    user.password_changed_at = utcnow() - datetime.timedelta(hours=1)
     db.commit()
 
     new_payload = decode_access_token(create_access_token({"sub": str(user.id)}))  # iat = now
@@ -83,13 +84,13 @@ def test_tokens_without_iat_fail_closed_after_change(env):
     user = env["user"]
     assert _token_is_revoked({"sub": str(user.id)}, user) is False
 
-    user.password_changed_at = __import__("datetime").datetime.utcnow()
+    user.password_changed_at = utcnow()
     assert _token_is_revoked({"sub": str(user.id)}, user) is True
 
 
 def test_malformed_iat_fails_closed(env):
     user = env["user"]
-    user.password_changed_at = __import__("datetime").datetime.utcnow()
+    user.password_changed_at = utcnow()
     assert _token_is_revoked({"sub": str(user.id), "iat": "not-a-number"}, user) is True
 
 

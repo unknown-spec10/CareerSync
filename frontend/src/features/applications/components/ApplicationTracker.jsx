@@ -3,6 +3,8 @@ import {
   Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import StatusBadge from '../../../shared/components/StatusBadge'
+import EmptyState from '../../../shared/components/EmptyState'
 
 // Lane definitions. Order is the rendered column order and the order the
 // status→lane mapping is applied in. Kept local: no module imports the lane or
@@ -12,7 +14,7 @@ const LANES = [
     id: 'applied',
     label: 'Applied',
     dotClass: 'bg-ink-subtle',
-    badgeClass: 'bg-surface-sunken text-ink-muted',
+    tone: 'neutral',
     headerBorder: 'border-hairline',
     topBorder: '',
     emptyIcon: Send,
@@ -22,7 +24,7 @@ const LANES = [
     id: 'interviewing',
     label: 'Interviewing',
     dotClass: 'bg-blue-500',
-    badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
+    tone: 'info',
     headerBorder: 'border-blue-200 dark:border-blue-800',
     topBorder: 'border-t-4 border-t-blue-500',
     emptyIcon: Calendar,
@@ -32,7 +34,7 @@ const LANES = [
     id: 'offered',
     label: 'Offered',
     dotClass: 'bg-emerald-500',
-    badgeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+    tone: 'success',
     headerBorder: 'border-emerald-200 dark:border-emerald-800',
     topBorder: 'border-t-4 border-t-emerald-500',
     emptyIcon: PartyPopper,
@@ -42,7 +44,7 @@ const LANES = [
     id: 'rejected',
     label: 'Rejected',
     dotClass: 'bg-rose-500',
-    badgeClass: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300',
+    tone: 'danger',
     headerBorder: 'border-rose-200 dark:border-rose-800',
     topBorder: 'border-t-4 border-t-rose-500',
     emptyIcon: XCircle,
@@ -52,7 +54,7 @@ const LANES = [
     id: 'closed',
     label: 'Closed',
     dotClass: 'bg-ink-subtle',
-    badgeClass: 'bg-surface-sunken text-ink-muted',
+    tone: 'neutral',
     headerBorder: 'border-hairline',
     topBorder: '',
     emptyIcon: CheckCircle,
@@ -134,12 +136,14 @@ function SkeletonCard() {
 }
 
 function EmptyLaneCard({ lane }) {
-  const Icon = lane.emptyIcon
   return (
-    <div className="rounded-card border-2 border-dashed border-hairline p-6 flex flex-col items-center justify-center text-center gap-2">
-      <Icon className="w-8 h-8 text-ink-subtle" />
-      <p className="text-caption text-ink-subtle">{lane.emptyText}</p>
-    </div>
+    <EmptyState
+      icon={lane.emptyIcon}
+      title={lane.emptyText}
+      className="rounded-card border-2 border-dashed border-hairline p-6 flex flex-col items-center justify-center text-center gap-2"
+      iconClassName="w-8 h-8 text-ink-subtle"
+      titleClassName="text-caption text-ink-subtle"
+    />
   )
 }
 
@@ -307,9 +311,11 @@ export default function ApplicationTracker({
                 <span className={`w-2 h-2 rounded-pill ${lane.dotClass}`} />
                 {lane.label}
               </h3>
-              <span className={`text-caption font-bold px-2 py-0.5 rounded-pill ${lane.badgeClass}`}>
-                {loading ? '—' : grouped[lane.id].length}
-              </span>
+              <StatusBadge
+                variant="lane"
+                tone={lane.tone}
+                label={loading ? '—' : grouped[lane.id].length}
+              />
             </div>
 
             {/* Cards */}

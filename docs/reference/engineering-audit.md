@@ -46,23 +46,23 @@ snapshot and counts move.
 | ESLint | 0 errors, 0 warnings (116 files, `--max-warnings 0`) |
 | Test suites run standalone | 40 / 40 green — no order dependence today |
 
-### Outcome after Phases 0 and 1
+### Outcome after the remediation passes
 
-Re-measured with the same script on 2026-11-19, after both remediation phases:
+Re-measured with the same script on 2026-11-19, after Phases 0 and 1 and the P2 backlog:
 
 | Metric | Before | After |
 |---|---|---|
-| Functions > 120 lines | 12 | **9** |
-| Functions with complexity ≥ 15 | 60 | **56** |
-| Functions nested > 4 deep | 19 | **18** |
-| Silent `except …: pass/continue` | 18 | **17** |
+| Functions > 120 lines | 12 | **11** |
+| Functions with complexity ≥ 15 | 60 | **51** |
+| Functions nested > 4 deep | 19 | **16** |
+| Silent `except …: pass/continue` | 18 | **13** |
 | Import cycles | 2 | **1** (the documented lazy legacy edge only) |
-| Duplicate 6-line windows | 140 | **96** |
+| Duplicate 6-line windows | 140 | **93** |
 | Settings fields read nowhere | 11 | **1** (`SEMANTIC_SIMILARITY_THRESHOLD`, read only by a manual probe) |
 | App modules referenced by tests | 71 / 91 | **81 / 98** |
 | Largest module | `learning/generator.py` at 882 | `resume/extractors.py` at **729** (`learning/generator.py` now 401) |
-| Backend tests passing | 348 | **473** |
-| Frontend tests passing | 152 / 26 files | **279 / 43 files** |
+| Backend tests passing | 348 | **569** (0 warnings) |
+| Frontend tests passing | 152 / 26 files | **332 / 47 files** |
 
 The line-count and complexity totals barely moved on purpose: Phase 1 moved code between
 modules, deleted the duplicated copies, and added tests — it was not a rewrite. The two numbers
@@ -191,9 +191,9 @@ record of what was wrong.
 | Tunables | `0.60` weak-skill threshold hardcoded in 3 places beside a config constant used by a 4th; premium 300/60, video heuristics 50000 views / 600–3600 s / 730 days are config-free; default credits `60`/`7` hardcoded in `resume.py` |
 | Data | ~~`job_recommendations` carries two generations of four columns~~ — **fixed**: `scoring_breakdown` and the fallback that bridged it are gone; `score_breakdown`/`explain`/`explanation` remain (all live). `LLMParsedRecord.field_confidences` (never written) is gone too; the API serves `per_section_confidence` |
 | Data | ~~`job_metadata` is never written but `sort=popular` orders by it; `is_saved` read but never written~~ — **fixed**: `popular` is gone from the backend whitelist and the frontend control (`recent` is the default, unknown values fall back), and the always-false `is_saved` key is removed from the recommendations response. `field_confidences` was removed earlier |
-| Data | Three interview tables (`interview_schedules`, `interview_feedbacks`, `skill_assessments`) still have no reader or writer — **open**. ~~`learning_paths.source_session_id` written and never read~~ — **fixed**: idempotency filters the column, a unique index backs it, and a losing concurrent insert returns the winner's path without charging (test asserts 1 row, 1 spend) |
+| Data | ~~Three interview tables have no reader or writer~~ — **fixed**: `interview_schedules`, `interview_feedbacks` and `skill_assessments` are deleted from the models, their exports and the `Applicant` relationship, and the shim drops them (child first), verified by a schema diff (29 → 26 tables, 0 differences on the shared ones). ~~`learning_paths.source_session_id` written and never read~~ — **fixed**: idempotency filters the column, a unique index backs it, and a losing concurrent insert returns the winner's path without charging (test asserts 1 row, 1 spend) |
 | Data | ~~Two real N+1s~~ — **fixed** with `contains_eager` and a `GROUP BY`; measured with a SQL event listener, the growth block is 3 statements flat and the history block 4, both independent of row count |
-| Data | ~~LLM calls run inside an open transaction~~ — **fixed in the evaluator**: fields are captured, the transaction commits before the provider call, and the write happens in a short transaction afterwards (a test asserts `in_transaction() is False` inside the provider). **Open**: `CreditService` still commits in 7 methods |
+| Data | ~~LLM calls run inside an open transaction~~ — **fixed in the evaluator**: fields are captured, the transaction commits before the provider call, and the write happens in a short transaction afterwards (a test asserts `in_transaction() is False` inside the provider). **Also fixed**: `CreditService` now flushes and each caller commits, so a spend composes with the writes around it (a test proves a failing write after a spend rolls it back) |
 | Frontend | ~~Three badge systems, two empty-state systems, two hand-maintained path→title maps; 84 of 164 buttons lack `type`; 30 labels lack `htmlFor`~~ — **partly fixed**: the two path→title maps are merged into `shared/utils/routeTitles.js`, 78 buttons gained `type` (with a source-scan test that fails on the next untyped one), and 22 labels are associated. **Open**: badge/empty-state consolidation — the four systems differ in markup and status vocabulary, so this needs a `StatusBadge`/`EmptyState` design rather than a merge |
 | Frontend | 6 network endpoints bypass the axios client (3 SSE `fetch`, 1 `sendBeacon`, OAuth redirect, preview token) — invisible to the drift analyzer, so its "0 unmatched" is true for 91 of 97 calls |
 | Frontend | ~~`playwright` is a devDependency with no config or specs~~ — **fixed**: it is load-bearing for the UI-audit scripts, so it stays, with a `playwright.config.js`, an `e2e/login.spec.js` that self-skips without a server, and an `npm run test:e2e` script documented in the testing page |
@@ -256,7 +256,7 @@ corrections themselves.
 cd backend
 python scripts/code_health.py --json health.json   # metrics, offenders, drift
 python scripts/docs_guard.py --check               # docs consistency
-pytest tests/ -q --ignore=tests/test_api.py        # 516 passed, 1 skipped
+pytest tests/ -q --ignore=tests/test_api.py        # 569 passed, 1 skipped, 0 warnings
 ```
 
 ```powershell

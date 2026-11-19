@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db import Base, engine as target_engine  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.core.time import utcnow
 
 LIMIT = int(os.environ.get("SEED_ROWS", "20"))
 
@@ -54,7 +55,7 @@ def normalize_demo_data(dst) -> None:
 
     from sqlalchemy import text as sql_text
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
     with dst.begin() as conn:
         job_ids = [row[0] for row in conn.execute(sql_text("select id from jobs order by id"))]
         for index, job_id in enumerate(job_ids):

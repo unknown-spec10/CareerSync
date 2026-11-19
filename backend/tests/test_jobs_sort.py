@@ -20,6 +20,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, Employer, Job
 from app.routers.jobs import get_jobs
+from app.core.time import utcnow
 
 
 @pytest.fixture()
@@ -46,7 +47,7 @@ def jobs(db):
     db.commit()
     db.refresh(employer)
 
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     rows = [
         Job(employer_id=employer.id, title="Charlie", description="c", status="approved",
             created_at=now - datetime.timedelta(hours=2)),

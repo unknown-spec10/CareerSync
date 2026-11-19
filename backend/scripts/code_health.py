@@ -424,8 +424,11 @@ def analyse_frontend() -> dict:
                         "state": len(re.findall(r"\buseState\(", text))})
         for match in ANY_FETCH.finditer(text):
             direct_fetch.append(f"{rel}: {match.group(1)}")
-        for match in API_CALL.finditer(text):
-            api_calls.append((match.group(1).upper(), match.group(2), rel))
+        # Test doubles ("/api/things") are not part of the contract; counting them made the
+        # drift check look noisy and the total meaningless.
+        if ".test." not in path.name:
+            for match in API_CALL.finditer(text):
+                api_calls.append((match.group(1).upper(), match.group(2), rel))
     big.sort(key=lambda b: -b["lines"])
     return {
         "files": len(files),
@@ -441,15 +444,28 @@ def analyse_frontend() -> dict:
 
 
 def api_contract_drift(api_calls: List[Tuple[str, str, str]], routes: List[Tuple[str, str]]) -> dict:
-    """Frontend calls whose path has no matching backend route template."""
+    """Frontend calls whose path has no matching backend route template.
+
+    Both sides are reduced to a template (dynamic segments become ``{p}``), so a match is an
+    equality on (method, template). The old implementation also accepted "candidate starts with
+    the template", which made every call match the root route ``/`` (``"x".startswith("")``) and
+    reported a vacuous ``0 unmatched``. Any prefix tolerance here must stop at a segment
+    boundary, or a typo in a path prefix goes unreported.
+    """
     templates = {(m, _template(p)) for m, p in routes}
 
     def matches(method: str, path: str) -> bool:
         candidate = _template(path)
         if (method, candidate) in templates:
             return True
-        # A path may carry a query string or a trailing slash.
-        return any(m == method and candidate.startswith(t.rstrip("/")) for m, t in templates)
+        # Only a segment-boundary prefix can legitimately stand in for a template; the bare
+        # root route must never match anything.
+        for m, template in templates:
+            if m != method or template in ("", "/"):
+                continue
+            if candidate.startswith(template.rstrip("/") + "/"):
+                return True
+        return False
 
     unmatched = []
     for method, path, file in api_calls:

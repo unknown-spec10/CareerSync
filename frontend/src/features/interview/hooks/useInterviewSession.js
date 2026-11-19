@@ -3,8 +3,8 @@
  * Handles session start, answer submission, crash recovery, and session abandonment.
  */
 import { useState, useCallback, useEffect, useRef } from 'react'
-import api, { apiUrl } from '../../../shared/api/api'
-import secureStorage from '../../../shared/utils/secureStorage'
+import api from '../../../shared/api/api'
+import { abandonBeaconUrl, fetchEndpoint } from '../../../shared/api/endpoints'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const INITIAL_STATE = {
@@ -373,11 +373,11 @@ export default function useInterviewSession() {
     setState(prev => ({ ...prev, hint: '', hintStreaming: true, hintError: null }))
 
     try {
-      const token = secureStorage.getItem('token') || ''
-      const response = await fetch(apiUrl(`/api/interview/hint/${answerId}`), {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      })
+      const response = await fetchEndpoint(
+        'interviewHint',
+        { answerId },
+        { signal: controller.signal }
+      )
       if (!response.ok || !response.body) {
         throw new Error(`Hint request failed (HTTP ${response.status})`)
       }
@@ -461,9 +461,7 @@ export default function useInterviewSession() {
   const abandonSession = useCallback(() => {
     const { sessionId } = state
     if (!sessionId || !abandonTokenRef.current) return
-    navigator.sendBeacon(
-      apiUrl(`/api/interview/abandon-beacon/${sessionId}?abandon_token=${encodeURIComponent(abandonTokenRef.current)}`)
-    )
+    navigator.sendBeacon(abandonBeaconUrl(sessionId, abandonTokenRef.current))
   }, [state])
 
   // Register unload handlers:

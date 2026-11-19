@@ -12,11 +12,11 @@ still declares the model.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 
 import pytest
 
 from app.schemas import LearningPathResponse
+from app.core.time import utcnow
 
 SESSION_ID = str(uuid.uuid4())
 
@@ -36,8 +36,8 @@ def _payload(**overrides):
         "priority_skills": ["python"],
         "status": "active",
         "progress_percentage": 0.0,
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow(),
+        "created_at": utcnow(),
+        "updated_at": utcnow(),
     }
     payload.update(overrides)
     return payload

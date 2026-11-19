@@ -3,7 +3,6 @@
 Run inside the backend container:  python /tmp/verify_llm_fixes.py
 """
 
-import datetime
 import os
 import sys
 
@@ -85,7 +84,7 @@ rec = JobRecommendation(
     },
     engine_version="v2",
     is_fallback=False,
-    computed_at=datetime.datetime.utcnow(),
+    computed_at=utcnow(),
 )
 db.add(rec)
 db.commit()
@@ -117,7 +116,7 @@ rec2 = JobRecommendation(
     score_breakdown={"explanation_attempts": persistence.MAX_EXPLANATION_ATTEMPTS},
     explanation=None,
     engine_version="v2",
-    computed_at=datetime.datetime.utcnow(),
+    computed_at=utcnow(),
 )
 db.add(rec2)
 db.commit()
@@ -141,6 +140,7 @@ check(
 # ------------------------------------------------------ 4. daily call budget
 from app.config import settings  # noqa: E402
 from app.core import llm_router  # noqa: E402
+from app.core.time import utcnow
 
 settings.LLM_MAX_CALLS_PER_DAY = 2
 llm_router._budget_day = None

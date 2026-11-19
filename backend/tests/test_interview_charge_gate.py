@@ -34,6 +34,7 @@ from app.db import (  # noqa: E402
 )
 from app.interview import sessions as sessions_module  # noqa: E402
 from app.api_deps import get_db as interview_get_db  # noqa: E402
+from app.core.time import utcnow
 
 STUDENT_ID = 1
 NUM_QUESTIONS = 5
@@ -75,8 +76,8 @@ def env(monkeypatch):
         total_earned=60,
         total_spent=0,
         is_premium=False,
-        last_refill_at=datetime.datetime.utcnow(),
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        last_refill_at=utcnow(),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
     ))
     db.add(LLMParsedRecord(
         applicant_id=applicant.id,

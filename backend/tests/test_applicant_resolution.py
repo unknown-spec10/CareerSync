@@ -36,6 +36,7 @@ from app.db import (  # noqa: E402
     LLMParsedRecord,
     User,
 )
+from app.core.time import utcnow
 
 STUDENT_ID = 7
 OLD_BALANCE = 10
@@ -87,7 +88,7 @@ def env():
 
     # One account per row, with distinguishable balances: whichever row a route resolves is
     # visible in the number it returns.
-    refill = datetime.datetime.utcnow() + datetime.timedelta(days=5)
+    refill = utcnow() + datetime.timedelta(days=5)
     db.add_all([
         CreditAccount(applicant_id=older.id, current_credits=OLD_BALANCE,
                       total_earned=OLD_BALANCE, next_refill_at=refill),
@@ -122,7 +123,9 @@ def test_profile_serves_the_newest_row(env):
     response = env["client"].get("/api/student/profile")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["applicant_id"] == env["newer"].id
+    # Contract: opaque string under `applicant_id`, DB key under `id`.
+    assert body["applicant_id"] == "app_newer"
+    assert body["id"] == env["newer"].id
     assert body["display_name"] == "Newer Profile"
     # The serializer must read the newest row's parsed record, not the older one's.
     assert body["skills"] == ["new-skill"]
@@ -137,13 +140,25 @@ def test_student_applicant_serves_the_newest_row(env):
     assert body["applicant_id"] == "app_newer"
 
 
+def test_profile_and_applicant_agree_on_the_same_applicants_identifiers(env):
+    """The two routes must hand a client the same opaque string and DB id."""
+    profile = env["client"].get("/api/student/profile").json()
+    applicant = env["client"].get("/api/student/applicant").json()
+
+    assert profile["applicant_id"] == applicant["applicant_id"] == "app_newer"
+    assert profile["id"] == applicant["id"] == env["newer"].id
+    # The exposed id stays the opaque form, never the integer rendered as a string.
+    assert isinstance(profile["applicant_id"], str)
+    assert profile["applicant_id"].startswith("app_")
+
+
 def test_profile_and_credits_resolve_the_same_applicant(env):
     """The reported bug: two routes, two rows, so the profile and the balance disagreed."""
     profile = env["client"].get("/api/student/profile").json()
     applicant = env["client"].get("/api/student/applicant").json()
     balance = env["client"].get("/api/credits/balance").json()
 
-    resolved_id = profile["applicant_id"]
+    resolved_id = profile["id"]
     assert resolved_id == applicant["id"]
 
     account = (

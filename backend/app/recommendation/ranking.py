@@ -9,7 +9,6 @@ through to the aggregator (no recompute, no second corpus build).
 The scorers/ directory is untouched behind this uniform entry point:
 score_pair() -> rank_candidates().
 """
-import datetime
 import logging
 from typing import List, Optional, Tuple
 
@@ -37,6 +36,7 @@ from .scorers.personalization_scorer import PersonalizationScorer
 from .scorers.semantic_scorer import SemanticScorer
 from .scorers.temporal_scorer import TemporalScorer
 from .scorers.tfidf_scorer import TfidfScorer
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +196,7 @@ def load_applicant_with_profile(db: Session, applicant_id: int) -> Optional[Appl
 
 def load_active_jobs(db: Session) -> List[Job]:
     """All publicly visible jobs (existing active_job_criteria, unchanged)."""
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     return (
         db.query(Job)
         .options(joinedload(Job.meta), joinedload(Job.applications))
@@ -282,7 +282,7 @@ def ensure_applicant_job_recommendation(
         return None
 
     embedder = Embedder(db)
-    now = datetime.datetime.utcnow()
+    now = utcnow()
     active_jobs = db.query(Job).filter(*active_job_criteria(now)).all()
 
     job_ids = {j.id for j in active_jobs}

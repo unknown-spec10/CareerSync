@@ -16,6 +16,7 @@ from app.db import SessionLocal, User, Applicant, InterviewSession, InterviewQue
 from app.config import CREDIT_CONFIG, settings
 from app.learning.discovery import parse_iso8601_duration
 from app.learning.generator import filter_and_rank_videos, generate_learning_path
+from app.core.time import utcnow
 
 @pytest.fixture(scope="module")
 def db():
@@ -58,7 +59,7 @@ def test_user_and_applicant(db):
         applicant_id=applicant.id,
         current_credits=50,
         total_earned=50,
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
         weekly_credit_limit=60
     )
     db.add(credit_account)

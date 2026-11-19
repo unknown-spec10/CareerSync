@@ -8,6 +8,7 @@ from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timedelta
 import logging
 from .config import settings
+from .core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -242,4 +243,4 @@ def send_password_reset_code_email(to_email: str, code: str, user_name: str) -> 
 def is_code_expired(created_at: datetime, ttl_minutes: int = 30) -> bool:
     """Check if verification code has expired"""
     expiry_time = created_at + timedelta(minutes=ttl_minutes)
-    return datetime.utcnow() > expiry_time
+    return utcnow() > expiry_time

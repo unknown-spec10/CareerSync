@@ -188,6 +188,14 @@ def ensure_schema_shims(target_engine=None) -> None:
         # actually removes them from a running database.
         "DROP TABLE IF EXISTS resume_parsed",
         "DROP TABLE IF EXISTS embeddings_index",
+        # Three more tables the models no longer define. Nothing read them and nothing
+        # inserted into them (the only reference was a bulk DELETE in the legacy
+        # seed_database.py, removed with the classes), yet every existing database and
+        # Litestream replica still carries them. Child first: interview_feedbacks has an
+        # FK to interview_schedules.
+        "DROP TABLE IF EXISTS interview_feedbacks",
+        "DROP TABLE IF EXISTS interview_schedules",
+        "DROP TABLE IF EXISTS skill_assessments",
         # One recommendation row per (applicant, job). Concurrent generations could
         # interleave delete-then-insert and persist the same job twice; the router also
         # serializes generation per applicant, and this index is the backstop for a second

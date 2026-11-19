@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session as DBSession, contains_eager, joinedload
 from ..config import INTERVIEW_CONFIG_V2
 from ..db import InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath
 from .schemas import SkillBreakdownItem, QuestionReviewItem
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -411,7 +412,7 @@ def finalize_session(session: InterviewSession, db: DBSession, overall_score: fl
     """
     session.overall_score = overall_score
     session.status = "completed"
-    session.completed_at = datetime.datetime.utcnow()
+    session.completed_at = utcnow()
     db.commit()
 
 
@@ -435,7 +436,7 @@ def mark_session_abandoned(session_id: str, db: DBSession) -> None:
 
 def get_active_session(applicant_id: int, db: DBSession) -> Optional[InterviewSession]:
     """Return the most recent active session within the last 24 hours, if any."""
-    cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
+    cutoff = utcnow() - datetime.timedelta(hours=24)
     return (
         db.query(InterviewSession)
         .filter(

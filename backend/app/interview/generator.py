@@ -14,6 +14,7 @@ from ..core.llm_router import AdapterClientError, llm_router
 from .prompts import QUESTION_GENERATION_PROMPT, PERSONA_PROMPTS
 from .fallback_questions import get_fallback_questions
 from .subtopic_taxonomy_builder import SubtopicTaxonomyBuilder
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ def select_subtopics_for_session(
     the blended priority selector + cooldown checks.
     """
     if current_time is None:
-        current_time = datetime.datetime.utcnow()
+        current_time = utcnow()
 
     builder = SubtopicTaxonomyBuilder(db)
     subtopics = builder.get_subtopics(skill)

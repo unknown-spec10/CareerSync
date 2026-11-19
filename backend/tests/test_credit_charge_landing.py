@@ -32,6 +32,7 @@ from app.db import (  # noqa: E402
     LearningPath,
 )
 from app.learning.generator import CreditChargeFailed, _charge_for_path  # noqa: E402
+from app.core.time import utcnow
 
 engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
                        poolclass=StaticPool)
@@ -129,7 +130,7 @@ def test_refill_at_the_cap_writes_no_transaction(db):
     import datetime
 
     applicant = _applicant(db, "cap")
-    account = _account(db, applicant, credits=120, next_refill_at=datetime.datetime.utcnow()
+    account = _account(db, applicant, credits=120, next_refill_at=utcnow()
                        - datetime.timedelta(days=1))
 
     service = CreditService(db)
@@ -142,7 +143,7 @@ def test_refill_at_the_cap_writes_no_transaction(db):
         CreditTransaction.account_id == account.id
     ).all()
     assert rows == [], "no credits moved, so there is nothing to record"
-    assert account.next_refill_at > datetime.datetime.utcnow()
+    assert account.next_refill_at > utcnow()
 
 
 def test_refill_records_the_applied_delta(db):
@@ -150,7 +151,7 @@ def test_refill_records_the_applied_delta(db):
     import datetime
 
     applicant = _applicant(db, "partial")
-    account = _account(db, applicant, credits=90, next_refill_at=datetime.datetime.utcnow()
+    account = _account(db, applicant, credits=90, next_refill_at=utcnow()
                        - datetime.timedelta(days=1))
 
     service = CreditService(db)
@@ -172,7 +173,7 @@ def test_refill_below_the_cap_records_the_full_allowance(db):
     import datetime
 
     applicant = _applicant(db, "below")
-    account = _account(db, applicant, credits=10, next_refill_at=datetime.datetime.utcnow()
+    account = _account(db, applicant, credits=10, next_refill_at=utcnow()
                        - datetime.timedelta(days=1))
 
     CreditService(db).check_and_refill(account)

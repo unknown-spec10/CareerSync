@@ -19,6 +19,7 @@ from ..db import LearningPath
 from ..interview.common import get_owned_session
 from ..schemas import LearningPathResponse
 from .generator import CreditChargeFailed, generate_learning_path
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ def get_learning_paths_by_applicant(
             if deleted_at_str:
                 try:
                     deleted_at = datetime.datetime.fromisoformat(deleted_at_str)
-                    age = datetime.datetime.utcnow() - deleted_at
+                    age = utcnow() - deleted_at
                     if age.days >= 30:
                         db.delete(p)
                         deleted_any = True
@@ -186,10 +187,9 @@ def soft_delete_learning_path(
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
 
-    import datetime
     skill_gaps = dict(path.skill_gaps) if path.skill_gaps else {}
     skill_gaps["is_deleted"] = True
-    skill_gaps["deleted_at"] = datetime.datetime.utcnow().isoformat()
+    skill_gaps["deleted_at"] = utcnow().isoformat()
 
     path.skill_gaps = skill_gaps
     flag_modified(path, "skill_gaps")

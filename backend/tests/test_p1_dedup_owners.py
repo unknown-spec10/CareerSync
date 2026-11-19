@@ -43,6 +43,7 @@ from app.routers.media import (  # noqa: E402
     avatar_public_url,
 )
 from app.routers.recommendations import cooldown_state  # noqa: E402
+from app.core.time import utcnow
 
 
 @pytest.fixture(name="db")
@@ -76,7 +77,7 @@ def _credit_account(db, applicant: Applicant, credits: int = 10) -> CreditAccoun
         applicant_id=applicant.id,
         current_credits=credits,
         total_earned=credits,
-        next_refill_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
     )
     db.add(account)
     db.commit()
@@ -133,7 +134,7 @@ def test_charge_for_success_logs_with_traceback_and_reraises(db, monkeypatch, ca
 def test_cooldown_state_reports_window_expiry_and_absence(db):
     applicant = _applicant(db, "cooldown")
 
-    fresh = datetime.datetime.utcnow() - datetime.timedelta(hours=2)
+    fresh = utcnow() - datetime.timedelta(hours=2)
     db.add(JobRecommendation(
         applicant_id=applicant.id, job_id=1, score=0.5, computed_at=fresh,
     ))
@@ -145,7 +146,7 @@ def test_cooldown_state_reports_window_expiry_and_absence(db):
     assert expires_at == fresh + datetime.timedelta(hours=24)
 
     db.query(JobRecommendation).delete()
-    stale = datetime.datetime.utcnow() - datetime.timedelta(hours=25)
+    stale = utcnow() - datetime.timedelta(hours=25)
     db.add(JobRecommendation(
         applicant_id=applicant.id, job_id=2, score=0.5, computed_at=stale,
     ))

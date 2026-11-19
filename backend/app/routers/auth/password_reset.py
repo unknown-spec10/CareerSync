@@ -20,6 +20,7 @@ from ..deps import (
     _code_attempts_exceeded,
     _email_throttle_count,
 )
+from ...core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ async def change_password(
     # signable-in both ways from now on.
     setattr(user, 'login_method', 'password')
     # Revoke all existing JWTs for this account (tokens issued before now die).
-    setattr(user, 'password_changed_at', dt.datetime.utcnow())
+    setattr(user, 'password_changed_at', utcnow())
     db.commit()
 
     return {"status": "success", "message": "Password changed successfully"}
@@ -93,7 +94,7 @@ async def forgot_password(
         # Generate 6-digit reset code (short validity: 10 min by default).
         reset_code = generate_verification_code(length=6, digits_only=True)
         reset_ttl = settings.PASSWORD_RESET_CODE_TTL_MINUTES or 10
-        reset_expires = dt.datetime.utcnow() + dt.timedelta(minutes=reset_ttl)
+        reset_expires = utcnow() + dt.timedelta(minutes=reset_ttl)
 
         # Set reset code (use setattr to avoid type checker issues)
         setattr(user, 'password_reset_token', reset_code)
@@ -206,7 +207,7 @@ async def reset_password(
 
         # Check code expiration (use getattr to avoid type checker issues)
         expires = getattr(user, 'password_reset_expires', None)
-        if expires is None or expires < dt.datetime.utcnow():
+        if expires is None or expires < utcnow():
             # Expired-code guesses count toward both the per-IP and the
             # per-account lockouts.
             _record_failed_code_attempt(db, attempt_key)
@@ -225,7 +226,7 @@ async def reset_password(
         setattr(user, 'password_reset_token', None)
         setattr(user, 'password_reset_expires', None)
         # Revoke all existing JWTs for this account (tokens issued before now die).
-        setattr(user, 'password_changed_at', dt.datetime.utcnow())
+        setattr(user, 'password_changed_at', utcnow())
         db.commit()
         _clear_code_attempts(db, attempt_key)
         if account_key is not None:

@@ -20,6 +20,7 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
+from app.core.time import utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 logger = logging.getLogger("seed_kaggle")
@@ -407,8 +408,8 @@ def load_to_db(out_dir: Path) -> None:
             if app_id not in credited_applicants:
                 db.add(CreditAccount(applicant_id=app_id, current_credits=60,
                                      total_earned=60, total_spent=0,
-                                     last_refill_at=datetime.utcnow(),
-                                     next_refill_at=datetime.utcnow() + timedelta(days=7),
+                                     last_refill_at=utcnow(),
+                                     next_refill_at=utcnow() + timedelta(days=7),
                                      weekly_credit_limit=60, is_premium=False))
                 credited_applicants.add(app_id)
                 stats["credits_inserted"] += 1
@@ -450,7 +451,7 @@ def main() -> None:
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    today = datetime.utcnow().date()
+    today = utcnow().date()
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -482,7 +483,7 @@ def main() -> None:
     (out_dir / "llm_parsed_records.json").write_text(json.dumps(records, indent=1, ensure_ascii=False), encoding="utf-8")
     manifest = {
         "sources": {"resumes": args.resumes, "jobs": args.jobs},
-        "seed": args.seed, "generated_at": datetime.utcnow().isoformat(),
+        "seed": args.seed, "generated_at": utcnow().isoformat(),
         "counts": {"employers": len(employers), "jobs": len(jobs),
                    "applicants": len(applicants), "parsed_records": len(records)},
         "validation": summary, "db_loaded": False,

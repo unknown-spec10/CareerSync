@@ -19,6 +19,7 @@ import httpx
 
 from ..config import settings, INTERVIEW_CONFIG_V2
 from ..db import SystemConfiguration
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +262,7 @@ def load_youtube_cache(
         results = row.value.get("results")
         if not cached_at or not isinstance(results, list):
             return None
-        age = (datetime.datetime.utcnow() - datetime.datetime.fromisoformat(cached_at)).total_seconds()
+        age = (utcnow() - datetime.datetime.fromisoformat(cached_at)).total_seconds()
         if age > _youtube_cache_ttl_seconds():
             return None
         cache[query.strip().lower()] = (now + _youtube_cache_ttl_seconds(), results)
@@ -284,7 +285,7 @@ def save_youtube_cache(
         payload = {
             "query": query,
             "results": videos,
-            "cached_at": datetime.datetime.utcnow().isoformat(),
+            "cached_at": utcnow().isoformat(),
         }
         row = db.query(SystemConfiguration).filter_by(key=youtube_cache_key(query)).first()
         if row:

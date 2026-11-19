@@ -15,7 +15,7 @@ import {
 import AdminPageHeader from '../components/AdminPageHeader'
 import AdminStatCard from '../components/AdminStatCard'
 import AdminPagination from '../components/AdminPagination'
-import AdminEmptyState from '../components/AdminEmptyState'
+import EmptyState from '../../../shared/components/EmptyState'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
@@ -238,7 +238,7 @@ export default function AdminDashboardPage() {
                     </h2>
                   </div>
                   {recentActivity.length === 0 ? (
-                    <AdminEmptyState
+                    <EmptyState
                       icon={ScrollText}
                       title="No activity recorded yet"
                       description="Admin actions will appear here as soon as they are audited."
@@ -347,7 +347,7 @@ export default function AdminDashboardPage() {
                       // A failed read is not an empty log: the alert above is
                       // the only thing shown, never the empty state.
                       auditError ? null : (
-                        <AdminEmptyState
+                        <EmptyState
                           icon={ScrollText}
                           title="No audit entries"
                           description="Administrative actions are recorded here with actor and target details."
@@ -433,7 +433,7 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
                     ) : !configLoaded || config.length === 0 ? (
-                      <AdminEmptyState
+                      <EmptyState
                         icon={Settings2}
                         title="No configuration entries"
                         description="Seeded system configuration keys will appear here."

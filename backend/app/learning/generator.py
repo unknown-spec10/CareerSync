@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 # tests/test_interview_scale.py. The same object is what discovery's
 # ``get_youtube_keys`` reads, so this binding is only that patch target.
 from ..config import settings, CREDIT_CONFIG  # noqa: F401
-from ..core.credit_service import CreditService
+from ..core.credit_service import CreditService, commit_credits
 from ..db import Applicant, InterviewSession, LearningPath, SystemConfiguration
 from ..interview.service import get_weak_skills, get_missing_concepts_summary
 from .discovery import (
@@ -34,6 +34,7 @@ from .discovery import (
     search_youtube,
 )
 from .prompts import build_learning_path_json, generate_search_queries
+from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,10 @@ def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
     # 2. Check credit eligibility
     credit_service = CreditService(db)
     eligible, msg, ctx = credit_service.check_eligibility(applicant.id, "learning_path_generation")
+    # Eligibility may have staged writes (account/stats creation, a due refill,
+    # counter resets). The service only flushes; the caller commits here, before the
+    # ineligible return, preserving the old service-side commit.
+    commit_credits(db, context=f"learning path eligibility for applicant {applicant.id}")
     if not eligible:
         raise ValueError(msg)
         
@@ -227,7 +232,7 @@ def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
         return _path_payload(existing_path, already_exists=True)
 
     # 4. Enforce 2-generations-per-day daily limit
-    limit_cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
+    limit_cutoff = utcnow() - datetime.timedelta(hours=24)
     daily_gen_count = db.query(LearningPath).filter(
         LearningPath.applicant_id == applicant.id,
         LearningPath.created_at >= limit_cutoff

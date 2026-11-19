@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
 from app.db import Applicant, Base, Employer, Job, User  # noqa: E402
+from app.core.time import utcnow
 
 STUDENT_ID = 1
 EMPLOYER_USER_ID = 2
@@ -43,7 +44,7 @@ def _job(session, employer_id: int, **overrides) -> Job:
         description="Build things",
         status=overrides.pop("status", "approved"),
         expires_at=overrides.pop(
-            "expires_at", datetime.datetime.utcnow() + datetime.timedelta(days=30)
+            "expires_at", utcnow() + datetime.timedelta(days=30)
         ),
         **overrides,
     )
@@ -72,7 +73,7 @@ def env():
 
     active = _job(db, employer.id, title="Active role")
     expired = _job(db, employer.id, title="Expired role",
-                   expires_at=datetime.datetime.utcnow() - datetime.timedelta(days=1))
+                   expires_at=utcnow() - datetime.timedelta(days=1))
     pending = _job(db, employer.id, title="Pending role", status="pending")
     no_expiry = _job(db, employer.id, title="No expiry", expires_at=None)
 

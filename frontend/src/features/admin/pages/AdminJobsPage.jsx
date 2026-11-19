@@ -3,7 +3,7 @@ import { AlertTriangle, Briefcase, Check, RefreshCw, ShieldCheck, X } from 'luci
 import AdminPageHeader from '../components/AdminPageHeader'
 import AdminPagination from '../components/AdminPagination'
 import AdminStatusBadge from '../components/AdminStatusBadge'
-import AdminEmptyState from '../components/AdminEmptyState'
+import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import { ToastContainer } from '../../../shared/components/Toast'
@@ -151,7 +151,7 @@ export default function AdminJobsPage() {
             <SkeletonTable rows={5} columns={6} />
           </div>
         ) : jobs.length === 0 ? (
-          <AdminEmptyState
+          <EmptyState
             icon={isPendingFilter ? ShieldCheck : Briefcase}
             title={isPendingFilter ? 'Moderation queue is clear' : `No ${statusFilter} jobs`}
             description={

@@ -28,6 +28,7 @@ from app.db import (
     SystemConfiguration,
     User,
 )
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -77,7 +78,7 @@ def _seed_base(db):
             current_credits=60,
             total_earned=60,
             total_spent=0,
-            next_refill_at=_dt.datetime.utcnow() + _dt.timedelta(days=7),
+            next_refill_at=utcnow() + _dt.timedelta(days=7),
         )
     )
     employer = Employer(user_id=None, company_name="Acme Corp")

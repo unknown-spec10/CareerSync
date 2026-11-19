@@ -49,7 +49,7 @@
 
 ## Contracts & invariants
 
-**The 29 tables, by domain.** Accounts (6): `users`, `applicants`, `employers`, `audit_logs`, `security_attempts`, `system_configurations`. Resume/parsing (3): `uploads`, `llm_parsed_records`, `canonical_skills`. Jobs (6): `jobs`, `job_metadata`, `job_recommendations`, `job_applications`, `user_feedback`, `human_reviews`. Credits (3): `credit_accounts`, `credit_transactions`, `credit_usage_stats`. Interview (6): `interview_sessions`, `interview_questions`, `interview_answers`, `interview_schedules`, `interview_feedbacks`, `skill_assessments`. Learning (1): `learning_paths`. Embeddings (3): `applicant_embeddings`, `job_embeddings`, `job_embeddings_cache`. Rate limiting (1): `rate_limit_state`.
+**The 26 tables, by domain.** Accounts (6): `users`, `applicants`, `employers`, `audit_logs`, `security_attempts`, `system_configurations`. Resume/parsing (3): `uploads`, `llm_parsed_records`, `canonical_skills`. Jobs (6): `jobs`, `job_metadata`, `job_recommendations`, `job_applications`, `user_feedback`, `human_reviews`. Credits (3): `credit_accounts`, `credit_transactions`, `credit_usage_stats`. Interview (6): `interview_sessions`, `interview_questions`, `interview_answers`, `interview_schedules`, `interview_feedbacks`, `skill_assessments`. Learning (1): `learning_paths`. Embeddings (3): `applicant_embeddings`, `job_embeddings`, `job_embeddings_cache`. Rate limiting (1): `rate_limit_state`.
 
 | Table | Key columns and foreign keys |
 |---|---|
@@ -71,9 +71,6 @@
 | `interview_sessions` | `String(36)` UUID PK; `applicant_id` FK; `status` enum `active/completed/abandoned` |
 | `interview_questions` | UUID PK; `session_id` FK; `order_index`, `is_reserve` |
 | `interview_answers` | UUID PK; `session_id` and `question_id` FKs; unique `(session_id, question_id)`; `status` enum |
-| `interview_schedules` | int PK; applicant, employer, job FKs |
-| `interview_feedbacks` | int PK; applicant and employer FKs; optional schedule FK |
-| `skill_assessments` | int PK; `applicant_id` FK; score and proficiency |
 | `learning_paths` | int PK; `applicant_id` FK; `job_id` FK (SET NULL); `skill_gaps` JSON; `status` enum `active/in_progress/completed` |
 | `applicant_embeddings` | int PK; `applicant_id` FK; unique `(applicant_id, embedding_model)`; 384-dim vector |
 | `job_embeddings` | int PK; `job_id` unique FK; 384-dim vector |
@@ -110,7 +107,7 @@
 - ~~`resume_parsed` and `embeddings_index` were inert~~ — **removed.** The models are deleted,
   and `ensure_schema_shims()` drops both tables at startup, so the baked file and any restored
   replica converge on the 29-table schema.
-- `interview_schedules`, `interview_feedbacks`, and `skill_assessments` have no route that reads or writes them; they exist as models, re-exports, and Pydantic shapes only.
+- ~~`interview_schedules`, `interview_feedbacks`, `skill_assessments` have no route that reads or writes them~~ — **removed**: no reader or writer existed anywhere, so the models, their exports and the `Applicant.skill_assessments` relationship are deleted, and `ensure_schema_shims` drops the tables (child first) so an existing `/tmp` database and its Litestream replica converge. The schema is now 26 tables; they exist as models, re-exports, and Pydantic shapes only.
 - `applicants.user_id` is nullable, so an applicant row can exist with no owning account (and no one can pass ownership checks on it). A **partial unique index** (`uq_applicants_user_id`, `WHERE user_id IS NOT NULL`) now prevents two profiles for one user: it is declared on the model, so `create_all` creates it on a fresh database, and `ensure_schema_shims()` creates it on an existing one. `latest_applicant_for_user()` in `backend/app/db/helpers.py` is the single resolver for "this user's applicant" — before it existed, fourteen call sites disagreed about which row to take.
 - Deleting a user that has an employer profile is refused while the employer owns jobs (`409`, `backend/app/routers/admin.py`). `Employer.jobs` no longer cascades at the ORM level, because deleting a job cascades on to every applicant's `job_applications` and `job_recommendations` rows — other users' data.
 - There is no migration tool. A column added to a model is absent from an existing SQLite file until it is rebuilt or `ensure_schema_shims()` covers it.

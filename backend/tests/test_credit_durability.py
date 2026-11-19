@@ -27,6 +27,7 @@ from app.db import (
 from app.core.credit_service import (
     CreditService, InsufficientCreditsError,
 )
+from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -57,7 +58,7 @@ def fixture_env():
         db.add(LLMParsedRecord(applicant_id=applicant.id, raw_llm_output={}, normalized={}))
         account = CreditAccount(
             applicant_id=applicant.id, current_credits=10, total_earned=10,
-            next_refill_at=__import__("datetime").datetime.utcnow()
+            next_refill_at=utcnow()
             + __import__("datetime").timedelta(days=7),
         )
         db.add(account)
@@ -113,7 +114,7 @@ def test_concurrent_double_spend_is_prevented():
         import datetime as _dt
         setup_db.add(CreditAccount(
             applicant_id=applicant.id, current_credits=10, total_earned=10,
-            next_refill_at=_dt.datetime.utcnow() + _dt.timedelta(days=7),
+            next_refill_at=utcnow() + _dt.timedelta(days=7),
         ))
         setup_db.commit()
         applicant_id = applicant.id
@@ -126,6 +127,9 @@ def test_concurrent_double_spend_is_prevented():
             try:
                 svc = CreditService(own_db)
                 svc.spend_credits(applicant_id, "micro_session", 8)
+                # The service only flushes: the caller owns the transaction boundary,
+                # so a durable spend must be committed here.
+                own_db.commit()
                 results["success"] += 1
             except InsufficientCreditsError:
                 results["insufficient"] += 1
@@ -194,7 +198,6 @@ def fixture_authed_client(env):
 
 
 def test_bypass_cooldown_refunds_on_generation_failure(authed_client, env, monkeypatch):
-    from datetime import datetime
 
     # Put the applicant into cooldown so the bypass path activates.
     from app.db import JobRecommendation, Employer, Job
@@ -206,7 +209,7 @@ def test_bypass_cooldown_refunds_on_generation_failure(authed_client, env, monke
     env["db"].flush()
     env["db"].add(JobRecommendation(
         applicant_id=env["applicant"].id, job_id=job.id, score=0.5,
-        computed_at=datetime.utcnow(), status="recommended",
+        computed_at=utcnow(), status="recommended",
     ))
     env["db"].commit()
 
