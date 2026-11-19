@@ -50,9 +50,14 @@ describe('LearningPathPage — honest media CTA contract', () => {
 
     // Live video item keeps its working CTA.
     expect(screen.getByRole('button', { name: /play video/i })).toBeInTheDocument()
-    // Items without generated media no longer render dead/broken CTAs.
-    expect(screen.getByRole('button', { name: /video coming soon/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /link coming soon/i })).toBeDisabled()
+    // Items without generated media/source render no control at all: a disabled
+    // "coming soon" button is a dead affordance, not an honest fallback.
+    expect(screen.queryByRole('button', { name: /video coming soon/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /link coming soon/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument()
+    // The items themselves are still listed.
+    expect(screen.getByText('Course Without Video')).toBeInTheDocument()
+    expect(screen.getByText('Orphan Project')).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/lp-1')
   })
 

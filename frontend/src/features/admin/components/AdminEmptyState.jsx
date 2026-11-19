@@ -1,5 +1,3 @@
-import React from 'react'
-
 export default function AdminEmptyState({ icon: Icon, title, description }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">

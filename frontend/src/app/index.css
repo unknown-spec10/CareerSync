@@ -7,12 +7,8 @@
 :root {
   --color-primary: #003f8b;
   --color-primary-fixed-dim: #adc6ff;
-  --color-inverse-on-surface: #eef1f6;
-  --color-outline-variant: #C4B49A;
   --color-surface-variant: #FAF7F2;
-  --color-on-primary-container: #bdd0ff;
   --color-inverse-surface: #2d3135;
-  --color-primary-container: #2557a7;
 
   /* ---- Premium landing language (phase 1, additive) -------------------
      Layered warm neutrals instead of a single flat off-white. Every value
@@ -41,17 +37,39 @@
   /* Ambient hero light. */
   --glow-primary: rgba(37, 87, 167, 0.16);
   --glow-accent: rgba(99, 102, 241, 0.12);
+
+  /* ---- Native UI theming ---------------------------------------------
+     color-scheme is what themes everything the browser paints itself:
+     scrollbars, form controls, date/select pickers, the initial canvas.
+     It stays "light dark" so an untouched page follows the OS. useTheme()
+     (and the inline pre-paint script in index.html) pin an explicit override
+     by rewriting <meta name="color-scheme">; the two selectors below map that
+     meta back onto the property, because author CSS always beats the meta's
+     presentational hint. */
+  color-scheme: light dark;
+  accent-color: #2557a7;
+
+  /* Scrollbar colours cascade to every scroll container on the page. */
+  --scrollbar-thumb: rgba(37, 87, 167, 0.45);
+  --scrollbar-track: transparent;
+}
+
+/* Keeping these top-level (rather than nested inside :root) keeps the CSS
+   parseable by older toolchains that have no nesting support. */
+:root:has(> head > meta[name='color-scheme'][content='dark']) {
+  color-scheme: dark;
+  accent-color: #60a5fa;
+}
+
+:root:has(> head > meta[name='color-scheme'][content='light']) {
+  color-scheme: light;
 }
 
 .dark {
   --color-primary: #60a5fa;
   --color-primary-fixed-dim: #60a5fa;
-  --color-inverse-on-surface: #f1f5f9;
-  --color-outline-variant: #1c252e;
   --color-surface-variant: #94a3b8;
-  --color-on-primary-container: #ffffff;
   --color-inverse-surface: #0a0e14;
-  --color-primary-container: #3b82f6;
 
   /* Dark is a designed palette, not an inversion: cool blue-black canvas,
      progressively lighter raised surfaces, and low-alpha hairlines. */
@@ -77,11 +95,16 @@
 
   --glow-primary: rgba(96, 165, 250, 0.16);
   --glow-accent: rgba(139, 92, 246, 0.12);
+
+  --scrollbar-thumb: rgba(96, 165, 250, 0.45);
+  --scrollbar-track: transparent;
 }
 
 @layer base {
+  /* Root font family: index.html loads Inter + Hanken Grotesk only, and
+     every font-* utility derives from these two roles. */
   body {
-    @apply bg-canvas text-ink antialiased transition-colors duration-200;
+    @apply bg-canvas font-body text-ink antialiased transition-colors duration-200;
   }
 
   html {
@@ -98,18 +121,31 @@
     color: var(--color-ink);
   }
 
-  /* Restrained motion is a hard preference: honour it globally. */
+  /* Restrained motion is a hard preference. In reduced-motion mode looping
+     decoration stops, "still working" indicators keep spinning but slowly
+     (a sub-frame duration would read as a flicker), and only colour, opacity
+     and shadow still animate — spatial movement happens instantly. */
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
     }
 
+    .animate-pulse,
+    .animate-bounce,
+    .animate-ping {
+      animation: none !important;
+    }
+
+    .animate-spin {
+      animation-duration: 3s !important;
+    }
+
     *,
     *::before,
     *::after {
-      animation-duration: 0.001ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.001ms !important;
+      transition-property:
+        color, background-color, border-color, text-decoration-color,
+        outline-color, fill, stroke, opacity, box-shadow !important;
     }
   }
 
@@ -121,34 +157,41 @@
   [role='tab']:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
-    border-radius: 0.5rem;
   }
 
-  /* Custom scrollbar */
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  /* Scrollbars: the standard properties are inherited by every scroll
+     container and let the UA adapt the thumb to the color scheme and to
+     forced-colors mode. ::-webkit-scrollbar survives only as a fallback for
+     engines without scrollbar-color, where the standard property is ignored. */
+  :root {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    scrollbar-width: thin;
   }
 
-  ::-webkit-scrollbar-track {
-    @apply bg-surface-container-low dark:bg-inverse-surface;
-  }
+  @supports not (scrollbar-color: auto) {
+    :root {
+      /* A computed width other than auto disables the legacy pseudo-elements,
+         so reset it wherever scrollbar-color is unavailable. */
+      scrollbar-width: auto;
+    }
 
-  ::-webkit-scrollbar-thumb {
-    background-color: rgba(37, 87, 167, 0.4);
-    border-radius: 9999px;
-  }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
 
-  .dark ::-webkit-scrollbar-thumb {
-    background-color: rgba(96, 165, 250, 0.4);
-  }
+    ::-webkit-scrollbar-track {
+      background-color: var(--scrollbar-track);
+    }
 
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(37, 87, 167);
-  }
+    ::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
 
-  .dark ::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(96, 165, 250);
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--color-primary);
+    }
   }
 }
 
@@ -175,7 +218,7 @@
   }
 
   .app-checkbox {
-    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded border border-hairline bg-surface-raised transition-colors checked:border-primary-600 checked:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500/20;
+    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded border border-hairline bg-surface-raised transition-colors checked:border-primary-600 checked:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:checked:border-primary-500 dark:checked:bg-primary-500;
   }
 
   .app-input {
@@ -251,6 +294,77 @@
     backdrop-filter: blur(18px) saturate(150%);
     -webkit-backdrop-filter: blur(18px) saturate(150%);
   }
+
+  /* ---- Native modal shell ---------------------------------------------
+     Every blocking overlay is a real <dialog> opened with showModal(). The
+     browser owns the top layer, the inert background, focus containment,
+     Esc/back-gesture dismissal and focus return, so this class only carries
+     paint. Do not add role="dialog", aria-modal, a focus trap or a scroll
+     lock on html/body to elements that use it. */
+  .app-dialog {
+    @apply m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-panel border border-hairline bg-surface-overlay p-6 text-ink shadow-soft-xl;
+    max-height: calc(100dvh - 2rem);
+    overscroll-behavior: contain;
+  }
+
+  /* Right-hand drawer variant used by the admin detail panel. */
+  .app-drawer {
+    @apply m-0 ml-auto h-[100dvh] max-h-[100dvh] w-full max-w-xl rounded-none border-y-0 border-r-0 border-l border-hairline bg-surface-overlay p-0 text-ink shadow-soft-xl;
+    overscroll-behavior: contain;
+  }
+
+  /* Left-hand drawer variant used by the dashboard's mobile navigation. */
+  .app-drawer-left {
+    @apply m-0 mr-auto h-[100dvh] max-h-[100dvh] w-64 max-w-[80vw] rounded-none border-y-0 border-l-0 border-r border-hairline bg-surface-overlay p-0 text-ink shadow-soft-xl;
+    overscroll-behavior: contain;
+  }
+
+  /* Notification panel: a light-dismissed popover pinned under the header.
+     Anchor positioning is not Baseline yet, so it is positioned against the
+     viewport's inline end instead of being tethered to the bell. */
+  .notification-panel {
+    position: fixed;
+    inset: 4.5rem 1rem auto auto;
+    margin: 0;
+    width: min(20rem, calc(100vw - 2rem));
+    max-height: min(24rem, calc(100dvh - 6rem));
+    overflow-y: auto;
+  }
+
+  /* ---- Toast region ----------------------------------------------------
+     One popover="manual" container: it is not light-dismissed, stays until
+     the list empties, and lives in the top layer so no ancestor overflow or
+     transform can clip it. Positioned here rather than per toast because
+     every top-layer element is its own stacking context. */
+  .toast-region {
+    position: fixed;
+    inset: 5rem 1rem auto auto;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: min(28rem, calc(100vw - 2rem));
+    border: 0;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
+  }
+
+  /* The guard is dropped entirely by engines without :popover-open, which is
+     exactly the fallback we want: there the region simply stays in flow. */
+  .toast-region:not(:popover-open) {
+    display: none;
+  }
+
+  .toast-item {
+    animation: toast-in 180ms ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .toast-item {
+      animation: none;
+    }
+  }
 }
 
 /* Crux-inspired custom styles */
@@ -280,580 +394,13 @@
       linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
   }
-
-  .glass-panel {
-    background: rgba(250, 247, 242, 0.7);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(232, 223, 211, 0.5);
-  }
-
-  .dark .glass-panel {
-    background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .soft-shadow {
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04), 0 2px 4px -1px rgba(0, 0, 0, 0.02);
-    transition: box-shadow 0.3s ease, border-color 0.3s ease, transform 0.3s ease;
-  }
-
-  .soft-shadow:hover {
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.04);
-  }
 }
 
-/* High-Fidelity Dark Mode Theme Overrides */
-.dark .bg-white {
-  background-color: #161c24 !important;
-}
-
-.dark .bg-white\/95,
-.dark .bg-white\/90,
-.dark .bg-white\/80,
-.dark .bg-white\/70 {
-  background-color: rgba(22, 28, 36, 0.9) !important;
-}
-
-.dark .dark\:bg-inverse-surface\/5,
-.dark .dark\:bg-inverse-surface\/10 {
-  background-color: #161c24 !important;
-}
-.dark .dark\:bg-inverse-surface\/20,
-.dark .dark\:bg-inverse-surface\/30 {
-  background-color: #1c252e !important;
-}
-.dark .dark\:border-outline-variant\/30,
-.dark .dark\:border-outline-variant\/20,
-.dark .dark\:border-outline-variant\/10 {
-  border-color: #1c252e !important;
-}
-
-.dark .dark\:bg-surface-variant\/40 {
-  background-color: rgba(148, 163, 184, 0.4) !important;
-}
-.dark .dark\:bg-surface-variant\/20 {
-  background-color: rgba(148, 163, 184, 0.2) !important;
-}
-.dark .dark\:bg-surface-variant\/10 {
-  background-color: rgba(148, 163, 184, 0.1) !important;
-}
-/* /5 must be listed explicitly: Tailwind cannot apply an alpha modifier to a
-   var()-backed color, so this utility emitted no rule at all and its light
-   base (bg-surface-muted/60) stayed visible in dark mode. */
-.dark .dark\:bg-surface-variant\/5 {
-  background-color: rgba(148, 163, 184, 0.05) !important;
-}
-
-.dark .bg-white.shadow-2xl,
-.dark .shadow-2xl .bg-white,
-.dark .shadow-2xl.dark\:bg-inverse-surface,
-.dark .shadow-2xl .dark\:bg-inverse-surface,
-.dark .absolute.dark\:bg-inverse-surface,
-.dark .fixed.dark\:bg-inverse-surface,
-.dark .modal-content.dark\:bg-inverse-surface {
-  background-color: #1c252e !important;
-  border-color: #1c252e !important;
-}
-
-.dark .text-slate-900,
-.dark .text-slate-800,
-.dark .text-slate-700,
-.dark .text-gray-900,
-.dark .text-gray-800,
-.dark .text-gray-700 {
-  color: #f1f5f9 !important;
-}
-.dark .text-slate-600,
-.dark .text-slate-500,
-.dark .text-slate-400,
-.dark .text-gray-600,
-.dark .text-gray-500,
-.dark .text-gray-400 {
-  color: #94a3b8 !important;
-}
-.dark .text-slate-300 {
-  color: #cbd5e1 !important;
-}
-.dark .dark\:bg-inverse-surface {
-  background-color: #0a0e14 !important;
-}
-.dark .bg-slate-50,
-.dark .bg-slate-100 {
-  background-color: #0a0e14 !important;
-}
-.dark .bg-slate-50\/30,
-.dark .bg-slate-50\/40 {
-  background-color: rgba(10, 14, 20, 0.3) !important;
-}
-.dark .bg-slate-50\/50 {
-  background-color: rgba(10, 14, 20, 0.5) !important;
-}
-.dark .bg-white\/90 {
-  background-color: rgba(22, 28, 36, 0.9) !important;
-}
-.dark .border-slate-100,
-.dark .border-slate-200,
-.dark .border-gray-200,
-.dark .border-gray-300 {
-  border-color: #1c252e !important;
-}
-
-.dark .bg-violet-50 {
-  background-color: rgba(139, 92, 246, 0.08) !important;
-}
-.dark .border-violet-100 {
-  border-color: rgba(139, 92, 246, 0.2) !important;
-}
-.dark .text-violet-700 {
-  color: #c084fc !important;
-}
-.dark .bg-violet-100 {
-  background-color: rgba(139, 92, 246, 0.15) !important;
-}
-.dark .border-violet-200 {
-  border-color: rgba(139, 92, 246, 0.3) !important;
-}
-
-.dark .bg-blue-50,
-.dark .bg-primary-50 {
-  background-color: rgba(59, 130, 246, 0.08) !important;
-}
-.dark .border-blue-100,
-.dark .border-primary-100 {
-  border-color: rgba(59, 130, 246, 0.2) !important;
-}
-.dark .text-blue-700,
-.dark .text-primary-600 {
-  color: #60a5fa !important;
-}
-/* primary-500 is a dark navy (#2557a7) — unreadable as text/icons on the
-   dark surface. Remap to the same light blue used for -600/-700.
-   (primary-400 is already light enough in dark mode.) */
-.dark .text-primary-500 {
-  color: #60a5fa !important;
-}
-.dark .bg-blue-100 {
-  background-color: rgba(59, 130, 246, 0.15) !important;
-}
-.dark .border-blue-200 {
-  border-color: rgba(59, 130, 246, 0.3) !important;
-}
-
-.dark .bg-emerald-50 {
-  background-color: rgba(16, 185, 129, 0.08) !important;
-}
-.dark .border-emerald-100 {
-  border-color: rgba(16, 185, 129, 0.2) !important;
-}
-.dark .text-emerald-600,
-.dark .text-emerald-700 {
-  color: #34d399 !important;
-}
-.dark .bg-emerald-100 {
-  background-color: rgba(16, 185, 129, 0.15) !important;
-}
-.dark .border-emerald-200 {
-  border-color: rgba(16, 185, 129, 0.3) !important;
-}
-
-.dark .bg-amber-50 {
-  background-color: rgba(245, 158, 11, 0.08) !important;
-}
-.dark .border-amber-100 {
-  border-color: rgba(245, 158, 11, 0.2) !important;
-}
-.dark .text-amber-600,
-.dark .text-amber-700 {
-  color: #fbbf24 !important;
-}
-.dark .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.15) !important;
-}
-.dark .border-amber-200 {
-  border-color: rgba(245, 158, 11, 0.3) !important;
-}
-
-.dark .bg-indigo-50 {
-  background-color: rgba(99, 102, 241, 0.08) !important;
-}
-.dark .border-indigo-100 {
-  border-color: rgba(99, 102, 241, 0.2) !important;
-}
-.dark .text-indigo-600,
-.dark .text-indigo-700 {
-  color: #818cf8 !important;
-}
-.dark .bg-indigo-100 {
-  background-color: rgba(99, 102, 241, 0.15) !important;
-}
-.dark .border-indigo-200 {
-  border-color: rgba(99, 102, 241, 0.3) !important;
-}
-
-.dark .bg-rose-50 {
-  background-color: rgba(244, 63, 94, 0.08) !important;
-}
-.dark .border-rose-100 {
-  border-color: rgba(244, 63, 94, 0.2) !important;
-}
-.dark .text-rose-600,
-.dark .text-rose-700 {
-  color: #fb7185 !important;
-}
-.dark .bg-rose-100 {
-  background-color: rgba(244, 63, 94, 0.15) !important;
-}
-.dark .border-rose-200 {
-  border-color: rgba(244, 63, 94, 0.3) !important;
-}
-
-/* Red family (error banners, rejected badges) — mirrors rose above */
-.dark .bg-red-50 {
-  background-color: rgba(239, 68, 68, 0.08) !important;
-}
-.dark .border-red-100,
-.dark .border-red-150 {
-  border-color: rgba(239, 68, 68, 0.25) !important;
-}
-.dark .border-red-200 {
-  border-color: rgba(239, 68, 68, 0.35) !important;
-}
-.dark .text-red-500 {
-  color: #f87171 !important;
-}
-.dark .text-red-600,
-.dark .text-red-650,
-.dark .text-red-700 {
-  color: #f87171 !important;
-}
-.dark .bg-red-100 {
-  background-color: rgba(239, 68, 68, 0.15) !important;
-}
-
-/* Green family (accepted badges, success states) — mirrors emerald above */
-.dark .bg-green-50 {
-  background-color: rgba(34, 197, 94, 0.08) !important;
-}
-.dark .border-green-100,
-.dark .border-green-150 {
-  border-color: rgba(34, 197, 94, 0.25) !important;
-}
-.dark .border-green-200,
-.dark .border-green-300 {
-  border-color: rgba(34, 197, 94, 0.35) !important;
-}
-.dark .text-green-500 {
-  color: #4ade80 !important;
-}
-.dark .text-green-600,
-.dark .text-green-650,
-.dark .text-green-700 {
-  color: #4ade80 !important;
-}
-.dark .bg-green-100 {
-  background-color: rgba(34, 197, 94, 0.15) !important;
-}
-
-/* Yellow family (pending badges, parse warnings) — mirrors amber above */
-.dark .bg-yellow-50 {
-  background-color: rgba(234, 179, 8, 0.08) !important;
-}
-.dark .border-yellow-100,
-.dark .border-yellow-300 {
-  border-color: rgba(234, 179, 8, 0.3) !important;
-}
-.dark .text-yellow-400 {
-  color: #facc15 !important;
-}
-.dark .text-yellow-600,
-.dark .text-yellow-700 {
-  color: #facc15 !important;
-}
-.dark .bg-yellow-100 {
-  background-color: rgba(234, 179, 8, 0.15) !important;
-}
-
-/* Blue-600 text mirrors the existing -700 override */
-.dark .text-blue-600 {
-  color: #60a5fa !important;
-}
-
-.dark .bg-indigo-50\/50 {
-  background-color: rgba(99, 102, 241, 0.04) !important;
-}
-.dark .bg-indigo-50\/30 {
-  background-color: rgba(99, 102, 241, 0.02) !important;
-}
-.dark .bg-amber-50\/50 {
-  background-color: rgba(245, 158, 11, 0.04) !important;
-}
-.dark .bg-emerald-50\/50 {
-  background-color: rgba(16, 185, 129, 0.04) !important;
-}
-.dark .bg-rose-50\/50 {
-  background-color: rgba(244, 63, 94, 0.04) !important;
-}
-
-.dark .bg-gray-50,
-.dark .bg-gray-100 {
-  background-color: #0a0e14 !important;
-}
-.dark .bg-gray-200,
-.dark .bg-slate-200 {
-  background-color: #1c252e !important;
-}
-.dark .bg-gray-100.hover\:bg-gray-200:hover,
-.dark .bg-slate-100.hover\:bg-slate-200:hover,
-.dark .hover\:bg-gray-200:hover,
-.dark .hover\:bg-slate-200:hover {
-  background-color: #1c252e !important;
-}
-
-/* Phase 1 extension — one decision, applied everywhere: remap every
-   non-standard shade + uncovered standard step used in src so no class
-   renders as nothing / near-black in dark mode. */
-/* Non-standard slate text */
-.dark .text-slate-150,
-.dark .text-slate-250,
-.dark .text-slate-350,
-.dark .text-slate-450,
-.dark .text-slate-550,
-.dark .text-slate-650 {
-  color: #94a3b8 !important;
-}
-.dark .text-slate-750,
-.dark .text-slate-850,
-.dark .text-slate-855,
-.dark .text-slate-950 {
-  color: #f1f5f9 !important;
-}
-.dark .text-slate-250,
-.dark .dark\:text-slate-250,
-.dark .text-slate-350,
-.dark .dark\:text-slate-350 {
-  color: #cbd5e1 !important;
-}
-.dark .dark\:text-slate-405,
-.dark .dark\:text-slate-505,
-.dark .text-slate-605 {
-  color: #94a3b8 !important;
-}
-/* Non-standard slate fills */
-.dark .bg-slate-105,
-.dark .bg-slate-150 {
-  background-color: #161c24 !important;
-}
-.dark .border-slate-150,
-.dark .border-slate-250,
-.dark .border-gray-250 {
-  border-color: #1c252e !important;
-}
-.dark .border-slate-300,
-.dark .border-slate-350,
-.dark .border-slate-300\/60,
-.dark .border-slate-850,
-.dark .dark\:border-slate-850,
-.dark .border-gray-100 {
-  border-color: #1c252e !important;
-}
-.dark .dark\:text-slate-350 {
-  color: #cbd5e1 !important;
-}
-/* Non-standard indigo */
-.dark .text-indigo-150,
-.dark .text-indigo-650,
-.dark .text-indigo-750 {
-  color: #818cf8 !important;
-}
-.dark .bg-indigo-55,
-.dark .bg-indigo-150 {
-  background-color: rgba(99, 102, 241, 0.12) !important;
-}
-.dark .border-indigo-150 {
-  border-color: rgba(99, 102, 241, 0.3) !important;
-}
-.dark .border-indigo-650 {
-  border-color: rgba(99, 102, 241, 0.4) !important;
-}
-/* Non-standard amber/red/green/gray/rose/emerald */
-.dark .text-amber-505,
-.dark .text-amber-650,
-.dark .text-amber-800,
-.dark .text-amber-900,
-.dark .text-amber-950 {
-  color: #fbbf24 !important;
-}
-.dark .border-amber-150 {
-  border-color: rgba(245, 158, 11, 0.3) !important;
-}
-.dark .text-red-550,
-.dark .text-red-650,
-.dark .text-red-800,
-.dark .text-red-900,
-.dark .text-red-950,
-.dark .text-rose-505,
-.dark .text-rose-800,
-.dark .text-rose-900 {
-  color: #f87171 !important;
-}
-.dark .text-green-650,
-.dark .text-green-800,
-.dark .text-green-900,
-.dark .text-emerald-800,
-.dark .text-emerald-900 {
-  color: #4ade80 !important;
-}
-.dark .border-green-150,
-.dark .border-emerald-150,
-.dark .border-amber-400 {
-  border-color: rgba(34, 197, 94, 0.3) !important;
-}
-.dark .text-gray-450,
-.dark .text-gray-650,
-.dark .text-gray-950,
-.dark .text-gray-300 {
-  color: #94a3b8 !important;
-}
-.dark .text-gray-950 {
-  color: #f1f5f9 !important;
-}
-.dark .bg-gray-300,
-.dark .bg-slate-300,
-.dark .bg-slate-400 {
-  background-color: #1c252e !important;
-}
-.dark .text-yellow-800 {
-  color: #facc15 !important;
-}
-.dark .text-blue-900,
-.dark .text-primary-700,
-.dark .text-primary-900 {
-  color: #60a5fa !important;
-}
-.dark .border-primary-200,
-.dark .border-blue-300 {
-  border-color: rgba(59, 130, 246, 0.35) !important;
-}
-.dark .text-primary-400 {
-  color: #93c5fd !important;
-}
-/* Uncovered color families: dim to translucent tints */
-.dark .bg-purple-50,
-.dark .bg-teal-50,
-.dark .bg-pink-50,
-.dark .bg-orange-50 {
-  background-color: rgba(139, 92, 246, 0.08) !important;
-}
-.dark .border-purple-100,
-.dark .border-purple-200,
-.dark .border-teal-100,
-.dark .border-pink-100,
-.dark .border-orange-100,
-.dark .border-orange-200 {
-  border-color: rgba(139, 92, 246, 0.25) !important;
-}
-.dark .text-purple-500,
-.dark .text-purple-600,
-.dark .text-purple-700,
-.dark .text-teal-700,
-.dark .text-pink-700,
-.dark .text-orange-700 {
-  color: #c084fc !important;
-}
-/* Phase 2 systemic: opacity variants, hover/focus/placeholder states,
-   shadow softening, native controls. One place — no per-file churn. */
-.dark .bg-slate-50\/60,
-.dark .bg-slate-50\/70,
-.dark .bg-slate-100\/70,
-.dark .bg-gray-50\/70 {
-  background-color: rgba(10, 14, 20, 0.6) !important;
-}
-.dark .bg-white\/50,
-.dark .bg-white\/60 {
-  background-color: rgba(22, 28, 36, 0.6) !important;
-}
-.dark .bg-red-50\/50 {
-  background-color: rgba(239, 68, 68, 0.04) !important;
-}
-.dark .hover\:bg-slate-50:hover,
-.dark .hover\:bg-slate-100:hover,
-.dark .hover\:bg-gray-50:hover,
-.dark .hover\:bg-gray-100:hover {
-  background-color: #1c252e !important;
-}
-.dark .hover\:text-slate-900:hover,
-.dark .hover\:text-slate-700:hover,
-.dark .hover\:text-gray-900:hover,
-.dark .hover\:text-gray-600:hover {
-  color: #f1f5f9 !important;
-}
-.dark .hover\:bg-slate-200:hover {
-  background-color: #1c252e !important;
-}
-.dark .group-hover\:text-primary-900 {
-  color: inherit !important;
-}
-.dark .group:hover .group-hover\:text-primary-900 {
-  color: #93c5fd !important;
-}
-.dark .dark\:hover\:bg-slate-850:hover {
-  background-color: #1c252e !important;
-}
-/* Shadows vanish on dark — pair every elevation with a border instead. */
-.dark .shadow-sm,
-.dark .shadow-md,
-.dark .shadow-lg,
-.dark .shadow-xl,
-.dark .shadow-2xl,
-.dark .shadow-inner,
-.dark .hover\:shadow-md:hover,
-.dark .hover\:shadow-lg:hover {
-  box-shadow: none !important;
-  border-color: #1c252e !important;
-}
-/* Placeholders + focus rings tuned for dark inputs. */
-.dark .placeholder\:text-slate-400::placeholder,
-.dark .placeholder\:text-gray-400::placeholder,
-.dark input::placeholder,
-.dark textarea::placeholder {
-  color: var(--color-ink-subtle) !important;
-}
-/* Native dropdown lists stay white in dark — flag dark scheme. */
+/* Native dropdown lists stay white in dark — flag dark scheme. Colour on
+   every other control now comes from the semantic tokens above. */
 .dark select,
 .dark option {
   color-scheme: dark;
-}
-/* Border opacity variants used on cards/pills. */
-.dark .border-slate-200\/80,
-.dark .border-slate-200\/60,
-.dark .border-slate-200\/50,
-.dark .border-slate-100\/80,
-.dark .border-slate-50 {
-  border-color: #1c252e !important;
-}
-.dark .border-indigo-150\/60 {
-  border-color: rgba(99, 102, 241, 0.3) !important;
-}
-.dark .border-indigo-50 {
-  border-color: rgba(99, 102, 241, 0.2) !important;
-}
-/* Missed text token from the audit (S4). */
-.dark .text-primary-650 {
-  color: #60a5fa !important;
-}
-.dark .border-yellow-200 {
-  border-color: rgba(234, 179, 8, 0.3) !important;
-}
-.dark .bg-emerald-50\/60,
-.dark .bg-amber-50\/60,
-.dark .bg-rose-50\/60 {
-  background-color: rgba(16, 185, 129, 0.05) !important;
-}
-.dark .text-yellow-500 {
-  color: #facc15 !important;
 }
 
 /* stylelint-enable */
@@ -864,4 +411,147 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* ---- Top-layer overlays (dialog / popover) ------------------------------
+   Native overlays toggle display and overlay discretely. Entry is expressed
+   with @starting-style; the exit rules below cover a dialog the browser closes
+   itself (Esc, light dismiss, `dialog.close()`), where `overlay` keeps the
+   element in the top layer for the duration of the fade. `allow-discrete` is
+   declared separately on purpose: inside the `transition` shorthand it makes
+   older engines drop the whole declaration.
+
+   Note: our React wrappers unmount the dialog as soon as they learn it closed,
+   so in practice the user sees the entry animation only — an unmount cannot be
+   transitioned. */
+dialog {
+  --dialog-backdrop: rgb(0 0 0 / 0.7);
+  opacity: 0;
+  transition-property: opacity, translate, scale, display, overlay;
+  transition-duration: 200ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog[open] {
+  opacity: 1;
+}
+
+dialog::backdrop {
+  background-color: rgb(0 0 0 / 0);
+  /* ::backdrop is not a scroll container by default, so it would ignore
+     overscroll-behavior; making it one traps scroll gestures over the
+     backdrop instead of scrolling the page underneath. */
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 200ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop {
+  background-color: var(--dialog-backdrop);
+  backdrop-filter: blur(4px);
+}
+
+/* Scroll gestures inside an open modal must not chain to the page behind it,
+   even when the dialog's own content does not overflow. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+  }
+
+  dialog[open]::backdrop {
+    background-color: rgb(0 0 0 / 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    scale: 0.98;
+    translate: 0 0.5rem;
+  }
+
+  dialog[open] {
+    scale: 1;
+    translate: 0 0;
+  }
+
+  /* The drawer slides in from the inline end instead of scaling. */
+  dialog.app-drawer {
+    scale: 1;
+    translate: 100% 0;
+  }
+
+  dialog.app-drawer[open] {
+    translate: 0 0;
+  }
+
+  dialog.app-drawer-left {
+    scale: 1;
+    translate: -100% 0;
+  }
+
+  dialog.app-drawer-left[open] {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    dialog[open] {
+      scale: 0.98;
+      translate: 0 0.5rem;
+    }
+
+    dialog.app-drawer[open] {
+      translate: 100% 0;
+    }
+
+    dialog.app-drawer-left[open] {
+      translate: -100% 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+/* Toasts and the notification panel: same discrete entry/exit treatment as
+   dialogs. Gated on :popover-open so engines without the Popover API keep
+   rendering these elements as ordinary visible content instead of hiding
+   them forever. */
+@supports selector(:popover-open) {
+  [popover] {
+    opacity: 0;
+    transition-property: opacity, translate, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  [popover]:popover-open {
+    opacity: 1;
+  }
+
+  @starting-style {
+    [popover]:popover-open {
+      opacity: 0;
+      translate: 0 -0.5rem;
+    }
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 -0.5rem;
+  }
 }

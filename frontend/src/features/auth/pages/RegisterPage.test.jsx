@@ -1,0 +1,204 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
+
+vi.mock('../../../shared/api/api', () => ({
+  default: {
+    get: vi.fn(),
+    post: vi.fn(),
+  },
+}))
+
+import api from '../../../shared/api/api'
+import RegisterPage from './RegisterPage'
+
+function registerRoutes() {
+  return (
+    <Routes>
+      <Route path="/register" element={<RegisterPage />} />
+      <Route path="/login" element={<div>LOGIN_MARKER</div>} />
+    </Routes>
+  )
+}
+
+function renderRegister(initialEntry = '/register') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      {registerRoutes()}
+    </MemoryRouter>
+  )
+}
+
+// The page renders its inputs without label association (the `<label>`
+// elements carry no `htmlFor` and do not wrap the controls), so fields are
+// reached by placeholder. NOTE: an a11y gap — owned by another phase, not
+// fixed here.
+const nameField = () => screen.getByPlaceholderText('Jane Smith')
+const emailField = () => screen.getByPlaceholderText('you@example.com')
+const passwordField = () => screen.getByPlaceholderText('Min. 8 characters')
+const phoneField = () => screen.getByPlaceholderText('+91 99999 00000')
+const submitButton = () => screen.getByRole('button', { name: /^create account$/i })
+
+async function fillRegistration(user, overrides = {}) {
+  const values = {
+    name: 'New Student',
+    email: 'new@example.com',
+    password: 'strongpass123',
+    phone: '+91 90000 00000',
+    ...overrides,
+  }
+  await user.type(nameField(), values.name)
+  await user.type(emailField(), values.email)
+  await user.type(passwordField(), values.password)
+  if (values.phone) await user.type(phoneField(), values.phone)
+  return values
+}
+
+describe('RegisterPage — account creation contract', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('renders the heading, the four registration fields and the sign-in link', () => {
+    renderRegister()
+
+    expect(screen.getByRole('heading', { name: /create account/i })).toBeInTheDocument()
+    expect(nameField()).toBeInTheDocument()
+    expect(emailField()).toHaveAttribute('type', 'email')
+    expect(passwordField()).toHaveAttribute('type', 'password')
+    expect(passwordField()).toHaveAttribute('minLength', '8')
+    expect(phoneField()).toHaveAttribute('type', 'tel')
+    expect(submitButton()).toBeEnabled()
+    expect(screen.getByRole('link', { name: /sign in here/i })).toHaveAttribute('href', '/login')
+  })
+
+  it('does not submit an empty form — native constraint validation blocks the request', async () => {
+    const user = userEvent.setup()
+    renderRegister()
+
+    await user.click(submitButton())
+
+    // NOTE: this page performs no JS-level validation and renders no in-app
+    // validation message. The block comes from native HTML5 constraints
+    // (`required`, `type="email"`, `minLength={8}`): jsdom fires no submit
+    // event for a required-but-empty form and does not paint the browser
+    // validation bubble into the DOM, so "no request was sent" is the only
+    // observable outcome here. A visible inline error is a gap, not a
+    // behaviour this test can assert.
+    expect(api.post).not.toHaveBeenCalled()
+    expect(submitButton()).toBeInTheDocument()
+    // NOTE: jsdom does not enforce `minLength` on submit, so the 8-character
+    // rule is covered by the attribute assertion above rather than by a
+    // submit-blocking test.
+  })
+
+  it('POSTs the registration payload to /api/auth/register with role forced to student', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ data: { message: 'User registered successfully' } })
+    renderRegister()
+
+    const values = await fillRegistration(user)
+    await user.click(submitButton())
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(api.post).toHaveBeenCalledWith('/api/auth/register', {
+      name: values.name,
+      email: values.email,
+      password: values.password,
+      phone: values.phone,
+      role: 'student',
+    })
+
+    // Success advances to the in-page verification step (no navigation yet).
+    expect(await screen.findByRole('heading', { name: /check your email/i })).toBeInTheDocument()
+    expect(screen.getByText(values.email)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^create account$/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
+  })
+
+  it('renders backend failures as text in the inline banner, never as [object Object]', async () => {
+    const user = userEvent.setup()
+    // FastAPI validation errors arrive as an object/array `detail`; the page
+    // must flatten it through getApiError instead of rendering the raw object.
+    api.post.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: {} } },
+    })
+    renderRegister()
+
+    const values = await fillRegistration(user)
+    await user.click(submitButton())
+
+    expect(await screen.findByText('Registration failed')).toBeInTheDocument()
+    expect(screen.queryByText('[object Object]')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /check your email/i })).not.toBeInTheDocument()
+
+    // A string detail is surfaced verbatim on the retry.
+    api.post.mockRejectedValueOnce({
+      response: { status: 409, data: { detail: 'Email already registered' } },
+    })
+    await user.click(submitButton())
+
+    expect(await screen.findByText('Email already registered')).toBeInTheDocument()
+    expect(screen.queryByText('Registration failed')).not.toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    // The typed values survive the failure so the user can retry.
+    expect(emailField()).toHaveValue(values.email)
+  })
+
+  it('disables the submit button and marks it busy while the request is in flight', async () => {
+    const user = userEvent.setup()
+    let resolveRegister
+    api.post.mockReturnValueOnce(new Promise((resolve) => { resolveRegister = resolve }))
+    renderRegister()
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+
+    await waitFor(() => expect(submitButton()).toBeDisabled())
+    expect(submitButton()).toHaveAttribute('aria-busy', 'true')
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    resolveRegister({ data: {} })
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /check your email/i })).toBeInTheDocument()
+    })
+  })
+
+  it('verifies the emailed code and navigates to /login once six digits are entered', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ data: {} })
+    api.post.mockResolvedValueOnce({ data: {} })
+    renderRegister()
+
+    const values = await fillRegistration(user)
+    await user.click(submitButton())
+    await screen.findByRole('heading', { name: /check your email/i })
+
+    const verifyButton = screen.getByRole('button', { name: /verify email/i })
+    const codeField = screen.getByPlaceholderText('Enter 6-digit code')
+    // Six digits are required before the verify action is offered.
+    expect(verifyButton).toBeDisabled()
+
+    await user.type(codeField, '123')
+    expect(verifyButton).toBeDisabled()
+    await user.type(codeField, '456')
+    expect(verifyButton).toBeEnabled()
+
+    await user.click(verifyButton)
+
+    await waitFor(() => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument())
+    expect(api.post).toHaveBeenLastCalledWith('/api/auth/verify-code', {
+      email: values.email,
+      code: '123456',
+    })
+  })
+})

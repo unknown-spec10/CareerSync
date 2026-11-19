@@ -1,18 +1,25 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { BookOpen, Calendar, ChevronRight, Target, Clock, Check, Trash2, RotateCcw } from 'lucide-react'
+import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, AlertTriangle } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const MyLearningPathsPage = () => {
     const navigate = useNavigate()
     const [paths, setPaths] = useState([])
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState('')
     const [deleteTarget, setDeleteTarget] = useState(null)
     const [deleting, setDeleting] = useState(false)
+    // One in-flight complete/restore per path: a second click used to send a
+    // duplicate POST and a duplicate toast. The ref guards synchronously, the
+    // Set drives the disabled buttons for the affected card only.
+    const [pendingPathIds, setPendingPathIds] = useState(() => new Set())
+    const pendingPathRef = useRef(new Set())
     const toast = useToast()
 
     useEffect(() => {
@@ -21,6 +28,7 @@ const MyLearningPathsPage = () => {
 
     const fetchPaths = async () => {
         setLoading(true)
+        setLoadError('')
         try {
             let applicantId = secureStorage.getItem('db_applicant_id')
 
@@ -33,17 +41,22 @@ const MyLearningPathsPage = () => {
                     }
                 } catch (e) {
                     console.error("Profile fetch failed", e)
+                    // A failed profile read would otherwise fall through to the
+                    // "no learning paths" empty state, which would be a lie.
+                    setLoadError(getApiError(e, 'Unable to load your learning paths'))
+                    return
                 }
             }
 
             if (!applicantId) {
-                setLoading(false)
+                setLoadError('Your applicant profile could not be found, so your learning paths could not be loaded.')
                 return
             }
             const response = await api.get(`/api/learning-paths/applicant/${applicantId}`)
-            setPaths(response.data)
+            setPaths(Array.isArray(response.data) ? response.data : [])
         } catch (error) {
             console.error('Error fetching paths:', error)
+            setLoadError(getApiError(error, 'Unable to load your learning paths'))
         } finally {
             setLoading(false)
         }
@@ -51,6 +64,9 @@ const MyLearningPathsPage = () => {
 
     const handleMarkCompleted = async (e, pathId) => {
         e.stopPropagation()
+        if (pendingPathRef.current.has(pathId)) return
+        pendingPathRef.current.add(pathId)
+        setPendingPathIds(new Set(pendingPathRef.current))
         try {
             await api.post(`/api/learning-paths/${pathId}/complete`)
             toast.success('Learning path marked as completed!')
@@ -58,6 +74,9 @@ const MyLearningPathsPage = () => {
         } catch (err) {
             console.error(err)
             toast.error('Failed to complete path.')
+        } finally {
+            pendingPathRef.current.delete(pathId)
+            setPendingPathIds(new Set(pendingPathRef.current))
         }
     }
 
@@ -84,6 +103,9 @@ const MyLearningPathsPage = () => {
 
     const handleRestorePath = async (e, pathId) => {
         e.stopPropagation()
+        if (pendingPathRef.current.has(pathId)) return
+        pendingPathRef.current.add(pathId)
+        setPendingPathIds(new Set(pendingPathRef.current))
         try {
             await api.post(`/api/learning-paths/${pathId}/restore`)
             toast.success('Learning path successfully restored!')
@@ -91,6 +113,9 @@ const MyLearningPathsPage = () => {
         } catch (err) {
             console.error(err)
             toast.error('Failed to restore path.')
+        } finally {
+            pendingPathRef.current.delete(pathId)
+            setPendingPathIds(new Set(pendingPathRef.current))
         }
     }
 
@@ -120,7 +145,27 @@ const MyLearningPathsPage = () => {
                 </div>
             </div>
 
-            {activePaths.length === 0 ? (
+            {loadError ? (
+                <div
+                    role="alert"
+                    className="flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
+                >
+                    <span className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                            <span className="block font-semibold">Could not load your learning paths</span>
+                            <span className="mt-1 block">{loadError}</span>
+                        </span>
+                    </span>
+                    <button
+                        type="button"
+                        onClick={fetchPaths}
+                        className="app-btn-secondary app-btn-sm shrink-0"
+                    >
+                        Retry
+                    </button>
+                </div>
+            ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
                     <Target className="w-16 h-16 text-ink-subtle mx-auto mb-4" />
                     <h3 className="text-title text-ink mb-2">No Active Learning Paths Yet</h3>
@@ -192,7 +237,9 @@ const MyLearningPathsPage = () => {
                                                 onClick={(e) => handleMarkCompleted(e, path.id)}
                                                 title="Mark as completed"
                                                 aria-label="Mark learning path as completed"
-                                                className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success hover:text-success transition-colors"
+                                                disabled={pendingPathIds.has(path.id)}
+                                                aria-busy={pendingPathIds.has(path.id)}
+                                                className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success hover:text-success transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                                             >
                                                 <Check className="w-4 h-4" />
                                             </button>
@@ -220,7 +267,7 @@ const MyLearningPathsPage = () => {
             )}
 
             {/* Trash recovery section */}
-            {deletedPaths.length > 0 && (
+            {!loadError && deletedPaths.length > 0 && (
                 <div className="mt-16 pt-8 border-t border-hairline">
                     <h2 className="app-section-title mb-6 flex items-center gap-2">
                         <Trash2 className="text-error" size={22} />
@@ -248,7 +295,9 @@ const MyLearningPathsPage = () => {
                                     <div className="flex gap-2 border-t border-hairline pt-4 mt-2">
                                         <button
                                             onClick={(e) => handleRestorePath(e, path.id)}
-                                            className="app-btn-secondary app-btn-sm flex items-center gap-1.5"
+                                            disabled={pendingPathIds.has(path.id)}
+                                            aria-busy={pendingPathIds.has(path.id)}
+                                            className="app-btn-secondary app-btn-sm flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
                                         >
                                             <RotateCcw className="w-3.5 h-3.5" />
                                             Restore Pathway

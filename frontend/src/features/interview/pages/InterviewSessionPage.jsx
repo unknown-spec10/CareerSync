@@ -1,16 +1,17 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
   Send, Lightbulb, Clock, MessageSquare, ChevronRight, XCircle, ArrowLeft,
-  Mic, MicOff, Volume2, VolumeX, Play, Square, RefreshCw, CheckCircle
+  Mic, Volume2, VolumeX, Square, RefreshCw
 } from 'lucide-react'
 import useInterviewSession from '../hooks/useInterviewSession'
-import useAudioRecorder, { MAX_RECORD_SECONDS } from '../hooks/useAudioRecorder'
+import useAudioRecorder from '../hooks/useAudioRecorder'
 import VoiceWaveform from '../components/VoiceWaveform'
 import { speakQuestion, stopSpeech, isTtsSupported } from '../utils/speech'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Spinner from '../../../shared/components/Spinner'
 
 const AUTOSAVE_KEY = 'interview_draft_'
@@ -50,51 +51,72 @@ export default function InterviewSessionPage() {
     error: micError,
     recordTime,
     recordLimit,
-    recordLimitHit,
     micStream,
     isSpeechSupported,
     startRecording,
     stopRecording,
-    clearRecorder,
   } = useAudioRecorder()
 
   const [answer, setAnswer] = useState('')
-  const [recovered, setRecovered] = useState(false)
+  // Two distinct recovery failures: a missing session (404) and a session
+  // that could not be read (network / 5xx). Only the first may say "not found".
   const [recoverError, setRecoverError] = useState(null)
+  const [recoverNotFound, setRecoverNotFound] = useState(false)
+  const [isRecovering, setIsRecovering] = useState(false)
   const [isAbandoned, setIsAbandoned] = useState(false)
   const [isExpired, setIsExpired] = useState(false)
   const [showExitModal, setShowExitModal] = useState(false)
+  const [quitting, setQuitting] = useState(false)
   const [showFinishModal, setShowFinishModal] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const [sessionElapsed, setSessionElapsed] = useState(0)
   const [rateCountdown, setRateCountdown] = useState(0)
   const textareaRef = useRef(null)
   const initialAnswerRef = useRef('')
+  // The action whose inline error is currently on screen; Retry re-runs it.
+  const retryActionRef = useRef(null)
   const draftKey = currentQuestion ? `${AUTOSAVE_KEY}${sessionId}_${currentQuestion.id}` : ''
   const hintsDisabled = interviewerPersona === 'Tough FAANG Interviewer'
 
   // -------------------------------------------------------------------------
   // On mount: recover session from URL param if no active session in state
   // -------------------------------------------------------------------------
+  // Route one recovery outcome. `notFound` is set by the hook only for a real
+  // 404; every other failure keeps its own backend detail and gets a Retry.
+  const handleRecoverFailure = useCallback((result) => {
+    if (result.redirect === 'results') {
+      navigate(`/dashboard/interview/results/${sessionId}`, { replace: true })
+    } else if (result.redirect === 'abandoned') {
+      setIsAbandoned(true)
+    } else if (result.redirect === 'setup') {
+      setIsExpired(true)
+    } else if (result.notFound) {
+      setRecoverNotFound(true)
+      setRecoverError(result.error || 'Session not found.')
+    } else {
+      setRecoverError(result.error || 'Could not load this interview session.')
+    }
+  }, [navigate, sessionId])
+
+  // A failed recovery is not a dead end: re-run the same read in place. The
+  // page never navigates away from a load failure.
+  const retryRecovery = async () => {
+    if (!sessionId || isRecovering) return
+    setIsRecovering(true)
+    setRecoverError(null)
+    setRecoverNotFound(false)
+    const result = await recoverSession(sessionId)
+    setIsRecovering(false)
+    if (!result.success) handleRecoverFailure(result)
+  }
+
   useEffect(() => {
     if (sessionId && !activeSessionId) {
       recoverSession(sessionId).then(result => {
-        if (!result.success) {
-          if (result.redirect === 'results') {
-            navigate(`/dashboard/interview/results/${sessionId}`, { replace: true })
-          } else if (result.redirect === 'abandoned') {
-            setIsAbandoned(true)
-          } else if (result.redirect === 'setup') {
-            setIsExpired(true)
-          } else {
-            setRecoverError(result.error || 'Session not found.')
-          }
-        } else {
-          setRecovered(true)
-        }
+        if (!result.success) handleRecoverFailure(result)
       })
     }
-  }, [sessionId, activeSessionId, recoverSession, navigate])
+  }, [sessionId, activeSessionId, recoverSession, handleRecoverFailure])
 
   // Session pacing timer (L2): elapsed time since the page mounted, plus
   // the server's 24h active-window notice.
@@ -159,14 +181,21 @@ export default function InterviewSessionPage() {
   // -------------------------------------------------------------------------
   // Text-To-Speech: Automatically read question when voice mode is enabled
   // -------------------------------------------------------------------------
+  // The question object is a fresh identity on every session update, so the
+  // narration effect depends on its primitives: a new id or text narrates
+  // again, unrelated state changes do not.
+  const narratedQuestionId = currentQuestion?.id
+  const narratedQuestionText = currentQuestion?.text
+
   useEffect(() => {
-    if (voiceMode && currentQuestion && !isMuted) {
-      speakQuestion(currentQuestion.text)
+    if (!narratedQuestionId || !narratedQuestionText) return undefined
+    if (voiceMode && !isMuted) {
+      speakQuestion(narratedQuestionText)
     }
     return () => {
       stopSpeech()
     }
-  }, [currentQuestion?.id, voiceMode, isMuted])
+  }, [narratedQuestionId, narratedQuestionText, voiceMode, isMuted])
 
   const handleToggleMute = () => {
     if (isMuted) {
@@ -211,9 +240,15 @@ export default function InterviewSessionPage() {
     }
   }
 
-  const handleRecordLimit = async () => {
-    const result = await stopRecording()
-    handleTranscribeResult(result, { capped: true })
+  // The recorder stops itself at the cap and hands the transcription result
+  // back here; calling stopRecording() from this closure would use the render
+  // that started the recording (status 'idle') and bail out.
+  const handleRecordLimit = (result) => {
+    if (result?.stopFailed) {
+      toast.error(result.error)
+      return
+    }
+    handleTranscribeResult(result || { success: false }, { capped: true })
   }
 
   const handleToggleRecord = async () => {
@@ -230,8 +265,20 @@ export default function InterviewSessionPage() {
         }
       }, handleRecordLimit)
     } else if (micStatus === 'recording') {
-      const result = await stopRecording()
-      handleTranscribeResult(result)
+      // A failed stop has no inline surface in the recorder card, so it uses
+      // the toast channel. `stopRecording()` resolves null when a stop is
+      // already in flight — that second click stays a silent no-op.
+      try {
+        const result = await stopRecording()
+        if (result?.stopFailed) {
+          toast.error(result.error)
+        } else if (result) {
+          handleTranscribeResult(result)
+        }
+      } catch (err) {
+        console.error('Failed to stop recording:', err)
+        toast.error('The recording could not be stopped cleanly. Please try again.')
+      }
     }
   }
 
@@ -245,10 +292,12 @@ export default function InterviewSessionPage() {
       return
     }
     stopSpeech() // stop any active question playback on answer submit
+    retryActionRef.current = handleSubmit
     const result = await submitAnswer(answer.trim())
-    if (result?.error) {
-      toast.error(result.error)
-    } else {
+    // submitAnswer stores its failure in `error`, which this page renders as an
+    // inline alert with Retry. Toasting it as well would report one failure
+    // twice, so the inline card is the only channel.
+    if (!result?.error) {
       if (draftKey) {
         localStorage.removeItem(draftKey)
       }
@@ -256,14 +305,16 @@ export default function InterviewSessionPage() {
   }
 
   const handleHint = async () => {
+    // One hint stream at a time: a second request would interleave tokens into
+    // the same hint string.
+    if (hintStreaming) return
     if (!lastAnswerId) {
       toast.warning('Submit an answer first, then ask for a hint.')
       return
     }
-    const result = await streamHint(lastAnswerId)
-    if (result?.error) {
-      toast.error(result.error)
-    }
+    // The inline hint card (role="alert", with Try again) is the error
+    // channel; a toast for the same failure would duplicate it.
+    await streamHint(lastAnswerId)
   }
 
   const handleKeyDown = (e) => {
@@ -275,27 +326,41 @@ export default function InterviewSessionPage() {
   }
 
   const handleConfirmExit = async () => {
+    // Confirm is disabled while the request runs; this guard also drops a click
+    // queued before that disabled state reached the DOM.
+    if (quitting) return
     stopSpeech()
-    setShowExitModal(false)
-    // Explicitly abandon the session via authenticated API call, then navigate.
-    // A failed quit must not navigate away — the session is still live.
-    const result = await quitSession()
-    if (result?.error) {
-      toast.error(result.error)
-      return
+    setQuitting(true)
+    try {
+      // Explicitly abandon the session via authenticated API call, then navigate.
+      // A failed quit must not navigate away — the session is still live.
+      const result = await quitSession()
+      setShowExitModal(false)
+      if (result?.error) {
+        toast.error(result.error)
+        return
+      }
+      navigate('/dashboard/interview', { replace: true })
+    } finally {
+      setQuitting(false)
     }
-    navigate('/dashboard/interview', { replace: true })
   }
 
   const handleConfirmFinish = async () => {
     stopSpeech()
     setShowFinishModal(false)
+    retryActionRef.current = handleConfirmFinish
     const result = await finishSession()
-    if (result.error) {
-      toast.error(result.error)
-    } else {
+    // finishSession stores its failure in `error`, which is rendered inline.
+    // Only the success acknowledgement uses a toast.
+    if (!result.error) {
       toast.success('Completing interview practice early...')
     }
+  }
+
+  const handleRetryInlineError = () => {
+    const retry = retryActionRef.current
+    if (retry) retry()
   }
 
   // Answered-based progress (L1): reaches 100% when every question is answered.
@@ -347,19 +412,51 @@ export default function InterviewSessionPage() {
     )
   }
 
-  if (recoverError) {
+  // 404: the session genuinely does not exist. This is the only recovery
+  // failure allowed to say "not found".
+  if (recoverNotFound) {
     return (
       <div className="flex items-center justify-center py-16 p-4">
-        <div className="surface-card p-8 max-w-sm w-full text-center">
+        <div role="alert" className="surface-card p-8 max-w-sm w-full text-center">
           <XCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
           <h2 className="font-display text-title text-ink mb-2">Session Not Found</h2>
-          <p className="text-body text-ink-muted mb-6">{recoverError}</p>
+          <p className="text-body text-ink-muted mb-6">{recoverError || 'Session not found.'}</p>
           <button 
             onClick={() => navigate('/dashboard/interview')}
             className="app-btn-primary w-full"
           >
             Start New Interview
           </button>
+        </div>
+      </div>
+    )
+  }
+
+  // Network / 5xx: the session may still exist. Show the real reason and keep
+  // the candidate here with Retry instead of claiming the session is gone.
+  if (recoverError) {
+    return (
+      <div className="flex items-center justify-center py-16 p-4">
+        <div role="alert" className="surface-card p-8 max-w-md w-full text-center">
+          <XCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+          <h2 className="font-display text-title text-ink mb-2">Couldn&apos;t Load Session</h2>
+          <p className="text-body text-ink-muted mb-6">{recoverError}</p>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button
+              onClick={retryRecovery}
+              disabled={isRecovering}
+              aria-busy={isRecovering}
+              className="app-btn-primary disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {isRecovering ? 'Retrying...' : 'Retry'}
+            </button>
+            <button
+              onClick={() => navigate('/dashboard/interview')}
+              className="app-btn-secondary"
+            >
+              Back to interview lobby
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -592,7 +689,12 @@ export default function InterviewSessionPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden mb-6"
             >
-              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-card p-4 flex gap-3 text-body">
+              <div
+                role="status"
+                aria-live="polite"
+                aria-busy={hintStreaming}
+                className="bg-amber-50 border border-amber-200 text-amber-900 rounded-card p-4 flex gap-3 text-body"
+              >
                 <Lightbulb className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
                 <p className="leading-relaxed text-amber-800">
                   <strong className="font-bold text-amber-950 block mb-0.5">Quick Hint</strong>
@@ -605,7 +707,7 @@ export default function InterviewSessionPage() {
         </AnimatePresence>
 
         {hintError && (
-          <div className="mb-6 bg-red-50 border border-red-200 text-red-800 rounded-card p-4 flex gap-3 text-body">
+          <div role="alert" className="mb-6 bg-red-50 border border-red-200 text-red-800 rounded-card p-4 flex gap-3 text-body">
             <XCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
               <strong className="font-bold block mb-0.5">Couldn&apos;t load hint</strong>
@@ -613,7 +715,8 @@ export default function InterviewSessionPage() {
               <button
                 type="button"
                 onClick={handleHint}
-                className="mt-2 text-xs font-bold underline hover:no-underline"
+                disabled={hintStreaming}
+                className="mt-2 text-xs font-bold underline hover:no-underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
               >
                 Try again
               </button>
@@ -639,7 +742,7 @@ export default function InterviewSessionPage() {
             onKeyDown={handleKeyDown}
             placeholder="Write or speak your answer details here... (Use Ctrl+Enter as a shortcut to submit)"
             rows={8}
-            disabled={isSubmitting || micStatus === 'recording' || micStatus === 'transcribing'}
+            disabled={isSubmitting || micStatus === 'starting' || micStatus === 'recording' || micStatus === 'transcribing'}
             className="app-textarea min-h-[160px] resize-y pb-10 disabled:bg-surface-sunken disabled:text-ink-muted"
           />
           <span className={`absolute bottom-4 right-4 text-caption font-semibold px-2 py-1 rounded-card border ${answer.length >= ANSWER_MAX_LENGTH ? 'text-red-600 bg-red-50 border-red-200' : 'text-ink-muted bg-surface-sunken border-hairline'}`}>
@@ -665,10 +768,10 @@ export default function InterviewSessionPage() {
         {voiceMode && (
           <div className="surface-card p-5 mb-6 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className={`w-2.5 h-2.5 rounded-pill ${micStatus === 'recording' ? 'bg-red-500 animate-pulse' : micStatus === 'transcribing' ? 'bg-amber-500 animate-ping' : 'bg-hairline-strong'}`} />
+              <div className="flex items-center gap-2.5" role="status" aria-live="polite">
+                <div className={`w-2.5 h-2.5 rounded-pill ${micStatus === 'recording' ? 'bg-red-500 animate-pulse' : micStatus === 'transcribing' ? 'bg-amber-500 animate-ping' : micStatus === 'starting' ? 'bg-indigo-500 animate-pulse' : 'bg-hairline-strong'}`} />
                 <span className="text-caption font-bold uppercase tracking-wider text-ink-muted">
-                  {micStatus === 'recording' ? 'Recording Spoken Response' : micStatus === 'transcribing' ? 'Analyzing Audio via Whisper...' : 'Voice Input Controller'}
+                  {micStatus === 'recording' ? 'Recording Spoken Response' : micStatus === 'transcribing' ? 'Analyzing Audio via Whisper...' : micStatus === 'starting' ? 'Requesting Microphone Access...' : 'Voice Input Controller'}
                 </span>
               </div>
               {micStatus === 'recording' && (
@@ -696,17 +799,22 @@ export default function InterviewSessionPage() {
               <button
                 type="button"
                 onClick={handleToggleRecord}
-                disabled={micStatus === 'transcribing' || isSubmitting}
+                disabled={micStatus === 'starting' || micStatus === 'transcribing' || isSubmitting}
                 className={`w-full py-3.5 px-6 rounded-card font-bold text-caption flex items-center justify-center gap-2.5 shadow-soft-xs transition-all active:scale-[0.99] ${
                   micStatus === 'recording'
                     ? 'bg-red-600 hover:bg-red-700 text-white shadow'
                     : 'bg-primary-50 border border-primary-200 hover:bg-primary-100 text-primary-700 dark:text-primary-600'
-                }`}
+                } disabled:opacity-50 disabled:cursor-not-allowed`}
               >
                 {micStatus === 'recording' ? (
                   <>
                     <Square className="w-4 h-4 fill-current animate-pulse" />
                     <span>Stop Recording & Transcribe</span>
+                  </>
+                ) : micStatus === 'starting' ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Starting Microphone...</span>
                   </>
                 ) : (
                   <>
@@ -717,7 +825,7 @@ export default function InterviewSessionPage() {
               </button>
 
               {micError && (
-                <div className="text-caption font-semibold text-red-650 bg-red-50/50 border border-red-100 rounded-card p-3 flex-1 w-full text-center sm:text-left">
+                <div className="text-caption font-semibold text-red-600 dark:text-red-400 bg-red-50/50 border border-red-100 rounded-card p-3 flex-1 w-full text-center sm:text-left">
                   {micError}
                 </div>
               )}
@@ -784,113 +892,56 @@ export default function InterviewSessionPage() {
           )}
 
           {error && (
-            <p className="text-red-600 text-center text-body font-semibold mt-2">
-              {error}
-            </p>
+            <div role="alert" className="mt-2 text-left bg-red-50 border border-red-200 text-red-800 rounded-card p-4 flex items-start gap-3">
+              <XCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <strong className="font-bold block mb-0.5">Couldn&apos;t complete that action</strong>
+                <p className="leading-relaxed text-body">{error}</p>
+                <button
+                  type="button"
+                  onClick={handleRetryInlineError}
+                  disabled={isSubmitting || rateCountdown > 0}
+                  className="mt-2 text-xs font-bold underline hover:no-underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
           )}
         </div>
         {/* End answer workspace + two-column grid */}
         </div>
         </div>
 
-        {/* Exit confirmation modal */}
-        <AnimatePresence>
-          {showExitModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="rounded-panel border border-hairline bg-surface-overlay shadow-soft-xl w-full max-w-sm overflow-hidden p-6 text-center"
-              >
-                <div className="w-12 h-12 rounded-pill bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4 border border-red-100">
-                  <AlertTriangle className="w-6 h-6" />
-                </div>
-                <h3 className="font-display text-title text-ink mb-2">Leave practice session?</h3>
-                <p className="text-body text-ink-muted mb-4 leading-relaxed">
-                  Quitting now will end this session and mark it as <strong>abandoned</strong> — it cannot be resumed. Exiting more than twice a day triggers the suspension warning below.
-                </p>
-                <div className="bg-red-50 border border-red-100 text-red-800 rounded-card p-3.5 text-caption mb-6 text-left space-y-1">
-                  <strong className="font-bold block text-red-950">⚠️ Practice Suspension Alert</strong>
-                  <p className="leading-relaxed">Exiting ongoing sessions <strong>more than twice a day</strong> will result in the temporary <strong>suspension</strong> of your interview practice privileges.</p>
-                </div>
-                <div className="flex gap-3">
-                  <button 
-                    onClick={() => setShowExitModal(false)}
- className="app-btn-secondary flex-1"
-                  >
-                    Cancel
-                  </button>
-                  <button 
-                    onClick={handleConfirmExit}
-                    className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-card text-caption shadow-soft-xs"
-                  >
-                    Leave Session
-                  </button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+        {/* Exit confirmation — the shared dialog supplies role=dialog, focus
+            containment and focus return to the Quit control. This destructive
+            confirmation is strict: no backdrop press and no Esc dismisses it,
+            at any point in the quit request; only Cancel or Leave Session do. */}
+        <ConfirmDialog
+          isOpen={showExitModal}
+          title="Leave practice session?"
+          message="Quitting now will end this session and mark it as abandoned — it cannot be resumed. ⚠️ Practice Suspension Alert: Exiting ongoing sessions more than twice a day will result in the temporary suspension of your interview practice privileges."
+          confirmLabel="Leave Session"
+          cancelLabel="Cancel"
+          destructive
+          closeOnOverlayClick={false}
+          loading={quitting}
+          onConfirm={handleConfirmExit}
+          onClose={() => !quitting && setShowExitModal(false)}
+        />
 
-        {/* Early finish confirmation modal */}
-        <AnimatePresence>
-          {showFinishModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="rounded-panel border border-hairline bg-surface-overlay shadow-soft-xl w-full max-w-sm overflow-hidden p-6 text-center"
-              >
-                <div className="w-12 h-12 rounded-pill bg-primary-50 text-primary-650 flex items-center justify-center mx-auto mb-4 border border-primary-100">
-                  <CheckCircle className="w-6 h-6" />
-                </div>
-                <h3 className="font-display text-title text-ink mb-2">Finish Interview Early?</h3>
-                <p className="text-body text-ink-muted mb-6 leading-relaxed">
-                  Are you sure you want to finish this practice session now? Your submitted answers will be graded and summarized, but any unanswered questions will be skipped.
-                </p>
-                <div className="flex gap-3">
-                  <button 
-                    onClick={() => setShowFinishModal(false)}
- className="app-btn-secondary flex-1"
-                  >
-                    Cancel
-                  </button>
-                  <button 
-                    onClick={handleConfirmFinish}
-                    className="app-btn-primary flex-1"
-                  >
-                    Yes, Finish Early
-                  </button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+        {/* Early finish confirmation */}
+        <ConfirmDialog
+          isOpen={showFinishModal}
+          title="Finish Interview Early?"
+          message="Are you sure you want to finish this practice session now? Your submitted answers will be graded and summarized, but any unanswered questions will be skipped."
+          confirmLabel="Yes, Finish Early"
+          cancelLabel="Cancel"
+          onConfirm={handleConfirmFinish}
+          onClose={() => setShowFinishModal(false)}
+        />
 
       </div>
     </div>
-  )
-}
-
-function AlertTriangle(props) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-      <line x1="12" y1="9" x2="12" y2="13" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
   )
 }

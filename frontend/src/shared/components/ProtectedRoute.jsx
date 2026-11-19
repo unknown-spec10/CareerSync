@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import secureStorage, { checkSessionValidity } from '../utils/secureStorage'
-import { getAuthToken, clearAuthToken } from '../utils/authToken'
+import { getAuthToken } from '../utils/authToken'
+import { endSession } from '../utils/session'
 import { getDashboardPath } from '../utils/navigation'
 import LoadingTransition from './LoadingTransition'
 
@@ -11,10 +12,12 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
   const [redirectPath, setRedirectPath] = useState(null)
 
   useEffect(() => {
-    // Check session validity
+    // Every branch below that rejects the session ends it through
+    // `endSession()`: that is the same teardown as an explicit logout, so a
+    // token that expired here cannot leave the previous account's `credits` or
+    // `user` entries behind for the next sign-in.
     if (!checkSessionValidity()) {
-      clearAuthToken()
-      secureStorage.clear()
+      endSession()
       setRedirectPath('/login')
       setLoading(false)
       return
@@ -22,7 +25,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
 
     const token = getAuthToken()
     const user = secureStorage.getItem('user')
-    
+
     if (!token || !user) {
       setRedirectPath('/login')
       setLoading(false)
@@ -33,11 +36,10 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
       // Check token expiration
       const payload = JSON.parse(atob(token.split('.')[1]))
       const exp = payload.exp * 1000
-      
+
       if (Date.now() >= exp) {
         console.warn('Token expired')
-        clearAuthToken()
-        secureStorage.clear()
+        endSession()
         setRedirectPath('/login')
         setLoading(false)
         return
@@ -57,8 +59,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
     } catch (err) {
       // Invalid user data, clear and redirect
       console.error('Auth validation error:', err)
-      clearAuthToken()
-      secureStorage.clear()
+      endSession()
       setRedirectPath('/login')
       setLoading(false)
     }

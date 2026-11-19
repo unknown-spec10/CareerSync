@@ -1,37 +1,50 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
-import { BookOpen, ExternalLink, Code, Video, FileText, Award, Target, ArrowRight, X, Check } from 'lucide-react'
+import { BookOpen, ExternalLink, Video, Target, Check, AlertTriangle } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import Modal from '../../../shared/components/Modal'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const LearningPathPage = () => {
   const { pathId } = useParams()
   const navigate = useNavigate()
   const [learningPath, setLearningPath] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [completing, setCompleting] = useState(false)
   const [activeLightboxVideo, setActiveLightboxVideo] = useState(null)
+  // Refs guard against a second click landing before the disabled state renders.
+  const completingRef = useRef(false)
   const toast = useToast()
 
-  useEffect(() => {
-    fetchLearningPath()
-  }, [pathId])
-
-  const fetchLearningPath = async () => {
+  const fetchLearningPath = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const response = await api.get(`/api/learning-paths/${pathId}`)
       setLearningPath(response.data)
     } catch (error) {
       console.error('Error fetching learning path:', error)
-      toast.error('Failed to load learning path')
-      navigate('/dashboard/interview')
+      // One channel: the inline card below. A toast here used to be unmounted by
+      // the redirect that followed, and bouncing to /dashboard/interview showed
+      // an unrelated "No sessions completed yet" screen. A failed read is not
+      // an empty path, so it must never fall through to the empty-state card.
+      setLoadError(getApiError(error, 'Unable to load this learning path'))
     } finally {
       setLoading(false)
     }
-  }
+  }, [pathId])
+
+  useEffect(() => {
+    fetchLearningPath()
+  }, [fetchLearningPath])
 
   const handleMarkCompleted = async () => {
+    if (completingRef.current) return
+    completingRef.current = true
+    setCompleting(true)
     try {
       const response = await api.post(`/api/learning-paths/${pathId}/complete`)
       setLearningPath(response.data)
@@ -39,6 +52,9 @@ const LearningPathPage = () => {
     } catch (error) {
       console.error('Error completing learning path:', error)
       toast.error('Failed to mark learning path as completed.')
+    } finally {
+      completingRef.current = false
+      setCompleting(false)
     }
   }
 
@@ -46,6 +62,37 @@ const LearningPathPage = () => {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4 text-ink font-body">
+        <div
+          role="alert"
+          className="w-full max-w-md rounded-panel border border-red-200 bg-red-50 p-6 text-red-700 shadow-soft-sm dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <div>
+              <h1 className="font-display text-title text-ink">This learning path could not be loaded</h1>
+              <p className="mt-2 text-caption">{loadError}</p>
+            </div>
+          </div>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button type="button" onClick={fetchLearningPath} className="app-btn-primary app-btn-sm">
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard/learning-paths')}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Back to learning paths
+            </button>
+          </div>
+        </div>
       </div>
     )
   }
@@ -59,8 +106,60 @@ const LearningPathPage = () => {
     { circle: 'bg-amber-500', text: 'text-amber-700' }
   ]
 
-  // Combine all items into one learning pathway
+  // Interview-generated paths persist the paid week-by-week roadmap in
+  // `topics_outline` (backend/app/learning/generator.py maps the generated
+  // `roadmap_stages` onto that column), and the payload may expose
+  // `roadmap_stages` directly. Both hold stage objects: week, skill_focus,
+  // action, why_recommended.
+  const roadmapSource =
+    Array.isArray(learningPath?.roadmap_stages) && learningPath.roadmap_stages.length > 0
+      ? learningPath.roadmap_stages
+      : (Array.isArray(learningPath?.topics_outline) ? learningPath.topics_outline : [])
+
+  const isRoadmapStage = (entry) => Boolean(
+    entry && (entry.week || entry.skill_focus || entry.action || entry.why_recommended)
+  )
+
+  const roadmapItems = roadmapSource.flatMap((entry, index) => {
+    if (!entry) return []
+
+    if (isRoadmapStage(entry)) {
+      return [{
+        type: 'milestone',
+        week: entry.week || `Week ${index + 1}`,
+        title: entry.skill_focus || entry.action || `Week ${index + 1}`,
+        description: entry.action || '',
+        whyRecommended: entry.why_recommended || ''
+      }]
+    }
+
+    // Older paths stored a topic tree (topic + subtopics) instead of stages.
+    const topicItems = []
+
+    if (entry.topic) {
+      topicItems.push({
+        type: 'topic',
+        title: entry.topic,
+        description: entry.why_it_matters || 'Core area to strengthen'
+      })
+    }
+
+    ;(entry.subtopics || []).forEach((subtopic) => {
+      if (!subtopic?.title) return
+      topicItems.push({
+        type: 'topic',
+        title: subtopic.title,
+        description: subtopic.details || entry.topic || 'Subtopic to review'
+      })
+    })
+
+    return topicItems
+  })
+
+  // Combine all items into one learning pathway. Nothing is sliced here: the
+  // whole roadmap is the content the user paid credits for.
   const allItems = [
+    ...roadmapItems,
     ...(learningPath?.recommended_courses || []).map(course => ({
       ...course,
       type: 'course',
@@ -79,29 +178,7 @@ const LearningPathPage = () => {
       title: problem.title,
       description: `${problem.platform} - ${problem.difficulty}`
     })),
-    ...(learningPath?.topics_outline || []).flatMap((topic) => {
-      const topicItems = []
-
-      if (topic?.topic) {
-        topicItems.push({
-          type: 'topic',
-          title: topic.topic,
-          description: topic.why_it_matters || 'Core area to strengthen'
-        })
-      }
-
-      ;(topic?.subtopics || []).forEach((subtopic) => {
-        if (!subtopic?.title) return
-        topicItems.push({
-          type: 'topic',
-          title: subtopic.title,
-          description: subtopic.details || topic.topic || 'Subtopic to review'
-        })
-      })
-
-      return topicItems
-    }),
-  ].slice(0, 6) // Limit to 6 items for the circular layout
+  ]
 
   const fallbackItems = Object.entries(learningPath?.skill_gaps || {})
     .slice(0, 6)
@@ -186,79 +263,79 @@ const LearningPathPage = () => {
 
                       <div className="rounded-card border border-hairline bg-surface-sunken p-6 text-center max-w-xs w-full">
                         <h3 className={`${colorScheme.text} font-bold text-overline uppercase tracking-wide mb-2`}>
-                          {item.type === 'course' ? 'Learn' : item.type === 'project' ? 'Build' : item.type === 'practice' ? 'Practice' : 'Review'}
+                          {item.type === 'milestone'
+                            ? (item.week || 'Milestone')
+                            : item.type === 'course' ? 'Learn' : item.type === 'project' ? 'Build' : item.type === 'practice' ? 'Practice' : 'Review'}
                         </h3>
                         <h4 className="text-ink font-bold text-body mb-2 line-clamp-2">
                           {item.title}
                         </h4>
-                        <p className="text-ink-muted text-caption mb-4 line-clamp-2">
-                          {item.description}
-                        </p>
+                        {item.description && (
+                          <p className={`text-ink-muted text-caption mb-4 ${item.type === 'milestone' ? '' : 'line-clamp-2'}`}>
+                            {item.description}
+                          </p>
+                        )}
+                        {item.whyRecommended && (
+                          <p className="mb-4 rounded-card border border-hairline bg-surface-raised px-3 py-2 text-left text-caption text-ink-muted">
+                            <span className="font-semibold text-ink">Why recommended: </span>
+                            {item.whyRecommended}
+                          </p>
+                        )}
 
                         {/* YouTube Player or Thumbnail Preview */}
                         {item.type === 'course' && item.video_id && (
                           <div className="mb-4">
-                            <div
-                              className="relative group/thumb cursor-pointer overflow-hidden rounded-card border border-hairline shadow-soft-xs"
+                            <button
+                              type="button"
+                              aria-label={`Play ${item.title}`}
+                              className="relative group/thumb cursor-pointer overflow-hidden rounded-card border border-hairline shadow-soft-xs block w-full"
                               onClick={() => setActiveLightboxVideo(item)}
                             >
-                              <img
-                                src={item.thumbnail_url || item.thumbnail || 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=500'}
-                                alt={item.title}
-                                className="w-full h-40 object-cover group-hover/thumb:scale-105 transition-transform duration-300"
-                              />
+                              {(item.thumbnail_url || item.thumbnail) ? (
+                                <img
+                                  src={item.thumbnail_url || item.thumbnail}
+                                  alt={item.title}
+                                  className="w-full h-40 object-cover group-hover/thumb:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <div
+                                  aria-hidden="true"
+                                  className="flex h-40 w-full items-center justify-center bg-gradient-to-br from-surface-sunken via-surface-raised to-surface-sunken text-ink-subtle"
+                                >
+                                  <Video size={40} />
+                                </div>
+                              )}
                               <div className="absolute inset-0 flex items-center justify-center bg-black/40 group-hover/thumb:bg-black/50 transition-colors">
                                 <div className="bg-surface-overlay text-primary-600 dark:text-primary-400 rounded-pill p-3 shadow-soft group-hover/thumb:scale-110 transition-transform">
-                                  <Video size={24} className="fill-current" />
+                                  <Video size={24} className="fill-current" aria-hidden="true" />
                                 </div>
                               </div>
-                            </div>
+                            </button>
                           </div>
                         )}
 
-                        {item.type === 'course' ? (
+                        {item.type === 'milestone' ? null : item.type === 'course' ? (
                           item.video_id ? (
                             <button
+                              type="button"
                               onClick={() => setActiveLightboxVideo(item)}
                               className={`inline-flex items-center px-4 py-2 ${colorScheme.circle} text-white rounded-card text-caption font-medium hover:shadow-soft transition-all w-full justify-center`}
                             >
                               Play Video
-                              <Video size={14} className="ml-2" />
+                              <Video size={14} className="ml-2" aria-hidden="true" />
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              title="No video was generated for this item yet"
-                              className="inline-flex items-center px-4 py-2 bg-surface-raised text-ink-subtle border border-hairline rounded-card text-caption font-medium w-full justify-center cursor-not-allowed"
-                            >
-                              Video coming soon
-                              <Video size={14} className="ml-2" />
-                            </button>
-                          )
-                        ) : (
-                          (item.url || item.platform) ? (
-                            <a
-                              href={item.url || '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`inline-flex items-center px-4 py-2 ${colorScheme.circle} text-white rounded-card text-caption font-medium hover:shadow-soft transition-shadow w-full justify-center`}
-                            >
-                              {item.type === 'project' ? 'View Project' : 'Solve Problem'}
-                              <ExternalLink size={14} className="ml-2" />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              title="No link was generated for this item yet"
-                              className="inline-flex items-center px-4 py-2 bg-surface-raised text-ink-subtle border border-hairline rounded-card text-caption font-medium w-full justify-center cursor-not-allowed"
-                            >
-                              Link coming soon
-                              <ExternalLink size={14} className="ml-2" />
-                            </button>
-                          )
-                        )}
+                          ) : null
+                        ) : item.url ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center px-4 py-2 ${colorScheme.circle} text-white rounded-card text-caption font-medium hover:shadow-soft transition-shadow w-full justify-center`}
+                          >
+                            {item.type === 'project' ? 'View Project' : 'Solve Problem'}
+                            <ExternalLink size={14} className="ml-2" aria-hidden="true" />
+                          </a>
+                        ) : null}
                       </div>
                     </div>
                   )
@@ -329,9 +406,11 @@ const LearningPathPage = () => {
           {learningPath?.status !== 'completed' && (
             <button
               onClick={handleMarkCompleted}
-              className="app-btn-primary flex items-center gap-2"
+              disabled={completing}
+              aria-busy={completing}
+              className="app-btn-primary flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Check size={18} className="shrink-0" />
+              <Check size={18} className="shrink-0" aria-hidden="true" />
               <span>Mark Finished</span>
             </button>
           )}
@@ -342,16 +421,15 @@ const LearningPathPage = () => {
             Explore More Opportunities
           </button>
         </div>
-        {/* Full Screen Theater Lightbox Modal */}
-        {activeLightboxVideo && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8 animate-in fade-in duration-200">
-            <div className="relative w-full max-w-4xl rounded-panel border border-hairline bg-surface-overlay shadow-soft-xl overflow-hidden flex flex-col aspect-video animate-in zoom-in-95 duration-200">
-              <button
-                onClick={() => setActiveLightboxVideo(null)}
-                className="absolute top-4 right-4 z-10 p-2 rounded-card bg-surface-sunken text-ink-muted hover:text-ink border border-hairline hover:border-hairline-strong transition-all"
-              >
-                <X size={20} />
-              </button>
+        {/* Full Screen Theater Lightbox — native <dialog> via the shared Modal. */}
+        <Modal
+          isOpen={Boolean(activeLightboxVideo)}
+          onClose={() => setActiveLightboxVideo(null)}
+          size="xl"
+          title={activeLightboxVideo?.title}
+        >
+          {activeLightboxVideo && (
+            <div className="aspect-video w-full overflow-hidden rounded-card border border-hairline bg-black">
               <iframe
                 src={`https://www.youtube.com/embed/${activeLightboxVideo.video_id}?autoplay=1`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -360,8 +438,8 @@ const LearningPathPage = () => {
                 className="w-full h-full border-0"
               />
             </div>
-          </div>
-        )}
+          )}
+        </Modal>
         <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
       </div>
     </div>

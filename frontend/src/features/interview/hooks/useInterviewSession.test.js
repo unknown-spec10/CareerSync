@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, act, waitFor } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import useInterviewSession from './useInterviewSession'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -314,6 +314,72 @@ describe('useInterviewSession — interview lifecycle contract', () => {
     expect(outcome.redirect).toBe('abandoned')
   })
 
+  it('reports a 404 recovery as not found', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Interview session not found' } },
+    })
+    const { result } = renderHook(() => useInterviewSession())
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.recoverSession('sess-missing')
+    })
+
+    expect(outcome.success).toBe(false)
+    expect(outcome.notFound).toBe(true)
+    expect(outcome.error).toBe('Session not found.')
+  })
+
+  it('reports a server outage as a load failure, never as Session not found', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Database unavailable' } },
+    })
+    const { result } = renderHook(() => useInterviewSession())
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.recoverSession('sess-9')
+    })
+
+    expect(outcome.success).toBe(false)
+    expect(outcome.notFound).toBe(false)
+    expect(outcome.error).toBe('Database unavailable')
+    expect(outcome.error).not.toBe('Session not found.')
+  })
+
+  it('reports an aborted connection as a load failure with a network fallback', async () => {
+    api.get.mockRejectedValueOnce({ name: 'CanceledError', message: 'canceled' })
+    const { result } = renderHook(() => useInterviewSession())
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.recoverSession('sess-9')
+    })
+
+    expect(outcome.success).toBe(false)
+    expect(outcome.notFound).toBe(false)
+    expect(outcome.error).toBe('Could not load this interview session.')
+  })
+
+  it('treats a failed question fetch as a load failure instead of a silent success', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/interview/session/sess-9') {
+        return Promise.resolve({ data: { status: 'active', voice_mode: false } })
+      }
+      return Promise.reject({ response: { status: 502, data: { detail: 'Question service down' } } })
+    })
+    const { result } = renderHook(() => useInterviewSession())
+
+    let outcome
+    await act(async () => {
+      outcome = await result.current.recoverSession('sess-9')
+    })
+
+    expect(outcome.success).toBe(false)
+    expect(outcome.notFound).toBe(false)
+    expect(outcome.error).toBeTruthy()
+  })
+
   it('exposes retryAfter when the server rate-limits an answer', async () => {
     mockStart()
     const { result } = renderHook(() => useInterviewSession())
@@ -412,6 +478,44 @@ describe('useInterviewSession — interview lifecycle contract', () => {
     expect(result.current.hint).toBe('ok')
     expect(result.current.hintStreaming).toBe(false)
     warn.mockRestore()
+  })
+
+  it('refuses a second hint stream while one is in flight (tokens never interleave)', async () => {
+    let releaseFirstRead
+    const firstReadGate = new Promise((resolve) => { releaseFirstRead = resolve })
+
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi.fn()
+            .mockImplementationOnce(async () => {
+              await firstReadGate
+              return { done: false, value: new TextEncoder().encode('data: {"token":"first"}\n') }
+            })
+            .mockResolvedValue({ done: true, value: undefined }),
+          cancel: vi.fn(),
+        }),
+      },
+    })
+
+    const { result } = renderHook(() => useInterviewSession())
+
+    let firstOutcome
+    let secondOutcome
+    await act(async () => {
+      const first = result.current.streamHint('ans-1')
+      // Fired while the first reader is still pending.
+      secondOutcome = await result.current.streamHint('ans-1')
+      releaseFirstRead()
+      firstOutcome = await first
+    })
+
+    expect(secondOutcome).toEqual({ skipped: true })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(firstOutcome).toEqual({ success: true })
+    expect(result.current.hint).toBe('first')
+    expect(result.current.hintStreaming).toBe(false)
   })
 
   it('quitSession reports failure so the page can stay put instead of navigating away (H7)', async () => {

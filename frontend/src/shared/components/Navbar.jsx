@@ -1,12 +1,12 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { 
   Menu, X, LayoutDashboard, Briefcase, LogOut, 
   User, Sparkles, BookOpen, Sun, Moon 
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import api from '../api/api'
 import secureStorage from '../utils/secureStorage'
+import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 
 const iconButton = 'inline-flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-surface-raised text-ink-muted shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong hover:text-ink'
@@ -14,60 +14,64 @@ const iconButton = 'inline-flex h-10 w-10 items-center justify-center rounded-fu
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false)
   const [navbarVisible, setNavbarVisible] = useState(true)
-  const [prevScrollY, setPrevScrollY] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [user, setUser] = useState(null)
   const { theme, toggleTheme } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
+  const previousScrollY = useRef(0)
 
+  // One scroll listener for the whole component. The previous version kept
+  // `prevScrollY` in state, so every scroll tick re-registered the listener
+  // and re-decoded the stored user.
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY
-      
-      // Show navbar when scrolling up or at the top
-      if (currentScrollY < prevScrollY || currentScrollY < 20) {
+
+      if (currentScrollY < previousScrollY.current || currentScrollY < 20) {
         setNavbarVisible(true)
-      } else if (currentScrollY > prevScrollY && currentScrollY > 100) {
-        // Hide navbar when scrolling down (but only after scrolling past 100px)
+      } else if (currentScrollY > previousScrollY.current && currentScrollY > 100) {
         setNavbarVisible(false)
       }
-      
-      setScrolled(currentScrollY > 20)
-      setPrevScrollY(currentScrollY)
-      
-      // Close mobile menu when scrolling
-      setMobileMenuOpen(false)
-    }
-    
-    window.addEventListener('scroll', handleScroll)
-    
-    // Check if user is logged in from secure storage
-    const storedUser = secureStorage.getItem('user')
-    if (storedUser) {
-      setUser(storedUser)
-    }
-    
-    return () => window.removeEventListener('scroll', handleScroll)
-  }, [prevScrollY, location])
 
-  // Theme Sync (shared useTheme hook owns documentElement + localStorage)
+      setScrolled(currentScrollY > 20)
+      previousScrollY.current = currentScrollY
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    return () => window.removeEventListener('scroll', handleScroll)
+  }, [])
+
+  // Re-read the stored user when the route changes (login/logout/navigation).
+  useEffect(() => {
+    setUser(secureStorage.getItem('user'))
+  }, [location.pathname])
+
+  // Anchor links point at "/#features" so they work from any public page. On
+  // the landing page itself we scroll directly; arriving from elsewhere lands
+  // here and this effect does the scroll.
+  useEffect(() => {
+    if (location.pathname !== '/' || !location.hash) return
+    const id = location.hash.slice(1)
+    const target = document.getElementById(id)
+    if (!target) return
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
+  }, [location.pathname, location.hash])
 
   const handleLogout = () => {
-    secureStorage.clear()
-    delete api.defaults.headers.common['Authorization']
+    logout()
     setUser(null)
     navigate('/login')
   }
 
-  const handleNavClick = (e, targetId) => {
-    if (location.pathname === '/') {
-      e.preventDefault()
-      const element = document.getElementById(targetId)
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
-    }
+  const handleNavClick = (event, targetId) => {
+    if (location.pathname !== '/') return
+    event.preventDefault()
+    const target = document.getElementById(targetId)
+    if (!target) return
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
   }
 
   // Define navigation links based on user role
@@ -75,10 +79,9 @@ export default function Navbar() {
     if (!user) {
       // Public landing page links
       return [
-        { to: '#features', label: 'Features', targetId: 'features' },
-        { to: '#how-it-works', label: 'How It Works', targetId: 'how-it-works' },
-        { to: '#testimonials', label: 'Testimonials', targetId: 'testimonials' },
-        { to: '#pricing', label: 'Pricing', targetId: 'pricing' }
+        { to: '/#features', label: 'Features', targetId: 'features' },
+        { to: '/#how-it-works', label: 'How It Works', targetId: 'how-it-works' },
+        { to: '/#pricing', label: 'Pricing', targetId: 'pricing' }
       ]
     }
 

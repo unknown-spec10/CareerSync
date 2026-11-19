@@ -1,0 +1,64 @@
+import { User } from 'lucide-react'
+
+const fieldClass = 'app-input'
+
+/**
+ * Personal information fields. The form state lives in `useProfileOverview`;
+ * this component only reports which field changed. Email is the account
+ * identity and is never editable here.
+ */
+export default function PersonalSection({ profile, editing, onChange }) {
+  return (
+    <section id="personal" className="surface-card p-8">
+      <div className="flex items-center gap-3 mb-6">
+        <div className="w-8 h-8 bg-blue-100 dark:bg-blue-500/15 rounded-pill flex items-center justify-center">
+          <User className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <h3 className="app-section-title">Personal Information</h3>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+          <label className="app-label block mb-2">Full Name</label>
+          <input
+            type="text"
+            value={profile.full_name}
+            onChange={(e) => onChange('full_name', e.target.value)}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+        <div>
+          <label className="app-label block mb-2">Email Address</label>
+          <input
+            type="email"
+            value={profile.email}
+            disabled
+            className={`${fieldClass} bg-surface-sunken text-ink-muted`}
+          />
+        </div>
+        <div>
+          <label className="app-label block mb-2">Phone Number</label>
+          <input
+            type="tel"
+            value={profile.phone}
+            onChange={(e) => onChange('phone', e.target.value)}
+            placeholder="+91XXXXXXXXXX"
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+        <div>
+          <label className="app-label block mb-2">Location</label>
+          <input
+            type="text"
+            value={profile.location}
+            onChange={(e) => onChange('location', e.target.value)}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+      </div>
+    </section>
+  )
+}

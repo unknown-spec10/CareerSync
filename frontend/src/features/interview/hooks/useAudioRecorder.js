@@ -5,7 +5,11 @@ import { getApiError } from '../../../shared/utils/apiError'
 export const MAX_RECORD_SECONDS = 55 // cap stays under the 60s axios timeout
 
 export default function useAudioRecorder() {
-  const [status, setStatus] = useState('idle') // 'idle' | 'recording' | 'transcribing'
+  // 'idle' | 'starting' | 'recording' | 'transcribing'
+  // 'starting' covers the getUserMedia/permission window: the control must be
+  // disabled there, otherwise two quick taps open two mic streams and the
+  // second MediaRecorder replaces the first without ever releasing it.
+  const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
   const [recordTime, setRecordTime] = useState(0)
   const [micStream, setMicStream] = useState(null)
@@ -21,6 +25,14 @@ export default function useAudioRecorder() {
   const limitFiredRef = useRef(false)
   const limitCbRef = useRef(null)
   const stopRef = useRef(null)
+  // Guards for the two async edges: a start waiting on permission and a stop
+  // waiting on the MediaRecorder. Re-entering either one is a bug, so it is a
+  // no-op rather than a second live recorder.
+  const startingRef = useRef(false)
+  const stoppingRef = useRef(false)
+  // Invalidates asynchronous work (pending getUserMedia, recorder callbacks,
+  // recognition callbacks) that belongs to a previous take.
+  const captureIdRef = useRef(0)
 
   // Check browser SpeechRecognition support on mount
   useEffect(() => {
@@ -47,13 +59,59 @@ export default function useAudioRecorder() {
     setMicStream(null)
   }, [])
 
+  const stopRecognition = useCallback(() => {
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (!recognition) return
+    recognition.onresult = null
+    recognition.onerror = null
+    try {
+      recognition.stop()
+    } catch (e) {
+      // silent-ok: teardown: speech recognition is already stopping; nothing user-visible
+      console.warn('SpeechRecognition stop error:', e)
+    }
+  }, [])
+
+  // Discard any recorder (no upload): used before a new take and on teardown.
+  const releaseRecorder = useCallback(() => {
+    const recorder = mediaRecorderRef.current
+    mediaRecorderRef.current = null
+    if (!recorder) return
+    // Detach handlers first so stopping a discarded take never uploads it.
+    recorder.ondataavailable = null
+    recorder.onstart = null
+    recorder.onstop = null
+    try {
+      if (recorder.state !== 'inactive') recorder.stop()
+    } catch (e) {
+      // silent-ok: teardown of a discarded take; it is never uploaded
+      console.warn('MediaRecorder stop error:', e)
+    }
+  }, [])
+
   /**
    * Start recording.
    * @param {function} onLiveTextChange - Callback to receive real-time Web Speech transcriptions
    * @param {function} onLimit - Called once when the recording cap is hit;
    *   the handler is expected to call stopRecording() (same as a manual stop).
+   * @returns {Promise<boolean>} whether a recording actually started
    */
   const startRecording = useCallback(async (onLiveTextChange, onLimit) => {
+    // Re-entrancy guard: while the permission prompt is open `status` is
+    // 'starting' and a second click would open a second stream. The second
+    // call is a no-op.
+    if (startingRef.current || stoppingRef.current) return false
+    const existing = mediaRecorderRef.current
+    if (existing && existing.state !== 'inactive') return false
+    if (status !== 'idle') return false
+
+    startingRef.current = true
+    const captureId = captureIdRef.current + 1
+    captureIdRef.current = captureId
+    const isCurrent = () => captureIdRef.current === captureId
+
+    setStatus('starting')
     setError(null)
     setRecordLimitHit(false)
     limitFiredRef.current = false
@@ -61,9 +119,25 @@ export default function useAudioRecorder() {
     cleanupTimer()
     audioChunksRef.current = []
 
+    // Release anything left over from a previous take before asking for a new
+    // mic stream, so a stale recorder/stream can never keep recording.
+    releaseRecorder()
+    stopRecognition()
+    stopStream()
+
+    let started = false
     try {
       // 1. Setup MediaRecorder for background Groq Whisper capture
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+
+      // clearRecorder()/unmount may have run while the permission prompt was
+      // open: release the stream we just obtained instead of recording into a
+      // hook that is no longer listening.
+      if (!isCurrent() || !startingRef.current) {
+        stream.getTracks().forEach(track => track.stop())
+        return false
+      }
+
       streamRef.current = stream
       setMicStream(stream)
 
@@ -80,23 +154,39 @@ export default function useAudioRecorder() {
       mediaRecorderRef.current = mediaRecorder
 
       mediaRecorder.ondataavailable = (event) => {
+        if (!isCurrent()) return
         if (event.data && event.data.size > 0) {
           audioChunksRef.current.push(event.data)
         }
       }
 
       mediaRecorder.onstart = () => {
+        if (!isCurrent()) return
         setStatus('recording')
         timerRef.current = setInterval(() => {
+          if (!isCurrent()) {
+            clearInterval(timerRef.current)
+            timerRef.current = null
+            return
+          }
           recordTimeRef.current += 1
           setRecordTime(recordTimeRef.current)
           if (recordTimeRef.current >= MAX_RECORD_SECONDS && !limitFiredRef.current) {
-            // Auto-stop at the cap so a long answer never hits the 60s
-            // axios timeout mid-upload with only a generic error.
+            // Auto-stop at the cap so a long answer never hits the 60s axios
+            // timeout mid-upload with only a generic error.
+            //
+            // The stop must go through the hook's own latest stopRecording
+            // (`stopRef` is refreshed every render). Calling the callback passed
+            // at start time used to reuse a `stopRecording` from an older render
+            // whose `status` was still 'idle', so it bailed with "Not recording"
+            // and the cap silently never fired.
             limitFiredRef.current = true
             setRecordLimitHit(true)
-            if (limitCbRef.current) limitCbRef.current()
-            else stopRef.current?.()
+            Promise.resolve(stopRef.current?.()).then((result) => {
+              limitCbRef.current?.(result)
+            }).catch(() => {
+              // stopRecording() never rejects; keep the cap path quiet anyway.
+            })
           }
         }, 1000)
       }
@@ -110,6 +200,7 @@ export default function useAudioRecorder() {
         recognition.lang = 'en-US'
 
         recognition.onresult = (event) => {
+          if (!isCurrent()) return
           const transcript = Array.from(event.results)
             .map(result => result[0].transcript)
             .join('')
@@ -125,47 +216,58 @@ export default function useAudioRecorder() {
       }
 
       mediaRecorder.start(250) // collect audio chunks in intervals
+      started = true
     } catch (err) {
       console.error('Error starting audio recording:', err)
-      setError('Microphone access denied or unavailable.')
-      setStatus('idle')
-      stopStream()
+      if (isCurrent()) {
+        // Inline surface: the page renders `error` inside the recorder card.
+        setError('Microphone access denied or unavailable.')
+        stopStream()
+      }
+    } finally {
+      if (isCurrent()) {
+        startingRef.current = false
+        if (!started) {
+          setStatus(prev => (prev === 'starting' ? 'idle' : prev))
+        }
+      }
     }
-  }, [cleanupTimer, stopStream])
+
+    return started
+  }, [status, cleanupTimer, stopStream, stopRecognition, releaseRecorder])
 
   /**
    * Stop recording.
    * Compiles audio and sends it asynchronously to Groq Whisper for correction.
-   * @returns {Promise<Object>} Object containing transcription results
+   * A second stop while one is in flight is a no-op (resolves null): calling
+   * MediaRecorder.stop() again throws InvalidStateError, and an un-awaited
+   * caller would surface that as an unhandled rejection.
+   * @returns {Promise<Object|null>} transcription result, null when nothing was stopped
    */
   const stopRecording = useCallback(() => {
+    const mediaRecorder = mediaRecorderRef.current
+
+    if (stoppingRef.current) return Promise.resolve(null)
+    if (!mediaRecorder || mediaRecorder.state === 'inactive' || status !== 'recording') {
+      return Promise.resolve(null)
+    }
+
+    stoppingRef.current = true
+    // Flip the UI immediately: the recorder flushes its last chunk before
+    // onstop, and the control must not stay clickable in that window.
+    setStatus('transcribing')
+
+    // Stop SpeechRecognition immediately for clean exit UI
+    stopRecognition()
+
     return new Promise((resolve) => {
-      const mediaRecorder = mediaRecorderRef.current
-      const recognition = recognitionRef.current
-
-      if (!mediaRecorder || status !== 'recording') {
-        resolve({ success: false, error: 'Not recording' })
-        return
-      }
-
-      // Stop SpeechRecognition immediately for clean exit UI
-      if (recognition) {
-        try {
-          recognition.stop()
-        } catch (e) {
-          console.warn('SpeechRecognition stop error:', e)
-        }
-        recognitionRef.current = null
-      }
-
       mediaRecorder.onstop = async () => {
         cleanupTimer()
-        setStatus('transcribing')
 
         try {
           const mimeType = mediaRecorder.mimeType || 'audio/webm'
           const audioBlob = new Blob(audioChunksRef.current, { type: mimeType })
-          
+
           if (audioBlob.size === 0) {
             throw new Error('Recorded audio blob is empty.')
           }
@@ -182,54 +284,72 @@ export default function useAudioRecorder() {
             },
           })
 
-          setStatus('idle')
-          stopStream()
           resolve({ success: true, text: res.data.transcript, mock: !!res.data.mock })
         } catch (err) {
           console.error('STT Transcription error:', err)
           const errMsg = getApiError(err, err.message || 'Transcription failed.')
+          // Inline surface: the page renders `error` inside the recorder card.
           setError(errMsg)
+          resolve({ success: false, error: errMsg })
+        } finally {
+          stoppingRef.current = false
           setStatus('idle')
           stopStream()
-          resolve({ success: false, error: errMsg })
         }
       }
 
-      mediaRecorder.stop()
+      try {
+        mediaRecorder.stop()
+      } catch (err) {
+        // Synchronous InvalidStateError (already inactive). There is no inline
+        // surface for a failed stop action, so the page turns `stopFailed` into
+        // a single toast; do not set `error` here (that would be a second one).
+        console.error('Failed to stop MediaRecorder:', err)
+        stoppingRef.current = false
+        cleanupTimer()
+        setStatus('idle')
+        stopStream()
+        resolve({
+          success: false,
+          stopFailed: true,
+          error: 'The recording could not be stopped cleanly. Please try again.',
+        })
+      }
     })
-  }, [status, cleanupTimer, stopStream])
+  }, [status, cleanupTimer, stopStream, stopRecognition])
 
   // Latest stopRecording for the auto-cap path (avoids stale closures).
   stopRef.current = stopRecording
 
   // Reset recorder states and free mic stream
   const clearRecorder = useCallback(() => {
+    // Invalidate a start that is still waiting on the permission prompt.
+    captureIdRef.current += 1
+    startingRef.current = false
+    stoppingRef.current = false
     cleanupTimer()
+    releaseRecorder()
+    stopRecognition()
     stopStream()
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop()
-      } catch (e) {}
-      recognitionRef.current = null
-    }
     setStatus('idle')
     setError(null)
-  }, [cleanupTimer, stopStream])
+  }, [cleanupTimer, releaseRecorder, stopRecognition, stopStream])
 
   // Clean resources on component teardown
   useEffect(() => {
     return () => {
+      captureIdRef.current += 1
+      startingRef.current = false
+      stoppingRef.current = false
       cleanupTimer()
+      releaseRecorder()
+      stopRecognition()
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop())
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop()
-        } catch (e) {}
+        streamRef.current = null
       }
     }
-  }, [cleanupTimer])
+  }, [cleanupTimer, releaseRecorder, stopRecognition])
 
   return {
     status,

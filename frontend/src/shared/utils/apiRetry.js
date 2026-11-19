@@ -1,5 +1,12 @@
 /**
- * API Retry Utility with exponential backoff
+ * API Retry Utility with exponential backoff.
+ *
+ * SAFETY RULE — do not break this: the interceptor only retries **idempotent**
+ * requests (GET/HEAD/OPTIONS) plus 429 responses (rate-limited: the server did
+ * not process the request). A retried write can duplicate real work — a timed-out
+ * `POST /api/interview/start` that had already committed produces a second
+ * session and a second credit charge — so a write must opt in explicitly with
+ * `{ retryable: true }` and only when the server treats it idempotently.
  */
 
 const DEFAULT_RETRY_CONFIG = {
@@ -9,6 +16,21 @@ const DEFAULT_RETRY_CONFIG = {
   backoffMultiplier: 2,
   retryableStatuses: [408, 429, 500, 502, 503, 504],
   retryableErrors: ['ECONNABORTED', 'ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT']
+}
+
+const IDEMPOTENT_METHODS = ['get', 'head', 'options']
+
+/**
+ * A retry must not be able to duplicate a write.
+ * - idempotent methods: always eligible
+ * - 429: the request was rejected before processing, so any method is safe
+ * - anything else: only with an explicit `retryable: true` on the request config
+ */
+export const mayRetryRequest = (config = {}, error) => {
+  const method = String(config.method || 'get').toLowerCase()
+  if (IDEMPOTENT_METHODS.includes(method)) return true
+  if (config.retryable === true) return true
+  return error?.response?.status === 429
 }
 
 /**
@@ -96,7 +118,7 @@ export const makeRetryable = (axiosInstance, config = {}) => {
       }
 
       // Check if retryable
-      if (isRetryable(error, { ...DEFAULT_RETRY_CONFIG, ...config })) {
+      if (isRetryable(error, { ...DEFAULT_RETRY_CONFIG, ...config }) && mayRetryRequest(originalRequest, error)) {
         originalRequest._retry = true
         originalRequest._retryCount = (originalRequest._retryCount || 0) + 1
 

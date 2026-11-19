@@ -1,5 +1,3 @@
-import React from 'react'
-
 /**
  * Consistent page heading for the admin console pages.
  */

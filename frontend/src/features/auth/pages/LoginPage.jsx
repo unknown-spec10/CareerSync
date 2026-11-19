@@ -1,22 +1,34 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Sun, Moon } from 'lucide-react'
 import api, { API_BASE_URL } from '../../../shared/api/api'
+import { loadCurrentUser } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { setAuthToken, clearAuthToken, getAuthToken } from '../../../shared/utils/authToken'
+import { setAuthToken } from '../../../shared/utils/authToken'
+import { endSession } from '../../../shared/utils/session'
+import { tokenSubject } from '../../../shared/utils/sessionIdentity'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getDashboardPath } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
+import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
+
+// The session entry DashboardLayout owns and renders, taken from the cache
+// registry so the key and its TTL cannot drift from the layout's.
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
+  // `success` is a stable callback (useToast memoizes it) while the `toast`
+  // object is new on every render. Depending on the callback keeps
+  // `completeLogin` stable, which is what lets the URL/exchange effect below
+  // list it honestly instead of suppressing the dependency.
+  const toastSuccess = toast.success
   const [formData, setFormData] = useState({
     username: typeof window !== 'undefined' ? (localStorage.getItem('remembered_email') || '') : '',
     password: ''
@@ -25,6 +37,7 @@ export default function LoginPage() {
     () => typeof window !== 'undefined' && !!localStorage.getItem('remembered_email')
   )
   const [error, setError] = useState('')
+  const [unverifiedEmail, setUnverifiedEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   // Student-only signup/login — Google OAuth always uses the student role.
@@ -34,25 +47,66 @@ export default function LoginPage() {
   // Local Theme Sync (shared hook)
   const { theme, toggleTheme } = useTheme()
 
+  // The same shared `user` entry the dashboard layout renders. `enabled: false`
+  // keeps the login page from reading /api/auth/me before a session exists; the
+  // post-login paths below refresh the entry once the token is stored.
+  //
+  // The request itself is the shared one from `shared/api/queries.js`. This
+  // adapter only remembers the raw failure: `useCachedQuery` resolves
+  // `undefined` on a failed read instead of rejecting, and the token flow below
+  // renders the backend detail the same standalone read used to produce.
+  const userReadErrorRef = useRef(null)
+  const loadUserForLogin = useCallback(async () => {
+    try {
+      return await loadCurrentUser()
+    } catch (err) {
+      userReadErrorRef.current = err
+      throw err
+    }
+  }, [])
+  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadUserForLogin, {
+    enabled: false,
+  })
+
   // Exchange codes are single-use, so remember which one has already been
   // sent. React 18 StrictMode invokes mount effects twice, and this effect
   // re-runs whenever location.search changes — without this guard the same
   // code would be redeemed twice and the second attempt would fail.
   const redeemedExchangeRef = useRef(null)
+  const redeemedTokenRef = useRef(null)
 
   /**
-   * Shared post-login success path: persist the session, then route by role
-   * (or resume an interview redirect preserved by a 401). Used by both the
-   * password flow and the Google OAuth exchange flow.
+   * The auth boundary for a sign-in: end whatever session was live before this
+   * one, then adopt the new credential.
+   *
+   * `endSession()` runs *before* the token is stored, so both caches (the shared
+   * query cache and the API client's read-through cache) are dropped while the
+   * previous identity is still the only one that could own an entry. Every read
+   * issued after this point is therefore answered by the new account, and a
+   * response that was in flight is discarded rather than adopted.
    */
-  const completeLogin = (accessToken, user, { replace = false } = {}) => {
-    // Store session via the in-memory holder (mirrored for reload restore)
+  const openSession = useCallback((accessToken) => {
+    endSession()
     setAuthToken(accessToken)
+    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
+  }, [])
+
+  /**
+   * Persist the authenticated identity and route by role (or resume an
+   * interview redirect preserved by a 401). `user` must describe the credential
+   * `openSession()` just adopted — the login response's own payload, or a read
+   * issued after the boundary. Callers that read from the cache verify the id
+   * against the token's subject before calling this.
+   */
+  const commitLogin = useCallback((user, { replace = false, refreshUser = true } = {}) => {
     secureStorage.setItem('user', user)
     secureStorage.setItem('login_time', Date.now())
 
-    // Set default authorization header
-    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
+    // Refresh the shared `user` entry so the layout adopts this request instead
+    // of starting its own. The login response's `user` only carries the session
+    // and redirect payload (no phone, avatar or is_active), so the entry is
+    // refreshed from /api/auth/me rather than seeded with that partial object.
+    if (refreshUser) refetchUser()
 
     // Navigate based on role — or back to the preserved location
     // (e.g. an interview interrupted by a 401) when present.
@@ -63,8 +117,18 @@ export default function LoginPage() {
     } else {
       navigate(getDashboardPath(user.role, '/student/dashboard'), { replace })
     }
-    toast.success('Login successful!')
-  }
+    toastSuccess('Login successful!')
+  }, [navigate, refetchUser, toastSuccess])
+
+  /**
+   * Shared post-login success path, used by the password flow and the Google
+   * OAuth exchange flow: cross the session boundary, then commit the identity
+   * the server returned with the credential.
+   */
+  const completeLogin = useCallback((accessToken, user, options = {}) => {
+    openSession(accessToken)
+    commitLogin(user, options)
+  }, [openSession, commitLogin])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -89,9 +153,8 @@ export default function LoginPage() {
           completeLogin(access_token, user, { replace: true })
         } catch (err) {
           console.error('Failed to complete Google sign-in:', err)
-          const errorMsg = getApiError(err, 'Google sign-in failed. Please try again.')
-          setError(errorMsg)
-          toast.error(errorMsg)
+          // The inline banner is the single channel for this failure.
+          setError(getApiError(err, 'Google sign-in failed. Please try again.'))
           // The code is single-use and already spent — strip it from the URL
           // so reloading the page does not retry a dead code.
           navigate('/login', { replace: true })
@@ -102,39 +165,63 @@ export default function LoginPage() {
       redeemExchangeCode()
     } else if (errorParam) {
       const decodedError = decodeURIComponent(errorParam)
+      // Inline banner only: no second copy of the same message.
       setError(decodedError)
-      toast.error(decodedError)
       // Clear error query param from URL
       navigate('/login', { replace: true })
     } else if (token) {
+      // One-shot: a bare session token in the URL must be redeemed exactly once.
+      // The token is stripped before the request so a refresh/replay cannot
+      // trigger a second /api/auth/me call with the same credential.
+      if (redeemedTokenRef.current === token) return
+      redeemedTokenRef.current = token
+      navigate('/login', { replace: true })
+
       setLoading(true)
       const fetchUserData = async () => {
         try {
-          // Store token via the in-memory holder (mirrored for reload restore)
-          setAuthToken(token)
-          // Set default authorization header
-          api.defaults.headers.common['Authorization'] = `Bearer ${token}`
+          // Cross the session boundary before reading: the token is stored only
+          // after both caches are dropped, so the read below cannot be answered
+          // by an entry belonging to the account that was signed in before.
+          openSession(token)
 
-          // Fetch current user details
-          const response = await api.get('/api/auth/me')
-          const user = response.data
+          // Read the session user through the shared cache — the same `user`
+          // entry the layout renders — instead of a standalone /api/auth/me.
+          const user = await refetchUser()
+          if (!user) {
+            // The cache records the failure; render the same inline message the
+            // direct read produced by reading it back from the stored error.
+            setError(getApiError(userReadErrorRef.current, 'Authentication failed'))
+            endSession()
+            return
+          }
 
-          completeLogin(token, user, { replace: true })
+          // Adopt the read only when it answers for this credential's own
+          // subject. A response that names another identity is dropped and no
+          // session is created (fail closed) — painting the wrong account is
+          // worse than asking the user to sign in again.
+          const subject = tokenSubject(token)
+          if (subject && String(user.id) !== subject) {
+            console.error('Session read answered for a different identity:', subject)
+            setError('Authentication failed')
+            endSession()
+            return
+          }
+
+          commitLogin(user, { replace: true, refreshUser: false })
         } catch (err) {
           console.error('Failed to login via Google token:', err)
-          const errorMsg = getApiError(err, 'Authentication failed')
-          setError(errorMsg)
-          toast.error(errorMsg)
-          // Clear invalid token (memory + restore mirror)
-          clearAuthToken()
-          delete api.defaults.headers.common['Authorization']
+          setError(getApiError(err, 'Authentication failed'))
+          // Clear the credential the failed read was issued under, and the
+          // caches it may have written.
+          endSession()
         } finally {
           setLoading(false)
         }
       }
       fetchUserData()
     }
-  }, [location.search, navigate, toast])
+  }, [location.search, navigate, completeLogin, openSession, commitLogin, refetchUser])
 
   const handleGoogleLogin = () => {
     const base = API_BASE_URL || window.location.origin
@@ -176,8 +263,13 @@ export default function LoginPage() {
       completeLogin(access_token, user)
     } catch (err) {
       const errorMsg = getApiError(err, 'Login failed')
+      // Inline banner is the single channel — a toast on top of it duplicated
+      // the same failure (and is unreachable for screen-reader users twice).
       setError(errorMsg)
-      toast.error(errorMsg)
+      // Unverified accounts get a dead-end error from the API; give them the
+      // action that actually resolves it.
+      const unverified = err.response?.status === 403 && /verif/i.test(errorMsg)
+      setUnverifiedEmail(unverified ? sanitizeEmail(formData.username) : '')
     } finally {
       setLoading(false)
     }
@@ -250,7 +342,7 @@ export default function LoginPage() {
             <Sparkles className="w-4 h-4 text-primary-400" />
             <span>Powered by DeepSeek</span>
           </div>
-          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">v2.1 Stable</span>
+          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
       </div>
 
@@ -293,12 +385,23 @@ export default function LoginPage() {
 
           {error && (
             <motion.div
+              role="alert"
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-start space-x-3 text-rose-600 dark:text-rose-400 text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
-              <span>{error}</span>
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" aria-hidden="true" />
+              <div>
+                <span>{error}</span>
+                {unverifiedEmail && (
+                  <Link
+                    to={`/verify-code?email=${encodeURIComponent(unverifiedEmail)}`}
+                    className="mt-2 block font-semibold underline underline-offset-2"
+                  >
+                    Enter your verification code
+                  </Link>
+                )}
+              </div>
             </motion.div>
           )}
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -17,8 +17,6 @@ import AdminStatCard from '../components/AdminStatCard'
 import AdminPagination from '../components/AdminPagination'
 import AdminEmptyState from '../components/AdminEmptyState'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
-import { ToastContainer } from '../../../shared/components/Toast'
-import { useToast } from '../../../shared/hooks/useToast'
 import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
 import { PAGINATION } from '../../../shared/constants/constants'
@@ -34,8 +32,6 @@ const errorBannerClass =
   'flex items-start gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
 
 export default function AdminDashboardPage() {
-  const { toasts, removeToast, error: showError } = useToast()
-
   const [overview, setOverview] = useState(null)
   const [audit, setAudit] = useState({ logs: [], total: 0 })
   const [config, setConfig] = useState([])
@@ -44,11 +40,17 @@ export default function AdminDashboardPage() {
   const [auditLoading, setAuditLoading] = useState(false)
   const [tab, setTab] = useState('audit')
   const [loading, setLoading] = useState(true)
+  // One error channel per section: the banner/card that carries the message is
+  // also the only channel for it (no duplicate toast for the same failure).
   const [loadError, setLoadError] = useState('')
+  const [auditError, setAuditError] = useState('')
+  const [configError, setConfigError] = useState('')
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
     setLoadError('')
+    setAuditError('')
+    setConfigError('')
 
     // One concurrent wave: overview + first audit page + config. allSettled so
     // one failed tab never blanks the whole console.
@@ -58,14 +60,13 @@ export default function AdminDashboardPage() {
       getAdminConfig(),
     ])
 
-    const errors = []
-
     if (overviewResult.status === 'fulfilled') {
       setOverview(overviewResult.value)
     } else {
-      const message = getApiError(overviewResult.reason, 'Unable to load the admin overview')
-      setLoadError(message)
-      errors.push(message)
+      // Clear the previous payload: stale/zero stat cards under a failure
+      // banner would read as current numbers.
+      setOverview(null)
+      setLoadError(getApiError(overviewResult.reason, 'Unable to load the admin overview'))
     }
 
     if (auditResult.status === 'fulfilled') {
@@ -75,19 +76,21 @@ export default function AdminDashboardPage() {
       })
       setAuditPage(0)
     } else {
-      errors.push(getApiError(auditResult.reason, 'Unable to load audit logs'))
+      setAudit({ logs: [], total: 0 })
+      setAuditError(getApiError(auditResult.reason, 'Unable to load audit logs'))
     }
 
     if (configResult.status === 'fulfilled') {
       setConfig(configResult.value?.config || [])
       setConfigLoaded(true)
     } else {
-      errors.push(getApiError(configResult.reason, 'Unable to load configuration'))
+      setConfig([])
+      setConfigLoaded(false)
+      setConfigError(getApiError(configResult.reason, 'Unable to load configuration'))
     }
 
     setLoading(false)
-    errors.forEach((message) => showError(message))
-  }, [showError])
+  }, [])
 
   useEffect(() => {
     loadDashboard()
@@ -102,9 +105,11 @@ export default function AdminDashboardPage() {
         limit: AUDIT_PAGE_SIZE,
       })
       setAudit({ logs: data?.logs || [], total: data?.total || 0 })
+      setAuditError('')
       setAuditPage(nextPage)
     } catch (err) {
-      showError(getApiError(err, 'Unable to load audit logs'))
+      // Inline in the audit tab — the same surface that shows the failure.
+      setAuditError(getApiError(err, 'Unable to load audit logs'))
     } finally {
       setAuditLoading(false)
     }
@@ -324,15 +329,41 @@ export default function AdminDashboardPage() {
 
                 {tab === 'audit' ? (
                   <div role="tabpanel" id="admin-audit-panel" aria-labelledby="admin-audit-tab">
+                    {auditError && (
+                      <div className="border-b border-hairline p-4">
+                        <div className={errorBannerClass} role="alert">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold">Audit log unavailable</p>
+                            <p className="mt-0.5 text-[11px]">{auditError}</p>
+                          </div>
+                          <button type="button" onClick={loadDashboard} className="app-btn-secondary app-btn-sm">
+                            Retry
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {audit.logs.length === 0 ? (
-                      <AdminEmptyState
-                        icon={ScrollText}
-                        title="No audit entries"
-                        description="Administrative actions are recorded here with actor and target details."
-                      />
+                      // A failed read is not an empty log: the alert above is
+                      // the only thing shown, never the empty state.
+                      auditError ? null : (
+                        <AdminEmptyState
+                          icon={ScrollText}
+                          title="No audit entries"
+                          description="Administrative actions are recorded here with actor and target details."
+                        />
+                      )
                     ) : (
-                      <div className="overflow-x-auto">
+                      <div
+                        className="overflow-x-auto"
+                        role="region"
+                        aria-labelledby="admin-audit-caption"
+                        tabIndex={0}
+                      >
                         <table className="min-w-full text-left text-caption">
+                          <caption id="admin-audit-caption" className="sr-only">
+                            Audit log entries, newest first, with action, target, actor and details
+                          </caption>
                           <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                             <tr>
                               <th scope="col" className="px-4 py-2.5 font-semibold">When</th>
@@ -386,15 +417,38 @@ export default function AdminDashboardPage() {
                       <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Read-only view. Configuration changes must go through the backend.
                     </div>
-                    {!configLoaded || config.length === 0 ? (
+                    {configError ? (
+                      // A failed read is not an empty configuration: report it
+                      // inline with a retry instead of the empty state.
+                      <div className="p-4">
+                        <div className={errorBannerClass} role="alert">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold">Configuration unavailable</p>
+                            <p className="mt-0.5 text-[11px]">{configError}</p>
+                          </div>
+                          <button type="button" onClick={loadDashboard} className="app-btn-secondary app-btn-sm">
+                            Retry
+                          </button>
+                        </div>
+                      </div>
+                    ) : !configLoaded || config.length === 0 ? (
                       <AdminEmptyState
                         icon={Settings2}
                         title="No configuration entries"
                         description="Seeded system configuration keys will appear here."
                       />
                     ) : (
-                      <div className="overflow-x-auto">
+                      <div
+                        className="overflow-x-auto"
+                        role="region"
+                        aria-labelledby="admin-config-caption"
+                        tabIndex={0}
+                      >
                         <table className="min-w-full text-left text-caption">
+                          <caption id="admin-config-caption" className="sr-only">
+                            Read-only system configuration, with key, value, category and description
+                          </caption>
                           <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                             <tr>
                               <th scope="col" className="px-4 py-2.5 font-semibold">Key</th>
@@ -435,8 +489,6 @@ export default function AdminDashboardPage() {
           )}
         </>
       )}
-
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
     </div>
   )
 }

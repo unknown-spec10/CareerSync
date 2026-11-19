@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowUp, ArrowDown, Gift, Clock, Filter, RefreshCw } from 'lucide-react'
+import { ArrowDown, Gift, Clock, Filter, RefreshCw, AlertTriangle } from 'lucide-react'
 import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const TransactionHistoryPage = () => {
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all') // 'all', 'spend', 'refill', 'bonus'
 
   useEffect(() => {
@@ -15,10 +17,13 @@ const TransactionHistoryPage = () => {
   const fetchTransactions = async () => {
     try {
       setLoading(true)
+      setLoadError('')
       const response = await api.get('/api/credits/transactions')
-      setTransactions(response.data)
+      setTransactions(Array.isArray(response.data) ? response.data : [])
     } catch (error) {
       console.error('Error fetching transactions:', error)
+      // A failed read must never be presented as "you have no transactions".
+      setLoadError(getApiError(error, 'Unable to load your credit history'))
     } finally {
       setLoading(false)
     }
@@ -45,11 +50,11 @@ const TransactionHistoryPage = () => {
   const getTypeColor = (type) => {
     switch (type) {
       case 'spend':
-        return 'text-red-600 bg-red-50 border-red-200'
+        return 'text-red-600 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-500/10 dark:border-red-500/30'
       case 'refill':
-        return 'text-green-600 bg-green-50 border-green-200'
+        return 'text-green-600 bg-green-50 border-green-200 dark:text-green-300 dark:bg-green-500/10 dark:border-green-500/30'
       case 'bonus':
-        return 'text-yellow-600 bg-yellow-50 border-yellow-200'
+        return 'text-yellow-600 bg-yellow-50 border-yellow-200 dark:text-yellow-300 dark:bg-yellow-500/10 dark:border-yellow-500/30'
       default:
         return 'text-ink-muted bg-surface-sunken border-hairline'
     }
@@ -111,7 +116,30 @@ const TransactionHistoryPage = () => {
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="mb-6 flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
+        >
+          <span className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              <span className="block font-semibold">Could not load your credit history</span>
+              <span className="mt-1 block">{loadError}</span>
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={fetchTransactions}
+            className="app-btn-secondary app-btn-sm shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Transactions List */}
+      {!loadError && (
       <div className="surface-card overflow-hidden">
         {filteredTransactions.length > 0 ? (
           <div className="divide-y divide-hairline">
@@ -149,8 +177,8 @@ const TransactionHistoryPage = () => {
                     <div
                       className={`text-title-lg font-bold ${
                         tx.transaction_type === 'spend'
-                          ? 'text-red-600'
-                          : 'text-green-600'
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-green-600 dark:text-green-400'
                       }`}
                     >
                       {tx.transaction_type === 'spend' ? '-' : '+'}
@@ -179,9 +207,10 @@ const TransactionHistoryPage = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Summary Card */}
-      {transactions.length > 0 && (
+      {!loadError && transactions.length > 0 && (
         <div className="mt-6 rounded-panel bg-primary-800 p-6 text-white shadow-soft-sm">
           <h3 className="text-title mb-4">Summary</h3>
           <div className="grid grid-cols-3 gap-4">

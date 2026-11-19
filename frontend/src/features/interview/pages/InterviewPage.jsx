@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Cpu, Users, Heart, Shuffle, Zap, Target, BarChart2,
-  Clock, ArrowRight, RefreshCw, ChevronLeft, Award, Play, Mic,
-  Smile, ShieldAlert, AlertTriangle
+  Cpu, Users, Heart, Shuffle, Zap,
+  ArrowRight, Play, Smile, ShieldAlert, AlertTriangle
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
@@ -51,6 +51,11 @@ export default function InterviewPage() {
   const [activeSession, setActiveSession] = useState(null)
   const [history, setHistory] = useState([])
   const [historyLoading, setHistoryLoading] = useState(true)
+  // A failed history read is its own state: it must not render the "no sessions
+  // completed yet" empty state, which is only honest after a successful empty
+  // response.
+  const [historyError, setHistoryError] = useState(null)
+  const [historyRetrying, setHistoryRetrying] = useState(false)
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -73,17 +78,39 @@ export default function InterviewPage() {
           setActiveSession(sessionRes.value.data)
         }
         if (historyRes.status === 'fulfilled') {
-          setHistory(historyRes.value.data || [])
+          setHistory(Array.isArray(historyRes.value.data) ? historyRes.value.data : [])
+          setHistoryError(null)
+        } else {
+          // Read failed: keep the list empty but surface the failure instead of
+          // the onboarding copy.
+          setHistory([])
+          setHistoryError(getApiError(historyRes.reason, 'Could not load your practice history.'))
         }
       } catch (err) {
         console.error('Failed to load prep configs:', err)
         setProfileError(true)
+        setHistoryError(getApiError(err, 'Could not load your practice history.'))
       } finally {
         setHistoryLoading(false)
       }
     }
     checkStatus()
   }, [])
+
+  const handleRetryHistory = async () => {
+    if (historyRetrying) return
+    setHistoryRetrying(true)
+    try {
+      const res = await api.get('/api/interview/history')
+      setHistory(Array.isArray(res.data) ? res.data : [])
+      setHistoryError(null)
+    } catch (err) {
+      console.error('Failed to load practice history:', err)
+      setHistoryError(getApiError(err, 'Could not load your practice history.'))
+    } finally {
+      setHistoryRetrying(false)
+    }
+  }
 
   const handleRetryProfile = async () => {
     setProfileError(false)
@@ -149,7 +176,7 @@ export default function InterviewPage() {
 
       {/* Warning when resume status could not be verified (network error) */}
       {profileError && resumeStatus !== 'missing' && (
-        <div className="mb-lg p-md rounded-card bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-start gap-2.5">
+        <div role="alert" className="mb-lg p-md rounded-card bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-start gap-2.5">
           <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0" />
           <div className="flex-1">
             <h4>Couldn&apos;t verify resume status</h4>
@@ -380,6 +407,26 @@ export default function InterviewPage() {
             
             {historyLoading ? (
               <div className="text-center py-6 text-xs text-ink-muted">Loading records...</div>
+            ) : historyError ? (
+              /* Failed read: report it in place. The empty state below is only
+                 valid after a successful, genuinely empty response. */
+              <div role="alert" className="p-sm rounded-card bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />
+                  <div className="flex-1">
+                    <h4>Couldn&apos;t load practice history</h4>
+                    <p className="text-ink-muted font-normal mt-0.5">{historyError}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRetryHistory}
+                  disabled={historyRetrying}
+                  className="self-start px-3 py-1.5 bg-rose-100 hover:bg-rose-200 text-rose-900 rounded-card text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {historyRetrying ? 'Retrying...' : 'Retry'}
+                </button>
+              </div>
             ) : history.length === 0 ? (
               <div className="text-center py-6 text-xs text-ink-muted">No sessions completed yet. Launch your first round!</div>
             ) : (

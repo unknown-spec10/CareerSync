@@ -1,283 +1,93 @@
-import React, { useState, useEffect, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { motion } from 'framer-motion'
 import {
-  Briefcase, Calendar, Sparkles, CheckCircle, XCircle,
-  Send, PartyPopper, ChevronRight, BrainCircuit, Clock,
-  ArrowRight, Zap, User, TrendingUp
+  Briefcase, Calendar, CheckCircle, XCircle,
+  Send, PartyPopper, ChevronRight, BrainCircuit,
+  Zap, User, TrendingUp, AlertTriangle
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { getApiError } from '../../../shared/utils/apiError'
-
-// Column definitions
-const COLUMNS = [
-  {
-    id: 'applied',
-    label: 'Applied',
-    dotClass: 'bg-ink-subtle',
-    badgeClass: 'bg-surface-sunken text-ink-muted',
-    headerBorder: 'border-hairline',
-    topBorder: '',
-    emptyIcon: Send,
-    emptyText: 'No applications yet',
-  },
-  {
-    id: 'interviewing',
-    label: 'Interviewing',
-    dotClass: 'bg-blue-500',
-    badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-    headerBorder: 'border-blue-200 dark:border-blue-800',
-    topBorder: 'border-t-4 border-t-blue-500',
-    emptyIcon: Calendar,
-    emptyText: 'No active interviews',
-  },
-  {
-    id: 'offered',
-    label: 'Offered',
-    dotClass: 'bg-emerald-500',
-    badgeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
-    headerBorder: 'border-emerald-200 dark:border-emerald-800',
-    topBorder: 'border-t-4 border-t-emerald-500',
-    emptyIcon: PartyPopper,
-    emptyText: 'No offers yet — keep going!',
-  },
-  {
-    id: 'rejected',
-    label: 'Rejected',
-    dotClass: 'bg-rose-500',
-    badgeClass: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300',
-    headerBorder: 'border-rose-200 dark:border-rose-800',
-    topBorder: 'border-t-4 border-t-rose-500',
-    emptyIcon: XCircle,
-    emptyText: 'No rejections — great!',
-  },
-]
-
-function mapStatusToColumn(status) {
-  if (!status) return 'applied'
-  const s = status.toLowerCase()
-  if (s === 'offered') return 'offered'
-  if (s === 'rejected') return 'rejected'
-  if (s === 'interview' || s === 'reviewing') return 'interviewing'
-  return 'applied'
-}
-
-function CompanyLogo({ company, logoUrl }) {
-  const [imgError, setImgError] = useState(false)
-  const fallback = `https://ui-avatars.com/api/?name=${encodeURIComponent(company || 'C')}&background=random&size=40&bold=true`
-  const src = (!imgError && logoUrl) ? logoUrl : fallback
-  return (
-    <div className="w-10 h-10 rounded-card overflow-hidden border border-hairline flex-shrink-0 bg-surface-raised">
-      <img
-        src={src}
-        alt={company}
-        className="w-full h-full object-cover"
-        onError={() => setImgError(true)}
-      />
-    </div>
-  )
-}
-
-function SkeletonCard() {
-  return (
-    <div className="surface-card p-4 animate-pulse">
-      <div className="flex items-start gap-3 mb-3">
-        <div className="w-10 h-10 rounded-card bg-surface-sunken flex-shrink-0" />
-        <div className="flex-1 space-y-2">
-          <div className="h-4 bg-surface-sunken rounded-card w-3/4" />
-          <div className="h-3 bg-surface-sunken rounded-card w-1/2" />
-        </div>
-      </div>
-      <div className="h-3 bg-surface-sunken rounded-card w-2/3 mb-3" />
-      <div className="h-8 bg-surface-sunken rounded-card" />
-    </div>
-  )
-}
-
-function EmptyColumnCard({ col }) {
-  const Icon = col.emptyIcon
-  return (
-    <div className="rounded-card border-2 border-dashed border-hairline p-6 flex flex-col items-center justify-center text-center gap-2">
-      <Icon className="w-8 h-8 text-ink-subtle" />
-      <p className="text-caption text-ink-subtle">{col.emptyText}</p>
-    </div>
-  )
-}
-
-function ApplicationCard({ app, colId, index, onPrepareAI, onUpdateStatus }) {
-  const formattedDate = app.applied_date
-    ? new Date(app.applied_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    : app.created_at
-    ? new Date(app.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    : null
-
-  const interviewDate = app.interview_date
-    ? new Date(app.interview_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    : null
-
-  const isInterviewing = colId === 'interviewing'
-  const isOffered = colId === 'offered'
-  const isRejected = colId === 'rejected'
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, delay: index * 0.05 }}
-      className={`relative overflow-hidden surface-card p-4 transition-all duration-200 group cursor-default hover:border-hairline-strong ${
-        isRejected ? 'opacity-70 dark:opacity-60' : ''
-      }`}
-    >
-      {/* Column-specific top border accent */}
-      {isInterviewing && (
-        <>
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 to-blue-400 rounded-t-panel" />
-          <div className="absolute inset-0 bg-gradient-to-br from-blue-50/50 to-transparent dark:from-blue-900/10 pointer-events-none rounded-panel" />
-        </>
-      )}
-      {isOffered && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-t-panel" />
-      )}
-      {isRejected && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-rose-500 to-rose-400 rounded-t-panel" />
-      )}
-
-      <div className="relative z-10">
-        {/* Header row */}
-        <div className="flex items-start justify-between gap-2 mb-3 min-w-0">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <CompanyLogo company={app.company || app.company_name} logoUrl={app.company_logo} />
-            <div className="min-w-0 flex-1">
-              <h4 className="font-semibold text-caption text-ink leading-tight truncate" title={app.job_title || app.title}>
-                {app.job_title || app.title || 'Job Position'}
-              </h4>
-              <p className="text-caption text-ink-muted truncate" title={app.company}>
-                {app.company || 'Company'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Status / date info */}
-        {isInterviewing && (
-          <div className="flex items-center gap-1.5 text-caption text-blue-600 dark:text-blue-400 mb-3">
-            <Calendar className="w-3.5 h-3.5" />
-            <span>{interviewDate ? `Interview: ${interviewDate}` : 'Interview Scheduled'}</span>
-          </div>
-        )}
-        {isOffered && (
-          <div className="flex items-center gap-1.5 text-caption text-emerald-600 dark:text-emerald-400 mb-3">
-            <PartyPopper className="w-3.5 h-3.5" />
-            <span>Offer Received!</span>
-          </div>
-        )}
-        {isRejected && (
-          <div className="flex items-center gap-1.5 text-caption text-rose-500 dark:text-rose-400 mb-3">
-            <XCircle className="w-3.5 h-3.5" />
-            <span>Not Selected</span>
-          </div>
-        )}
-        {colId === 'applied' && formattedDate && (
-          <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
-            <Clock className="w-3.5 h-3.5" />
-            <span>Applied {formattedDate}</span>
-          </div>
-        )}
-
-        {/* Actions */}
-        <div className="pt-3 border-t border-hairline">
-          {isInterviewing ? (
-            <button
-              onClick={() => onPrepareAI(app)}
-              className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Prepare with AI Coach
-            </button>
-          ) : isOffered ? (
-            <div className="flex gap-2">
-              <button
-                onClick={() => onUpdateStatus(app.application_id, 'accepted')}
-                className="flex-1 text-caption font-semibold py-2 rounded-card border border-emerald-500 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors cursor-pointer"
-              >
-                Accept
-              </button>
-              <button
-                onClick={() => onUpdateStatus(app.application_id, 'rejected')}
- className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer"
-              >
-                Decline
-              </button>
-            </div>
-          ) : (
-            <div className="flex justify-end">
-              <Link to={`/job/${app.job_id}`} className="flex items-center gap-1 text-caption text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium transition-colors">
-                View Details <ArrowRight className="w-3 h-3" />
-              </Link>
-            </div>
-          )}
-        </div>
-      </div>
-    </motion.div>
-  )
-}
+import ApplicationTracker, {
+  groupApplicationsByLane,
+  mapStatusToColumn,
+} from '../components/ApplicationTracker'
 
 export default function MyApplicationsPage() {
   const toast = useToast()
   const navigate = useNavigate()
   const [applications, setApplications] = useState([])
   const [loading, setLoading] = useState(true)
+  // Set only when the list read itself failed. It hides the kanban, activity
+  // and summary (which would otherwise read as a genuinely empty account) and
+  // is the single channel for that failure — no toast duplicates it.
+  const [loadError, setLoadError] = useState('')
+  // One in-flight status change per application. Accept then Decline used to
+  // fire two PATCHes and leave the card in whichever lane answered last; the
+  // ref is the synchronous guard, the Set drives the disabled buttons.
+  const [pendingStatusIds, setPendingStatusIds] = useState(() => new Set())
+  const pendingStatusRef = useRef(new Set())
 
-  useEffect(() => {
-    fetchApplications()
-  }, [])
-
-  async function fetchApplications() {
+  // Stable across renders: the mount read and the Retry / status-change
+  // refreshes all share one loader, so it can be an honest effect dependency.
+  const fetchApplications = useCallback(async () => {
     try {
       setLoading(true)
+      setLoadError('')
       const res = await api.get('/api/student/applications/jobs')
       const data = Array.isArray(res.data) ? res.data : (res.data?.applications || res.data?.jobs || [])
       setApplications(data)
     } catch (err) {
       console.error('Failed to load applications:', err)
-      toast.error('Failed to load applications. Please try again.')
-      setApplications([])
+      // The inline role="alert" card below is the only channel for this
+      // failure; the list is not cleared into an empty state, it is hidden.
+      setLoadError(getApiError(err, 'Failed to load applications. Please try again.'))
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  const grouped = useMemo(() => {
-    const map = { applied: [], interviewing: [], offered: [], rejected: [] }
-    applications.forEach(app => {
-      const col = mapStatusToColumn(app.status)
-      map[col].push(app)
-    })
-    return map
-  }, [applications])
+  useEffect(() => {
+    fetchApplications()
+  }, [fetchApplications])
+
+  // Same lane buckets the tracker renders, reused for the summary and the
+  // upcoming-interviews rail so the counts can never disagree with the board.
+  const grouped = useMemo(() => groupApplicationsByLane(applications), [applications])
 
   const recentActivity = useMemo(() => {
-    return [...applications]
-      .sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0))
+    return applications
+      .toSorted((a, b) => {
+        const dateA = new Date(a.applied_at || a.created_at || 0)
+        const dateB = new Date(b.applied_at || b.created_at || 0)
+        return dateB - dateA
+      })
       .slice(0, 5)
       .map(app => {
         const col = mapStatusToColumn(app.status)
-        const icons = { applied: Send, interviewing: Calendar, offered: PartyPopper, rejected: XCircle }
+        const status = String(app.status || '').toLowerCase()
+        const icons = { applied: Send, interviewing: Calendar, offered: PartyPopper, rejected: XCircle, closed: status === 'accepted' ? CheckCircle : XCircle }
         const colors = {
           applied: 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400',
           interviewing: 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400',
           offered: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400',
           rejected: 'bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400',
+          closed: status === 'accepted'
+            ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'
+            : 'bg-surface-sunken text-ink-muted',
         }
         const descriptions = {
-          applied: `Applied to ${app.job_title || 'position'} at ${app.company || 'company'}`,
-          interviewing: `Interview scheduled with ${app.company || 'company'}`,
-          offered: `Offer received from ${app.company || 'company'}`,
-          rejected: `Application to ${app.company || 'company'} not selected`,
+          applied: `Applied to ${app.job_title || 'a role'} at ${app.company || 'a company'}`,
+          interviewing: `Interview stage with ${app.company || 'a company'}`,
+          offered: `Offer received from ${app.company || 'a company'}`,
+          rejected: `Application to ${app.company || 'a company'} not selected`,
+          closed: status === 'accepted'
+            ? `Offer accepted at ${app.company || 'a company'}`
+            : `Application to ${app.company || 'a company'} withdrawn`,
         }
-        const date = app.updated_at || app.created_at
+        const date = app.applied_at || app.created_at
         const timeStr = date ? new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
         return { ...app, col, Icon: icons[col], colorClass: colors[col], description: descriptions[col], timeStr }
       })
@@ -291,6 +101,9 @@ export default function MyApplicationsPage() {
   }
 
   const handleUpdateStatus = async (appId, newStatus) => {
+    if (pendingStatusRef.current.has(appId)) return
+    pendingStatusRef.current.add(appId)
+    setPendingStatusIds(new Set(pendingStatusRef.current))
     try {
       await api.patch(`/api/student/applications/${appId}/status`, { status: newStatus })
       toast.success(`Application status updated successfully.`)
@@ -298,6 +111,9 @@ export default function MyApplicationsPage() {
     } catch (err) {
       console.error(err)
       toast.error(getApiError(err, 'Failed to update status. Please try again.'))
+    } finally {
+      pendingStatusRef.current.delete(appId)
+      setPendingStatusIds(new Set(pendingStatusRef.current))
     }
   }
 
@@ -322,51 +138,45 @@ export default function MyApplicationsPage() {
           </p>
         </motion.div>
 
+        {/* List read failed: one inline alert with retry; no kanban, activity
+            or summary may render as if the account were empty. */}
+        {loadError && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                <span className="block font-semibold">Could not load your applications</span>
+                <span className="mt-0.5 block">{loadError}</span>
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={fetchApplications}
+              className="app-btn-secondary app-btn-sm shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Main 70/30 Layout */}
+        {!loadError && (
         <div className="flex flex-col lg:flex-row gap-6">
 
           {/* === LEFT: Main Kanban Pane (70%) === */}
           <div className="w-full lg:w-[70%] flex flex-col gap-8">
 
             {/* Kanban Board */}
-            <div className="overflow-x-auto pb-2">
-              <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 min-w-[640px]">
-                {COLUMNS.map((col) => (
-                  <div key={col.id} className="flex flex-col gap-3">
-                    {/* Column Header */}
-                    <div className={`flex items-center justify-between pb-3 border-b ${col.headerBorder}`}>
-                      <h3 className="font-semibold text-caption text-ink flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-pill ${col.dotClass}`} />
-                        {col.label}
-                      </h3>
-                      <span className={`text-caption font-bold px-2 py-0.5 rounded-pill ${col.badgeClass}`}>
-                        {loading ? '—' : grouped[col.id].length}
-                      </span>
-                    </div>
-
-                    {/* Cards */}
-                    <div className="flex flex-col gap-3">
-                      {loading ? (
-                        [0, 1, 2].map(i => <SkeletonCard key={i} />)
-                      ) : grouped[col.id].length === 0 ? (
-                        <EmptyColumnCard col={col} />
-                      ) : (
-                        grouped[col.id].map((app, idx) => (
-                          <ApplicationCard
-                            key={app.id || idx}
-                            app={app}
-                            colId={col.id}
-                            index={idx}
-                            onPrepareAI={handlePrepareAI}
-                            onUpdateStatus={handleUpdateStatus}
-                          />
-                        ))
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <ApplicationTracker
+              applications={applications}
+              loading={loading}
+              pendingStatusIds={pendingStatusIds}
+              onStatusChange={handleUpdateStatus}
+              onPrepareAI={handlePrepareAI}
+            />
 
             {/* Recent Activity */}
             <div>
@@ -547,7 +357,9 @@ export default function MyApplicationsPage() {
                     { label: 'Total', val: applications.length, color: 'text-blue-100' },
                     { label: 'Interviewing', val: grouped.interviewing.length, color: 'text-blue-200' },
                     { label: 'Offered', val: grouped.offered.length, color: 'text-emerald-300' },
+                    { label: 'Accepted', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'accepted').length, color: 'text-emerald-200' },
                     { label: 'Rejected', val: grouped.rejected.length, color: 'text-rose-300' },
+                    { label: 'Withdrawn', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'withdrawn').length, color: 'text-white/60' },
                   ].map(({ label, val, color }) => (
                     <div key={label} className="bg-primary-700/50 rounded-card p-3">
                       <p className={`text-title-lg font-bold ${color}`}>{val}</p>
@@ -559,6 +371,7 @@ export default function MyApplicationsPage() {
             </motion.div>
           </aside>
         </div>
+        )}
       </div>
     </div>
   )

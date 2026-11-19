@@ -1,13 +1,41 @@
-import { useState, useCallback } from 'react'
+import { useCallback, useState } from 'react'
 
 let toastId = 0
+const MAX_VISIBLE = 4
 
+const normalise = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * Toast queue.
+ *
+ * Two production rules live here rather than in every caller:
+ *  - **De-duplication.** A notice with the same type and text as one already on
+ *    screen is refreshed (new id, restarted timer) instead of stacked. A single
+ *    incident therefore shows one toast even if two code paths report it.
+ *  - **Bounded queue.** At most MAX_VISIBLE notices are kept, oldest dropped, so
+ *    a burst of failures cannot cover the page.
+ */
 export function useToast() {
   const [toasts, setToasts] = useState([])
 
   const addToast = useCallback((message, type = 'info', duration = 3000) => {
+    const text = String(message ?? '').trim()
+    if (!text) return null
+
     const id = ++toastId
-    setToasts((prev) => [...prev, { id, message, type, duration }])
+    setToasts((prev) => {
+      const duplicate = prev.find(
+        (toast) => toast.type === type && normalise(toast.message) === normalise(text)
+      )
+
+      const next = duplicate
+        ? prev.map((toast) =>
+            toast.id === duplicate.id ? { ...toast, id, message: text, duration } : toast
+          )
+        : [...prev, { id, message: text, type, duration }]
+
+      return next.length > MAX_VISIBLE ? next.slice(-MAX_VISIBLE) : next
+    })
     return id
   }, [])
 
@@ -30,3 +58,5 @@ export function useToast() {
     info
   }
 }
+
+export default useToast

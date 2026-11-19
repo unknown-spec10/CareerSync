@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { 
@@ -16,14 +16,8 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(!data)
   const [error, setError] = useState(null)
 
-  useEffect(() => {
-    if (!data && applicantId) {
-      // Fetch data if not provided via navigation state
-      fetchResults()
-    }
-  }, [applicantId])
-
-  const fetchResults = async () => {
+  // Stable per applicant so the fetch effect below can list it honestly.
+  const fetchResults = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
@@ -36,7 +30,14 @@ export default function ResultsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [applicantId])
+
+  useEffect(() => {
+    if (!data && applicantId) {
+      // Fetch data if not provided via navigation state
+      fetchResults()
+    }
+  }, [applicantId, data, fetchResults])
 
   if (loading) {
     return (
@@ -52,9 +53,9 @@ export default function ResultsPage() {
   if (error) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div className="surface-card p-6 max-w-md">
+        <div role="alert" className="surface-card p-6 max-w-md">
           <div className="flex items-center space-x-3 text-red-600 mb-4">
-            <AlertTriangle className="w-8 h-8" />
+            <AlertTriangle className="w-8 h-8" aria-hidden="true" />
             <h2 className="font-display text-title font-semibold text-red-600">Error Loading Results</h2>
           </div>
           <p className="text-ink-muted mb-4">{error}</p>

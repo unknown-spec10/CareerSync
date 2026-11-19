@@ -1,5 +1,3 @@
-import React from 'react'
-
 const TONES = {
   primary: 'bg-primary-500/10 text-primary',
   amber: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300',

@@ -1,10 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
-import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Modal from './Modal'
 
-describe('Modal — shared dialog contract', () => {
+describe('Modal — native dialog contract', () => {
   it('renders title and children when open', () => {
     render(
       <Modal isOpen onClose={() => {}} title="Confirm Action">
@@ -15,16 +14,33 @@ describe('Modal — shared dialog contract', () => {
     expect(screen.getByText('BODY_CONTENT')).toBeInTheDocument()
   })
 
-  it('exposes dialog semantics for assistive tech', () => {
+  it('renders a native <dialog> named by its heading, without bolted-on ARIA', () => {
     render(
       <Modal isOpen onClose={() => {}} title="Confirm Action">
         <p>x</p>
       </Modal>
     )
-    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
+    const dialog = screen.getByRole('dialog', { name: 'Confirm Action' })
+    expect(dialog.tagName).toBe('DIALOG')
+    // The browser provides modal semantics; re-declaring them is what the
+    // dialog guidance asks us not to do.
+    expect(dialog).not.toHaveAttribute('role', 'dialog')
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog.getAttribute('aria-labelledby')).toBe(
+      screen.getByRole('heading', { name: 'Confirm Action' }).id
+    )
   })
 
-  it('closes on Escape key (consistent with other app modals)', async () => {
+  it('does not render anything while closed', () => {
+    render(
+      <Modal isOpen={false} onClose={() => {}} title="Hidden">
+        <p>x</p>
+      </Modal>
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes on Escape', async () => {
     const onClose = vi.fn()
     render(
       <Modal isOpen onClose={onClose} title="Escapable">
@@ -35,17 +51,6 @@ describe('Modal — shared dialog contract', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('does not close on Escape while closed', async () => {
-    const onClose = vi.fn()
-    render(
-      <Modal isOpen={false} onClose={onClose} title="Hidden">
-        <p>x</p>
-      </Modal>
-    )
-    await userEvent.keyboard('{Escape}')
-    expect(onClose).not.toHaveBeenCalled()
-  })
-
   it('calls onClose when the close button is clicked', async () => {
     const onClose = vi.fn()
     render(
@@ -53,59 +58,109 @@ describe('Modal — shared dialog contract', () => {
         <p>x</p>
       </Modal>
     )
-    // The close button is the only button in the header
-    const closeButton = screen.getByRole('button')
-    await userEvent.click(closeButton)
+    await userEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('does not close on backdrop click when closeOnOverlayClick is false', async () => {
+  it('maps dismissal options onto closedby instead of a backdrop click handler', () => {
+    const { unmount } = render(
+      <Modal isOpen onClose={() => {}} title="Light">
+        <p>x</p>
+      </Modal>
+    )
+    expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'any')
+    unmount()
+
+    const strict = render(
+      <Modal isOpen onClose={() => {}} title="Sticky" closeOnOverlayClick={false}>
+        <p>x</p>
+      </Modal>
+    )
+    // No backdrop and no Esc: "no dismiss at all" unless the caller opts in.
+    expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'none')
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal')
+    strict.unmount()
+
+    render(
+      <Modal isOpen onClose={() => {}} title="Esc only" closeOnOverlayClick={false} closeOnEscape>
+        <p>x</p>
+      </Modal>
+    )
+    // Explicit Esc-only opt-in: close requests yes, backdrop no.
+    expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'closerequest')
+  })
+
+  it('does not dismiss on Escape when closeOnOverlayClick is false', async () => {
     const onClose = vi.fn()
     render(
       <Modal isOpen onClose={onClose} title="Sticky" closeOnOverlayClick={false}>
         <p>x</p>
       </Modal>
     )
-    // Click on the overlay itself (the outer fixed container)
-    await userEvent.click(document.querySelector('.fixed.inset-0'))
+    await userEvent.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
-  it('moves focus into the dialog on open and restores it on close (focus trap)', async () => {
-    const Wrapper = () => {
-      const [open, setOpen] = React.useState(false)
-      return (
-        <>
-          <button id="outside-trigger" onClick={() => setOpen(true)}>Open</button>
-          {open && (
-            <Modal isOpen onClose={() => setOpen(false)} title="Trapped">
-              <button id="inner-a">Inner A</button>
-              <button id="inner-b">Inner B</button>
-            </Modal>
-          )}
-        </>
-      )
-    }
-    render(<Wrapper />)
+  it('refuses the browser close request when dismissal is disabled', () => {
+    render(
+      <Modal isOpen onClose={() => {}} title="Sticky" closeOnOverlayClick={false}>
+        <p>x</p>
+      </Modal>
+    )
+    // Browsers without `closedby` would still close on Esc/back gesture; the
+    // cancel event is refused so the dialog survives there too.
+    const cancel = new Event('cancel', { cancelable: true })
+    screen.getByRole('dialog').dispatchEvent(cancel)
+    expect(cancel.defaultPrevented).toBe(true)
+  })
 
-    // Opening via the trigger puts focus into the dialog (first focusable =
-    // the header close button)
-    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
-    const closeButton = document.querySelector('.fixed.inset-0 button')
-    await waitFor(() => expect(closeButton).toHaveFocus())
-
-    // Tab from the last inner control wraps back to the first focusable
-    document.getElementById('inner-b').focus()
-    await userEvent.keyboard('{Tab}')
-    expect(closeButton).toHaveFocus()
-
-    // Shift+Tab from the first focusable wraps to the last inner control
-    closeButton.focus()
-    await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
-    expect(document.getElementById('inner-b')).toHaveFocus()
-
-    // Closing (Escape) restores focus to the trigger that opened the dialog
+  it('dismisses on Escape only when the caller opts into Esc-only dismissal', async () => {
+    const onClose = vi.fn()
+    render(
+      <Modal isOpen onClose={onClose} title="Esc only" closeOnOverlayClick={false} closeOnEscape>
+        <p>x</p>
+      </Modal>
+    )
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(document.getElementById('outside-trigger')).toHaveFocus())
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not lock body scrolling — the top layer owns scroll containment', () => {
+    render(
+      <Modal isOpen onClose={() => {}} title="No lock">
+        <p>x</p>
+      </Modal>
+    )
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('treats a press and release on the backdrop as light dismiss when closedby is unavailable', async () => {
+    const onClose = vi.fn()
+    render(
+      <Modal isOpen onClose={onClose} title="Backdrop">
+        <button type="button">Inner</button>
+      </Modal>
+    )
+    const dialog = screen.getByRole('dialog')
+
+    // A click on inner content must not dismiss.
+    await userEvent.click(screen.getByRole('button', { name: 'Inner' }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // A click that lands on the dialog element itself is the backdrop.
+    await userEvent.click(dialog)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not light-dismiss when closeOnOverlayClick is false', async () => {
+    const onClose = vi.fn()
+    render(
+      <Modal isOpen onClose={onClose} title="Sticky" closeOnOverlayClick={false}>
+        <p>x</p>
+      </Modal>
+    )
+    await userEvent.click(screen.getByRole('dialog'))
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

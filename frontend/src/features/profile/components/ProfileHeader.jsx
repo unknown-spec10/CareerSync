@@ -1,0 +1,225 @@
+import { useState } from 'react'
+import { motion } from 'framer-motion'
+import { Camera, Edit2, Trash2, Upload, User } from 'lucide-react'
+import api from '../../../shared/api/api'
+import { getApiError } from '../../../shared/utils/apiError'
+import secureStorage from '../../../shared/utils/secureStorage'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Spinner from '../../../shared/components/Spinner'
+
+/**
+ * Page header: identity avatar (upload/remove), the edit/save and upload-resume
+ * actions, and the profile-completeness bar.
+ *
+ * Avatar mutations live here because they own a confirm dialog and a local
+ * spinner; the resulting URL is pushed up so the shared profile state (and the
+ * cached user in `secureStorage`) stays in step.
+ */
+export default function ProfileHeader({
+  profile,
+  editing,
+  savingProfile,
+  onToggleEdit,
+  onSaveProfile,
+  uploadingResume,
+  parsingResume,
+  onResumeUpload,
+  completion,
+  completionLoading,
+  onProfilePictureChange,
+  toast,
+}) {
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [avatarDeleteDialogOpen, setAvatarDeleteDialogOpen] = useState(false)
+  const [deletingAvatar, setDeletingAvatar] = useState(false)
+
+  const handleAvatarUpload = async (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+
+    setUploadingAvatar(true)
+    const formData = new FormData()
+    formData.append('file', file)
+
+    try {
+      const response = await api.post('/api/auth/profile/picture', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      })
+      if (response.data && response.data.profile_picture_url) {
+        onProfilePictureChange(response.data.profile_picture_url)
+
+        // Update global secureStorage user info
+        const storedUser = secureStorage.getItem('user')
+        if (storedUser) {
+          storedUser.profile_picture_url = response.data.profile_picture_url
+          secureStorage.setItem('user', storedUser)
+          window.dispatchEvent(new Event('userProfileUpdated'))
+        }
+
+        toast.success('Profile picture updated successfully')
+      }
+    } catch (err) {
+      console.error('Error uploading profile picture:', err)
+      toast.error(getApiError(err, 'Failed to upload profile picture'))
+    } finally {
+      setUploadingAvatar(false)
+    }
+  }
+
+  const performAvatarDelete = async () => {
+    try {
+      setDeletingAvatar(true)
+      await api.delete('/api/auth/profile/picture')
+      onProfilePictureChange('')
+
+      // Update global secureStorage user info
+      const storedUser = secureStorage.getItem('user')
+      if (storedUser) {
+        storedUser.profile_picture_url = ''
+        secureStorage.setItem('user', storedUser)
+        window.dispatchEvent(new Event('userProfileUpdated'))
+      }
+
+      toast.success('Profile picture removed')
+      setAvatarDeleteDialogOpen(false)
+    } catch (err) {
+      console.error('Error deleting profile picture:', err)
+      toast.error(getApiError(err, 'Failed to remove profile picture'))
+    } finally {
+      setDeletingAvatar(false)
+    }
+  }
+
+  const buttonClass = 'app-btn-primary'
+
+  return (
+    <>
+      <div className="mb-8">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <p className="eyebrow mb-2">Account</p>
+            <h1 className="app-page-title">My Profile</h1>
+            <p className="app-page-subtitle">Manage your academic and professional identity</p>
+          </div>
+          <div className="relative group w-20 h-20 flex-shrink-0">
+            <div className="w-full h-full rounded-pill overflow-hidden border-2 border-surface-raised shadow-soft bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
+              {profile.profile_picture_url ? (
+                <img
+                  src={profile.profile_picture_url.startsWith("http") ? profile.profile_picture_url : `${api.defaults.baseURL || ""}${profile.profile_picture_url}`}
+                  alt="Profile Avatar"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <User className="w-10 h-10 text-white" />
+              )}
+            </div>
+
+            <div className="absolute inset-0 bg-black/60 rounded-pill opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2">
+              <label className="cursor-pointer p-1.5 bg-primary-600 text-white rounded-pill hover:bg-primary-700 transition" title="Upload Photo">
+                <Camera className="w-4 h-4" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  className="hidden"
+                  disabled={uploadingAvatar}
+                />
+              </label>
+              {profile.profile_picture_url && (
+                <button
+                  type="button"
+                  onClick={() => setAvatarDeleteDialogOpen(true)}
+                  className="p-1.5 bg-error text-white rounded-pill hover:bg-error/90 transition"
+                  title="Remove Photo"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {uploadingAvatar && (
+              <div className="absolute inset-0 bg-black/40 rounded-pill flex items-center justify-center">
+                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-pill animate-spin"></div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap gap-3 mt-6">
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={onToggleEdit}
+            className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
+          >
+            <Edit2 className="h-4 w-4 shrink-0" />
+            {editing ? 'Cancel' : 'Edit Profile'}
+          </motion.button>
+          <label className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap">
+            {uploadingResume || parsingResume ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" />}
+            <span>Upload Resume</span>
+            <input
+              type="file"
+              accept=".pdf"
+              onChange={onResumeUpload}
+              disabled={uploadingResume || parsingResume}
+              hidden
+            />
+          </label>
+          {editing && (
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              onClick={onSaveProfile}
+              disabled={savingProfile}
+              aria-busy={savingProfile}
+              className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+            >
+              Save Changes
+            </motion.button>
+          )}
+        </div>
+
+        {/* Profile Completeness */}
+        <div className="mt-6 pt-6 border-t border-hairline">
+          {completionLoading ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="h-4 w-40 animate-pulse rounded-card bg-surface-sunken" />
+                <div className="h-6 w-12 animate-pulse rounded-card bg-surface-sunken" />
+              </div>
+              <div className="h-2 w-full animate-pulse rounded-pill bg-surface-sunken" />
+              <div className="h-4 w-3/4 animate-pulse rounded-card bg-surface-sunken" />
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between mb-2">
+                <span className="app-label">Profile Completeness</span>
+                <span className="text-title text-primary-600 dark:text-primary-400">{completion}%</span>
+              </div>
+              <div className="w-full bg-surface-sunken rounded-pill h-2 overflow-hidden">
+                <div className="h-full bg-primary-500 rounded-pill" style={{ width: `${completion}%` }} />
+              </div>
+              <p className="text-caption text-ink-muted mt-2">
+                Almost there! Complete the remaining sections to unlock personalized AI career roadmaps.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        isOpen={avatarDeleteDialogOpen}
+        title="Remove profile picture?"
+        message="Your current profile picture will be removed and your initials avatar will be shown instead."
+        confirmLabel="Remove"
+        destructive
+        loading={deletingAvatar}
+        onConfirm={performAvatarDelete}
+        onClose={() => !deletingAvatar && setAvatarDeleteDialogOpen(false)}
+      />
+    </>
+  )
+}

@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Mail, AlertTriangle, CheckCircle, ArrowLeft } from 'lucide-react'
+import { Mail, CheckCircle, ArrowLeft } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
@@ -15,6 +15,15 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  // The redirect timer must not fire after the page is gone.
+  const redirectTimerRef = useRef(null)
+
+  useEffect(
+    () => () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
+    },
+    []
+  )
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -34,7 +43,7 @@ export default function ForgotPasswordPage() {
       toast.success('Password reset code sent! Check your email.')
       
       // Navigate to reset password page after 2 seconds
-      setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         navigate('/reset-password', { state: { email: sanitizedEmail } })
       }, 2000)
     } catch (err) {

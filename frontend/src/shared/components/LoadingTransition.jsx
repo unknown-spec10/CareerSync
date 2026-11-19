@@ -1,4 +1,3 @@
-import React from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 /**
@@ -32,25 +31,6 @@ export const LoadingTransition = ({ isLoading }) => {
         </motion.div>
       )}
     </AnimatePresence>
-  )
-}
-
-/**
- * Page transition wrapper with loading state
- */
-export const PageTransition = ({ children, loading = false }) => {
-  return (
-    <>
-      <LoadingTransition isLoading={loading} />
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -20 }}
-        transition={{ duration: 0.3 }}
-      >
-        {children}
-      </motion.div>
-    </>
   )
 }
 

@@ -22,6 +22,7 @@ const encode = (data) => {
     const json = JSON.stringify(data)
     return btoa(json)
   } catch (err) {
+    // silent-ok: session mirror only; failure returns null and auth works in memory
     console.error('Encoding error:', err)
     return null
   }
@@ -32,6 +33,7 @@ const decode = (encoded) => {
     const decoded = atob(encoded)
     return JSON.parse(decoded)
   } catch (err) {
+    // silent-ok: corrupt stored value returns null; callers fall back to a fresh read
     console.error('Decoding error:', err)
     return null
   }
@@ -101,6 +103,7 @@ export const secureStorage = {
         localStorage.removeItem('db_applicant_id')
       }
     } catch (err) {
+      // silent-ok: one-time legacy migration; failure only means signing in again
       console.error('Migration error:', err)
     }
   }

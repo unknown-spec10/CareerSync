@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import JobsPage from './JobsPage'
@@ -244,6 +244,127 @@ describe('JobsPage — job listing & application contract', () => {
     })
     // Failed application must NOT mark the job as applied
     expect(screen.queryByText('Applied')).not.toBeInTheDocument()
+  })
+
+  it('tracks application guards per job: a pending job A stays disabled while job B is applied', async () => {
+    const jobB = { ...job, id: 12, title: 'Vue Developer' }
+    const recA = { ...recommendation, match_score: 0.9 }
+    const recB = {
+      job: jobB,
+      match_score: 0.8,
+      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recA, recB], more_matches: [], total: 2 } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job, jobB], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    let resolveA
+    api.post.mockImplementation((url) => {
+      if (url === '/api/jobs/11/apply') {
+        return new Promise((resolve) => { resolveA = resolve })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderJobs()
+
+    const applyButtons = await screen.findAllByRole('button', { name: /easy apply/i })
+    expect(applyButtons).toHaveLength(2)
+
+    await userEvent.click(applyButtons[0])
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+    })
+    // A's request is pending: A disabled, B still independently usable.
+    expect(applyButtons[0]).toBeDisabled()
+    expect(applyButtons[1]).toBeEnabled()
+
+    await userEvent.click(applyButtons[1])
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', { job_id: 12 })
+    })
+    expect(applyButtons[0]).toBeDisabled()
+
+    // Applying to B must not re-enable A, and clicking A again is a no-op.
+    await userEvent.click(applyButtons[0])
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+
+    await act(async () => {
+      resolveA({ data: { status: 'ok' } })
+    })
+  })
+
+  it('disables the inline Re-run Recommendations trigger while a run is in flight', async () => {
+    const noSkillJob = { ...job, required_skills: [] }
+    const rec = {
+      job: noSkillJob,
+      match_score: 0.9,
+      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url === '/api/job/11') {
+        return Promise.resolve({ data: { job: noSkillJob } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [rec], more_matches: [], total: 1 } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [noSkillJob], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    let resolvePost
+    api.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve }))
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
+
+    const rerun = await screen.findByRole('button', { name: /re-run recommendations/i })
+    await userEvent.click(rerun)
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/applicant/7/generate-recommendations')
+    })
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(rerun).toBeDisabled()
+
+    // A second click while the first run is pending is swallowed by the guard.
+    await userEvent.click(rerun)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolvePost({ data: {} })
+    })
   })
 
   it('shows an honest error banner when recommendation fetching fails', async () => {

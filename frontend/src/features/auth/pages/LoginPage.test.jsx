@@ -1,8 +1,12 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act, renderHook } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
+
+const mocks = vi.hoisted(() => ({
+  clearApiReadCache: vi.fn(),
+}))
 
 vi.mock('../../../shared/api/api', () => ({
   default: {
@@ -11,15 +15,44 @@ vi.mock('../../../shared/api/api', () => ({
     defaults: { headers: { common: {} } },
   },
   API_BASE_URL: '',
+  // `endSession()` resets the API client's read-through cache too, and the
+  // login page crosses the session boundary through it.
+  clearApiReadCache: mocks.clearApiReadCache,
 }))
 
 import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
-import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
+import { __resetAuthTokenForTests, setAuthToken } from '../../../shared/utils/authToken'
+import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+
+const signedInUser = {
+  id: 1,
+  email: 'student@example.com',
+  name: 'Student',
+  phone: '+911234567890',
+  role: 'student',
+  is_active: true,
+}
+
+// A session token shaped like the ones the API mints (`sub` = the user id).
+const jwtFor = (id) => `hdr.${btoa(JSON.stringify({ sub: String(id), role: 'student' }))}.sig`
 
 function LocationProbe() {
   const location = useLocation()
   return <div data-testid="location-search">{location.search}</div>
+}
+
+/**
+ * Reads the shared `user` entry without fetching it. Rendering it on the
+ * post-login route proves the login page refreshed the entry the dashboard
+ * layout renders, instead of leaving the layout to fetch its own copy.
+ */
+function CachedUserProbe() {
+  const { data } = useCachedQuery('user', () => Promise.resolve(null), {
+    ttlMs: 60_000,
+    enabled: false,
+  })
+  return <div data-testid="cached-user">{data?.email ?? 'none'}</div>
 }
 
 function loginRoutes() {
@@ -34,7 +67,16 @@ function loginRoutes() {
           </>
         )}
       />
-      <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
+      <Route
+        path="/student/dashboard"
+        element={(
+          <>
+            <div>STUDENT_DASH</div>
+            <CachedUserProbe />
+            <LocationProbe />
+          </>
+        )}
+      />
       <Route path="/forgot-password" element={<div>FORGOT</div>} />
       <Route path="/register" element={<div>REGISTER</div>} />
     </Routes>
@@ -55,6 +97,10 @@ describe('LoginPage — credential login contract', () => {
     sessionStorage.clear()
     vi.clearAllMocks()
     localStorage.clear()
+    // The shared cache outlives a test: a warm `user` entry would skip reads.
+    clearQueryCache()
+    // The post-login refresh of the shared `user` entry reads /api/auth/me.
+    api.get.mockResolvedValue({ data: signedInUser })
   })
 
   afterEach(() => {
@@ -114,12 +160,11 @@ describe('LoginPage — credential login contract', () => {
     await user.type(screen.getByPlaceholderText('Enter your password'), 'bad')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    // Backend detail is surfaced verbatim in the inline alert AND the toast
-    // (no misleading generic copy)
-    await waitFor(() => {
-      const notices = screen.getAllByText('Invalid email or password')
-      expect(notices.length).toBeGreaterThanOrEqual(1)
-    })
+    // The backend detail is surfaced verbatim — exactly once, in the inline
+    // alert. It used to be duplicated by a toast with the same text.
+    const notice = await screen.findByText('Invalid email or password')
+    expect(screen.getAllByText('Invalid email or password')).toHaveLength(1)
+    expect(notice.closest('[role="alert"]')).not.toBeNull()
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('_secure_token')).toBeNull()
   })
@@ -191,6 +236,8 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
     sessionStorage.clear()
     vi.clearAllMocks()
     localStorage.clear()
+    clearQueryCache()
+    api.get.mockResolvedValue({ data: signedInUser })
   })
 
   afterEach(() => {
@@ -269,5 +316,192 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
     await waitFor(() => expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument())
     expect(api.post).not.toHaveBeenCalled()
     expect(api.get).not.toHaveBeenCalled()
+  })
+})
+
+describe('LoginPage — post-login shared cache (P1-24)', () => {
+  beforeEach(() => {
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    vi.clearAllMocks()
+    localStorage.clear()
+    clearQueryCache()
+    api.get.mockResolvedValue({ data: signedInUser })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('refreshes the shared user cache after a password login so the layout reuses it', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-cache', user: { id: 1, role: 'student' } },
+    })
+    renderLogin()
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+
+    // The post-login user read went through the shared cache (not a standalone
+    // /api/auth/me), and the entry is warm for the next surface.
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    await waitFor(() => {
+      expect(screen.getByTestId('cached-user')).toHaveTextContent('student@example.com')
+    })
+  })
+
+  it('refreshes the shared user cache after a Google exchange login', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-ex', user: { id: 9, role: 'student' } },
+    })
+    renderLogin('/login?exchange=code-cache')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    await waitFor(() => {
+      expect(screen.getByTestId('cached-user')).toHaveTextContent('student@example.com')
+    })
+  })
+
+  it('reads the session user through the shared cache for a bare ?token= sign-in', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { id: 12, email: 'token@example.com', name: 'Token User', role: 'student' },
+    })
+    renderLogin('/login?token=tok-in-url')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+
+    expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('tok-in-url')
+    // The one-shot token is stripped from the URL before the read.
+    expect(screen.getByTestId('location-search')).toHaveTextContent('')
+  })
+
+  it('shows the backend detail and clears the session when the token read is rejected', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Token expired' } },
+    })
+    renderLogin('/login?token=dead-token')
+
+    // Same inline message the standalone read produced: the cache records the
+    // rejection, so it is read back rather than lost.
+    expect(await screen.findByText('Token expired')).toBeInTheDocument()
+    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
+  })
+})
+
+describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () => {
+  beforeEach(() => {
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    vi.clearAllMocks()
+    localStorage.clear()
+    clearQueryCache()
+    api.get.mockResolvedValue({ data: signedInUser })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  async function submitPasswordLogin(email) {
+    const user = userEvent.setup()
+    await user.type(screen.getByPlaceholderText('you@example.com'), email)
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+  }
+
+  it('drops the previous account’s cached user and credits when another account signs in', async () => {
+    // A first account is signed in and both of its entries are warm.
+    setAuthToken(jwtFor(1))
+    const oldUserFetcher = vi
+      .fn()
+      .mockResolvedValue({ id: 1, email: 'first@example.com', role: 'student' })
+    const warmUser = renderHook(() => useCachedQuery(CACHE_KEYS.user, oldUserFetcher))
+    await waitFor(() => expect(warmUser.result.current.data).toMatchObject({ id: 1 }))
+    warmUser.unmount()
+
+    const creditsFetcher = vi.fn().mockResolvedValue({ current_credits: 30 })
+    const warmCredits = renderHook(() => useCachedQuery(CACHE_KEYS.credits, creditsFetcher))
+    await waitFor(() => expect(warmCredits.result.current.data).toEqual({ current_credits: 30 }))
+    warmCredits.unmount()
+
+    // A different account signs in.
+    api.post.mockResolvedValueOnce({
+      data: { access_token: jwtFor(2), user: { id: 2, role: 'student' } },
+    })
+    api.get.mockResolvedValue({ data: { id: 2, email: 'second@example.com', role: 'student' } })
+    renderLogin()
+    await submitPasswordLogin('second@example.com')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    // The shared entry the dashboard renders is this account's read, never the
+    // previous account's warm copy.
+    await waitFor(() =>
+      expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+    )
+
+    // The previous account's balance is not served either: a consumer re-reads.
+    const nextCredits = renderHook(() => useCachedQuery(CACHE_KEYS.credits, creditsFetcher))
+    await waitFor(() => expect(creditsFetcher).toHaveBeenCalledTimes(2))
+    nextCredits.unmount()
+  })
+
+  it('discards a user read that was still in flight when the new session began', async () => {
+    // The previous session's read never settled before the new sign-in.
+    setAuthToken(jwtFor(1))
+    let releaseOld
+    const oldUserFetcher = vi.fn(
+      () => new Promise((resolve) => { releaseOld = resolve })
+    )
+    const pending = renderHook(() => useCachedQuery(CACHE_KEYS.user, oldUserFetcher))
+    await waitFor(() => expect(oldUserFetcher).toHaveBeenCalledTimes(1))
+    pending.unmount()
+
+    api.post.mockResolvedValueOnce({
+      data: { access_token: jwtFor(2), user: { id: 2, role: 'student' } },
+    })
+    api.get.mockResolvedValue({ data: { id: 2, email: 'second@example.com', role: 'student' } })
+    renderLogin()
+    await submitPasswordLogin('second@example.com')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+    )
+
+    // The pre-boundary read finally answers with the account that signed out.
+    await act(async () => {
+      releaseOld({ id: 1, email: 'first@example.com', role: 'student' })
+      await Promise.resolve()
+    })
+
+    // It is discarded, not cached: the surface still renders this session.
+    expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+  })
+
+  it('refuses a session-token read that answers for a different identity', async () => {
+    // The credential names user 2; the read returns user 1. Adopting it would
+    // paint the wrong account, so no session is created.
+    api.get.mockResolvedValueOnce({
+      data: { id: 1, email: 'first@example.com', role: 'student' },
+    })
+    renderLogin(`/login?token=${encodeURIComponent(jwtFor(2))}`)
+
+    expect(await screen.findByText('Authentication failed')).toBeInTheDocument()
+    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
+    expect(sessionStorage.getItem('_secure_user')).toBeNull()
   })
 })

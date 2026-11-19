@@ -12,6 +12,7 @@ vi.mock('../../../shared/utils/secureStorage', () => ({
 
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
+import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 
@@ -58,6 +59,9 @@ describe('useRecommendations — presentation cut', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
+    // The shared `credits` entry outlives a test: a warm balance would skip the
+    // reads the bypass flow is supposed to make.
+    clearQueryCache()
     secureStorage.getItem.mockImplementation((k) => (k === 'db_applicant_id' ? 7 : null))
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
@@ -139,5 +143,98 @@ describe('useRecommendations — presentation cut', () => {
     })
     expect(result.current.showMoreMatches).toBe(true)
     expect(api.get.mock.calls.length).toBe(callsBefore)
+  })
+
+  it('requests the applicant once when no db_applicant_id is stored and reuses it', async () => {
+    secureStorage.getItem.mockImplementation(() => null)
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'Kolkata' } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { skills: [], personal_info: {} } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+    await waitFor(() => {
+      expect(result.current.rawRecommendations).toHaveLength(1)
+      expect(result.current.candidateCity).toBe('kolkata')
+    })
+    const applicantCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/applicant')
+    expect(applicantCalls).toHaveLength(1)
+    expect(secureStorage.setItem).toHaveBeenCalledWith('db_applicant_id', '7')
+  })
+
+  it('treats a second recompute while one is in flight as a no-op', async () => {
+    mockApi({ recommended: [rec(1)], moreMatches: [], moreTotal: 0 })
+    let resolvePost
+    api.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve }))
+
+    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    await waitFor(() => {
+      expect(result.current.rawRecommendations).toHaveLength(1)
+    })
+
+    let firstRun
+    act(() => {
+      firstRun = result.current.handleRecomputeRecommendations(false)
+      result.current.handleRecomputeRecommendations(false)
+    })
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/api/applicant/7/generate-recommendations')
+    expect(result.current.recalcLoading).toBe(true)
+
+    await act(async () => {
+      resolvePost({ data: {} })
+      await firstRun
+    })
+
+    expect(result.current.recalcLoading).toBe(false)
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-reads the shared credits key after a bypass so the post-spend balance is shown', async () => {
+    let balance = 50
+    const balanceReads = []
+    api.get.mockImplementation((url) => {
+      if (url === '/api/credits/balance') {
+        balanceReads.push(balance)
+        return Promise.resolve({ data: { current_credits: balance } })
+      }
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7 } })
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { skills: [], personal_info: {} } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation(() => {
+      balance = 45 // the bypass spent five credits server-side
+      return Promise.resolve({ data: { credits_left: 45 } })
+    })
+
+    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    await waitFor(() => expect(result.current.creditsBalance).toBe(50))
+
+    await act(async () => {
+      await result.current.handleRecomputeRecommendations(true)
+    })
+
+    // invalidate('credits') revalidated the shared entry: the hook now renders the
+    // post-spend balance instead of the pre-spend copy it opened with.
+    await waitFor(() => expect(result.current.creditsBalance).toBe(45))
+    expect(balanceReads).toEqual([50, 45])
   })
 })

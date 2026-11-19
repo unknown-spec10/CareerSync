@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import { useParams, useNavigate } from 'react-router-dom'
 import SafeMarkdown from '../../../shared/components/SafeMarkdown'
@@ -24,21 +24,21 @@ const jobMarkdownComponents = {
   strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
   code: ({ inline, children }) => {
     if (inline) {
-      return <code className="bg-surface-sunken text-primary-700 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
+      return <code className="bg-surface-sunken text-primary-700 dark:text-primary-300 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
     }
 
     return (
-      <pre className="bg-slate-950 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
+      <pre className="bg-slate-900 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
         <code>{children}</code>
       </pre>
     )
   },
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 underline font-semibold">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300 underline font-semibold">
       {children}
     </a>
   ),
-  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
+  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 dark:border-primary-800 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
 }
 
 export default function JobDetailsPage() {
@@ -47,15 +47,16 @@ export default function JobDetailsPage() {
   const toast = useToast()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [candidateSkills, setCandidateSkills] = useState([])
   const [hasApplied, setHasApplied] = useState(false)
   const [applying, setApplying] = useState(false)
 
-  useEffect(() => {
-    fetchData()
-  }, [jobId])
-
-  const fetchData = async () => {
+  // Stable per job: one loader for the mount read, the Retry button and the
+  // post-apply refresh, so it is an honest effect dependency.
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
     try {
       const response = await api.get(`/api/job/${jobId}`)
       setData(response.data)
@@ -79,15 +80,24 @@ export default function JobDetailsPage() {
           const alreadyApplied = apps.some(app => app.job_id === Number(jobId))
           setHasApplied(alreadyApplied)
         } catch (appErr) {
+          // silent-ok: auxiliary applied check; Apply still works and reports its own errors
+          // Auxiliary: the Apply button still works; a failed "already applied"
+          // check must not blank the page.
           console.error('Error fetching applications for check:', appErr)
         }
       }
     } catch (error) {
-      console.error('Error fetching job:', error)
+      // The page has nothing to render without the job: surface it, do not
+      // leave a blank page with a console message.
+      setLoadError(getApiError(error, 'Unable to load this job right now.'))
     } finally {
       setLoading(false)
     }
-  }
+  }, [jobId])
+
+  useEffect(() => {
+    fetchData()
+  }, [fetchData])
 
   const handleApply = async () => {
     const user = secureStorage.getItem('user')
@@ -103,7 +113,9 @@ export default function JobDetailsPage() {
     setApplying(true)
     try {
       await api.post(`/api/jobs/${jobId}/apply`, { job_id: Number(jobId) })
-      toast.success('Successfully applied! Your profile has been shared with the recruiter and a confirmation email has been sent.')
+      // Honest confirmation: the application record exists and is trackable.
+      // No email is sent and there is no employer portal to share the profile.
+      toast.success('Application submitted. Track it in My Applications.')
       setHasApplied(true)
     } catch (error) {
       const errorMsg = getApiError(error, 'Failed to apply')
@@ -121,7 +133,43 @@ export default function JobDetailsPage() {
     )
   }
 
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4">
+        <div role="alert" className="w-full max-w-md rounded-panel border border-red-200 bg-red-50 p-6 text-red-700 shadow-soft-sm dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+          <h1 className="font-display text-title text-ink">This job could not be loaded</h1>
+          <p className="mt-2 text-caption">{loadError}</p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button type="button" onClick={fetchData} className="app-btn-primary app-btn-sm">
+              Retry
+            </button>
+            <button type="button" onClick={() => navigate('/jobs')} className="app-btn-secondary app-btn-sm">
+              Back to jobs
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const job = data?.job
+
+  if (!job) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4">
+        <div className="w-full max-w-md rounded-panel border border-hairline bg-surface-raised p-6 shadow-soft-sm">
+          <h1 className="font-display text-title text-ink">Job not found</h1>
+          <p className="mt-2 text-caption text-ink-muted">
+            This listing is no longer available — it may have expired or been rejected in moderation.
+          </p>
+          <button type="button" onClick={() => navigate('/jobs')} className="app-btn-primary app-btn-sm mt-5">
+            Browse open jobs
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   const employer = data?.employer
   const metadata = data?.metadata
 
@@ -286,7 +334,7 @@ export default function JobDetailsPage() {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="app-section-title">Required Skills</h2>
                   {isStudent && totalCount > 0 && (
-                    <span className="text-caption font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-pill border border-emerald-200">
+                    <span className="text-caption font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-pill border border-emerald-200 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
                       {matchedCount} / {totalCount} Matched
                     </span>
                   )}
@@ -294,8 +342,8 @@ export default function JobDetailsPage() {
 
                 {isStudent && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
-                    <span className="flex items-center text-emerald-600 font-medium">
-                      <Check className="w-4 h-4 mr-1 text-emerald-600 flex-shrink-0" /> Matched Skill
+                    <span className="flex items-center text-emerald-600 dark:text-emerald-400 font-medium">
+                      <Check className="w-4 h-4 mr-1 text-emerald-600 dark:text-emerald-400 flex-shrink-0" /> Matched Skill
                     </span>
                     <span className="flex items-center text-ink-muted font-medium">
                       <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" /> Missing Skill
@@ -320,15 +368,15 @@ export default function JobDetailsPage() {
                         key={idx}
                         className={`inline-flex items-center px-3 py-2 border rounded-pill text-sm font-medium transition-all ${
                           !isStudent 
-                            ? 'bg-primary-50 border-primary-100 text-primary-700' 
+                            ? 'bg-primary-50 border-primary-100 text-primary-700 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-primary-300' 
                             : matched
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                               : 'bg-surface-sunken border-hairline text-ink-muted'
                         }`}
                       >
                         {isStudent && (
                           matched 
-                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600 flex-shrink-0" />
+                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
                             : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
                         )}
                         <span>{skillName}</span>
@@ -406,9 +454,9 @@ export default function JobDetailsPage() {
               {hasApplied ? (
                 <button
                   disabled
-                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-800"
+                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
                 >
-                  <CheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                  <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
                   Applied for this Position
                 </button>
               ) : (

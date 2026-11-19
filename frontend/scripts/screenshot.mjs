@@ -249,7 +249,10 @@ try {
             /* document may not be ready in the earliest init pass */
           }
         }, { theme, session })
-        await page.route('**/api/**', mockApi)
+        // Match real API requests only. A '**/api/**' glob also catches Vite's
+        // module URL /src/shared/api/api.js, which mocked the app's own API
+        // client and left every page blank.
+        await page.route((url) => url.pathname.startsWith('/api/'), mockApi)
         try {
           await page.goto(BASE + routePath, { waitUntil: 'networkidle', timeout: 30000 })
         } catch { /* networkidle may not settle on pages with polling; screenshot anyway */ }

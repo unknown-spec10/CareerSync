@@ -60,6 +60,11 @@ function mockDashboardApi(recommendedCount = 12) {
     if (url === '/api/interview/history') {
       return Promise.resolve({ data: [] })
     }
+    if (url.startsWith('/api/student/resume/scorecard')) {
+      return Promise.resolve({
+        data: { total: 78, breakdown: { keywords: 88, formatting: 62 }, suggestions: [] },
+      })
+    }
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
 }
@@ -174,10 +179,11 @@ describe('StudentDashboard — recommendation display', () => {
     expect(await screen.findByText(/Welcome back/)).toBeInTheDocument()
     expect(await screen.findByText(/No match recommendations generated yet/)).toBeInTheDocument()
     expect(screen.getByText('Interview Readiness')).toBeInTheDocument()
-    expect(console.warn).toHaveBeenCalledWith('Failed to fetch job recommendations.')
+    // A failed read must be visible, not a silent console warning.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/your recommendations/i)
   })
 
-  it('still loads the rest of the dashboard when the applicant call fails', async () => {
+  it('reports a failed applicant read without rendering the Create Your Profile onboarding card', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) return Promise.reject(new Error('no profile'))
       if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
@@ -189,10 +195,13 @@ describe('StudentDashboard — recommendation display', () => {
 
     renderDashboard()
 
-    // No applicant profile: the empty-state prompt renders, proving loading
-    // resolved despite the failed call.
-    expect(await screen.findByText('Create Your Profile')).toBeInTheDocument()
-    expect(console.warn).toHaveBeenCalledWith('No applicant profile found.')
+    // A failed read must be visible in the alert and must not be mistaken for
+    // "no profile yet": the onboarding prompt contradicts the banner.
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/your profile/i)
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
+    expect(screen.queryByText('Get Started')).not.toBeInTheDocument()
   })
 
   it('greets with the first name from student profile personal_info.name and falls back to Scholar when empty', async () => {
@@ -212,6 +221,9 @@ describe('StudentDashboard — recommendation display', () => {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
       if (url === '/api/interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -235,6 +247,9 @@ describe('StudentDashboard — recommendation display', () => {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
       if (url === '/api/interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 

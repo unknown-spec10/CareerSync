@@ -1,43 +1,50 @@
-import React, { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Check, Sparkles, Mail, ArrowRight, Zap, Building, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { motion } from 'framer-motion'
+import { Check, Sparkles, ArrowRight, Zap, Loader2, AlertTriangle } from 'lucide-react'
 
 import api from '../../../shared/api/api'
+import { loadCredits } from '../../../shared/api/queries'
 import { useToast } from '../../../shared/hooks/useToast'
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { getApiError } from '../../../shared/utils/apiError'
 
 export default function UpgradePage() {
-  const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState(false)
-  const [balance, setBalance] = useState(null)
-  const [showContactModal, setShowContactModal] = useState(false)
 
   const toast = useToast()
 
-  const fetchBalance = async () => {
-    try {
-      setLoading(true)
-      const res = await api.get('/api/credits/balance')
-      setBalance(res.data)
-    } catch (err) {
-      toast.error('Failed to load credit account details')
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
-  }
+  // The shared read (and its error policy) lives in `shared/api/queries.js`.
+  // This page's own rule is about the *display*: only a failed first read hides
+  // the plan comparison, because a balance we never had is not a claim we can
+  // make — a failed revalidation behind an already-rendered balance keeps it.
+  const {
+    data,
+    error: queryError,
+    loading,
+    refetch,
+  } = useCachedQuery(CACHE_KEYS.credits, loadCredits)
 
-  useEffect(() => {
-    fetchBalance()
-  }, [])
+  const balance = data ?? null
+  // A failed revalidation of an already-rendered balance keeps the cards; only
+  // a failed first read hides the plan comparison.
+  const loadError = balance === null && queryError
+    ? getApiError(queryError, 'Unable to load your credit account details')
+    : ''
 
   const handleUpgrade = async () => {
     try {
       setProcessing(true)
       const res = await api.post('/api/credits/upgrade')
-      setBalance(res.data)
-      toast.success('Successfully upgraded to Pro Plan! Weekly credits refilled to 300.')
+      // The header wallet and every other credits consumer share this entry.
+      invalidate(CACHE_KEYS.credits)
+      // Never state a number the server did not return.
+      const weeklyLimit = res.data?.weekly_limit ?? res.data?.weekly_credit_limit
+      toast.success(
+        weeklyLimit
+          ? `Pro plan activated (demo). Weekly credits refilled to ${weeklyLimit}.`
+          : 'Pro plan activated (demo).'
+      )
     } catch (err) {
       toast.error(getApiError(err, 'Upgrade activation failed'))
     } finally {
@@ -48,18 +55,14 @@ export default function UpgradePage() {
   const handleDowngrade = async () => {
     try {
       setProcessing(true)
-      const res = await api.post('/api/credits/downgrade')
-      setBalance(res.data)
-      toast.success('Downgraded back to Free student tier.')
+      await api.post('/api/credits/downgrade')
+      invalidate(CACHE_KEYS.credits)
+      toast.success('Switched back to the Free tier (demo).')
     } catch (err) {
       toast.error(getApiError(err, 'Downgrade adjustment failed'))
     } finally {
       setProcessing(false)
     }
-  }
-
-  const closeContactModal = () => {
-    setShowContactModal(false)
   }
 
   return (
@@ -80,7 +83,12 @@ export default function UpgradePage() {
             Elevate Your Career Practice
           </h1>
           <p className="app-page-subtitle">
-            Upgrade your weekly quota to run full-length AI mock interviews, optimize resumes, and unlock specialized career trajectories.
+            Credits pay for full mock interviews and generated learning paths. Both plans use the same
+            per-action costs — the plan only changes how many credits you get each week.
+          </p>
+          <p className="mt-4 inline-flex items-center gap-2 rounded-pill border border-amber-200 bg-amber-50 px-3 py-1 text-caption font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+            Demo build — switching plans is instant and takes no payment. No card details are collected.
           </p>
         </motion.div>
 
@@ -91,8 +99,29 @@ export default function UpgradePage() {
               <div key={i} className="h-96 rounded-panel border border-hairline bg-surface-sunken" />
             ))}
           </div>
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
+          >
+            <span className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                <span className="block font-semibold">Could not load your credit account</span>
+                <span className="mt-1 block">{loadError}</span>
+                <span className="mt-1 block">Your current plan and credits are unknown, so the plan comparison is hidden.</span>
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="app-btn-secondary app-btn-sm shrink-0"
+            >
+              Retry
+            </button>
+          </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 max-w-6xl mx-auto items-stretch">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
             
             {/* FREE TIER CARD */}
             <motion.div
@@ -120,11 +149,12 @@ export default function UpgradePage() {
                   Plan Quota Details
                 </div>
                 {[
-                  { text: '60 weekly practice credits', active: true },
-                  { text: '4 weekly full-length mock interviews', active: true },
-                  { text: '10 daily micro-sessions (1-question drills)', active: true },
-                  { text: '10 daily coding question evaluations', active: true },
-                  { text: 'Basic resume parsing & score carding', active: true },
+                  { text: '60 weekly practice credits' },
+                  { text: '10 credits per 10-question mock interview' },
+                  { text: '10 credits per generated learning path' },
+                  { text: '5 credits to refresh recommendations inside the cooldown' },
+                  { text: 'Resume parsing and ATS scorecard at no credit cost' },
+                  { text: '20-credit daily usage cap' },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-ink-muted font-medium">
                     <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
@@ -180,8 +210,8 @@ export default function UpgradePage() {
                 </div>
                 <h3 className="text-title-lg mt-1">Practice Pro</h3>
                 <div className="flex items-baseline gap-1 mt-3">
-                  <span className="text-display-lg">$19</span>
-                  <span className="text-caption text-white/60 font-semibold">/ month</span>
+                  <span className="text-display-lg">Pro</span>
+                  <span className="text-caption text-white/60 font-semibold">/ demo toggle</span>
                 </div>
               </div>
 
@@ -190,12 +220,10 @@ export default function UpgradePage() {
                   Plan Quota Details
                 </div>
                 {[
-                  { text: '300 weekly practice credits (5x Increase)', active: true },
-                  { text: '20 weekly full-length mock interviews', active: true },
-                  { text: '50 daily micro-sessions (Deeper drills)', active: true },
-                  { text: '50 daily coding evaluations', active: true },
-                  { text: 'Priority LLM processing & advanced recommendations', active: true },
-                  { text: 'Unlock custom feedback models & timelines', active: true },
+                  { text: '300 weekly practice credits (5x the free allowance)' },
+                  { text: 'Same per-action costs as the Free tier' },
+                  { text: 'Refills every 7 days' },
+                  { text: 'Everything in the Free tier' },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-white/80 font-medium">
                     <Check className="w-4 h-4 text-primary-300 shrink-0 mt-0.5" />
@@ -219,107 +247,13 @@ export default function UpgradePage() {
                   className="app-btn-primary app-btn-sm inline-flex w-full items-center justify-center gap-2 shadow-soft-sm active:scale-95 duration-200"
                 >
                   {processing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <ArrowRight className="h-4 w-4 shrink-0" />}
-                  <span>Upgrade to Pro</span>
+                  <span>Activate Pro (demo)</span>
                 </button>
               )}
             </motion.div>
 
-            {/* ENTERPRISE CARD */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.15 }}
-              className="flex flex-col surface-card p-6"
-            >
-              <div className="mb-5">
-                <span className="eyebrow">Institutional Tier</span>
-                <h3 className="text-title-lg text-ink mt-1">Enterprise</h3>
-                <div className="flex items-baseline gap-1 mt-3">
-                  <span className="text-display-lg text-ink">Custom</span>
-                  <span className="text-caption text-ink-subtle font-semibold">/ institution</span>
-                </div>
-              </div>
-
-              <div className="space-y-4 flex-1 mb-8">
-                <div className="eyebrow border-b border-hairline pb-2">
-                  Plan Details
-                </div>
-                {[
-                  { text: 'Unlimited weekly credits & evaluations', active: true },
-                  { text: 'Custom college-specific mock interview questions', active: true },
-                  { text: 'Recruiter dashboard for batch evaluation', active: true },
-                  { text: 'Dedicated LLM rate-limit pools', active: true },
-                  { text: 'SLA priority support & custom SSO integrations', active: true },
-                ].map((f, idx) => (
-                  <div key={idx} className="flex items-start gap-2.5 text-caption text-ink-muted font-medium">
-                    <Check className="w-4 h-4 text-primary-500 shrink-0 mt-0.5" />
-                    <span>{f.text}</span>
-                  </div>
-                ))}
-              </div>
-
-              <button
-                onClick={() => setShowContactModal(true)}
-                className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 active:scale-95 duration-200"
-              >
-                <Building className="h-4 w-4 shrink-0" />
-                <span>Contact Sales</span>
-              </button>
-            </motion.div>
-
           </div>
         )}
-
-        {/* Enterprise Contact Modal */}
-        <AnimatePresence>
-          {showContactModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-              <div className="absolute inset-0 bg-black/50" onClick={closeContactModal} />
-              <motion.div
-                initial={{ opacity: 0, y: 16, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 16, scale: 0.98 }}
-                className="relative z-10 w-full max-w-lg rounded-panel border border-hairline bg-surface-overlay shadow-soft-xl p-6 overflow-hidden text-left"
-              >
-                <h3 className="text-title-lg text-ink flex items-center gap-2 mb-1">
-                  <Building className="w-5 h-5 text-primary-600 dark:text-primary-400" />
-                  Contact Institutional Sales
-                </h3>
-                <p className="text-caption text-ink-muted font-semibold mb-6">
-                  Set up a custom environment for your college, boot camp, or recruitment agency.
-                </p>
-
-                {/* Self-serve enterprise signup is not available yet — contact us directly. */}
-                <div className="text-center py-8 space-y-4">
-                  <div className="w-16 h-16 bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-300 rounded-pill flex items-center justify-center mx-auto shadow-soft-xs">
-                    <Building className="w-8 h-8" />
-                  </div>
-                  <h4 className="text-title text-ink">Enterprise plans are handled manually</h4>
-                  <p className="text-caption text-ink-muted font-semibold max-w-sm mx-auto">
-                    There is no self-serve enterprise checkout yet. Email us with your institution
-                    name and cohort size and we will set up a custom environment for you.
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-                    <a
-                      href="mailto:support@careersync.com?subject=Enterprise%20plan%20inquiry"
-                      className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 shadow-soft-sm"
-                    >
-                      <Mail className="h-4 w-4 shrink-0" />
-                      <span>Email sales</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={closeContactModal}
-                      className="app-btn-secondary app-btn-sm"
-                    >
-                      Close Window
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
 
       </div>
   )

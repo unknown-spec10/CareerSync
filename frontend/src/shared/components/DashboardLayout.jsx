@@ -1,13 +1,22 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, User, Sparkles, BookOpen, Briefcase, LogOut,
   Menu, X, Bell, Sun, Moon, Coins, ChevronRight, ChevronLeft, Shield,
   ShieldCheck, Users, ClipboardList
 } from 'lucide-react'
 import api from '../api/api'
+import { loadCurrentUser, loadCredits } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
+import { logout } from '../utils/logout'
+import { useTheme } from '../hooks/useTheme'
+import { useDialog } from '../hooks/useDialog'
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+
+// Server-state keys and their TTLs live in the cache registry
+// (`CACHE_KEYS.user` / `CACHE_KEYS.credits`): this layout owns both reads, and
+// the profile page, upgrade page and recommendations hook consume the same
+// entries instead of declaring their own copies of the keys.
 
 const HEADER_TITLES = {
   '/student/dashboard': 'Dashboard',
@@ -37,19 +46,49 @@ function headerTitleFor(pathname) {
 export default function DashboardLayout({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const notificationRef = useRef(null)
+  const notificationPanelRef = useRef(null)
+
+  // Bell data is read once per student id. A cached `credits` / `user`
+  // revalidation replaces those objects without changing the data they carry,
+  // so object identity must never drive that request.
+  const applicationsRequestRef = useRef({ userId: null, promise: null })
+  const mountedRef = useRef(true)
+  const navigateRef = useRef(navigate)
 
   // State
-  const [user, setUser] = useState(null)
+  // The stored session user paints the first frame; the shared `user` query
+  // below refreshes it from /api/auth/me.
+  const [user, setUser] = useState(() => secureStorage.getItem('user'))
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [theme, setTheme] = useState(localStorage.getItem('theme') || 'light')
-  const [credits, setCredits] = useState(null)
+  // Theme lives in one place: the shared hook owns the class, the
+  // <meta name="color-scheme"> hint, persistence and cross-tab sync.
+  const { theme, toggleTheme } = useTheme()
+  // Snapshot of GET /api/student/applications/jobs, tagged with the user id it
+  // belongs to so a stale snapshot is never shown for another account.
+  const [applications, setApplications] = useState(null)
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     return localStorage.getItem('sidebar-collapsed') === 'true'
   })
+
+  const userId = user?.id
+  const userRole = user?.role
+  const isStudent = userRole === 'student'
+
+  // Shared server state: the layout owns both reads, and every other consumer
+  // of the key renders the same entry instead of issuing its own request. The
+  // requests themselves (and what a failure looks like) live in
+  // `shared/api/queries.js`, which every consumer of these two keys imports.
+  const { data: freshUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser)
+  const { data: cachedCredits, refetch: refetchCredits } = useCachedQuery(
+    CACHE_KEYS.credits,
+    loadCredits,
+    { enabled: isStudent }
+  )
+  // Rendering below treats "no balance yet" as null (wallet hidden).
+  const credits = cachedCredits ?? null
 
   const toggleCollapse = () => {
     setCollapsed(prev => {
@@ -59,167 +98,221 @@ export default function DashboardLayout({ children }) {
     })
   }
 
-  // Initialize theme
+  // Mobile navigation is a native modal drawer: the browser provides the
+  // inert background, focus containment and Esc/back-gesture dismissal.
+  const mobileDrawerRef = useDialog({
+    open: mobileMenuOpen,
+    onClose: () => setMobileMenuOpen(false),
+  })
+
+  // react-router derives the `navigate` callback from the current pathname, so
+  // its identity changes on every route change. Keep it in a ref rather than an
+  // effect dependency: the bootstrap below must run once per mount.
   useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'dark') {
-      root.classList.add('dark')
-      root.classList.remove('light')
-    } else {
-      root.classList.add('light')
-      root.classList.remove('dark')
-    }
-    localStorage.setItem('theme', theme)
-  }, [theme])
+    navigateRef.current = navigate
+  }, [navigate])
 
-  const toggleTheme = () => {
-    setTheme(prev => (prev === 'light' ? 'dark' : 'light'))
-  }
-
-  // Load User and Credit Quota
   useEffect(() => {
-    const storedUser = secureStorage.getItem('user')
-    if (storedUser) {
-      setUser(storedUser)
-    } else {
-      navigate('/login')
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
     }
+  }, [])
 
-    const fetchCredits = async () => {
-      // Credit wallet is a student surface; admin sessions have no account.
-      if (storedUser?.role !== 'student') return
-      try {
-        const response = await api.get('/api/credits/balance')
-        setCredits(response.data)
-      } catch (err) {
-        console.error('Error fetching credits in layout:', err)
-      }
+  // Mount-only bootstrap: the session user is already in state/storage, so this
+  // only guards a missing session and keeps the profile-update channel wired.
+  // Depending on `navigate` (or on `user`) would re-run it on every route change.
+  useEffect(() => {
+    if (!secureStorage.getItem('user')) {
+      navigateRef.current('/login')
     }
-
-    const refreshUserDetails = async () => {
-      try {
-        const response = await api.get('/api/auth/me')
-        if (response.data) {
-          secureStorage.setItem('user', response.data)
-          setUser(response.data)
-        }
-      } catch (err) {
-        console.warn('Failed to refresh user details from server:', err)
-      }
-    }
-
-    fetchCredits()
-    refreshUserDetails()
-    const interval = storedUser?.role === 'student' ? setInterval(fetchCredits, 30000) : null
 
     const handleProfileUpdate = () => {
       const updatedUser = secureStorage.getItem('user')
       if (updatedUser) {
         setUser(updatedUser)
       }
+      // The cache still holds the pre-save copy; invalidate so any other
+      // consumer of the `user` key revalidates instead of rendering it stale.
+      invalidate(CACHE_KEYS.user)
     }
     window.addEventListener('userProfileUpdated', handleProfileUpdate)
 
     return () => {
-      clearInterval(interval)
       window.removeEventListener('userProfileUpdated', handleProfileUpdate)
     }
-  }, [navigate])
+  }, [])
 
-  // Generate dynamic notifications based on user data
+  // Persist the refreshed session user exactly as the old /api/auth/me effect
+  // did, then paint it.
   useEffect(() => {
-    if (!user) return
+    if (!freshUser) return
+    const storedUser = secureStorage.getItem('user')
+    // No session in this tab: never adopt a cached profile (it belongs to a
+    // session that ended) — the bootstrap above sends this visit to /login.
+    if (!storedUser) return
+    // No identity comparison here on purpose. Every session end (logout, token
+    // expiry, 401, a new sign-in) goes through `endSession()`, which clears the
+    // shared cache, and the cache is additionally namespaced by the
+    // authenticated identity — so a `user` read visible to this layout always
+    // belongs to the session that is signed in. Re-checking the id here used to
+    // clear the cache and refetch, which turned one account switch into two
+    // `/api/auth/me` reads; the boundary now guarantees it.
+    secureStorage.setItem('user', freshUser)
+    setUser(freshUser)
+  }, [freshUser])
+
+  // A hidden tab has nothing to render; the wallet is revalidated once when the
+  // tab is shown again. This replaces the old 30 s poll — mutations invalidate
+  // the key explicitly instead of waiting for a tick.
+  useEffect(() => {
+    if (!isStudent) return undefined
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refetchCredits()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [isStudent, refetchCredits])
+
+  // Primitive inputs for the bell. Depend on values, never objects: a cached
+  // `credits` revalidation replaces it with an equal-valued object and
+  // /api/auth/me replaces `user`, and neither is a data change.
+  const creditsLoaded = credits !== null
+  const creditBalance = credits?.current_credits
+  const creditLimit = credits?.weekly_limit
+
+  // Applications snapshot: one request per student id, reused by every later
+  // re-derivation of the notification list. The ref holds the in-flight promise
+  // so React 18 StrictMode's mount/unmount/mount neither drops the result nor
+  // doubles the request.
+  useEffect(() => {
+    if (!userId || !isStudent) return
+
+    let request = applicationsRequestRef.current
+    if (request.userId !== userId) {
+      request = { userId, promise: null }
+      applicationsRequestRef.current = request
+      // Drop the previous account's snapshot before the new one arrives.
+      setApplications(null)
+      setNotifications([])
+      setHasNewNotifications(false)
+    }
+
+    if (!request.promise) {
+      request.promise = api
+        .get('/api/student/applications/jobs')
+        .then((res) => res.data?.applications || [])
+        .catch((err) => {
+          // Background read: log and fall back to an empty pipeline so the
+          // rest of the bell still derives. No second surface is added.
+          console.warn('Failed to load applications for notifications:', err)
+          return []
+        })
+        .then((list) => {
+          if (mountedRef.current && applicationsRequestRef.current === request) {
+            setApplications({ userId, list })
+          }
+          return list
+        })
+    }
+  }, [userId, isStudent])
+
+  // Notifications are derived, never fetched: a credits change only rebuilds
+  // this list from the cached applications snapshot. Dismissing the panel
+  // clears state and stays cleared until a dependency genuinely changes — a
+  // same-valued poll changes none of them, so it cannot resurrect the list.
+  useEffect(() => {
+    if (!userId) return
     // Admin notifications are not modelled yet; keep the bell empty rather
     // than calling student-only endpoints with an admin session.
-    if (user.role !== 'student') {
+    if (!isStudent) {
       setNotifications([])
       setHasNewNotifications(false)
       return
     }
 
-    const generateNotifications = async () => {
-      const list = []
+    // Wait for this user's snapshot so the list is assembled in one pass.
+    if (!applications || applications.userId !== userId) return
 
-      // Welcome Notification
+    const list = []
+
+    // Welcome Notification
+    list.push({
+      id: 'welcome',
+      title: `Welcome to CareerSync`,
+      body: `Ready to accelerate your career? Upload your resume to begin!`,
+      time: 'Just now',
+      type: 'info'
+    })
+
+    // Credits Notification
+    if (creditsLoaded) {
+      const pct = creditLimit > 0 ? (creditBalance / creditLimit) * 100 : 0
+      if (pct < 25) {
+        list.push({
+          id: 'credits-low',
+          title: 'Low Credits Warning',
+          body: `Only ${creditBalance} credits left. Refill to avoid mock practice interruptions.`,
+          time: '1h ago',
+          type: 'warning'
+        })
+      } else {
+        list.push({
+          id: 'credits-good',
+          title: 'Quota Available',
+          body: `You have ${creditBalance} credits available for mock practice.`,
+          time: '2h ago',
+          type: 'success'
+        })
+      }
+    }
+
+    const apps = applications.list
+    if (apps.length > 0) {
       list.push({
-        id: 'welcome',
-        title: `Welcome to CareerSync`,
-        body: `Ready to accelerate your career? Upload your resume to begin!`,
-        time: 'Just now',
+        id: 'apps-count',
+        title: 'Application Pipeline Active',
+        body: `You are currently tracking ${apps.length} active job applications.`,
+        time: '3h ago',
         type: 'info'
       })
 
-      // Credits Notification
-      if (credits) {
-        const pct = credits.weekly_limit > 0 ? (credits.current_credits / credits.weekly_limit) * 100 : 0
-        if (pct < 25) {
-          list.push({
-            id: 'credits-low',
-            title: 'Low Credits Warning',
-            body: `Only ${credits.current_credits} credits left. Refill to avoid mock practice interruptions.`,
-            time: '1h ago',
-            type: 'warning'
-          })
-        } else {
-          list.push({
-            id: 'credits-good',
-            title: 'Quota Available',
-            body: `You have ${credits.current_credits} credits available for mock practice.`,
-            time: '2h ago',
-            type: 'success'
-          })
-        }
+      const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
+      if (interviewing) {
+        list.push({
+          id: 'interviewing-status',
+          title: 'Interview Scheduled',
+          body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
+          time: '1d ago',
+          type: 'interview'
+        })
       }
-
-      // Fetch Applications
-      try {
-        const appRes = await api.get('/api/student/applications/jobs')
-        const apps = appRes.data?.applications || []
-        if (apps.length > 0) {
-          list.push({
-            id: 'apps-count',
-            title: 'Application Pipeline Active',
-            body: `You are currently tracking ${apps.length} active job applications.`,
-            time: '3h ago',
-            type: 'info'
-          })
-
-          const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
-          if (interviewing) {
-            list.push({
-              id: 'interviewing-status',
-              title: 'Interview Scheduled',
-              body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-              time: '1d ago',
-              type: 'interview'
-            })
-          }
-        }
-      } catch (e) {
-        // Silently swallow
-      }
-
-      setNotifications(list)
-      setHasNewNotifications(list.length > 0)
     }
 
-    generateNotifications()
-  }, [user, credits])
+    setNotifications(list)
+    setHasNewNotifications(list.length > 0)
+  }, [userId, isStudent, creditsLoaded, creditBalance, creditLimit, applications])
 
-  // Close notification popover when clicking outside
+  // Track the notification popover's open state so the bell can expose
+  // aria-expanded. The popover itself handles light dismiss and the top layer.
   useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (notificationRef.current && !notificationRef.current.contains(e.target)) {
-        setNotificationsOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleOutsideClick)
-    return () => document.removeEventListener('mousedown', handleOutsideClick)
+    const panel = notificationPanelRef.current
+    if (!panel) return undefined
+    const onToggle = (event) => setNotificationsOpen(event.newState === 'open')
+    panel.addEventListener('toggle', onToggle)
+    return () => panel.removeEventListener('toggle', onToggle)
   }, [])
 
+  // Popover is progressive enhancement: where the API is missing the panel is
+  // driven by React state and the `hidden` attribute instead.
+  const supportsPopover =
+    typeof window !== 'undefined' && 'popover' in HTMLElement.prototype
+
   const handleLogout = () => {
-    secureStorage.clear()
-    delete api.defaults.headers.common['Authorization']
+    // The one logout path: it clears the token, the session mirror, both
+    // server-state caches and the Authorization header. Nothing cached here can
+    // outlive the session, so no clear is needed at this call site.
+    logout()
     navigate('/login')
   }
 
@@ -273,7 +366,10 @@ export default function DashboardLayout({ children }) {
             </span>
           </div>
           <button
+            type="button"
             onClick={toggleCollapse}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
  className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
           >
             {collapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
@@ -460,21 +556,25 @@ export default function DashboardLayout({ children }) {
 
               {/* Theme toggle (Top navigation fallback for mobile) */}
               <button
+                type="button"
                 onClick={toggleTheme}
+                aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 md:hidden"
               >
                 {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5 text-amber-500" />}
               </button>
 
               {/* Dynamic Notification Bell */}
-              <div className="relative" ref={notificationRef}>
+              <div className="relative">
                 <button
-                  onClick={() => {
-                    setNotificationsOpen(!notificationsOpen)
-                    setHasNewNotifications(false)
-                  }}
-                  aria-label={`Notifications${hasNewNotifications ? ' (new)' : ''}`}
+                  type="button"
+                  popovertarget={supportsPopover ? 'notifications-panel' : undefined}
+                  aria-label="Notifications"
                   aria-expanded={notificationsOpen}
+                  onClick={() => {
+                    setHasNewNotifications(false)
+                    if (!supportsPopover) setNotificationsOpen((open) => !open)
+                  }}
  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
                   <Bell className="w-5 h-5" />
@@ -483,15 +583,15 @@ export default function DashboardLayout({ children }) {
                   )}
                 </button>
 
-                {/* Notifications Dropdown */}
-                <AnimatePresence>
-                  {notificationsOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                      className="absolute right-0 mt-2 w-80 rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm z-50 max-h-96 overflow-y-auto"
-                    >
+                {/* Notifications panel: a light-dismissed popover, so no
+                    outside-click listener and no stacking context to fight. */}
+                <div
+                  id="notifications-panel"
+                  ref={notificationPanelRef}
+                  popover={supportsPopover ? 'auto' : undefined}
+                  hidden={!supportsPopover && !notificationsOpen ? '' : undefined}
+                  className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
+                >
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
                         <span className="font-body text-caption font-semibold text-ink">Notifications</span>
                         <button
@@ -529,15 +629,15 @@ export default function DashboardLayout({ children }) {
                           })}
                         </div>
                       )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                </div>
               </div>
 
               {/* Profile Avatar Trigger */}
               {user && (
-                <div
-                  className="flex items-center gap-xs cursor-pointer select-none group"
+                <button
+                  type="button"
+                  aria-label={user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'}
+                  className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
                   onClick={() => navigate(user.role === 'admin' ? '/admin/dashboard' : '/student/profile')}
                 >
                   {user.profile_picture_url ? (
@@ -551,7 +651,7 @@ export default function DashboardLayout({ children }) {
                       {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
                     </div>
                   )}
-                </div>
+                </button>
               )}
             </div>
 
@@ -559,33 +659,26 @@ export default function DashboardLayout({ children }) {
         </header>
 
         {/* --- MAIN PAGE PORTAL VIEW --- */}
-        <main className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
+        >
           <div className="max-w-container-max mx-auto h-full">
             {children}
           </div>
         </main>
       </div>
 
-      {/* --- MOBILE DRAWER BACKDROP & DRAWER --- */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <>
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.5 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setMobileMenuOpen(false)}
-              className="fixed inset-0 bg-black z-40 md:hidden"
-            />
-            {/* Drawer */}
-            <motion.aside
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={{ type: 'tween', duration: 0.3 }}
-              className="fixed top-0 bottom-0 left-0 w-64 bg-surface-overlay border-r border-hairline p-lg z-50 flex flex-col md:hidden shadow-soft-xl"
-            >
+      {/* --- MOBILE DRAWER (native modal dialog) --- */}
+      {mobileMenuOpen && (
+        <dialog
+          ref={mobileDrawerRef}
+          className="app-drawer-left md:hidden"
+          aria-label="Navigation menu"
+          closedby="any"
+        >
+          <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
               <div className="flex justify-between items-center mb-xl">
                 <div className="flex items-center">
                   <img src="/logo.png" alt="CareerSync Logo" className="h-7 w-7 object-contain mr-sm" />
@@ -594,7 +687,9 @@ export default function DashboardLayout({ children }) {
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
  className="p-xs text-ink-muted hover:text-ink rounded-pill hover:bg-surface-sunken"
                 >
                   <X className="w-5 h-5" />
@@ -672,10 +767,9 @@ export default function DashboardLayout({ children }) {
                   <span className="font-body text-sm font-semibold">Logout</span>
                 </button>
               </div>
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
+          </div>
+        </dialog>
+      )}
 
     </div>
   )

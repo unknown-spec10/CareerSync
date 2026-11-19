@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Briefcase, Check, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import AdminPageHeader from '../components/AdminPageHeader'
 import AdminPagination from '../components/AdminPagination'
@@ -48,14 +48,13 @@ export default function AdminJobsPage() {
         setLoadError('')
       } catch (err) {
         if (requestId !== requestRef.current) return
-        const message = getApiError(err, 'Unable to load jobs')
-        setLoadError(message)
-        showError(message)
+        // The queue renders this as a banner: do not also toast it.
+        setLoadError(getApiError(err, 'Unable to load jobs'))
       } finally {
         if (requestId === requestRef.current && !silent) setLoading(false)
       }
     },
-    [statusFilter, page, showError]
+    [statusFilter, page]
   )
 
   useEffect(() => {
@@ -162,8 +161,18 @@ export default function AdminJobsPage() {
             }
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            className="overflow-x-auto"
+            role="region"
+            aria-labelledby="admin-jobs-caption"
+            tabIndex={0}
+          >
+            {/* Focusable so keyboard users can scroll the overflow; named so
+                screen readers can find the region. */}
             <table className="min-w-full text-left text-caption">
+              <caption id="admin-jobs-caption" className="sr-only">
+                Job listings in the selected moderation status, with employer, dates and decisions
+              </caption>
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
                   <th scope="col" className="px-4 py-3 font-semibold">Role</th>

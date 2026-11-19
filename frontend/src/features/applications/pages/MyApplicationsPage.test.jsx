@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
 
@@ -97,5 +97,31 @@ describe('MyApplicationsPage — sticky rail contract', () => {
     const jobLink = screen.getByRole('link', { name: /applied to backend dev at acme/i })
     expect(jobLink).toHaveAttribute('href', '/job/42')
     expect(screen.getByText(/applied to orphan role at noco/i).closest('a')).toBeNull()
+  })
+
+  it('writes an offer decision to the applications status endpoint and refetches', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'offered' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockResolvedValue({ data: { success: true } })
+    renderApplications()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', { status: 'accepted' })
+    )
+    // The page owns the write and reloads the board afterwards; the tracker
+    // itself is presentational and only calls back.
+    await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(2))
   })
 })

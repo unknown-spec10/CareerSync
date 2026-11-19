@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
-  Trophy, ChevronDown, ChevronUp, BookOpen, Star, 
+  Trophy, ChevronDown, ChevronUp, Star, 
   AlertCircle, CheckCircle, Loader2, ArrowLeft, Sparkles, AlertTriangle
 } from 'lucide-react'
 import useResultsPolling from '../hooks/useResultsPolling'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
-import api, { apiUrl } from '../../../shared/api/api'
+import { apiUrl } from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import SkillGapModal from '../components/SkillGapModal'
 
@@ -79,10 +79,15 @@ function QuestionAccordion({ item }) {
   const [feedbackLoading, setFeedbackLoading] = useState(false)
   const [feedbackError, setFeedbackError] = useState(null)
   const abortRef = useRef(null)
+  // Mirror of the accumulated tokens used by the loader's "already loaded"
+  // guard. Keeping it in a ref means setFeedbackText does not recreate the
+  // loader, so the effect below never aborts a stream just because a token
+  // arrived.
+  const feedbackTextRef = useRef('')
   const style = getScoreStyle(item.score)
 
-  const loadFeedback = async () => {
-    if (!open || feedbackText) return
+  const loadFeedback = useCallback(async () => {
+    if (!open || feedbackTextRef.current) return
     // Abort any in-flight stream (rapid open/close must not interleave).
     if (abortRef.current) abortRef.current.abort()
     const controller = new AbortController()
@@ -114,7 +119,10 @@ function QuestionAccordion({ item }) {
                 setFeedbackError(data.error)
               } else if (data.token) {
                 accumulated += data.token
-                if (!controller.signal.aborted) setFeedbackText(accumulated)
+                if (!controller.signal.aborted) {
+                  feedbackTextRef.current = accumulated
+                  setFeedbackText(accumulated)
+                }
               }
             } catch {}
           }
@@ -129,14 +137,14 @@ function QuestionAccordion({ item }) {
       if (!controller.signal.aborted) setFeedbackLoading(false)
       if (abortRef.current === controller) abortRef.current = null
     }
-  }
+  }, [open, item.question_id])
 
   useEffect(() => {
     loadFeedback()
     return () => {
       if (abortRef.current) abortRef.current.abort()
     }
-  }, [open])
+  }, [loadFeedback])
 
   return (
     <div className={`rounded-card border bg-surface-raised mb-3 shadow-soft-xs transition-all ${open ? 'border-hairline-strong shadow-soft-sm' : 'border-hairline'}`}>
@@ -203,8 +211,15 @@ function QuestionAccordion({ item }) {
                 </div>
               )}
 
-              {/* Streamed feedback */}
-              <div className="pt-2 border-t border-hairline">
+              {/* Streamed feedback: the live region wraps the growing text
+                  and stays busy while tokens arrive, so audio arrives as one
+                  state change when the stream settles rather than per token. */}
+              <div
+                className="pt-2 border-t border-hairline"
+                role="status"
+                aria-live="polite"
+                aria-busy={feedbackLoading}
+              >
                 <span className="text-overline uppercase text-ink-subtle flex items-center gap-1.5 mb-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-primary-500" />
                   Detailed AI Feedback
@@ -215,7 +230,12 @@ function QuestionAccordion({ item }) {
                     <span className="text-red-600 font-semibold">
                       {feedbackError}{' '}
                       <button
-                        onClick={() => { setFeedbackError(null); setFeedbackText(''); loadFeedback() }}
+                        onClick={() => {
+                          setFeedbackError(null)
+                          feedbackTextRef.current = ''
+                          setFeedbackText('')
+                          loadFeedback()
+                        }}
                         className="underline hover:no-underline"
                       >
                         Try again
@@ -242,20 +262,28 @@ export default function InterviewResultsPage() {
   const { results, isProcessing, completedCount, totalCount, error, timedOut, refresh, retry } = useResultsPolling(sessionId)
   const [showGapModal, setShowGapModal] = useState(false)
 
-  // Error layout
+  // Error layout — the surface is announced and keeps the backend detail.
   if (error) {
     return (
       <div className="flex items-center justify-center py-16 p-4">
-        <div className="surface-card p-8 max-w-sm w-full text-center">
+        <div role="alert" className="surface-card p-8 max-w-sm w-full text-center">
           <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
           <h2 className="font-display text-title text-ink mb-2">Error Loading Report</h2>
           <p className="text-body text-ink-muted mb-6">{error}</p>
-          <button 
-            onClick={() => navigate('/dashboard/interview')}
-            className="app-btn-primary w-full"
-          >
-            Back to Interview Lobby
-          </button>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button
+              onClick={retry}
+              className="app-btn-primary"
+            >
+              Retry
+            </button>
+            <button 
+              onClick={() => navigate('/dashboard/interview')}
+              className="app-btn-secondary"
+            >
+              Back to Interview Lobby
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -297,7 +325,7 @@ export default function InterviewResultsPage() {
     const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
     return (
       <div className="flex items-center justify-center py-16 p-4">
-        <div className="surface-card p-8 max-w-md w-full text-center">
+        <div className="surface-card p-8 max-w-md w-full text-center" role="status" aria-live="polite">
           <Loader2 className="w-12 h-12 text-primary-500 animate-spin mx-auto mb-6" />
           <h2 className="font-display text-title text-ink mb-2">Analyzing Responses</h2>
           <p className="text-body text-ink-muted mb-6 leading-relaxed">
@@ -359,6 +387,12 @@ export default function InterviewResultsPage() {
   return (
     <div className="relative">
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
+
+      {/* Analysis-ready state: announced once when the finished report
+          replaces the processing view, not once per polling tick. */}
+      <p className="sr-only" role="status" aria-live="polite">
+        Analysis ready. Your mock practice scorecard is available.
+      </p>
       <div className="max-w-container-max mx-auto">
         
         {/* Back Link */}

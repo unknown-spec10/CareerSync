@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useState } from 'react'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
   Mail, Lock, User, Phone, AlertTriangle,
@@ -15,8 +15,11 @@ import { useTheme } from '../../../shared/hooks/useTheme'
 export default function RegisterPage() {
   const navigate = useNavigate()
   const toast = useToast()
+  // The landing-page form hands the address over as /register?email=…, so
+  // seed the email field from it instead of silently dropping it.
+  const [searchParams] = useSearchParams()
   const [formData, setFormData] = useState({
-    email: '',
+    email: searchParams.get('email') || '',
     password: '',
     name: '',
     role: 'student',
@@ -108,16 +111,16 @@ export default function RegisterPage() {
               <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">Career Journey.</span>
             </h1>
             <p className="text-slate-400 text-body-lg">
-              Join thousands of students and recruiters who use CareerSync AI to connect talent with opportunity — intelligently.
+              Parse your resume, match against approved job listings, and practise interviews with structured feedback.
             </p>
           </div>
 
-          {/* Stats Row */}
+          {/* Product facts (real values from the credit config — no vanity metrics) */}
           <div className="grid grid-cols-3 gap-4">
             {[
-              { value: '12K+', label: 'Students' },
-              { value: '480+', label: 'Employers' },
-              { value: '94%', label: 'Match Rate' }
+              { value: '60', label: 'Weekly credits' },
+              { value: '10', label: 'Credits per mock' },
+              { value: 'Free', label: 'Demo build' }
             ].map(stat => (
               <div key={stat.label} className="bg-primary-900/40 border border-white/10 rounded-card p-4 text-center">
                 <p className="font-display text-2xl font-bold leading-none text-white">{stat.value}</p>
@@ -129,9 +132,9 @@ export default function RegisterPage() {
           {/* Feature cards */}
           <div className="space-y-3">
             {[
-              { color: 'primary', title: 'AI Resume Parsing', desc: 'Instant structured talent insights via offline parsing.' },
-              { color: 'indigo', title: 'Skill Roadmaps', desc: 'Personalised career pathways built from your unique profile.' },
-              { color: 'blue', title: 'Live Interview Practice', desc: 'Real-time AI feedback on communication, clarity, and depth.' }
+              { color: 'primary', title: 'Offline resume parsing', desc: 'Your file is parsed on the server without an LLM or network call.' },
+              { color: 'indigo', title: 'Skill roadmaps', desc: 'A learning path generated from the gaps in your own profile.' },
+              { color: 'blue', title: 'Interview practice', desc: 'Answer by voice or text and get a structured score breakdown.' }
             ].map(feat => (
  <div key={feat.title} className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card hover:border-white/20 transition-colors">
                 <div className={`p-2.5 rounded-card h-fit shrink-0 border ${feat.color === 'primary' ? 'bg-primary-500/10 border-primary-500/20 text-primary-400' : feat.color === 'indigo' ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'}`}>
@@ -152,7 +155,7 @@ export default function RegisterPage() {
             <Sparkles className="w-4 h-4 text-primary-400" />
             <span>Powered by DeepSeek</span>
           </div>
-          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">v2.1 Stable</span>
+          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
       </div>
 

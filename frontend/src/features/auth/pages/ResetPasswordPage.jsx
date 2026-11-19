@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Lock, KeyRound, AlertTriangle, CheckCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react'
+import { Lock, KeyRound, CheckCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
@@ -19,8 +19,22 @@ export default function ResetPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const [resending, setResending] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+
+  // Each resend click used to send another forgot-password request; the ref is
+  // the synchronous guard, `resending` drives the disabled/busy UI.
+  const resendingRef = useRef(false)
+  // The redirect timer must not fire after the page is gone.
+  const redirectTimerRef = useRef(null)
+
+  useEffect(
+    () => () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
+    },
+    []
+  )
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -46,14 +60,17 @@ export default function ResetPasswordPage() {
     try {
       await api.post('/api/auth/reset-password', {
         code: code.trim(),
-        new_password: newPassword
+        new_password: newPassword,
+        // The backend accepts an optional email to bind guesses to one account;
+        // send it whenever we know it (it is lost on refresh, hence optional).
+        ...(emailFromState ? { email: emailFromState } : {})
       })
 
       setSuccess(true)
       toast.success('Password reset successful!')
 
       // Redirect to login after 2 seconds
-      setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         navigate('/login', { state: { message: 'Password reset successful! Please login with your new password.' } })
       }, 2000)
     } catch (err) {
@@ -64,17 +81,24 @@ export default function ResetPasswordPage() {
   }
 
   const handleResendCode = async () => {
+    if (resendingRef.current) return
+
     if (!emailFromState) {
       toast.error('Email not found. Please request a new reset code.')
       navigate('/forgot-password')
       return
     }
 
+    resendingRef.current = true
+    setResending(true)
     try {
       await api.post('/api/auth/forgot-password', { email: emailFromState })
       toast.success('New reset code sent! Check your email.')
     } catch (err) {
       toast.error('Failed to resend code')
+    } finally {
+      resendingRef.current = false
+      setResending(false)
     }
   }
 
@@ -137,7 +161,9 @@ export default function ResetPasswordPage() {
                   <button
                     type="button"
                     onClick={handleResendCode}
-                    className="text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline mt-2"
+                    disabled={resending}
+                    aria-busy={resending}
+                    className="text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline mt-2 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     Didn't receive the code? Resend
                   </button>

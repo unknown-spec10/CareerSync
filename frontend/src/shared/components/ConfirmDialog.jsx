@@ -1,4 +1,3 @@
-import React from 'react'
 import { AlertTriangle, Check } from 'lucide-react'
 import Modal from './Modal'
 
@@ -6,6 +5,13 @@ import Modal from './Modal'
  * ConfirmDialog — application-wide confirmation pattern replacing native
  * window.confirm(). Built on the shared Modal so Escape/backdrop/focus
  * behavior stays consistent with every other dialog in the app.
+ *
+ * While `loading` is true no dismissal is possible: the dialog cannot be
+ * backdrop-clicked or Escaped out of an operation that is already in flight.
+ * `closeOnEscape` is forwarded unchanged (modulo `loading`) for callers that
+ * explicitly want Esc-only dismissal; by default it follows
+ * `closeOnOverlayClick`, so `closeOnOverlayClick={false}` means no dismiss at
+ * all.
  */
 export default function ConfirmDialog({
   isOpen,
@@ -15,11 +21,20 @@ export default function ConfirmDialog({
   cancelLabel = 'Cancel',
   destructive = false,
   loading = false,
+  closeOnOverlayClick = true,
+  closeOnEscape,
   onConfirm,
   onClose,
 }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm" closeOnOverlayClick={!loading}>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      size="sm"
+      closeOnOverlayClick={closeOnOverlayClick && !loading}
+      closeOnEscape={closeOnEscape && !loading}
+    >
       <div className="flex items-start gap-3">
         {destructive && (
           <div className="w-10 h-10 rounded-card bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 flex items-center justify-center shrink-0">
@@ -29,7 +44,13 @@ export default function ConfirmDialog({
         <p className="text-sm text-ink-muted leading-relaxed">{message}</p>
       </div>
       <div className="mt-6 flex items-center justify-end gap-3">
-        <button type="button" onClick={onClose} disabled={loading} className="app-btn-secondary app-btn-sm">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={loading}
+          autoFocus={destructive}
+          className="app-btn-secondary app-btn-sm"
+        >
           {cancelLabel}
         </button>
         <button
@@ -37,6 +58,7 @@ export default function ConfirmDialog({
           onClick={onConfirm}
           disabled={loading}
           aria-busy={loading}
+          autoFocus={!destructive}
           className={
             destructive
               ? 'inline-flex h-9 items-center justify-center gap-2 rounded-card border border-transparent bg-red-600 px-4 text-xs font-semibold text-white shadow-soft-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60'

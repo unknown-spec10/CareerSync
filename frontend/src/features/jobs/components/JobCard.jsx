@@ -26,21 +26,21 @@ export const jobMarkdownComponents = {
   strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
   code: ({ inline, children }) => {
     if (inline) {
-      return <code className="bg-surface-sunken text-primary-700 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
+      return <code className="bg-surface-sunken text-primary-700 dark:text-primary-300 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
     }
 
     return (
-      <pre className="bg-slate-950 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
+      <pre className="bg-slate-900 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
         <code>{children}</code>
       </pre>
     )
   },
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 underline font-semibold">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300 underline font-semibold">
       {children}
     </a>
   ),
-  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
+  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 dark:border-primary-800 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
 }
 
 const JobCard = React.memo(({
@@ -71,8 +71,8 @@ const JobCard = React.memo(({
       <div className="flex justify-between items-start mb-3 gap-4">
         <div className="flex-1 mr-2">
           <div className="flex items-start gap-3 mb-1.5">
-            <div className="w-11 h-11 bg-primary-50 border border-primary-100 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
-              <Briefcase className="w-5 h-5 text-primary-700" />
+            <div className="w-11 h-11 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
+              <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="font-display text-title leading-tight mb-1 text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors line-clamp-2">{job.title}</h3>
@@ -97,7 +97,7 @@ const JobCard = React.memo(({
             <div className="flex flex-wrap gap-2 mb-3">
               <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
                 showLocGreen
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                   : 'bg-surface-sunken border-hairline text-ink-muted'
               }`}>
                 <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-emerald-500' : 'text-ink-subtle'}`} />
@@ -105,7 +105,7 @@ const JobCard = React.memo(({
               </div>
               <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium capitalize transition-all ${
                 showWorkTypeGreen
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                   : 'bg-surface-sunken border-hairline text-ink-muted'
               }`}>
                 <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-emerald-500' : 'text-ink-subtle'}`} />
@@ -114,7 +114,7 @@ const JobCard = React.memo(({
               {job.min_experience_years !== null && job.min_experience_years !== undefined && (
                 <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
                   isExpMatched
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                     : 'bg-surface-sunken border-hairline text-ink-muted'
                 }`}>
                   <Sparkles className={`w-3.5 h-3.5 ${isExpMatched ? 'text-emerald-500' : 'text-ink-subtle'}`} />
@@ -124,7 +124,7 @@ const JobCard = React.memo(({
               {job.min_cgpa && (
                 <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
                   isCgpaMatched
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                     : 'bg-surface-sunken border-hairline text-ink-muted'
                 }`}>
                   <Award className={`w-3.5 h-3.5 ${isCgpaMatched ? 'text-emerald-500' : 'text-ink-subtle'}`} />
@@ -156,11 +156,11 @@ const JobCard = React.memo(({
                         key={skillName}
                         className={`text-[10px] px-2 py-0.5 rounded-pill font-semibold border transition-all inline-flex items-center ${
                           isMatched
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
                             : 'bg-surface-sunken border-hairline text-ink-muted'
                         }`}
                       >
-                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-emerald-600 flex-shrink-0" />}
+                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />}
                         {skillName}
                       </span>
                     )
@@ -183,7 +183,7 @@ const JobCard = React.memo(({
       {(job.min_salary || job.max_salary) && (
         <div className="mb-4">
           <p className="app-label mb-1">Salary Range</p>
-          <p className="text-sm font-bold text-primary-600">
+          <p className="text-sm font-bold text-primary-600 dark:text-primary-400">
             {job.min_salary ? `INR ${(job.min_salary / 100000).toFixed(1)}L` : 'Competitive'}
             {job.max_salary ? ` - INR ${(job.max_salary / 100000).toFixed(1)}L` : ''}
           </p>
@@ -202,9 +202,9 @@ const JobCard = React.memo(({
           {isApplied ? (
             <button
               disabled
-              className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800"
+              className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
             >
-              <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+              <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
               Applied
             </button>
           ) : (
@@ -225,7 +225,7 @@ const JobCard = React.memo(({
         {!showApplicantFeatures && (
           <button
             onClick={handleOpenDetails}
-            className="app-label text-primary-600 hover:underline self-center pt-0.5"
+            className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
           >
             View full job details
           </button>

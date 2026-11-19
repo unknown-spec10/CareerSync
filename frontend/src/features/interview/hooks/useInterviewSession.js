@@ -46,7 +46,33 @@ const parseRetryAfter = (message) => {
 export default function useInterviewSession() {
   const [state, setState] = useState(INITIAL_STATE)
   const hintReaderRef = useRef(null)
+  const hintAbortRef = useRef(null)
+  const hintStreamingRef = useRef(false)
+  // Invalidates chunks from a reader that has been superseded/aborted.
+  const hintRequestIdRef = useRef(0)
   const abandonTokenRef = useRef(null)
+
+  // Tear down any in-flight hint stream and invalidate its pending chunks, so
+  // late tokens can never be appended to a newer hint. Aborted readers are
+  // ignored by the stream loop (see streamHint).
+  const abortHintStream = useCallback(() => {
+    hintRequestIdRef.current += 1
+    hintStreamingRef.current = false
+    const reader = hintReaderRef.current
+    hintReaderRef.current = null
+    if (reader) {
+      try {
+        reader.cancel()
+      } catch (e) {
+        // silent-ok: cleanup: cancelling an already-released hint reader stream
+        console.warn('Hint reader cancel error:', e)
+      }
+    }
+    if (hintAbortRef.current) {
+      hintAbortRef.current.abort()
+      hintAbortRef.current = null
+    }
+  }, [])
 
   // Helper to fetch all questions for the session along with their answer states
   const fetchSessionQuestions = useCallback(async (sessionId, voiceMode = false, selectFirstUnanswered = true) => {
@@ -83,6 +109,7 @@ export default function useInterviewSession() {
       }))
       return { success: true }
     } catch (err) {
+      // silent-ok: caller reports the load failure or falls back to first question
       console.error('Failed to load session questions:', err)
       return { success: false, error: 'Failed to retrieve question list.' }
     }
@@ -158,14 +185,32 @@ export default function useInterviewSession() {
         return { success: false, redirect: 'setup' }
       }
       abandonTokenRef.current = data.abandon_token || null
-      await fetchSessionQuestions(sessionId, data.voice_mode || false, true)
+      const questionsRes = await fetchSessionQuestions(sessionId, data.voice_mode || false, true)
+      if (!questionsRes.success) {
+        // The session exists but its questions could not be read: a load
+        // failure, not a missing session, and not a reason to claim the
+        // session is gone. The page offers Retry for this branch.
+        return {
+          success: false,
+          notFound: false,
+          error: questionsRes.error || 'Could not load this session\'s questions.',
+        }
+      }
       setState(prev => ({
         ...prev,
         interviewerPersona: data.interviewer_persona || 'Friendly Senior Engineer',
       }))
       return { success: true }
     } catch (err) {
-      return { success: false, error: 'Session not found.' }
+      // 404 is the only status that means "this session does not exist".
+      // A 5xx, a timeout or an aborted connection is an outage: report the
+      // backend detail so the page can say "couldn't load" instead of
+      // "not found".
+      if (err?.response?.status === 404) {
+        return { success: false, notFound: true, error: 'Session not found.' }
+      }
+      const message = getApiError(err, 'Could not load this interview session.')
+      return { success: false, notFound: false, error: message }
     }
   }, [fetchSessionQuestions])
 
@@ -198,7 +243,8 @@ export default function useInterviewSession() {
     const { sessionId } = state
     if (!sessionId) return { error: 'No active session.' }
     
-    setState(prev => ({ ...prev, isSubmitting: true }))
+    // Clear the previous failure so an inline error never outlives a retry.
+    setState(prev => ({ ...prev, isSubmitting: true, error: null }))
     try {
       await api.post(`/api/interview/finish/${sessionId}`)
       setState(prev => ({ ...prev, isSubmitting: false, isComplete: true }))
@@ -217,6 +263,9 @@ export default function useInterviewSession() {
     const { sessionId, currentQuestion, currentIndex, questions } = state
     if (!sessionId || !currentQuestion || !answerText.trim()) return
 
+    // A new answer invalidates the previous answer's hint, including any stream
+    // still appending tokens to it.
+    abortHintStream()
     setState(prev => ({ ...prev, isSubmitting: true, hint: null, hintStreaming: false, hintError: null, error: null, retryAfter: null }))
 
     try {
@@ -300,13 +349,26 @@ export default function useInterviewSession() {
       setState(prev => ({ ...prev, isSubmitting: false, error: message, retryAfter: parseRetryAfter(message) }))
       return { error: message, retryAfter: parseRetryAfter(message) }
     }
-  }, [state])
+  }, [state, abortHintStream])
 
   // -------------------------------------------------------------------------
   // Stream a hint for the last evaluated weak answer
   // -------------------------------------------------------------------------
   const streamHint = useCallback(async (answerId) => {
     if (!answerId) return { error: 'No answer to hint on yet — submit an answer first.' }
+    // Only one hint stream at a time: two concurrent readers interleave their
+    // tokens into the same string and neither can be cancelled from the UI.
+    if (hintStreamingRef.current) return { skipped: true }
+
+    hintStreamingRef.current = true
+    hintRequestIdRef.current += 1
+    const requestId = hintRequestIdRef.current
+
+    // Replace (not stack) any previous reader/controller.
+    hintAbortRef.current?.abort()
+    const controller = new AbortController()
+    hintAbortRef.current = controller
+    const isStale = () => controller.signal.aborted || requestId !== hintRequestIdRef.current
 
     setState(prev => ({ ...prev, hint: '', hintStreaming: true, hintError: null }))
 
@@ -314,10 +376,12 @@ export default function useInterviewSession() {
       const token = secureStorage.getItem('token') || ''
       const response = await fetch(apiUrl(`/api/interview/hint/${answerId}`), {
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       })
       if (!response.ok || !response.body) {
         throw new Error(`Hint request failed (HTTP ${response.status})`)
       }
+      if (isStale()) return { aborted: true }
       const reader = response.body.getReader()
       hintReaderRef.current = reader
       const decoder = new TextDecoder()
@@ -325,9 +389,18 @@ export default function useInterviewSession() {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
+        if (isStale()) {
+          try {
+            await reader.cancel()
+          } catch {
+            // already released
+          }
+          return { aborted: true }
+        }
         const chunk = decoder.decode(value)
         const lines = chunk.split('\n')
         for (const line of lines) {
+          if (isStale()) break
           if (line.startsWith('data: ') && line !== 'data: [DONE]') {
             try {
               const data = JSON.parse(line.replace('data: ', ''))
@@ -344,13 +417,20 @@ export default function useInterviewSession() {
       }
       return { success: true }
     } catch (err) {
+      if (isStale() || err?.name === 'AbortError') return { aborted: true }
       const message = err?.message || 'Hint request failed.'
       console.error('Hint stream error:', err)
       setState(prev => ({ ...prev, hintError: message, hint: null }))
       return { error: message }
     } finally {
-      setState(prev => ({ ...prev, hintStreaming: false }))
-      hintReaderRef.current = null
+      // Only the stream that still owns the state may clear it: an aborted
+      // stream must not flip hintStreaming off under a newer one.
+      if (requestId === hintRequestIdRef.current) {
+        hintStreamingRef.current = false
+        hintReaderRef.current = null
+        hintAbortRef.current = null
+        setState(prev => ({ ...prev, hintStreaming: false }))
+      }
     }
   }, [])
 
@@ -372,6 +452,7 @@ export default function useInterviewSession() {
       setState(prev => ({ ...prev }))
       return { success: true }
     } catch (err) {
+      // silent-ok: returns the error; the session page toasts quit failures
       console.error('Failed to abandon session:', err)
       return { success: false, error: getApiError(err, 'Failed to end session.') }
     }
@@ -406,14 +487,12 @@ export default function useInterviewSession() {
     }
   }, [state.sessionId, state.isComplete, abandonSession])
 
-  // Cleanup hint reader on unmount
+  // Cleanup any in-flight hint stream on unmount
   useEffect(() => {
     return () => {
-      if (hintReaderRef.current) {
-        hintReaderRef.current.cancel()
-      }
+      abortHintStream()
     }
-  }, [])
+  }, [abortHintStream])
 
   return {
     ...state,

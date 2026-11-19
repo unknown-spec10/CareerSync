@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { apiUrl, api } from './api'
+import { renderHook, waitFor } from '@testing-library/react'
+import { apiUrl, api, coalesceAdapter, __resetInFlightGetsForTests } from './api'
 import { __resetAuthTokenForTests, getAuthToken } from '../utils/authToken'
+import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 
 describe('apiUrl', () => {
   it('returns relative paths untouched when no base URL is configured (dev proxy mode)', async () => {
@@ -86,6 +88,8 @@ describe('response interceptor — 401 handling', () => {
     delete window.location
     window.location = { pathname: '/student/dashboard', href: '' }
     __resetAuthTokenForTests()
+    __resetInFlightGetsForTests()
+    clearQueryCache()
     sessionStorage.clear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
@@ -93,6 +97,8 @@ describe('response interceptor — 401 handling', () => {
   afterEach(() => {
     window.location = originalLocation
     __resetAuthTokenForTests()
+    __resetInFlightGetsForTests()
+    clearQueryCache()
     sessionStorage.clear()
     vi.restoreAllMocks()
   })
@@ -116,5 +122,38 @@ describe('response interceptor — 401 handling', () => {
 
     await expect(errorHandler(error)).rejects.toBe(error)
     expect(window.location.href).toBe('')
+  })
+
+  it('clears both server-state caches on a 401, exactly like an explicit logout', async () => {
+    // Warm both caches while no credential is held, so the identity namespace
+    // is `anon` before and after the 401: a re-read below can then only be
+    // caused by the clear itself, not by the credential disappearing.
+    const userRead = vi.fn().mockResolvedValue({ id: 1, email: 'first@example.com' })
+    const warmUser = renderHook(() => useCachedQuery(CACHE_KEYS.user, userRead))
+    await waitFor(() => expect(warmUser.result.current.data).toEqual({ id: 1, email: 'first@example.com' }))
+    warmUser.unmount()
+
+    const adapter = vi.fn(async () => ({ data: { current_credits: 60 } }))
+    const send = coalesceAdapter(adapter)
+    const read = { method: 'get', url: '/api/credits/balance' }
+    await send(read)
+    await send(read)
+    expect(adapter).toHaveBeenCalledTimes(1) // warmed
+
+    sessionStorage.setItem('_secure_token', btoa('"tok"'))
+    const errorHandler = api.interceptors.response.handlers[0].rejected
+    await expect(
+      errorHandler({ response: { status: 401, data: { detail: 'Token expired' } }, message: 'Unauthorized' })
+    ).rejects.toBeTruthy()
+
+    // The shared query cache is empty: a consumer of the same key re-reads.
+    const nextUser = renderHook(() => useCachedQuery(CACHE_KEYS.user, userRead))
+    await waitFor(() => expect(userRead).toHaveBeenCalledTimes(2))
+    nextUser.unmount()
+
+    // The API client's own read-through cache is empty too: the repeat GET
+    // reaches the transport instead of being served from the 2 s window.
+    await send(read)
+    expect(adapter).toHaveBeenCalledTimes(2)
   })
 })

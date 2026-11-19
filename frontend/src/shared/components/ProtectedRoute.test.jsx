@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, renderHook } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import ProtectedRoute from './ProtectedRoute'
 import { __resetAuthTokenForTests } from '../utils/authToken'
+import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 
 const enc = (obj) => btoa(JSON.stringify(obj))
 
@@ -37,9 +38,12 @@ describe('ProtectedRoute', () => {
   beforeEach(() => {
     __resetAuthTokenForTests()
     sessionStorage.clear()
+    // The shared cache outlives a test file: start every case from empty.
+    clearQueryCache()
   })
   afterEach(() => {
     sessionStorage.clear()
+    clearQueryCache()
   })
 
   it('redirects unauthenticated visitors to /login', async () => {
@@ -125,5 +129,27 @@ describe('ProtectedRoute', () => {
     sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
     renderAt('/test', ['student'])
     await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+  })
+
+  it('ends the session and drops the shared caches when the token has expired', async () => {
+    // Warm the shared `user` entry as the signed-in account would have.
+    const fetcher = vi.fn().mockResolvedValue({ id: 1, email: 'first@example.com' })
+    const warm = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
+    await waitFor(() => expect(warm.result.current.data).toEqual({ id: 1, email: 'first@example.com' }))
+    warm.unmount()
+
+    sessionStorage.setItem('_secure_login_time', btoa(JSON.stringify(Date.now())))
+    sessionStorage.setItem('_secure_token', btoa(JSON.stringify(expiredToken())))
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
+
+    renderAt('/test', ['student'])
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    // An expiry is a session end, not just a redirect: the token is gone…
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
+
+    // …and so is the cached `user` entry the next sign-in would have rendered.
+    const next = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    next.unmount()
   })
 })

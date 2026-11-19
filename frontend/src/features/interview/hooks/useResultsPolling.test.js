@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, act, waitFor } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import useResultsPolling from './useResultsPolling'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -144,5 +144,31 @@ describe('useResultsPolling — evaluation recovery contract', () => {
     await act(async () => { await result.current.retry() })
     expect(result.current.timedOut).toBe(false)
     expect(result.current.results?.overall_score).toBe(0.7)
+  })
+
+  it('retry() starts exactly one poll chain, leaving no orphan timer (Keep Waiting)', async () => {
+    api.get.mockResolvedValue({ data: { status: 'processing', completed: 1, total: 10 } })
+    const { result } = renderHook(() => useResultsPolling('sess-retry'))
+    await act(async () => { await Promise.resolve() })
+
+    for (let i = 0; i < 65; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(11000) })
+    }
+    expect(result.current.timedOut).toBe(true)
+    // A timed-out chain schedules nothing, so nothing can overlap the retry.
+    expect(vi.getTimerCount()).toBe(0)
+
+    const callsBeforeRetry = api.get.mock.calls.length
+    await act(async () => { await result.current.retry() })
+
+    // Exactly one immediate poll and exactly one pending timer. The old retry()
+    // called poll() directly *and* let the mount effect start a second chain,
+    // so this used to be 2 requests and 2 timers (one permanently orphaned).
+    expect(api.get.mock.calls.length).toBe(callsBeforeRetry + 1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    expect(api.get.mock.calls.length).toBe(callsBeforeRetry + 2)
+    expect(vi.getTimerCount()).toBe(1)
   })
 })

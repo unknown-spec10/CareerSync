@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,6 +19,7 @@ import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
+import { useDialog } from '../../../shared/hooks/useDialog'
 import { useToast } from '../../../shared/hooks/useToast'
 import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -64,7 +64,6 @@ export default function AdminUsersPage() {
   const [adjustReason, setAdjustReason] = useState('')
   const [adjusting, setAdjusting] = useState(false)
   const [lastAdjustment, setLastAdjustment] = useState(null)
-  const closeButtonRef = useRef(null)
   const drawerRequestRef = useRef(0)
 
   useEffect(() => {
@@ -80,9 +79,8 @@ export default function AdminUsersPage() {
       })
       .catch((err) => {
         if (!active) return
-        const message = getApiError(err, 'Unable to load users')
-        setLoadError(message)
-        showError(message)
+        // The table renders this as a banner: do not also toast it.
+        setLoadError(getApiError(err, 'Unable to load users'))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -129,20 +127,9 @@ export default function AdminUsersPage() {
     setAdjustReason('')
   }, [])
 
-  useEffect(() => {
-    if (!drawerUser) return undefined
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') closeDrawer()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    closeButtonRef.current?.focus()
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [drawerUser, closeDrawer])
+  // Native modal drawer: the browser handles the inert background, focus
+  // containment, Esc/back-gesture dismissal and scroll containment.
+  const drawerRef = useDialog({ open: Boolean(drawerUser), onClose: closeDrawer })
 
   const openDrawer = async (user) => {
     const requestId = ++drawerRequestRef.current
@@ -170,9 +157,8 @@ export default function AdminUsersPage() {
       setDrawerBalance(transactions[0]?.balance_after ?? null)
     } catch (err) {
       if (requestId !== drawerRequestRef.current) return
-      const message = getApiError(err, 'Unable to load this user’s credit history')
-      setDrawerError(message)
-      showError(message)
+      // The drawer renders this inline: do not also toast it.
+      setDrawerError(getApiError(err, 'Unable to load this user’s credit history'))
     } finally {
       if (requestId === drawerRequestRef.current) setDrawerLoading(false)
     }
@@ -276,8 +262,18 @@ export default function AdminUsersPage() {
             description="Try a different email or name, or clear the search."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            className="overflow-x-auto"
+            role="region"
+            aria-labelledby="admin-users-caption"
+            tabIndex={0}
+          >
+            {/* Focusable so keyboard users can scroll the overflow; named so
+                screen readers can find the region. */}
             <table className="min-w-full text-left text-caption">
+              <caption id="admin-users-caption" className="sr-only">
+                User accounts matching the current search, with role, status, join date and actions
+              </caption>
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
                   <th scope="col" className="px-4 py-3 font-semibold">User</th>
@@ -387,26 +383,14 @@ export default function AdminUsersPage() {
         }}
       />
 
-      <AnimatePresence>
-        {drawerUser && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
-            onClick={closeDrawer}
-          >
-            <motion.aside
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'tween', duration: 0.25 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Manage ${drawerUser.email}`}
-              onClick={(event) => event.stopPropagation()}
-              className="flex h-full w-full max-w-xl flex-col overflow-y-auto bg-surface-overlay shadow-soft-xl"
-            >
+      {drawerUser && (
+        <dialog
+          ref={drawerRef}
+          className="app-drawer"
+          aria-label={`Manage ${drawerUser.email}`}
+          closedby="any"
+        >
+          <div className="flex h-full min-h-0 flex-col overflow-y-auto">
               <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-hairline bg-surface-overlay px-5 py-4">
                 <div className="min-w-0">
                   <p className="text-overline uppercase text-primary">
@@ -421,7 +405,6 @@ export default function AdminUsersPage() {
                 </div>
                 <button
                   type="button"
-                  ref={closeButtonRef}
                   onClick={closeDrawer}
                   aria-label="Close user drawer"
                   className="rounded-pill p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
@@ -589,10 +572,9 @@ export default function AdminUsersPage() {
                   )}
                 </section>
               </div>
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </dialog>
+      )}
 
       <ToastContainer toasts={toasts} removeToast={removeToast} />
     </div>

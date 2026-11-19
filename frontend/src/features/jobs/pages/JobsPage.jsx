@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import SafeMarkdown from '../../../shared/components/SafeMarkdown'
@@ -16,7 +16,6 @@ import {
   Loader2,
   RefreshCcw,
   ArrowRight,
-  X,
   Zap,
   Send
 } from 'lucide-react'
@@ -33,6 +32,7 @@ import { checkSkillMatch, formatBreakdownLabel } from '../../../shared/utils/ski
 import JobCard, { jobMarkdownComponents } from '../components/JobCard'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
+import Modal from '../../../shared/components/Modal'
 
 export default function JobsPage() {
   const navigate = useNavigate()
@@ -44,7 +44,14 @@ export default function JobsPage() {
 
   // Student application tracking
   const [appliedJobIds, setAppliedJobIds] = useState(new Set())
-  const [applyingId, setApplyingId] = useState(null)
+  const [appliedStatusError, setAppliedStatusError] = useState('')
+  // Per-job in-flight applications. A Set is required: a single id would
+  // re-enable job A's button while job B's request is still pending.
+  const [applyingIds, setApplyingIds] = useState(new Set())
+  // Synchronous mirror of `applyingIds` for the handler's re-entry guard
+  // (state lags a render behind a rapid second click).
+  const applyingIdsRef = useRef(new Set())
+  const appliedJobIdsRef = useRef(new Set())
 
   const [filters, setFilters] = useState({
     q: '',
@@ -71,6 +78,7 @@ export default function JobsPage() {
     hasMore: jobsHasMore,
     loading: jobsLoading,
     fetchError: jobsError,
+    fetchJobs,
   } = useJobs({ enabled: !showApplicantFeatures, debouncedFilters, page, setPage, pageSize })
 
   const {
@@ -94,10 +102,14 @@ export default function JobsPage() {
     recalcLoading,
     handleCooldownEnd,
     handleRecomputeRecommendations,
+    fetchRecommendations,
   } = useRecommendations({ enabled: showApplicantFeatures, toast })
 
   const loading = jobsLoading || recsLoading
-  const fetchError = jobsError || recsError
+  // One banner for the whole screen: the list read, the recommendation read and
+  // the applied-status read are one incident when the API is down, so they share
+  // the surface instead of stacking two notices with the same text.
+  const fetchError = jobsError || recsError || appliedStatusError
   const hasMore = showApplicantFeatures ? recsHasMore : jobsHasMore
 
   const observerTarget = useRef(null)
@@ -109,21 +121,30 @@ export default function JobsPage() {
     loadingRef.current = loading
   }, [hasMore, loading])
 
-  // Fetch student application tracking list
-  useEffect(() => {
-    const fetchAppliedJobs = async () => {
-      if (currentUser?.role === 'student') {
-        try {
-          const response = await api.get('/api/student/applications/jobs')
-          const ids = (response.data?.applications || []).map(app => app.job_id)
-          setAppliedJobIds(new Set(ids))
-        } catch (error) {
-          console.error('Error fetching student applications:', error)
-        }
-      }
+  // Fetch student application tracking list. Its failure joins the page banner
+  // (the applied badges decide whether Easy Apply is offered, so silence would
+  // change what the cards claim).
+  const fetchAppliedJobs = useCallback(async () => {
+    if (currentUser?.role !== 'student') return
+    try {
+      const response = await api.get('/api/student/applications/jobs')
+      const ids = (response.data?.applications || []).map(app => app.job_id)
+      setAppliedJobIds(new Set(ids))
+      setAppliedStatusError('')
+    } catch (error) {
+      console.error('Error fetching student applications:', error)
+      setAppliedStatusError(getApiError(error, 'Could not load your application status.'))
     }
+  }, [currentUser?.role])
+
+  useEffect(() => {
     fetchAppliedJobs()
-  }, [currentUser?.email])
+  }, [currentUser?.email, currentUser?.role, fetchAppliedJobs])
+
+  // Keep the synchronous applied-id mirror aligned with fetched/updated state.
+  useEffect(() => {
+    appliedJobIdsRef.current = appliedJobIds
+  }, [appliedJobIds])
 
   const handleApply = useCallback(async (jobId) => {
     if (!currentUser) {
@@ -134,17 +155,30 @@ export default function JobsPage() {
       toast.error('Only students can apply to jobs.')
       return
     }
+    // A job already in flight (double click, or a click while its request is
+    // pending) or already applied must not produce a second POST.
+    if (applyingIdsRef.current.has(jobId) || appliedJobIdsRef.current.has(jobId)) {
+      return
+    }
 
-    setApplyingId(jobId)
+    applyingIdsRef.current.add(jobId)
+    setApplyingIds(prev => new Set(prev).add(jobId))
     try {
       await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
       toast.success('Successfully applied! Your profile has been shared with the recruiter.')
+      appliedJobIdsRef.current = new Set(appliedJobIdsRef.current).add(jobId)
       setAppliedJobIds(prev => new Set([...prev, jobId]))
     } catch (error) {
       const errorMsg = getApiError(error, 'Failed to apply')
       toast.error(errorMsg)
     } finally {
-      setApplyingId(null)
+      applyingIdsRef.current.delete(jobId)
+      setApplyingIds(prev => {
+        if (!prev.has(jobId)) return prev
+        const next = new Set(prev)
+        next.delete(jobId)
+        return next
+      })
     }
   }, [currentUser, navigate, toast])
 
@@ -263,11 +297,11 @@ export default function JobsPage() {
 
   // Sort recommendations locally
   const sortedRecommendations = useMemo(() => {
-    return [...filteredRecommendations].sort(compareRecs)
+    return filteredRecommendations.toSorted(compareRecs)
   }, [filteredRecommendations, compareRecs])
 
   const sortedMoreMatches = useMemo(() => {
-    return moreMatches.filter(matchesFilters).sort(compareRecs)
+    return moreMatches.filter(matchesFilters).toSorted(compareRecs)
   }, [moreMatches, matchesFilters, compareRecs])
 
   // Combined student list: recommended first, then more_matches. Existing
@@ -300,6 +334,20 @@ export default function JobsPage() {
   // useRecommendations stays intact; purpose=browse is preserved there).
   const showSeeMore = showApplicantFeatures && (hasMoreBatched || canLoadMoreMatches)
   const studentExhausted = showApplicantFeatures && !hasMoreBatched && !canLoadMoreMatches
+
+  // Retry re-issues whichever fetch owns the banner's error: public listings
+  // (non-students) or the recommendation pipeline (students).
+  const retryFetch = () => {
+    // Clear the auxiliary error so a successful retry removes the banner, and
+    // re-run whichever reads own the failure.
+    setAppliedStatusError('')
+    fetchAppliedJobs()
+    if (recsError) {
+      fetchRecommendations()
+    } else {
+      fetchJobs()
+    }
+  }
 
   const handleSeeMore = useCallback(async () => {
     if (hasMoreBatched) {
@@ -406,9 +454,19 @@ export default function JobsPage() {
         />
 
         {fetchError && (
-          <div className="mb-4 rounded-card border border-red-200 bg-red-50 p-3 text-caption text-red-700 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 mt-0.5" />
-            <span>{fetchError}</span>
+          <div
+            role="alert"
+            className="mb-4 flex items-start gap-2 rounded-card border border-red-200 bg-red-50 p-3 text-caption text-red-700"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{fetchError}</span>
+            <button
+              type="button"
+              onClick={retryFetch}
+              className="app-btn-secondary app-btn-sm shrink-0"
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -424,7 +482,7 @@ export default function JobsPage() {
                 candidateCity={candidateCity}
                 candidateSkills={candidateSkills}
                 isApplied={appliedJobIds.has(job.id)}
-                isApplying={applyingId === job.id}
+                isApplying={applyingIds.has(job.id)}
                 showApplicantFeatures={showApplicantFeatures}
                 onApply={handleApply}
                 onOpenDetails={handleOpenDetails}
@@ -475,45 +533,59 @@ export default function JobsPage() {
         )}
       </div>
 
-      <AnimatePresence>
-        {selectedJob && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedJob(null)}
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 400 }}
-              onClick={(e) => e.stopPropagation()}
-              className="rounded-panel border border-hairline bg-surface-overlay shadow-soft-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto text-left"
-            >
-              <div className="sticky top-0 z-10 relative overflow-hidden border-b border-hairline bg-surface-overlay p-6 flex items-start justify-between gap-4">
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary-50/70 via-surface-overlay to-surface-overlay" />
-                <div className="relative flex-1">
-                  <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-700 mb-3">
-                    <Building2 className="w-3.5 h-3.5" />
-                    Job Details
-                  </div>
-                  <h2 className="font-display text-title-lg text-ink mb-2">{selectedJob.title}</h2>
-                  <p className="text-caption font-semibold text-ink-muted flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-primary-500" />
-                    {selectedJob.company}
-                  </p>
-                </div>
+      {selectedJob && (
+        <Modal
+          isOpen
+          onClose={() => setSelectedJob(null)}
+          size="xl"
+          title={selectedJob.title}
+          footer={(
+            <div className="flex gap-3">
+              {appliedJobIds.has(selectedJob.id) ? (
                 <button
-                  onClick={() => setSelectedJob(null)}
- className="relative text-ink-muted hover:text-ink border border-hairline bg-surface-raised p-2.5 rounded-card transition-all flex-shrink-0 shadow-soft-xs"
+                  type="button"
+                  disabled
+                  className="h-11 flex-1 inline-flex items-center justify-center gap-2 px-4 bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
                 >
-                  <X className="w-6 h-6" />
+                  <CheckCircle className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>Applied</span>
                 </button>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleApply(selectedJob.id)}
+                  disabled={applyingIds.has(selectedJob.id)}
+                  aria-busy={applyingIds.has(selectedJob.id)}
+                  className="app-btn-primary inline-flex flex-1 items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {applyingIds.has(selectedJob.id)
+                    ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
+                    : <Send className="h-5 w-5 shrink-0" aria-hidden="true" />}
+                  <span>Apply Now</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedJob(null)}
+                className="app-btn-secondary"
+              >
+                Close
+              </button>
+            </div>
+          )}
+        >
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-700">
+              <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Job Details
+            </div>
+            <p className="text-caption font-semibold text-ink-muted flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-primary-500" aria-hidden="true" />
+              {selectedJob.company}
+            </p>
+          </div>
 
-              <div className="p-6 space-y-6 bg-surface-sunken">
+          <div className="space-y-6">
                 {(() => {
                   const recommendation = recommendationDetailsByJobId[selectedJob.id] || null
                   const explanationText = recommendation?.explanation || recommendation?.explain
@@ -550,7 +622,7 @@ export default function JobsPage() {
                         <ul className="space-y-2">
                           {explanationLines.slice(0, 4).map((line) => (
                             <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                              <CheckCircle className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" />
+                              <CheckCircle className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" aria-hidden="true" />
                               <span>{line}</span>
                             </li>
                           ))}
@@ -590,7 +662,9 @@ export default function JobsPage() {
                                     <div className="mt-3 flex gap-2">
                                       <button
                                         onClick={() => handleRecomputeRecommendations(false)}
-                                        className="px-3 py-1 bg-yellow-100 border border-yellow-200 rounded-card text-yellow-800 text-xs font-bold"
+                                        disabled={recalcLoading}
+                                        aria-busy={recalcLoading}
+                                        className="px-3 py-1 bg-yellow-100 border border-yellow-200 rounded-card text-yellow-800 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         Re-run Recommendations
                                       </button>
@@ -621,7 +695,7 @@ export default function JobsPage() {
                                           : 'bg-primary-50 border-primary-100 text-primary-700'
                                       }`}
                                     >
-                                      {isMatched && <Check className="w-3 h-3 mr-1 text-emerald-600 flex-shrink-0" />}
+                                      {isMatched && <Check className="w-3 h-3 mr-1 text-emerald-600 flex-shrink-0" aria-hidden="true" />}
                                       {skillName}
                                     </span>
                                   )
@@ -639,7 +713,7 @@ export default function JobsPage() {
                   {selectedJob.location_city && selectedJob.location_state && (
                     <div className="bg-blue-50 border border-blue-200 rounded-card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <MapPin className="w-5 h-5 text-blue-500" />
+                        <MapPin className="w-5 h-5 text-blue-500" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Location</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.location_city}, {selectedJob.location_state}</p>
@@ -648,7 +722,7 @@ export default function JobsPage() {
                   {selectedJob.work_type && (
                     <div className="bg-green-50 border border-green-200 rounded-card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Clock className="w-5 h-5 text-green-500" />
+                        <Clock className="w-5 h-5 text-green-500" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Work Type</span>
                       </div>
                       <p className="text-sm font-bold text-ink capitalize">{selectedJob.work_type}</p>
@@ -657,7 +731,7 @@ export default function JobsPage() {
                   {selectedJob.min_experience_years !== null && selectedJob.min_experience_years !== undefined && selectedJob.min_experience_years > 0 && (
                     <div className="bg-purple-50 border border-purple-200 rounded-card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Sparkles className="w-5 h-5 text-purple-500" />
+                        <Sparkles className="w-5 h-5 text-purple-500" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Experience</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.min_experience_years}+ years</p>
@@ -666,7 +740,7 @@ export default function JobsPage() {
                   {selectedJob.min_cgpa && (
                     <div className="bg-amber-50 border border-amber-200 rounded-card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Award className="w-5 h-5 text-amber-500" />
+                        <Award className="w-5 h-5 text-amber-500" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Min CGPA</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.min_cgpa}</p>
@@ -675,7 +749,7 @@ export default function JobsPage() {
                   {selectedJob.expires_at && (
                     <div className="bg-red-50 border border-red-200 rounded-card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Clock className="w-5 h-5 text-red-500" />
+                        <Clock className="w-5 h-5 text-red-500" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Expires</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{new Date(selectedJob.expires_at).toLocaleDateString()}</p>
@@ -700,41 +774,9 @@ export default function JobsPage() {
                     Open the job application and review the required skills. To build a gap-focused study plan, complete a mock interview from your dashboard — the skill-gap analysis will generate a personalized learning path for the areas you missed.
                   </p>
                 </div>
-              </div>
-
-              <div className="sticky bottom-0 z-10 bg-surface-overlay border-t border-hairline p-6 flex gap-3 shadow-soft-sm">
-                {appliedJobIds.has(selectedJob.id) ? (
-                  <button
-                    disabled
-                    className="h-11 flex-1 inline-flex items-center justify-center gap-2 px-4 bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
-                  >
-                    <CheckCircle className="h-5 w-5 shrink-0 text-emerald-600" />
-                    <span>Applied</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => handleApply(selectedJob.id)}
-                    disabled={applyingId === selectedJob.id}
-                    aria-busy={applyingId === selectedJob.id}
-                    className="app-btn-primary inline-flex flex-1 items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {applyingId === selectedJob.id
-                      ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" />
-                      : <Send className="h-5 w-5 shrink-0" />}
-                    <span>Apply Now</span>
-                  </button>
-                )}
-                <button
-                  onClick={() => setSelectedJob(null)}
- className="app-btn-secondary"
-                >
-                  Close
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </Modal>
+      )}
 
       <BypassModal
         open={showBypassModal}

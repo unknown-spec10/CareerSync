@@ -165,6 +165,23 @@ describe('AdminUsersPage', () => {
     })
   })
 
+  it('reports a load failure once — inline banner, no duplicate toast', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/users') {
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'User directory is unavailable' } },
+        })
+      }
+      return Promise.resolve({ data: { transactions: [], total: 0 } })
+    })
+    renderPage()
+
+    const detail = await screen.findByText('User directory is unavailable')
+    // The same incident must not render twice (banner + toast).
+    expect(screen.getAllByText('User directory is unavailable')).toHaveLength(1)
+    expect(detail.closest('[role="alert"]')).not.toBeNull()
+  })
+
   it('shows a toast when the backend rejects self-deactivation', async () => {
     api.patch.mockRejectedValueOnce({
       response: { status: 400, data: { detail: 'Cannot deactivate your own account' } },

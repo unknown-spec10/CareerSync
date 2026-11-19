@@ -1,10 +1,14 @@
 import React from 'react'
-import { motion } from 'framer-motion'
 import { AlertTriangle, RefreshCw, Home, Bug } from 'lucide-react'
 
 /**
  * Error Boundary component to catch and handle React errors gracefully
  * Provides fallback UI with error details and recovery options
+ *
+ * The fallback is an alert landmark: it is rendered with the app's design
+ * tokens, receives focus on the heading when it appears, and reports errors
+ * by copying diagnostics to the clipboard with a visible confirmation —
+ * never window.alert() (the repo routes user-facing errors through the UI).
  */
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -14,22 +18,33 @@ class ErrorBoundary extends React.Component {
       error: null,
       errorInfo: null,
       errorCount: 0,
+      reportStatus: null,
     }
+    this.headingRef = React.createRef()
   }
 
-  static getDerivedStateFromError(error) {
+  static getDerivedStateFromError(_error) {
     // Update state so the next render will show the fallback UI
     return { hasError: true }
+  }
+
+  componentDidUpdate(prevProps, prevState) {
+    // Move focus to the heading when the fallback first appears. Done in
+    // componentDidUpdate (not componentDidCatch) so the heading is mounted.
+    if (!prevState.hasError && this.state.hasError) {
+      this.headingRef.current?.focus()
+    }
   }
 
   componentDidCatch(error, errorInfo) {
     // Log error details to console (in production, send to error tracking service)
     console.error('ErrorBoundary caught an error:', error, errorInfo)
-    
+
     this.setState(prevState => ({
       error,
       errorInfo,
       errorCount: prevState.errorCount + 1,
+      reportStatus: null,
     }))
 
     // In production, send to error tracking service like Sentry
@@ -43,6 +58,7 @@ class ErrorBoundary extends React.Component {
       hasError: false,
       error: null,
       errorInfo: null,
+      reportStatus: null,
     })
     
     if (this.props.onReset) {
@@ -54,17 +70,55 @@ class ErrorBoundary extends React.Component {
     window.location.href = '/'
   }
 
-  handleReportError = () => {
-    // In production, open a bug report form or send to support
-    const errorDetails = {
-      error: this.state.error?.toString(),
-      stack: this.state.error?.stack,
-      componentStack: this.state.errorInfo?.componentStack,
-      timestamp: new Date().toISOString(),
+  buildDiagnostics = () => {
+    return JSON.stringify(
+      {
+        error: this.state.error?.toString(),
+        stack: this.state.error?.stack,
+        componentStack: this.state.errorInfo?.componentStack,
+        timestamp: new Date().toISOString(),
+        url: typeof window !== 'undefined' ? window.location.href : undefined,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+      },
+      null,
+      2
+    )
+  }
+
+  copyText = async (text) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
     }
-    
-    console.log('Error Report:', errorDetails)
-    alert('Error details logged to console. In production, this would be sent to support.')
+
+    // Clipboard API unavailable (older browsers, non-secure context): fall
+    // back to a temporary selection. Never throws to the caller.
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    try {
+      return typeof document.execCommand === 'function' && document.execCommand('copy')
+    } finally {
+      document.body.removeChild(area)
+    }
+  }
+
+  handleReportError = async () => {
+    const diagnostics = this.buildDiagnostics()
+    console.log('Error Report:', diagnostics)
+
+    let copied = false
+    try {
+      copied = await this.copyText(diagnostics)
+    } catch {
+      copied = false
+    }
+
+    this.setState({ reportStatus: copied ? 'copied' : 'failed' })
   }
 
   render() {
@@ -81,39 +135,47 @@ class ErrorBoundary extends React.Component {
       // Default fallback UI
       return (
         <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-4">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="max-w-2xl w-full rounded-panel border border-hairline bg-surface-raised shadow-soft-xl overflow-hidden"
+          <div
+            role="alert"
+            className="surface-card w-full max-w-2xl overflow-hidden p-6 sm:p-8"
           >
             {/* Header */}
-            <div className="bg-gradient-to-r from-red-500 to-orange-500 p-6 text-white">
-              <div className="flex items-center gap-3">
-                <AlertTriangle className="w-8 h-8" />
-                <div>
-                  <h1 className="text-2xl font-bold">Oops! Something went wrong</h1>
-                  <p className="text-red-100 mt-1">
-                    Don't worry, we're here to help you get back on track
-                  </p>
-                </div>
+            <div className="flex items-start gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-pill bg-error/10 text-error">
+                <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="eyebrow">Something broke</p>
+                <h1
+                  ref={this.headingRef}
+                  tabIndex={-1}
+                  className="app-page-title mt-1 outline-none"
+                >
+                  Oops! Something went wrong
+                </h1>
+                <p className="app-page-subtitle">
+                  Don&apos;t worry, we&apos;re here to help you get back on track.
+                </p>
               </div>
             </div>
 
             {/* Body */}
-            <div className="p-6 space-y-6">
+            <div className="mt-6 space-y-6">
               {/* Error Message */}
-              <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 rounded-card p-4">
-                <h3 className="font-semibold text-red-900 mb-2">Error Details:</h3>
-                <p className="text-red-800 text-sm font-mono">
+              <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+                <h2 className="text-overline font-bold uppercase text-ink-subtle">
+                  Error details
+                </h2>
+                <p className="mt-2 break-words font-mono text-caption text-ink-muted">
                   {this.state.error?.toString() || 'Unknown error occurred'}
                 </p>
               </div>
 
               {/* Error Count Warning */}
               {this.state.errorCount > 1 && (
-                <div className="bg-yellow-50 dark:bg-yellow-500/10 border border-yellow-200 dark:border-yellow-500/20 rounded-card p-4">
-                  <p className="text-yellow-800 text-sm">
-                    ⚠️ This error has occurred {this.state.errorCount} times. 
+                <div className="rounded-card border border-warning/20 bg-warning/10 p-4">
+                  <p className="text-caption font-semibold text-ink">
+                    This error has occurred {this.state.errorCount} times.
                     Consider refreshing the page or going home.
                   </p>
                 </div>
@@ -122,41 +184,61 @@ class ErrorBoundary extends React.Component {
               {/* Action Buttons */}
               <div className="flex flex-wrap gap-3">
                 <button
+                  type="button"
                   onClick={this.handleReset}
                   className="app-btn-primary flex-1 min-w-[140px]"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   Try Again
                 </button>
 
                 <button
+                  type="button"
                   onClick={this.handleGoHome}
                   className="app-btn-secondary flex-1 min-w-[140px]"
                 >
-                  <Home className="w-4 h-4" />
+                  <Home className="h-4 w-4" aria-hidden="true" />
                   Go Home
                 </button>
 
                 <button
+                  type="button"
                   onClick={this.handleReportError}
-                  className="app-btn-secondary flex-1 min-w-[140px] text-amber-700 dark:text-amber-400"
+                  className="app-btn-secondary flex-1 min-w-[140px]"
                 >
-                  <Bug className="w-4 h-4" />
+                  <Bug className="h-4 w-4" aria-hidden="true" />
                   Report Bug
                 </button>
               </div>
 
+              {/* Visible confirmation that replaces the old alert() */}
+              <p
+                role="status"
+                aria-live="polite"
+                className={`text-caption font-semibold ${
+                  this.state.reportStatus === 'failed'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-green-700 dark:text-green-400'
+                } ${this.state.reportStatus ? '' : 'sr-only'}`}
+              >
+                {this.state.reportStatus === 'copied'
+                  ? 'Diagnostics copied to clipboard.'
+                  : this.state.reportStatus === 'failed'
+                    ? 'Could not copy automatically — the diagnostics are in the browser console.'
+                    : ''}
+              </p>
+
               {/* Stack Trace (Development Only) */}
               {process.env.NODE_ENV === 'development' && this.state.error?.stack && (
-                <details className="bg-surface-sunken border border-hairline rounded-card p-4">
+                <details className="rounded-card border border-hairline bg-surface-sunken p-4">
                   <summary className="cursor-pointer font-semibold text-ink-muted hover:text-ink">
                     Show Technical Details
                   </summary>
-                  <pre className="mt-3 text-xs text-ink-muted overflow-auto max-h-64 font-mono">
+                  <pre className="mt-3 max-h-64 overflow-auto font-mono text-xs text-ink-muted">
                     {this.state.error.stack}
                   </pre>
                   {this.state.errorInfo?.componentStack && (
-                    <pre className="mt-3 text-xs text-ink-muted overflow-auto max-h-64 font-mono border-t border-hairline pt-3">
+                    <pre className="mt-3 max-h-64 overflow-auto border-t border-hairline pt-3 font-mono text-xs text-ink-muted">
                       {this.state.errorInfo.componentStack}
                     </pre>
                   )}
@@ -164,9 +246,9 @@ class ErrorBoundary extends React.Component {
               )}
 
               {/* Help Text */}
-              <div className="text-sm text-ink-muted border-t border-hairline pt-4">
-                <p className="mb-2">If this problem persists, try:</p>
-                <ul className="list-disc list-inside space-y-1 ml-2">
+              <div className="border-t border-hairline pt-4 text-caption text-ink-muted">
+                <p className="mb-2 font-semibold text-ink-muted">If this problem persists, try:</p>
+                <ul className="ml-2 list-inside list-disc space-y-1">
                   <li>Clearing your browser cache and cookies</li>
                   <li>Using a different browser</li>
                   <li>Checking your internet connection</li>
@@ -174,7 +256,7 @@ class ErrorBoundary extends React.Component {
                 </ul>
               </div>
             </div>
-          </motion.div>
+          </div>
         </div>
       )
     }

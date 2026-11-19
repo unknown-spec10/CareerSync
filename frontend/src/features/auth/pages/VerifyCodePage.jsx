@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-react'
 import api from '../../../shared/api/api'
@@ -8,10 +8,22 @@ import Spinner from '../../../shared/components/Spinner'
 
 export default function VerifyCodePage() {
   const navigate = useNavigate()
-  const [email, setEmail] = useState('')
+  // Email is carried in the query string so the code screen survives a refresh
+  // or a link from the login error banner.
+  const [searchParams] = useSearchParams()
+  const [email, setEmail] = useState(() => searchParams.get('email') || '')
   const [code, setCode] = useState('')
   const [status, setStatus] = useState('idle') // idle, loading, success, error
   const [message, setMessage] = useState('')
+  // The redirect timer must not fire after the page is gone.
+  const redirectTimerRef = useRef(null)
+
+  useEffect(
+    () => () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
+    },
+    []
+  )
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -21,7 +33,7 @@ export default function VerifyCodePage() {
       const resp = await api.post('/api/auth/verify-code', { email, code })
       setStatus('success')
       setMessage(resp.data?.message || 'Email verified successfully!')
-      setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         navigate('/login', { state: { message: 'Email verified! Please login.' } })
       }, 1500)
     } catch (err) {

@@ -162,10 +162,10 @@ describe('AdminDashboardPage', () => {
     expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
   })
 
-  it('surfaces the overview failure with a toast and a retry banner', async () => {
+  it('surfaces the overview failure once, inline with a retry (no duplicate toast)', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview') {
-        return Promise.reject({ response: { status: 500, data: { detail: 'Overview unavailable' } } })
+        return Promise.reject({ response: { status: 500, data: { detail: 'Admin overview request failed' } } })
       }
       if (url === '/api/admin/audit-logs') return Promise.resolve({ data: { logs: [], total: 0 } })
       if (url === '/api/admin/config') return Promise.resolve({ data: { config: [] } })
@@ -174,10 +174,14 @@ describe('AdminDashboardPage', () => {
 
     renderPage()
 
-    const banner = await screen.findByRole('alert')
-    expect(banner).toHaveTextContent('Overview unavailable')
-    expect(banner).toHaveTextContent('Overview unavailable')
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]).toHaveTextContent('Admin overview request failed')
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
-    expect(screen.getAllByText('Overview unavailable').length).toBeGreaterThan(1)
+    // Single channel: the banner is the only report of this failure — the same
+    // message must not also be raised as a toast.
+    expect(screen.queryByRole('region', { name: /notifications/i })).not.toBeInTheDocument()
+    // A failed overview must not render misleading zero stat cards.
+    expect(screen.queryByText('Total users')).not.toBeInTheDocument()
   })
 })

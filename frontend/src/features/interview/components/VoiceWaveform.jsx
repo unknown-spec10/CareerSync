@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export default function VoiceWaveform({ stream, width = 300, height = 80 }) {
   const canvasRef = useRef(null)
@@ -126,6 +126,7 @@ export default function VoiceWaveform({ stream, width = 300, height = 80 }) {
 
       draw()
     } catch (err) {
+      // silent-ok: visualizer falls back to an animated circle; audio capture is unaffected
       console.error('Failed to initialize Web Audio Visualizer:', err)
       
       // Fallback simple CSS animation loop if Web Audio context creation fails
