@@ -1,0 +1,157 @@
+# API reference
+
+<!-- GENERATED FILE — edit the routers, then run `python scripts/docs_guard.py --write` -->
+
+Every HTTP route this service exposes, extracted from the router decorators in
+`backend/app/`. Paths are the full mounted paths; handlers live in the file recorded in
+[architecture/backend.md](../architecture/backend.md).
+
+`Auth` is read from the handler's dependency: `user` requires a valid bearer token,
+`admin` requires an admin role, `-` is public.
+
+Routes are verified against the code by `pytest tests/test_docs.py`, so this file cannot
+silently drift.
+
+## Interview
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `POST` | `/api/interview/abandon-beacon/{session_id}` | `abandon_session_beacon` | - |
+| `POST` | `/api/interview/abandon/{session_id}` | `abandon_session` | user |
+| `GET` | `/api/interview/active-session` | `check_active_session` | user |
+| `POST` | `/api/interview/answer` | `submit_answer` | user |
+| `GET` | `/api/interview/candidate-intelligence` | `get_student_candidate_intelligence` | user |
+| `GET` | `/api/interview/feedback/{question_id}` | `stream_feedback_endpoint` | user |
+| `POST` | `/api/interview/finish/{session_id}` | `finish_interview` | user |
+| `GET` | `/api/interview/hint/{answer_id}` | `stream_hint_endpoint` | user |
+| `GET` | `/api/interview/history` | `get_interview_history` | user |
+| `GET` | `/api/interview/results/{session_id}` | `get_results` | user |
+| `GET` | `/api/interview/session/{session_id}` | `get_session_state` | user |
+| `GET` | `/api/interview/session/{session_id}/questions` | `get_session_questions` | user |
+| `GET` | `/api/interview/skill-gap-analysis/{session_id}` | `skill_gap_analysis_endpoint` | user |
+| `POST` | `/api/interview/start` | `start_interview` | user |
+| `POST` | `/api/interview/transcribe` | `transcribe_audio` | user |
+
+## Learning paths
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `POST` | `/api/interview/generate-learning-path/{session_id}` | `trigger_generate_learning_path` | user |
+| `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
+| `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
+| `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
+| `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
+| `POST` | `/api/learning-paths/{path_id}/restore` | `restore_learning_path` | user |
+
+## Authentication
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `PATCH` | `/api/auth/change-password` | `change_password` | user |
+| `PATCH` | `/api/auth/deactivate` | `deactivate_account` | user |
+| `POST` | `/api/auth/forgot-password` | `forgot_password` | - |
+| `GET` | `/api/auth/google/callback` | `google_callback` | - |
+| `POST` | `/api/auth/google/exchange` | `google_exchange` | - |
+| `GET` | `/api/auth/google/login` | `google_login` | - |
+| `POST` | `/api/auth/login` | `login` | - |
+| `GET` | `/api/auth/me` | `get_current_user_info` | user |
+| `PATCH` | `/api/auth/profile` | `update_profile` | user |
+| `DELETE` | `/api/auth/profile/picture` | `delete_profile_picture` | user |
+| `POST` | `/api/auth/profile/picture` | `upload_profile_picture` | user |
+| `POST` | `/api/auth/register` | `register` | - |
+| `POST` | `/api/auth/resend-verification` | `resend_verification_email` | - |
+| `POST` | `/api/auth/reset-password` | `reset_password` | - |
+| `POST` | `/api/auth/verify-code` | `verify_code` | - |
+| `POST` | `/api/auth/verify-email` | `verify_email_disabled` | - |
+
+## Admin
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/admin/audit-logs` | `admin_list_audit_logs` | admin |
+| `GET` | `/api/admin/config` | `admin_list_config` | admin |
+| `POST` | `/api/admin/credits/adjust` | `admin_adjust_credits` | admin |
+| `GET` | `/api/admin/credits/transactions` | `admin_list_credit_transactions` | admin |
+| `GET` | `/api/admin/jobs` | `admin_list_jobs` | admin |
+| `POST` | `/api/admin/jobs/{job_id}/approve` | `admin_approve_job` | admin |
+| `POST` | `/api/admin/jobs/{job_id}/reject` | `admin_reject_job` | admin |
+| `GET` | `/api/admin/overview` | `admin_overview` | admin |
+| `GET` | `/api/admin/users` | `admin_list_users` | admin |
+| `DELETE` | `/api/admin/users/{user_id}` | `admin_delete_user` | admin |
+| `PATCH` | `/api/admin/users/{user_id}` | `admin_update_user` | admin |
+
+## Applications
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `POST` | `/api/jobs/{job_id}/apply` | `apply_to_job` | user |
+
+## Credits
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/credits/balance` | `get_credit_balance` | user |
+| `POST` | `/api/credits/downgrade` | `downgrade_to_free` | user |
+| `GET` | `/api/credits/transactions` | `get_credit_transactions` | user |
+| `POST` | `/api/credits/upgrade` | `upgrade_to_premium` | user |
+
+## Jobs
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/job/{job_id}` | `get_job_details` | - |
+| `GET` | `/api/jobs` | `get_jobs` | - |
+
+## Media
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/media/avatar/{user_id}` | `get_avatar` | user |
+
+## Static files
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/static/{file_path:path}` | `serve_static_file` | user |
+
+## Student profile and applications
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/student/applicant` | `get_current_student_applicant` | user |
+| `GET` | `/api/student/applications/jobs` | `get_student_job_applications` | user |
+| `PATCH` | `/api/student/applications/{application_id}/status` | `update_student_job_application_status` | user |
+| `GET` | `/api/student/profile` | `get_student_profile` | user |
+| `GET` | `/api/student/resume/preview` | `preview_resume` | user |
+| `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
+| `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
+
+## Recommendations
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `POST` | `/api/applicant/{applicant_id}/generate-recommendations` | `generate_recommendations_for_applicant` | user |
+| `GET` | `/api/recommendations/{applicant_id}` | `get_applicant_recommendations` | user |
+
+## Resume upload and parsing
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/applicant/{applicant_id}` | `get_applicant_details` | user |
+| `POST` | `/api/upload/resume` | `upload_resume` | user |
+| `POST` | `/parse/{applicant_id}` | `parse_applicant` | user |
+| `POST` | `/upload` | `upload_resume` | user |
+
+## Service health
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/` | `root_endpoint` | - |
+| `GET` | `/api/health` | `health_check` | - |
+| `GET` | `/api/health/deep` | `health_deep` | - |
+| `GET` | `/health` | `health_check` | - |
+| `GET` | `/health/deep` | `health_deep` | - |
+
+---
+
+**75 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

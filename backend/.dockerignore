@@ -6,6 +6,9 @@ tests/
 scripts/
 data/*
 !data/demo.db
+# The seed is gitignored, so a fresh clone has nothing to copy. This marker keeps the
+# `COPY data/` step satisfiable; the Dockerfile then bakes demo.db only if it is present.
+!data/.gitkeep
 *.md
 *.log
 .env

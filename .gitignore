@@ -10,7 +10,13 @@ build/
 develop-eggs/
 dist/
 downloads/
-data/
+# Local storage / runtime data. `data/` used to be a bare pattern here, which silently
+# ignored backend/data/ and made the image build depend on an untracked seed. Ignore the
+# contents explicitly and keep the marker file that lets `docker build` copy the directory
+# on a fresh clone.
+/data/
+backend/data/*
+!backend/data/.gitkeep
 eggs/
 .eggs/
 lib/
@@ -76,10 +82,10 @@ frontend/screenshots-premium/
 .agents/
 
 # Parser curation queue — runtime artifact (append-only per parse, local only)
-resume_pipeline/resume_pipeline/resume/unrecognized_skills_review.jsonl
+backend/app/resume/unrecognized_skills_review.jsonl
 
 # Interview Sub-Topic Taxonomy (Private)
-resume_pipeline/resume_pipeline/interview/subtopic_taxonomy.json
+backend/app/interview/subtopic_taxonomy.json
 # Codebase Indexer local index file
 .codebase_index.json
 
@@ -94,8 +100,10 @@ Thumbs.db
 # Cloud Run deploy artifacts (derived from local .env, never committed)
 deploy/cloudrun/.generated/
 
-# Seeded demo SQLite (contains production sample rows) — never commit
-resume_pipeline/data/
+# Seeded demo SQLite (contains production sample rows) — never commit.
+# The `data/` rule above already covers backend/data/. NOTE: backend/Dockerfile
+# copies data/demo.db into the image, so a fresh clone must run
+# backend/scripts/seed_demo_db.py before the API image can be built.
 
 # Local OpenCode project skills (personal, not shared)
 .opencode/
