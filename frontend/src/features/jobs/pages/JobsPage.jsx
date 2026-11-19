@@ -57,7 +57,7 @@ export default function JobsPage() {
     q: '',
     location: '',
     work_type: '',
-    sort: showApplicantFeatures ? 'relevance' : 'popular',
+    sort: showApplicantFeatures ? 'relevance' : 'recent',
   })
   const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
 
@@ -197,7 +197,7 @@ export default function JobsPage() {
       q: '',
       location: '',
       work_type: '',
-      sort: showApplicantFeatures ? 'relevance' : 'popular',
+      sort: showApplicantFeatures ? 'relevance' : 'recent',
     })
   }
 

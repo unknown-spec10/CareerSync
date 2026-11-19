@@ -29,6 +29,30 @@ router = APIRouter(prefix="/api/learning-paths", tags=["Learning Paths"])
 interview_learning_router = APIRouter(prefix="/api/interview", tags=["Interview v2"])
 
 
+# ``generate_learning_path`` reports every rejection as a bare ``ValueError`` (its
+# error channel). AGENTS.md fixes the HTTP vocabulary, so the route maps the known
+# messages onto it and leaves anything unrecognised at 400: a missing row is 404, a
+# session that is not finished is a state conflict (409), and a credit or daily-cap
+# rejection is an eligibility failure (402). Message prefixes, because the generator
+# is owned elsewhere and offers no exception types to key off.
+_VALUE_ERROR_STATUSES = (
+    ("Interview session not found.", 404),
+    ("Applicant profile not found.", 404),
+    ("Interview session is not completed yet.", 409),
+    ("Insufficient credits", 402),
+    ("Daily usage limit reached", 402),
+    ("Daily limit reached", 402),
+)
+
+
+def _value_error_status(message: str) -> int:
+    """Map the generator's rejection message to the contract's status code."""
+    for prefix, status_code in _VALUE_ERROR_STATUSES:
+        if message.startswith(prefix):
+            return status_code
+    return 400
+
+
 # ---------------------------------------------------------------------------
 # POST /api/interview/generate-learning-path/{session_id}
 # ---------------------------------------------------------------------------
@@ -59,9 +83,10 @@ def trigger_generate_learning_path(
         # reasons, so answer 402 rather than a generic 400/500.
         raise HTTPException(status_code=402, detail=str(e)) from e
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        message = str(e)
+        raise HTTPException(status_code=_value_error_status(message), detail=message) from e
     except Exception as e:
-        logger.error("Error generating learning path: %s", e)
+        logger.error("Error generating learning path: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error generating learning path.")
 
 
@@ -110,8 +135,13 @@ def get_learning_paths_by_applicant(
                         db.delete(p)
                         deleted_any = True
                         continue
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    # Best-effort GC: unreadable bookkeeping must not break the list
+                    # read, so the path stays visible instead of being purged.
+                    logger.warning(
+                        "Skipping learning-path garbage collection for path %s: "
+                        "unreadable deleted_at %r (%s).", p.id, deleted_at_str, exc,
+                    )
         active_paths.append(p)
 
     if deleted_any:

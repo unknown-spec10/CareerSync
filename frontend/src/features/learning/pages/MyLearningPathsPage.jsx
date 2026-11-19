@@ -172,7 +172,7 @@ const MyLearningPathsPage = () => {
                     <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
                         Complete mock practices to compile structured skill gap analyses and interactive roadmaps.
                     </p>
-                    <button
+                    <button type="button"
                         onClick={() => navigate('/dashboard/interview')}
                         className="app-btn-primary"
                     >
@@ -233,7 +233,7 @@ const MyLearningPathsPage = () => {
                                     {/* Action buttons list */}
                                     <div className="flex gap-2">
                                         {path.status !== 'completed' && (
-                                            <button
+                                            <button type="button"
                                                 onClick={(e) => handleMarkCompleted(e, path.id)}
                                                 title="Mark as completed"
                                                 aria-label="Mark learning path as completed"
@@ -244,7 +244,7 @@ const MyLearningPathsPage = () => {
                                                 <Check className="w-4 h-4" />
                                             </button>
                                         )}
-                                        <button
+                                        <button type="button"
                                             onClick={(e) => handleDeletePath(e, path.id)}
                                             title="Delete learning path"
                                             aria-label="Delete learning path"
@@ -293,7 +293,7 @@ const MyLearningPathsPage = () => {
                                         </p>
                                     </div>
                                     <div className="flex gap-2 border-t border-hairline pt-4 mt-2">
-                                        <button
+                                        <button type="button"
                                             onClick={(e) => handleRestorePath(e, path.id)}
                                             disabled={pendingPathIds.has(path.id)}
                                             aria-busy={pendingPathIds.has(path.id)}

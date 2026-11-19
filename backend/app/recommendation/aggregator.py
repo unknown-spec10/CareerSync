@@ -47,6 +47,8 @@ def compute_academic_fit(education_items: list, job) -> float:
 
     min_cgpa = getattr(job, "min_cgpa", None)
     if min_cgpa is not None:
+        raw_min_cgpa = min_cgpa
+        grade = None
         try:
             min_cgpa = float(min_cgpa)
             for edu in education_items:
@@ -56,8 +58,16 @@ def compute_academic_fit(education_items: list, job) -> float:
                     if float(grade) >= min_cgpa:
                         return 1.0
             return 0.5  # Has education, but doesn't meet minimum CGPA
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError) as exc:
+            # A parse error must never beat honest data: a CGPA below the minimum scores
+            # 0.5, so unreadable data scores 0.5 too instead of the 0.8 a job without a
+            # CGPA requirement gets. Narrowed to what float()/edu.get() actually raise.
+            logger.warning(
+                "Unreadable CGPA data for job %s (job min_cgpa=%r, applicant grade=%r): "
+                "%s — scoring academic fit as 0.5 (cannot verify).",
+                getattr(job, "id", None), raw_min_cgpa, grade, exc,
+            )
+            return 0.5
     return 0.8
 
 

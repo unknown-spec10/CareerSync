@@ -233,8 +233,10 @@ async def preview_resume(
                     user = candidate
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            # A token that fails to decode or lookup is an anonymous caller, not a bug —
+            # but it must not vanish silently: log once at debug with the reason.
+            logger.debug("Preview token rejected for %s: %s", request.url.path, exc)
             
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -272,8 +274,12 @@ async def preview_resume(
                     storage_client = get_storage_client()
                     signed_url = storage_client.get_file_url(upload.storage_path, expires_in=900)
                     return RedirectResponse(url=signed_url)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # The object may be missing in GCS; the local path already missed, so this
+                    # is the last lookup. Log the reason rather than reporting a bare 404.
+                    logger.warning(
+                        "GCS signed URL failed for upload %s: %s", upload.id, exc
+                    )
             raise HTTPException(status_code=404, detail="Resume file not found on server")
             
         # Determine media type/content type (PDF, docx, etc.)
@@ -358,7 +364,7 @@ async def update_student_job_application_status(
     
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
-        raise HTTPException(status_code=403, detail="Applicant profile not found")
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
         
     application = db.query(JobApplication).filter(
         JobApplication.id == application_id,
@@ -376,7 +382,8 @@ async def update_student_job_application_status(
     # Simple validation: can only accept/decline if status was 'offered'
     # or withdraw at any non-terminal state
     if status in ['accepted', 'rejected'] and old_status != 'offered':
-         raise HTTPException(status_code=400, detail="Can only accept or decline when an offer is active")
+         # The request is well-formed but conflicts with the row's current state.
+         raise HTTPException(status_code=409, detail="Can only accept or decline when an offer is active")
          
     application.status = status  # type: ignore
     application.updated_at = dt.datetime.utcnow()  # type: ignore

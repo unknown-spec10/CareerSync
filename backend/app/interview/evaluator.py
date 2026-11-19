@@ -119,15 +119,25 @@ def run_evaluation(
         # Remaining attempts within the shared 3-retry budget (results-poll
         # recovery consumes the same budget via evaluation_attempts).
         attempts_done = answer.evaluation_attempts or 0
+
+        # Copy the values the provider call needs, then end the read transaction before
+        # the network call. Holding the session open here kept SQLite's read transaction
+        # (and its write lock) for the provider's latency plus every retry sleep.
+        question_text = question.question_text
+        skill_tag = question.skill_tag
+        expected_keywords = question.expected_keywords or []
+        answer_text = answer.answer_text or ""
+        db.commit()
+
         remaining = max(1, MAX_EVAL_RETRIES - attempts_done)
         evaluation = None
         for trial in range(remaining):
             try:
                 evaluation = _evaluate_with_llm(
-                    question_text=question.question_text,
-                    answer_text=answer.answer_text or "",
-                    skill_tag=question.skill_tag,
-                    expected_keywords=question.expected_keywords or [],
+                    question_text=question_text,
+                    answer_text=answer_text,
+                    skill_tag=skill_tag,
+                    expected_keywords=expected_keywords,
                     conversation_history=history,
                     interviewer_persona=interviewer_persona,
                 )
@@ -142,6 +152,13 @@ def run_evaluation(
                     time.sleep(delay)
                     continue
                 raise
+
+        # Short write transaction: reload the row so the update lands on a live instance
+        # rather than one expired by the commit that closed the read phase.
+        answer = db.query(InterviewAnswer).filter_by(id=answer_id).first()
+        if not answer:
+            logger.error("Evaluation write skipped: answer %s no longer exists", answer_id)
+            return
 
         answer.score = evaluation.get("score", 0.0)
         answer.feedback = evaluation.get("feedback", "")

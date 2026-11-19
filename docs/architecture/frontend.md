@@ -170,7 +170,17 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     (`credits`, `user`) — that is how the header wallet and the upgrade page used to disagree.
 24. **Overlays** — every blocking overlay is `Modal`/`ConfirmDialog` (native `<dialog>`, focus trap,
     Esc, focus return). No hand-rolled `fixed inset-0` dialogs: the two that existed in the interview
-    flow are gone, and they were the only dialogs a keyboard user could not operate.
+    flow are gone, and they were the only dialogs a keyboard user could not operate. `closedby`
+    decides dismissal: `closeOnOverlayClick={false}` means no backdrop and no Esc (used for the
+    destructive quit), and `closeOnEscape` is the separate opt-in.
+25. **Buttons and labels** — every `<button>` carries an explicit `type` (`button` unless it
+    submits), and every `<label>` is associated via `htmlFor`/`id` or wraps its control.
+    `src/test/buttonType.test.js` fails the suite on the next untyped button.
+26. **Page titles** — route→title lives in one map, `src/shared/utils/routeTitles.js`; do not
+    maintain a second copy in a layout or a dashboard.
+27. **End-to-end** — `npm run test:e2e` runs the Playwright smoke spec (`e2e/`) against
+    `E2E_BASE_URL` (default `http://127.0.0.1:3000`); it self-skips when no server is reachable, so
+    it is safe in a bare checkout. It is not part of `npm test`.
 
 ## Demo honesty rules
 

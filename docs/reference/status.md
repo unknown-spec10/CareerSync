@@ -16,8 +16,8 @@ cheaply, it belongs under [Unverified](#unverified) rather than in a green colum
 
 | Command | Result |
 |---|---|
-| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **516 passed, 1 skipped**, exit 0 |
-| `npm test` (frontend, Vitest) | **313 passed across 44 files**, exit 0 |
+| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **536 passed, 1 skipped**, exit 0 |
+| `npm test` (frontend, Vitest) | **317 passed across 45 files**, exit 0 |
 | `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 75 routes, no broken references |
 | Route surface | **75 routes** across 13 routers (`docs/reference/api.md`) |
 | Schema | **29 tables**, 15 native Postgres enum types |
@@ -29,7 +29,7 @@ two dozen failures that are environment artefacts, not regressions.
 
 ## Test reality
 
-The backend suite is **green** as of this pass: 516 passed, 1 skipped, exit 0. The single skip
+The backend suite is **green** as of this pass: 536 passed, 1 skipped, 0 warnings, exit 0. The single skip
 is `tests/test_google_search.py::test_google_search_credentials`, an opt-in live Google Custom
 Search call that runs only when `RUN_LIVE_SEARCH=1` is set.
 

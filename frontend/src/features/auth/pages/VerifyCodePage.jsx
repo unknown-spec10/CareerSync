@@ -84,10 +84,11 @@ export default function VerifyCodePage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="app-label mb-2 block">Email Address</label>
+              <label htmlFor="verify-email" className="app-label mb-2 block">Email Address</label>
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                 <input
+                  id="verify-email"
                   type="email"
                   required
                   className="app-input pl-10"
@@ -99,10 +100,11 @@ export default function VerifyCodePage() {
             </div>
 
             <div>
-              <label className="app-label mb-2 block">Verification Code</label>
+              <label htmlFor="verify-code" className="app-label mb-2 block">Verification Code</label>
               <div className="relative">
                 <KeyRound className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                 <input
+                  id="verify-code"
                   type="text"
                   required
                   inputMode="numeric"
@@ -128,7 +130,7 @@ export default function VerifyCodePage() {
           </form>
 
           <div className="mt-6 space-y-3">
-            <button
+            <button type="button"
               onClick={handleResend}
               disabled={status === 'loading' || !email}
               aria-busy={status === 'loading'}

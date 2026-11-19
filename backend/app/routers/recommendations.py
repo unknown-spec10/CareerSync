@@ -153,7 +153,9 @@ async def get_applicant_recommendations(
                 "explanation": rec.explanation,
                 "explain": rec.explain,
                 "status": rec.status,
-                "is_saved": rec.is_saved if rec.is_saved is not None else False,
+                # `is_saved` was serialised here but no code path ever wrote the
+                # column, so the field was permanently false and misled the client.
+                # It is removed until a real saved-jobs write path exists.
                 "application_status": app_status_map.get(job.id),
                 "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
                 "fallback_source": rec.fallback_source,

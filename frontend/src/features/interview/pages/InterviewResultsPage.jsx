@@ -148,7 +148,7 @@ function QuestionAccordion({ item }) {
 
   return (
     <div className={`rounded-card border bg-surface-raised mb-3 shadow-soft-xs transition-all ${open ? 'border-hairline-strong shadow-soft-sm' : 'border-hairline'}`}>
-      <button
+      <button type="button"
         onClick={() => setOpen(o => !o)}
         className="w-full p-4 border-none cursor-pointer flex items-start gap-4 text-left rounded-card"
       >
@@ -229,7 +229,7 @@ function QuestionAccordion({ item }) {
                   {feedbackError ? (
                     <span className="text-red-600 font-semibold">
                       {feedbackError}{' '}
-                      <button
+                      <button type="button"
                         onClick={() => {
                           setFeedbackError(null)
                           feedbackTextRef.current = ''
@@ -271,13 +271,13 @@ export default function InterviewResultsPage() {
           <h2 className="font-display text-title text-ink mb-2">Error Loading Report</h2>
           <p className="text-body text-ink-muted mb-6">{error}</p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <button
+            <button type="button"
               onClick={retry}
               className="app-btn-primary"
             >
               Retry
             </button>
-            <button 
+            <button type="button" 
               onClick={() => navigate('/dashboard/interview')}
               className="app-btn-secondary"
             >
@@ -302,13 +302,13 @@ export default function InterviewResultsPage() {
             so far. The evaluation may still be running — you can keep waiting or go back and check later.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <button
+            <button type="button"
               onClick={retry}
               className="app-btn-primary"
             >
               Keep Waiting
             </button>
-            <button
+            <button type="button"
               onClick={() => navigate('/dashboard/interview')}
               className="app-btn-secondary"
             >
@@ -370,7 +370,7 @@ export default function InterviewResultsPage() {
             This session finished without any submitted answers, so there&apos;s nothing to score yet.
             Start a new session to get your first evaluation.
           </p>
-          <button
+          <button type="button"
             onClick={() => navigate('/dashboard/interview')}
             className="app-btn-primary w-full"
           >
@@ -396,7 +396,7 @@ export default function InterviewResultsPage() {
       <div className="max-w-container-max mx-auto">
         
         {/* Back Link */}
-        <button 
+        <button type="button" 
           onClick={() => navigate('/dashboard/interview')}
           className="inline-flex items-center gap-1 text-caption font-semibold text-ink-muted hover:text-ink transition-colors mb-6 cursor-pointer"
         >
@@ -488,7 +488,7 @@ export default function InterviewResultsPage() {
                 </div>
               </div>
               {results.study_plan && results.study_plan.trim().startsWith("{") ? (
-                <button
+                <button type="button"
                   id="open-gap-analysis-modal-btn"
                   onClick={() => setShowGapModal(true)}
                   className="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-caption font-bold rounded-card flex items-center gap-2 shadow-soft-lg shadow-emerald-600/10 transition-all hover:scale-102 active:scale-98"
@@ -497,7 +497,7 @@ export default function InterviewResultsPage() {
                   <span>View Skill Gap Diagnosis</span>
                 </button>
               ) : (
-                <button
+                <button type="button"
                   id="open-gap-analysis-modal-btn"
                   onClick={() => setShowGapModal(true)}
                   className="px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white text-caption font-bold rounded-card flex items-center gap-2 shadow-soft-lg shadow-indigo-600/10 transition-all hover:scale-102 active:scale-98"
@@ -529,13 +529,13 @@ export default function InterviewResultsPage() {
 
         {/* Action actions */}
         <div className="flex flex-col sm:flex-row gap-3 justify-center border-t border-hairline pt-6">
-          <button 
+          <button type="button" 
             onClick={() => navigate('/dashboard/interview')}
  className="app-btn-secondary"
           >
             Start New Practice
           </button>
-          <button 
+          <button type="button" 
             onClick={() => navigate('/dashboard')}
             className="app-btn-primary"
           >

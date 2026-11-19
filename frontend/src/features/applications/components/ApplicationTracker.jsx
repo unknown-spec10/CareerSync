@@ -235,7 +235,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
         {/* Actions */}
         <div className="pt-3 border-t border-hairline">
           {isInterviewing ? (
-            <button
+            <button type="button"
               onClick={() => onPrepareAI(app)}
               className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
             >
@@ -244,7 +244,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
             </button>
           ) : isOffered ? (
             <div className="flex gap-2">
-              <button
+              <button type="button"
                 onClick={() => onStatusChange(app.application_id, 'accepted')}
                 disabled={statusPending}
                 aria-busy={statusPending}
@@ -252,7 +252,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
               >
                 Accept
               </button>
-              <button
+              <button type="button"
                 onClick={() => onStatusChange(app.application_id, 'rejected')}
                 disabled={statusPending}
                 aria-busy={statusPending}

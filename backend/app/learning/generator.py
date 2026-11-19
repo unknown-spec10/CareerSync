@@ -13,6 +13,8 @@ import datetime
 import logging
 from typing import List, Dict, Any, Optional
 
+from sqlalchemy.exc import IntegrityError
+
 # ``settings`` is patched as ``gen_mod.settings`` (YOUTUBE_DATA_API_KEY) by
 # tests/test_interview_scale.py. The same object is what discovery's
 # ``get_youtube_keys`` reads, so this binding is only that patch target.
@@ -143,6 +145,56 @@ def _charge_for_path(db, applicant: Applicant, path_row: LearningPath, cost: int
         ) from e
 
 
+def _path_payload(path_row: LearningPath, *, already_exists: bool,
+                  source: Optional[str] = None) -> Dict[str, Any]:
+    """Serialise a persisted learning path for the generator's callers.
+
+    ``source`` is only present on a freshly generated path, matching the response
+    shape the route returned before this helper existed.
+    """
+    payload: Dict[str, Any] = {
+        "id": path_row.id,
+        "path_id": path_row.id,
+        "already_exists": already_exists,
+        "skill_gaps": path_row.skill_gaps,
+        "recommended_courses": path_row.recommended_courses,
+        "recommended_projects": path_row.recommended_projects,
+        "practice_problems": path_row.practice_problems,
+        "topics_outline": path_row.topics_outline,
+        "priority_skills": path_row.priority_skills,
+        "status": path_row.status,
+        "progress_percentage": path_row.progress_percentage,
+        "path": {
+            "id": path_row.id,
+            "applicant_id": path_row.applicant_id,
+            "skill_gaps": path_row.skill_gaps,
+            "recommended_courses": path_row.recommended_courses,
+            "recommended_projects": path_row.recommended_projects,
+            "practice_problems": path_row.practice_problems,
+            "topics_outline": path_row.topics_outline,
+            "priority_skills": path_row.priority_skills,
+            "status": path_row.status,
+            "progress_percentage": path_row.progress_percentage,
+        },
+    }
+    if source is not None:
+        payload["source"] = source
+    return payload
+
+
+def _existing_path_for_session(db, applicant_id: int, session_id: str) -> Optional[LearningPath]:
+    """Return the interviewer path already generated for this session, if any.
+
+    ``learning_paths.source_session_id`` is the idempotency key — a unique index
+    backs it, so at most one request can win the insert race for a session.
+    """
+    return db.query(LearningPath).filter(
+        LearningPath.applicant_id == applicant_id,
+        LearningPath.generated_from == "interview",
+        LearningPath.source_session_id == str(session_id),
+    ).first()
+
+
 def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
     """
     Orchestration controller for Learning Path Generation pipeline.
@@ -166,39 +218,13 @@ def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
         raise ValueError(msg)
         
     # 3. Session-Specific Idempotency check:
-    # Query learning paths, scan for matching session_id in skill_gaps cache metadata
-    existing_paths = db.query(LearningPath).filter(
-        LearningPath.applicant_id == applicant.id,
-        LearningPath.generated_from == "interview"
-    ).all()
-    for lp in existing_paths:
-        if lp.skill_gaps and isinstance(lp.skill_gaps, dict) and lp.skill_gaps.get("session_id") == session_id:
-            logger.info("Found cached learning path matching session_id %s, returning directly.", session_id)
-            return {
-                "id": lp.id,
-                "path_id": lp.id,
-                "already_exists": True,
-                "skill_gaps": lp.skill_gaps,
-                "recommended_courses": lp.recommended_courses,
-                "recommended_projects": lp.recommended_projects,
-                "practice_problems": lp.practice_problems,
-                "topics_outline": lp.topics_outline,
-                "priority_skills": lp.priority_skills,
-                "status": lp.status,
-                "progress_percentage": lp.progress_percentage,
-                "path": {
-                    "id": lp.id,
-                    "applicant_id": lp.applicant_id,
-                    "skill_gaps": lp.skill_gaps,
-                    "recommended_courses": lp.recommended_courses,
-                    "recommended_projects": lp.recommended_projects,
-                    "practice_problems": lp.practice_problems,
-                    "topics_outline": lp.topics_outline,
-                    "priority_skills": lp.priority_skills,
-                    "status": lp.status,
-                    "progress_percentage": lp.progress_percentage
-                }
-            }
+    # `learning_paths.source_session_id` is the key (and carries a unique index), so
+    # this is an indexed lookup rather than a scan of `skill_gaps` JSON. A concurrent
+    # request that loses the insert race is answered by the IntegrityError branch below.
+    existing_path = _existing_path_for_session(db, applicant.id, session_id)
+    if existing_path is not None:
+        logger.info("Found cached learning path matching session_id %s, returning directly.", session_id)
+        return _path_payload(existing_path, already_exists=True)
 
     # 4. Enforce 2-generations-per-day daily limit
     limit_cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
@@ -345,7 +371,23 @@ def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
     )
     
     db.add(new_lp)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two requests can pass the idempotency read together. The unique index on
+        # source_session_id lets exactly one insert win; the loser returns the winner's
+        # path instead of charging a second time. Any other IntegrityError is re-raised.
+        db.rollback()
+        existing_path = _existing_path_for_session(db, applicant.id, session_id)
+        if existing_path is None:
+            raise
+        logger.info(
+            "Learning path for session %s was created by a concurrent request (id=%d); "
+            "returning it without charging again.",
+            session_id,
+            existing_path.id,
+        )
+        return _path_payload(existing_path, already_exists=True)
     db.refresh(new_lp)
 
     # 7. Deduct credits
@@ -353,31 +395,10 @@ def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
     cost = int(config_cost.value) if config_cost else CREDIT_CONFIG.get('LEARNING_PATH_GENERATION_COST', 10)
 
     _charge_for_path(db, applicant, new_lp, cost, session_id)
-    
+
     logger.info("Successfully persisted new LearningPath record (id=%d)", new_lp.id)
-    return {
-        "id": new_lp.id,
-        "path_id": new_lp.id,
-        "already_exists": False,
-        "source": learning_path_payload.get("source", "llm_generated"),
-        "skill_gaps": new_lp.skill_gaps,
-        "recommended_courses": new_lp.recommended_courses,
-        "recommended_projects": new_lp.recommended_projects,
-        "practice_problems": new_lp.practice_problems,
-        "topics_outline": new_lp.topics_outline,
-        "priority_skills": new_lp.priority_skills,
-        "status": new_lp.status,
-        "progress_percentage": new_lp.progress_percentage,
-        "path": {
-            "id": new_lp.id,
-            "applicant_id": new_lp.applicant_id,
-            "skill_gaps": new_lp.skill_gaps,
-            "recommended_courses": new_lp.recommended_courses,
-            "recommended_projects": new_lp.recommended_projects,
-            "practice_problems": new_lp.practice_problems,
-            "topics_outline": new_lp.topics_outline,
-            "priority_skills": new_lp.priority_skills,
-            "status": new_lp.status,
-            "progress_percentage": new_lp.progress_percentage
-        }
-    }
+    return _path_payload(
+        new_lp,
+        already_exists=False,
+        source=learning_path_payload.get("source", "llm_generated"),
+    )

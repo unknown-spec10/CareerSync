@@ -59,7 +59,7 @@ export default function ResultsPage() {
             <h2 className="font-display text-title font-semibold text-red-600">Error Loading Results</h2>
           </div>
           <p className="text-ink-muted mb-4">{error}</p>
-          <button onClick={() => navigate('/')} className="app-btn-primary w-full">
+          <button type="button" onClick={() => navigate('/')} className="app-btn-primary w-full">
             Back to Home
           </button>
         </div>
@@ -89,7 +89,7 @@ export default function ResultsPage() {
           animate={{ opacity: 1, y: 0 }}
           className="mb-8"
         >
-          <button
+          <button type="button"
             onClick={() => navigate('/')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >

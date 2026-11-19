@@ -81,14 +81,14 @@ export default function Hero() {
           </p>
 
           <div className="flex flex-col items-stretch gap-3 pt-2 sm:flex-row sm:items-center">
-            <button
+            <button type="button"
               onClick={handleGetStarted}
               className="group inline-flex items-center justify-center gap-2 rounded-pill bg-primary-600 px-6 py-3.5 text-sm font-semibold text-white shadow-soft-sm transition-[transform,background-color,box-shadow] duration-300 hover:-translate-y-0.5 hover:bg-primary-700 hover:shadow-glow-primary dark:bg-primary-500 dark:hover:bg-primary-400"
             >
               <span>Get Started Free</span>
               <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
             </button>
-            <button
+            <button type="button"
               onClick={handleGetStarted}
               className="inline-flex items-center justify-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-6 py-3.5 text-sm font-semibold text-ink shadow-soft-xs transition-colors duration-300 hover:border-hairline-strong hover:bg-surface-sunken"
             >
@@ -222,7 +222,7 @@ export default function Hero() {
                 </p>
               </div>
 
-              <button
+              <button type="button"
                 onClick={handleGetStarted}
                 className="relative mt-6 w-full rounded-pill bg-primary-100 px-4 py-3 text-caption font-bold text-primary-800 shadow-soft-xs transition-colors duration-300 hover:bg-primary-200 dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
               >
@@ -328,7 +328,7 @@ export default function Hero() {
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5 credits — refreshing recommendations inside the cooldown</li>
                   </ul>
                 </div>
-                <button
+                <button type="button"
                   onClick={handleGetStarted}
                   className="mt-7 w-full rounded-pill border border-hairline bg-surface-raised px-4 py-3 text-caption font-bold text-ink shadow-soft-xs transition-colors duration-300 hover:border-hairline-strong hover:bg-surface-sunken"
                 >
@@ -353,7 +353,7 @@ export default function Hero() {
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-white" /> Switching to Pro tops your balance up to 300 right away</li>
                   </ul>
                 </div>
-                <button
+                <button type="button"
                   onClick={handleGetStarted}
                   className="relative mt-7 w-full rounded-pill bg-primary-100 px-4 py-3 text-caption font-bold text-primary-800 shadow-soft-xs transition-colors duration-300 hover:bg-primary-200 dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
                 >

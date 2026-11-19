@@ -10,6 +10,7 @@ import { loadCurrentUser, loadCredits } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
+import { routeTitleFor } from '../utils/routeTitles'
 import { useDialog } from '../hooks/useDialog'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 
@@ -18,29 +19,11 @@ import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 // the profile page, upgrade page and recommendations hook consume the same
 // entries instead of declaring their own copies of the keys.
 
-const HEADER_TITLES = {
-  '/student/dashboard': 'Dashboard',
-  '/student/applications': 'My Applications',
-  '/student/intelligence': 'AI Guru',
-  '/student/profile': 'Profile Settings',
-  '/dashboard/interview': 'Interview Prep',
-  '/dashboard/learning-paths': 'Learning Paths',
-  '/dashboard/upgrade': 'Upgrade',
-  '/dashboard/credits/transactions': 'Credit History',
-  '/admin/dashboard': 'Admin Dashboard',
-  '/admin/users': 'Users',
-  '/admin/jobs': 'Jobs',
-  '/jobs': 'Jobs',
-}
-
+// Same route labels as the browser tab (shared/utils/routeTitles); only the
+// unknown-path fallback differs here: the header shows the last path segment
+// rather than the document title's "Not found".
 function headerTitleFor(pathname) {
-  if (HEADER_TITLES[pathname]) return HEADER_TITLES[pathname]
-  if (pathname.startsWith('/dashboard/interview/results/')) return 'Interview Results'
-  if (pathname.startsWith('/dashboard/interview/')) return 'Interview Session'
-  if (pathname.startsWith('/dashboard/learning-path/')) return 'Learning Path'
-  if (pathname.startsWith('/results/')) return 'Resume Results'
-  if (pathname.startsWith('/job/')) return 'Job Details'
-  return pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || 'Dashboard'
+  return routeTitleFor(pathname) || pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || 'Dashboard'
 }
 
 export default function DashboardLayout({ children }) {
@@ -472,7 +455,7 @@ export default function DashboardLayout({ children }) {
 
         {/* Footer actions */}
         <div className="pt-md border-t border-hairline space-y-1">
-          <button
+          <button type="button"
             onClick={toggleTheme}
  className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
@@ -499,7 +482,7 @@ export default function DashboardLayout({ children }) {
             )}
           </button>
           
-          <button
+          <button type="button"
             onClick={handleLogout}
  className={`relative group/logout w-full flex items-center py-2.5 text-rose-600 dark:text-rose-400 rounded-card transition-colors text-left hover:bg-rose-50 dark:hover:bg-rose-500/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
@@ -529,7 +512,7 @@ export default function DashboardLayout({ children }) {
             
             {/* Left Header - Mobile menu trigger */}
             <div className="flex min-w-0 flex-1 items-center gap-md">
-              <button
+              <button type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
  className="md:hidden p-sm rounded-pill text-ink-muted hover:bg-surface-sunken hover:text-ink active:scale-95 transition-all"
@@ -740,7 +723,7 @@ export default function DashboardLayout({ children }) {
 
               {/* Footer (Mobile) */}
               <div className="pt-md border-t border-hairline space-y-1">
-                <button
+                <button type="button"
                   onClick={toggleTheme}
  className="w-full flex items-center gap-md px-md py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card text-left"
                 >
@@ -756,7 +739,7 @@ export default function DashboardLayout({ children }) {
                     </>
                   )}
                 </button>
-                <button
+                <button type="button"
                   onClick={() => {
                     setMobileMenuOpen(false)
                     handleLogout()

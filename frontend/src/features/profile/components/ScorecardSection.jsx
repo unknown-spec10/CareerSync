@@ -55,8 +55,9 @@ export default function ScorecardSection({
             </div>
             {/* Selector */}
             <div className="flex items-center gap-2">
-              <label className="app-label">Scoring Mode:</label>
+              <label htmlFor="scoring-mode" className="app-label">Scoring Mode:</label>
               <select
+                id="scoring-mode"
                 value={selectedJobId}
                 onChange={(e) => onSelectJob(e.target.value)}
                 className="app-input w-auto pr-8"

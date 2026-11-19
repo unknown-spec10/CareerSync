@@ -344,17 +344,6 @@ def _resolve_storage_path_root() -> Path:
 DATA_ROOT = _resolve_storage_path_root()
 
 
-VALID_JOB_STATUS_TRANSITIONS = {
-    'recommended': ['applied', 'withdrawn'],
-    'applied': ['interviewing', 'rejected', 'withdrawn'],
-    'interviewing': ['offered', 'rejected', 'withdrawn'],
-    'offered': ['accepted', 'rejected', 'withdrawn'],
-    'accepted': [],  # terminal
-    'rejected': [],  # terminal
-    'withdrawn': []  # terminal
-}
-
-
 def get_user_or_404(db: Session, user_id: int):
     """Fetch a User by id or raise 404.
 

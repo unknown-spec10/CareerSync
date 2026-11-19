@@ -38,10 +38,17 @@ async def get_jobs(
     q: Optional[str] = None,
     work_type: Optional[str] = None,
     skills: Optional[str] = None,
-    sort: Optional[str] = 'popular',
+    sort: Optional[str] = 'recent',
     db: Session = Depends(get_db)
 ):
-    """Get all active jobs with advanced search, filtering, and sorting support"""
+    """Get all active jobs with advanced search, filtering, and sorting support.
+
+    ``sort`` is one of ``recent`` (the documented default), ``relevance`` or
+    ``title``. The former ``popular`` option is gone: it ordered by
+    ``job_metadata.popularity``, and nothing in ``app/`` or ``scripts/`` ever
+    wrote a ``job_metadata`` row, so the control silently did nothing. Any
+    unknown value falls back to ``recent``.
+    """
     from sqlalchemy import or_, desc, cast, String
     from sqlalchemy.orm import joinedload
     from ..db import Job, Employer
@@ -88,13 +95,15 @@ async def get_jobs(
         for s in skill_list:
             base_query = base_query.filter(cast(Job.required_skills, String).ilike(f"%{s}%"))
             
-    # 5. Sorting
-    if sort == 'recent':
-        base_query = base_query.order_by(desc(Job.created_at))
-    elif sort == 'title':
-        base_query = base_query.order_by(Job.title.asc())
-    else:  # 'popular' or default
-        base_query = base_query.order_by(desc(Job.created_at))
+    # 5. Sorting. `relevance` keeps the applied ranking order: the public list has no
+    # persisted relevance score, so it and `recent` both order newest-first. An unknown
+    # value (including the retired `popular`) is the documented default, `recent`.
+    sort_orders = {
+        'recent': desc(Job.created_at),
+        'relevance': desc(Job.created_at),
+        'title': Job.title.asc(),
+    }
+    base_query = base_query.order_by(sort_orders.get(sort or '', sort_orders['recent']))
         
     total_count = base_query.count()
     results = base_query.offset(skip).limit(limit).all()
@@ -169,7 +178,8 @@ async def get_job_details(job_id: int, db: Session = Depends(get_db)):
             "location_city": employer.location_city if employer else None
         } if employer else None,
         "metadata": {
-            "tags": metadata.tags if metadata else [],
-            "popularity": float(metadata.popularity) if metadata and metadata.popularity is not None else 0.0  # type: ignore
+            # `popularity` is no longer served: nothing writes `job_metadata`, so the value was
+            # always 0.0 and the "popular" sort built on it did nothing (see the retired sort).
+            "tags": metadata.tags if metadata else []
         } if metadata else None
     }

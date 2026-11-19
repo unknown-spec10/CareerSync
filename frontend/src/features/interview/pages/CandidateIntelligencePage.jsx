@@ -128,7 +128,7 @@ export default function CandidateIntelligencePage() {
             <p className="text-body text-ink-muted mb-8 max-w-md mx-auto leading-relaxed">
               Complete mock interview sessions to initiate candidate pattern intelligence. The system will automatically build a deep, multidimensional analysis of your technical vocabulary, context habits, and pressure responses.
             </p>
-            <button
+            <button type="button"
               onClick={() => navigate('/dashboard/interview')}
               className="app-btn-primary inline-flex items-center justify-center gap-2"
             >

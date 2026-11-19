@@ -119,6 +119,21 @@ describe('TransactionHistoryPage', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 
+  it('re-fetches the mounted page through the Refresh control', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({ data: [transactions[0]] })
+    api.get.mockResolvedValueOnce({ data: [transactions[1]] })
+
+    renderPage()
+    await screen.findByText('Full Interview')
+
+    await user.click(screen.getByRole('button', { name: /^refresh$/i }))
+
+    expect(await screen.findByText('Weekly Refill')).toBeInTheDocument()
+    expect(screen.queryByText('Full Interview')).not.toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
   it('renders the genuine empty state for a successful empty response', async () => {
     api.get.mockResolvedValue({ data: [] })
 

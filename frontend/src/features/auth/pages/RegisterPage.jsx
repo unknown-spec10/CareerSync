@@ -221,12 +221,13 @@ export default function RegisterPage() {
 
               <form onSubmit={handleVerifyCode} className="space-y-4">
                 <div>
-                  <label className="app-label mb-2 block">
+                  <label htmlFor="verify-code" className="app-label mb-2 block">
                     Verification Code
                   </label>
                   <div className="relative">
                     <KeyRound className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                     <input
+                      id="verify-code"
                       type="text"
                       required
                       maxLength="6"
@@ -276,10 +277,11 @@ export default function RegisterPage() {
 
               {/* Full Name */}
               <div>
-                <label className="app-label mb-2 block">Full Name</label>
+                <label htmlFor="register-name" className="app-label mb-2 block">Full Name</label>
                 <div className="relative">
                   <User className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                   <input
+                    id="register-name"
                     type="text"
                     required
                     placeholder="Jane Smith"
@@ -292,10 +294,11 @@ export default function RegisterPage() {
 
               {/* Email */}
               <div>
-                <label className="app-label mb-2 block">Email Address</label>
+                <label htmlFor="register-email" className="app-label mb-2 block">Email Address</label>
                 <div className="relative">
                   <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                   <input
+                    id="register-email"
                     type="email"
                     required
                     placeholder="you@example.com"
@@ -308,10 +311,11 @@ export default function RegisterPage() {
 
               {/* Password */}
               <div>
-                <label className="app-label mb-2 block">Password</label>
+                <label htmlFor="register-password" className="app-label mb-2 block">Password</label>
                 <div className="relative">
                   <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                   <input
+                    id="register-password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength="8"
@@ -332,12 +336,13 @@ export default function RegisterPage() {
 
               {/* Phone (Optional) */}
               <div>
-                <label className="app-label mb-2 block">
+                <label htmlFor="register-phone" className="app-label mb-2 block">
                   Phone <span className="text-ink-subtle font-normal">(Optional)</span>
                 </label>
                 <div className="relative">
                   <Phone className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                   <input
+                    id="register-phone"
                     type="tel"
                     placeholder="+91 99999 00000"
                     className="app-input pl-12"

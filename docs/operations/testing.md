@@ -36,7 +36,7 @@ npm test
 | `SECRET_KEY` (32+ chars) | JWT signing key | yes for stable tokens; without it `backend/app/auth.py` signs with a per-process ephemeral key |
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
-Measured 2026-11-18, Python 3.12, venv from `backend/requirements-dev.txt`: **516 passed,
+Measured 2026-11-18, Python 3.12, venv from `backend/requirements-dev.txt`: **536 passed,
 1 skipped**, exit 0, in about 1m50s. The skip is
 `tests/test_google_search.py::test_google_search_credentials`, a live Google Custom Search
 call that only runs when `RUN_LIVE_SEARCH=1` is set — it is an integration probe, not part of
@@ -55,7 +55,7 @@ quoting.
 
 ## Backend suites
 
-64 suite files (excluding the live-key `test_api.py`), all in `backend/tests/`. Adding
+-1 suite files (excluding the live-key `test_api.py`), all in `backend/tests/`. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
 `app.interview` package initialiser imported the learning router back — so single-module runs
 were unreliable until that cycle was removed; `pytest tests/test_learning_path.py` alone now
@@ -124,6 +124,25 @@ collects and passes.
 | `probe_semantic_indexing_strategy.py` | Interactive CLI probe; collects zero tests and must be run by hand |
 | `probe_smtp_password_reset.py` | SMTP probe script; same |
 
+## Backend test configuration
+
+`backend/pytest.ini` is the single place the run is configured:
+
+- `testpaths = tests`, `addopts = -ra --strict-markers` — an unregistered marker fails the run instead
+  of being silently ignored (that is how `@pytest.mark.integration` used to pass unnoticed).
+- `asyncio_mode = strict` with a function-scoped default loop, so an `async def` test without the
+  marker is an error rather than a skip.
+- `filterwarnings` **errors** on the two deprecations that are a one-file fix (pydantic class
+  `Config`, FastAPI `on_event`), so they cannot come back; it ignores the Python 3.12 `utcnow`
+  deprecation with a comment naming the 119-call-site follow-up, and ignores SQLAlchemy's
+  third-party bulk-DELETE `SAWarning`.
+- A full run reports **0 warnings** (it reported ~3,810 before this file existed).
+
+## End-to-end smoke
+
+`cd frontend; npm run test:e2e` runs `e2e/login.spec.js` through Playwright against
+`E2E_BASE_URL` (default `http://127.0.0.1:3000`). It asserts the login form renders and self-skips
+when no server is reachable, so it is safe in a bare checkout. It is **not** part of `npm test`.
 ## Frontend audits (not part of `npm test`)
 
 Two auditors exist because a full test suite can be green while the UI reports the same incident twice or
@@ -153,7 +172,7 @@ change what the page claims.
 sit next to the code they cover. The `@` alias to `src/` exists in this config only —
 application code uses relative imports.
 
-Measured: **44 files, 313 tests, about 72 seconds** (re-run `npm test` to confirm; the counts move as
+Measured: **45 files, 317 tests, about 87 seconds** (re-run `npm test` to confirm; the counts move as
 coverage is added). Coverage is shared utilities (`api.test.js` pins the axios instance: bearer
 header, FormData content type, 401 redirect; `apiError.test.js` pins the one-string error contract;
 `logout.test.js` pins that logout clears memory, session mirror and header) and every routed
@@ -168,6 +187,11 @@ and hooks that drive them (`Modal`/`ConfirmDialog`, toast, skill-gap modal, `use
 the `no-restricted-syntax` surface ban). A deliberately-omitted hook dependency needs a one-line
 `// eslint-disable-next-line react-hooks/exhaustive-deps -- <reason>`; there are 11 such comments,
 each justified in place.
+
+Browser smoke (`npm run test:e2e`) runs `frontend/e2e/` through Playwright against an
+already-running app: `E2E_BASE_URL` overrides the default `http://127.0.0.1:3000`, and each
+spec skips itself when nothing is listening, so it is safe on a clean machine. The
+`audit:failures` browser audit uses the same `playwright` dependency.
 
 ## Mocking and fixtures
 

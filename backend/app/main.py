@@ -6,6 +6,8 @@ creates the FastAPI application, wires middleware/CORS, runs startup/shutdown
 events and registers routers. Shared helpers are re-exported from
 :mod:`app.routers.deps` for backward compatibility.
 """
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import logging
@@ -39,10 +41,61 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Bring the database up and seed the small, idempotent startup state."""
+    try:
+        # Validate environment variables first
+        validate_env()
+        logger.info("Database backend: %s (%s)", settings.DB_BACKEND, settings.SQLITE_PATH)
+
+        # Demo profile: one SQLite file, restored by docker-entrypoint.py at boot.
+        # There is no database server to provision and no migration chain, so the
+        # schema comes straight from the models. Postgres dialects are still
+        # supported by the model layer, but nothing in this profile opens one.
+        from .db import init_db
+
+        init_db()
+        logger.info("SQLite demo database ready at %s", settings.SQLITE_PATH)
+
+        # Additive schema repairs that create_all() cannot perform: columns added after the
+        # demo snapshot was baked, and the uploads index that used to be globally unique.
+        from .db.helpers import ensure_schema_shims
+
+        ensure_schema_shims()
+
+        # Admin seeding from env (idempotent; no-op unless both set; never logs values).
+        try:
+            from .admin_seed import seed_admin_from_env
+            seed_admin_from_env()
+        except Exception as e:
+            logger.warning(f"Admin seeding skipped: {e}")
+
+        # Job expiry sweep: transition approved jobs whose expires_at has
+        # passed out of the active set (public listings also filter by date,
+        # so this is a consistency measure, not a correctness dependency).
+        try:
+            from .background_tasks import cleanup_expired_jobs_async
+            expired_count = cleanup_expired_jobs_async()
+            if expired_count:
+                logger.info(f"✓ Startup job-expiry sweep marked {expired_count} job(s) as expired")
+        except Exception as e:
+            logger.warning(f"Startup job-expiry sweep failed: {e}")
+
+    except Exception as e:
+        logger.error(f"Database initialization failed: {e}")
+        raise
+
+    yield
+
+    logger.info("Application shutdown completed")
+
+
 app = FastAPI(
     title="Career Guidance AI API",
     description="AI-powered resume parsing and career recommendation system",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Parse allowed origins from config (comma-separated string)
@@ -163,59 +216,6 @@ def health_deep():
     status_code = 200 if (db_ok and storage_ok) else 503
     _deep_health_cache.update(at=now, payload=payload, status=status_code)
     return JSONResponse(payload, status_code=status_code)
-
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Bring the database up and seed the small, idempotent startup state."""
-    try:
-        # Validate environment variables first
-        validate_env()
-        logger.info("Database backend: %s (%s)", settings.DB_BACKEND, settings.SQLITE_PATH)
-
-        # Demo profile: one SQLite file, restored by docker-entrypoint.py at boot.
-        # There is no database server to provision and no migration chain, so the
-        # schema comes straight from the models. Postgres dialects are still
-        # supported by the model layer, but nothing in this profile opens one.
-        from .db import init_db
-
-        init_db()
-        logger.info("SQLite demo database ready at %s", settings.SQLITE_PATH)
-
-        # Additive schema repairs that create_all() cannot perform: columns added after the
-        # demo snapshot was baked, and the uploads index that used to be globally unique.
-        from .db.helpers import ensure_schema_shims
-
-        ensure_schema_shims()
-
-        # Admin seeding from env (idempotent; no-op unless both set; never logs values).
-        try:
-            from .admin_seed import seed_admin_from_env
-            seed_admin_from_env()
-        except Exception as e:
-            logger.warning(f"Admin seeding skipped: {e}")
-
-        # Job expiry sweep: transition approved jobs whose expires_at has
-        # passed out of the active set (public listings also filter by date,
-        # so this is a consistency measure, not a correctness dependency).
-        try:
-            from .background_tasks import cleanup_expired_jobs_async
-            expired_count = cleanup_expired_jobs_async()
-            if expired_count:
-                logger.info(f"✓ Startup job-expiry sweep marked {expired_count} job(s) as expired")
-        except Exception as e:
-            logger.warning(f"Startup job-expiry sweep failed: {e}")
-
-    except Exception as e:
-        logger.error(f"Database initialization failed: {e}")
-        raise
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Graceful shutdown - cleanup"""
-    logger.info("Application shutdown completed")
 
 
 # Local development entrypoint (reads host/port from .env via settings)

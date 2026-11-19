@@ -195,7 +195,7 @@ const LearningPathPage = () => {
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <div className="mb-12">
-          <button
+          <button type="button"
             onClick={() => navigate(-1)}
             className="text-ink-muted hover:text-ink mb-4 flex items-center text-caption font-medium transition-colors"
           >
@@ -397,14 +397,14 @@ const LearningPathPage = () => {
 
         {/* Action Buttons */}
         <div className="mt-12 flex gap-4 justify-center">
-          <button
+          <button type="button"
             onClick={() => navigate('/dashboard')}
             className="app-btn-primary"
           >
             Back to Dashboard
           </button>
           {learningPath?.status !== 'completed' && (
-            <button
+            <button type="button"
               onClick={handleMarkCompleted}
               disabled={completing}
               aria-busy={completing}
@@ -414,7 +414,7 @@ const LearningPathPage = () => {
               <span>Mark Finished</span>
             </button>
           )}
-          <button
+          <button type="button"
             onClick={() => navigate('/jobs')}
             className="app-btn-secondary"
           >

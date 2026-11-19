@@ -304,7 +304,7 @@ export default function StudentDashboard() {
           </p>
         </div>
         <div>
-          <button 
+          <button type="button" 
             onClick={() => setShowUploadForm(true)}
             className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2"
           >
@@ -347,7 +347,7 @@ export default function StudentDashboard() {
             <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
               Upload your resume so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
             </p>
-            <button 
+            <button type="button" 
               onClick={() => setShowUploadForm(true)} 
               className="app-btn-primary"
             >
@@ -453,7 +453,7 @@ export default function StudentDashboard() {
                   <div className="flex flex-col gap-sm">
                     {recommendations.slice(0, 10).map(renderRecommendationCard)}
                   </div>
-                  <button
+                  <button type="button"
                     onClick={() => navigate('/jobs')}
                     className="w-full py-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
                   >
@@ -492,7 +492,7 @@ export default function StudentDashboard() {
               <p className="font-body text-caption text-ink-muted mb-md leading-relaxed">
                 Your communication index is climbing! The AI recommends practicing behavioral questions and system scalability concepts.
               </p>
-              <button 
+              <button type="button" 
                 onClick={() => navigate('/dashboard/interview')}
                 className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2"
               >

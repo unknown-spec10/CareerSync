@@ -394,11 +394,12 @@ def test_application_status_refuses_illegal_transitions(env):
         "accepted, rejected, or withdrawn"
     )
 
-    # Legal vocabulary, illegal transition: an offer was never made.
+    # Legal vocabulary, illegal transition: an offer was never made. The request is
+    # well-formed but conflicts with the row's state, so the contract says 409.
     too_early = client.patch(
         f"/api/student/applications/{application_id}/status", json="accepted"
     )
-    assert too_early.status_code == 400
+    assert too_early.status_code == 409
     assert too_early.json()["detail"] == (
         "Can only accept or decline when an offer is active"
     )

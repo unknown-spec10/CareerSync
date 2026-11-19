@@ -184,7 +184,7 @@ export default function InterviewPage() {
               A network error stopped us checking your resume. You can still try starting — the server will confirm.
             </p>
           </div>
-          <button onClick={handleRetryProfile} className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-card text-xs font-bold transition-colors cursor-pointer flex-shrink-0">
+          <button type="button" onClick={handleRetryProfile} className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-card text-xs font-bold transition-colors cursor-pointer flex-shrink-0">
             Retry
           </button>
         </div>
@@ -210,7 +210,7 @@ export default function InterviewPage() {
             <h4 className="font-body text-caption font-bold text-primary">Active session in progress</h4>
             <p className="text-xs text-ink-muted mt-0.5">You have a pending mock session created recently.</p>
           </div>
-          <button 
+          <button type="button" 
             onClick={handleResumeSession}
             className="app-btn-primary app-btn-sm"
           >
@@ -236,13 +236,13 @@ export default function InterviewPage() {
               
               {/* Type Selection */}
               <div>
-                <label className="app-label block mb-sm">Interview Type</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
+                <span id="interview-type-label" className="app-label block mb-sm">Interview Type</span>
+                <div role="group" aria-labelledby="interview-type-label" className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
                   {INTERVIEW_TYPES.map(type => {
                     const active = config.interview_type === type.id
                     const Icon = type.icon
                     return (
-                      <button
+                      <button type="button"
                         key={type.id}
                         onClick={() => setConfig(prev => ({ ...prev, interview_type: type.id }))}
                         className={`p-md rounded-card text-left border transition-all cursor-pointer flex gap-3 ${
@@ -266,13 +266,13 @@ export default function InterviewPage() {
 
               {/* Persona Selection */}
               <div>
-                <label className="app-label block mb-sm">Coach Persona</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-sm">
+                <span id="coach-persona-label" className="app-label block mb-sm">Coach Persona</span>
+                <div role="group" aria-labelledby="coach-persona-label" className="grid grid-cols-1 sm:grid-cols-3 gap-sm">
                   {PERSONAS.map(p => {
                     const active = config.interviewer_persona === p.id
                     const Icon = p.icon
                     return (
-                      <button
+                      <button type="button"
                         key={p.id}
                         onClick={() => setConfig(prev => ({ ...prev, interviewer_persona: p.id }))}
                         className={`p-md rounded-card text-left border transition-all cursor-pointer ${
@@ -295,12 +295,12 @@ export default function InterviewPage() {
 
               {/* Difficulty Selection */}
               <div>
-                <label className="app-label block mb-sm">Complexity Level</label>
-                <div className="grid grid-cols-3 gap-sm">
+                <span id="complexity-level-label" className="app-label block mb-sm">Complexity Level</span>
+                <div role="group" aria-labelledby="complexity-level-label" className="grid grid-cols-3 gap-sm">
                   {DIFFICULTIES.map(diff => {
                     const active = config.difficulty === diff.id
                     return (
-                      <button
+                      <button type="button"
                         key={diff.id}
                         onClick={() => setConfig(prev => ({ ...prev, difficulty: diff.id }))}
                         className={`p-sm rounded-card text-center border transition-all cursor-pointer flex flex-col items-center justify-center ${
@@ -322,8 +322,9 @@ export default function InterviewPage() {
                 
                 {/* Topic Focus */}
                 <div>
-                  <label className="app-label block mb-xs">Sub-topic Focus (Optional)</label>
+                  <label htmlFor="topic-focus" className="app-label block mb-xs">Sub-topic Focus (Optional)</label>
                   <input
+                    id="topic-focus"
                     type="text"
                     name="topic_focus"
                     placeholder="e.g. system design, async loops, STAR behavioral"
@@ -335,8 +336,8 @@ export default function InterviewPage() {
 
                 {/* Question Count Selection */}
                 <div>
-                  <label className="app-label block mb-xs">Question Count</label>
-                  <div className="flex bg-surface-sunken rounded-card p-0.5 border border-hairline">
+                  <span id="question-count-label" className="app-label block mb-xs">Question Count</span>
+                  <div role="group" aria-labelledby="question-count-label" className="flex bg-surface-sunken rounded-card p-0.5 border border-hairline">
                     {QUESTION_COUNTS.map(cnt => (
                       <button
                         key={cnt}
@@ -390,7 +391,7 @@ export default function InterviewPage() {
             <p className="text-[11px] text-ink-subtle leading-normal my-sm">
               Estimated duration: {config.num_questions * 3} minutes.
             </p>
-            <button
+            <button type="button"
               onClick={handleStart}
               disabled={isStarting || resumeStatus === 'missing'}
               aria-busy={isStarting}
@@ -458,7 +459,7 @@ export default function InterviewPage() {
                             <span className="block text-[8px] text-ink-subtle uppercase tracking-wider font-semibold">Score</span>
                           </div>
                         )}
-                        <button
+                        <button type="button"
                           onClick={() => {
                             if (session.status?.toLowerCase() === 'completed') {
                               navigate(`/dashboard/interview/results/${session.session_id}`)

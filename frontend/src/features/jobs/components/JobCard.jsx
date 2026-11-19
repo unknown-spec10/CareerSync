@@ -192,7 +192,7 @@ const JobCard = React.memo(({
 
       <div className="mt-auto pt-4 border-t border-hairline flex flex-col gap-2">
         <div className="flex gap-2 w-full">
-          <button
+          <button type="button"
             onClick={handleOpenDetails}
             className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
           >
@@ -200,7 +200,7 @@ const JobCard = React.memo(({
           </button>
 
           {isApplied ? (
-            <button
+            <button type="button"
               disabled
               className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
             >
@@ -208,7 +208,7 @@ const JobCard = React.memo(({
               Applied
             </button>
           ) : (
-            <button
+            <button type="button"
               onClick={() => onApply(job.id)}
               disabled={isApplying}
               aria-busy={isApplying}
@@ -223,7 +223,7 @@ const JobCard = React.memo(({
         </div>
 
         {!showApplicantFeatures && (
-          <button
+          <button type="button"
             onClick={handleOpenDetails}
             className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
           >

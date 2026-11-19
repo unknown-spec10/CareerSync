@@ -9,6 +9,7 @@
     "lint": "eslint . --ext js,jsx --max-warnings 0",
     "test": "vitest run --config vitest.config.mjs",
     "test:watch": "vitest --config vitest.config.mjs",
+    "test:e2e": "playwright test --config playwright.config.js",
     "audit:feedback": "node scripts/audit-ui-feedback.mjs",
     "audit:failures": "node scripts/audit-failure-modes.mjs"
   },

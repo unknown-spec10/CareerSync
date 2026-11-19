@@ -183,6 +183,14 @@ class LearningPath(Base):
     applicant = relationship('Applicant', back_populates='learning_paths')
     job = relationship('Job', back_populates='learning_paths')
 
+    __table_args__ = (
+        # One learning path per source interview session. The generator reads this
+        # column for idempotency; the unique index is what makes a concurrent second
+        # request lose the insert instead of persisting (and charging) a duplicate.
+        # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
+        Index('uq_learning_paths_source_session_id', 'source_session_id', unique=True),
+    )
+
 
 # ============================================================
 # EMPLOYER INTERVIEW SCHEDULING / FEEDBACK TABLES

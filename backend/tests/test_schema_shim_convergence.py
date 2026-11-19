@@ -2,11 +2,11 @@
 
 Three guarantees are pinned here:
 
-* a fresh ``create_all`` database already carries the three uniqueness
+* a fresh ``create_all`` database already carries the four uniqueness
   constraints the app depends on (``uploads`` applicant+hash,
-  ``job_recommendations`` applicant+job, ``applicants`` user) and the
-  ``users.login_subject`` index Google login filters on, instead of relying on
-  the startup shim to add them later;
+  ``job_recommendations`` applicant+job, ``learning_paths`` source session,
+  ``applicants`` user) and the ``users.login_subject`` index Google login
+  filters on, instead of relying on the startup shim to add them later;
 * ``ensure_schema_shims`` is idempotent and, on a database built by
   ``create_all``, a no-op: same index set before and after;
 * the eleven settings the audit flagged as inert are gone from ``Settings`` —
@@ -51,6 +51,7 @@ KEPT_SETTING_WITH_A_READER = "SEMANTIC_SIMILARITY_THRESHOLD"
 REQUIRED_INDEXES = {
     "uploads": "uq_uploads_applicant_file_hash",
     "job_recommendations": "uq_job_recommendations_applicant_job",
+    "learning_paths": "uq_learning_paths_source_session_id",
     "users": "ix_users_login_subject",
     "applicants": "uq_applicants_user_id",
 }
@@ -58,6 +59,7 @@ REQUIRED_INDEXES = {
 UNIQUE_INDEXES = {
     "uploads": "uq_uploads_applicant_file_hash",
     "job_recommendations": "uq_job_recommendations_applicant_job",
+    "learning_paths": "uq_learning_paths_source_session_id",
     "applicants": "uq_applicants_user_id",
 }
 

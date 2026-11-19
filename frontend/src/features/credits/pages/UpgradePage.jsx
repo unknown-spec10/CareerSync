@@ -164,7 +164,7 @@ export default function UpgradePage() {
               </div>
 
               {balance?.is_premium ? (
-                <button
+                <button type="button"
                   onClick={handleDowngrade}
                   disabled={processing}
                   aria-busy={processing}
@@ -174,7 +174,7 @@ export default function UpgradePage() {
                   <span>Switch to Free Tier</span>
                 </button>
               ) : (
-                <button
+                <button type="button"
                   disabled
                   className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
                 >
@@ -233,14 +233,14 @@ export default function UpgradePage() {
               </div>
 
               {balance?.is_premium ? (
-                <button
+                <button type="button"
                   disabled
                   className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
                 >
                   <span>Pro Plan Activated</span>
                 </button>
               ) : (
-                <button
+                <button type="button"
                   onClick={handleUpgrade}
                   disabled={processing}
                   aria-busy={processing}

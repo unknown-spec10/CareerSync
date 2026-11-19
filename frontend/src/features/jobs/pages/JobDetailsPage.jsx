@@ -195,7 +195,7 @@ export default function JobDetailsPage() {
           animate={{ opacity: 1, y: 0 }}
           className="mb-8"
         >
-          <button
+          <button type="button"
             onClick={() => navigate('/jobs')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
@@ -452,7 +452,7 @@ export default function JobDetailsPage() {
               transition={{ delay: 0.7 }}
             >
               {hasApplied ? (
-                <button
+                <button type="button"
                   disabled
                   className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
                 >
@@ -460,7 +460,7 @@ export default function JobDetailsPage() {
                   Applied for this Position
                 </button>
               ) : (
-                <button
+                <button type="button"
                   onClick={handleApply}
                   disabled={applying}
                   aria-busy={applying}

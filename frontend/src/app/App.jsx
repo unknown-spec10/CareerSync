@@ -11,6 +11,7 @@ import LoadingTransition from '../shared/components/LoadingTransition'
 import api from '../shared/api/api'
 import secureStorage from '../shared/utils/secureStorage'
 import { getAuthToken } from '../shared/utils/authToken'
+import { routeTitleFor } from '../shared/utils/routeTitles'
 import DashboardLayout from '../shared/components/DashboardLayout'
 import { useTheme } from '../shared/hooks/useTheme'
 import { useDocumentTitle } from '../shared/hooks/useDocumentTitle'
@@ -42,40 +43,11 @@ const AdminDashboardPage = lazy(() => import('../features/admin/pages/AdminDashb
 const AdminUsersPage = lazy(() => import('../features/admin/pages/AdminUsersPage'))
 const AdminJobsPage = lazy(() => import('../features/admin/pages/AdminJobsPage'))
 
-// Route table for the browser tab title. Exact paths first, then the dynamic
-// families; anything unlisted is an honest "Not found" rather than a stale
-// title from the previous route.
-const ROUTE_TITLES = {
-  '/': 'Home',
-  '/login': 'Sign in',
-  '/register': 'Create account',
-  '/verify-code': 'Verify email',
-  '/resend-verification': 'Verify email',
-  '/forgot-password': 'Forgot password',
-  '/reset-password': 'Reset password',
-  '/jobs': 'Jobs',
-  '/student/dashboard': 'Dashboard',
-  '/student/intelligence': 'AI Guru',
-  '/student/profile': 'Profile Settings',
-  '/student/applications': 'My Applications',
-  '/dashboard': 'Dashboard',
-  '/dashboard/interview': 'Interview Prep',
-  '/dashboard/learning-paths': 'Learning Paths',
-  '/dashboard/credits/transactions': 'Credit History',
-  '/dashboard/upgrade': 'Upgrade',
-  '/admin/dashboard': 'Admin Dashboard',
-  '/admin/users': 'Users',
-  '/admin/jobs': 'Jobs',
-}
-
+// Route labels live in `shared/utils/routeTitles` so the dashboard header and
+// this tab title cannot drift. Anything unlisted is an honest "Not found"
+// rather than a stale title from the previous route.
 function documentTitleFor(pathname) {
-  if (ROUTE_TITLES[pathname]) return ROUTE_TITLES[pathname]
-  if (pathname.startsWith('/job/')) return 'Job Details'
-  if (pathname.startsWith('/results/')) return 'Resume Results'
-  if (pathname.startsWith('/dashboard/interview/results/')) return 'Interview Results'
-  if (pathname.startsWith('/dashboard/interview/')) return 'Interview Session'
-  if (pathname.startsWith('/dashboard/learning-path/')) return 'Learning Path'
-  return 'Not found'
+  return routeTitleFor(pathname) || 'Not found'
 }
 
 function HomePage() {

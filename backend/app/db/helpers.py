@@ -196,6 +196,13 @@ def ensure_schema_shims(target_engine=None) -> None:
         "(SELECT MAX(id) FROM job_recommendations GROUP BY applicant_id, job_id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_job_recommendations_applicant_job "
         "ON job_recommendations (applicant_id, job_id)",
+        # One learning path per interview session. The generator used to find an
+        # existing path by scanning skill_gaps JSON, which let two concurrent requests
+        # both generate and charge; it now reads source_session_id and relies on this
+        # index to reject the loser's insert. NULL is allowed and repeats freely, so
+        # paths generated from other sources are unaffected.
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_learning_paths_source_session_id "
+        "ON learning_paths (source_session_id)",
         # One applicant profile per user. Partial, because `user_id` is nullable and legacy
         # rows without an owner must survive. The model declares the same index, so a fresh
         # database gets it from create_all and an existing one gets it here.

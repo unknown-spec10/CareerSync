@@ -8,9 +8,10 @@ from the former monolithic ``router.py``.
 """
 import logging
 import uuid
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
@@ -55,6 +56,48 @@ from .service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/interview", tags=["Interview v2"])
+
+
+def _growth_context(applicant_id: int, db: DBSession) -> Tuple[List[str], List[str]]:
+    """Return (weak skills, missing concepts) from the applicant's completed sessions.
+
+    Extracted from ``start_interview`` so the query count can be measured directly.
+    ``get_weak_skills_for_sessions`` is the one owner of the skill aggregation; its
+    answer→question access is eager-loaded there, so the statement count is constant
+    in the number of past answers (it used to lazy-load a question per answer).
+    """
+    past_sessions = (
+        db.query(InterviewSession)
+        .filter(
+            InterviewSession.applicant_id == applicant_id,
+            InterviewSession.status == "completed",
+        )
+        .all()
+    )
+    if not past_sessions:
+        return [], []
+
+    past_session_ids = [s.id for s in past_sessions]
+    past_answers = (
+        db.query(InterviewAnswer)
+        .join(InterviewQuestion, InterviewAnswer.question_id == InterviewQuestion.id)
+        .filter(
+            InterviewAnswer.session_id.in_(past_session_ids),
+            InterviewAnswer.status == "evaluated",
+            InterviewAnswer.score.isnot(None),
+        )
+        .all()
+    )
+
+    # Aggregate missing concepts; weak-skill aggregation has one owner in
+    # `interview.service` and is driven by the configured threshold there.
+    past_weak_skills = get_weak_skills_for_sessions(past_session_ids, db, limit=5)
+    past_missing_concepts: List[str] = []
+    for a in past_answers:
+        if a.missing_concepts:
+            past_missing_concepts.extend(a.missing_concepts)
+
+    return past_weak_skills, list(set(past_missing_concepts))[:10]
 
 
 # POST /api/interview/start
@@ -121,39 +164,7 @@ def start_interview(
     context = build_session_context(parsed_record.normalized or {})
 
     # --- Load past evaluations to focus on weak areas (Growth-oriented) ---
-    past_sessions = (
-        db.query(InterviewSession)
-        .filter(
-            InterviewSession.applicant_id == applicant_id,
-            InterviewSession.status == "completed"
-        )
-        .all()
-    )
-    
-    past_weak_skills = []
-    past_missing_concepts = []
-    
-    if past_sessions:
-        past_session_ids = [s.id for s in past_sessions]
-        past_answers = (
-            db.query(InterviewAnswer)
-            .join(InterviewQuestion, InterviewAnswer.question_id == InterviewQuestion.id)
-            .filter(
-                InterviewAnswer.session_id.in_(past_session_ids),
-                InterviewAnswer.status == "evaluated",
-                InterviewAnswer.score.isnot(None),
-            )
-            .all()
-        )
-        
-        # Aggregate missing concepts; weak-skill aggregation has one owner in
-        # `interview.service` and is driven by the configured threshold there.
-        past_weak_skills = get_weak_skills_for_sessions(past_session_ids, db, limit=5)
-        for a in past_answers:
-            if a.missing_concepts:
-                past_missing_concepts.extend(a.missing_concepts)
-
-        past_missing_concepts = list(set(past_missing_concepts))[:10]
+    past_weak_skills, past_missing_concepts = _growth_context(applicant_id, db)
 
     # --- Load previously asked questions to avoid duplication ---
     past_questions_list = (
@@ -582,13 +593,21 @@ def get_interview_history(
         .all()
     )
 
+    # One grouped count for the whole page instead of a COUNT per session (N+1).
+    session_ids = [s.id for s in sessions]
+    question_counts = dict(
+        db.query(InterviewQuestion.session_id, func.count(InterviewQuestion.id))
+        .filter(
+            InterviewQuestion.session_id.in_(session_ids),
+            InterviewQuestion.is_reserve == False,  # noqa: E712
+        )
+        .group_by(InterviewQuestion.session_id)
+        .all()
+    ) if session_ids else {}
+
     history = []
     for s in sessions:
-        num_q = (
-            db.query(InterviewQuestion)
-            .filter_by(session_id=s.id, is_reserve=False)
-            .count()
-        )
+        num_q = question_counts.get(s.id, 0)
         history.append(InterviewHistoryItem(
             session_id=s.id,
             interview_type=s.interview_type,

@@ -165,12 +165,12 @@ export default function Navbar() {
 
             {/* Right Area: Theme Toggle & Login/Signup */}
             <div className="hidden items-center gap-2.5 md:flex">
-              <button onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
+              <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
                 {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4 text-amber-500" />}
               </button>
 
               {user ? (
-                <button
+                <button type="button"
                   onClick={handleLogout}
                   className="inline-flex items-center gap-2 rounded-full border border-hairline bg-transparent px-4 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:border-hairline-strong hover:text-ink"
                 >
@@ -197,10 +197,10 @@ export default function Navbar() {
 
             {/* Mobile menu toggle */}
             <div className="flex items-center gap-2 md:hidden">
-              <button onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
+              <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
                 {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4 text-amber-500" />}
               </button>
-              <button
+              <button type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className={iconButton}
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
@@ -262,7 +262,7 @@ export default function Navbar() {
                 {/* Mobile Logout/Login */}
                 {user ? (
                   <div className="mt-3 border-t border-hairline pt-3">
-                    <button
+                    <button type="button"
                       onClick={() => {
                         handleLogout()
                         setMobileMenuOpen(false)

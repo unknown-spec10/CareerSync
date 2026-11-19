@@ -1,6 +1,7 @@
 import sys
 import os
 import datetime
+import logging
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -238,6 +239,40 @@ def test_aggregator_details():
     assert 0.0 <= final_score <= 1.0
     assert "tfidf_score" in breakdown
     assert breakdown["embedding_fallback"] is False
+
+
+def test_academic_parse_error_never_beats_honest_data(caplog):
+    """Unreadable CGPA data scores 0.5, never the 0.8 an unconstrained job gets.
+
+    ``compute_academic_fit`` used to swallow the parse error and return 0.8, so a
+    garbage CGPA outscored an honest 6.0. The failure value is now the same as a real
+    below-minimum CGPA, and the raw value plus the job are visible in the warning.
+    """
+    job_acad = MockJob(4, "Academic Role", "", [], min_cgpa=8.5)
+    honest_below = compute_academic_fit([{"cgpa": 6.0}], job_acad)
+    assert honest_below == 0.5
+
+    bad_records = [
+        {"cgpa": "not-a-number"},           # ValueError from float()
+        {"grade": None, "cgpa": object()},  # TypeError from float()
+        "not-a-dict",                       # AttributeError from edu.get()
+    ]
+    for bad in bad_records:
+        with caplog.at_level(logging.WARNING, logger="app.recommendation.aggregator"):
+            score = compute_academic_fit([bad], job_acad)
+        assert score == 0.5
+        assert score <= honest_below, "an error must never improve the score"
+
+    # An unreadable *job* requirement is the same defect and the same safe value.
+    bad_job = MockJob(5, "Bad CGPA Role", "", [], min_cgpa="eight point five")
+    assert compute_academic_fit([{"cgpa": 9.0}], bad_job) == 0.5
+
+    # The honest path is unchanged: no CGPA requirement still scores 0.8.
+    assert compute_academic_fit([{"cgpa": 9.0}], MockJob(6, "No CGPA", "", [])) == 0.8
+
+    assert "Unreadable CGPA data" in caplog.text
+    assert "not-a-number" in caplog.text       # the offending value is in the log line
+    assert "job min_cgpa=8.5" in caplog.text   # ... with the job context
 
 
 def test_fallback_aggregator_math():

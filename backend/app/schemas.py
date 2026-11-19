@@ -1,7 +1,7 @@
 """  
 Pydantic models for API request/response schemas
 """
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from enum import Enum
@@ -51,8 +51,7 @@ class UserResponse(BaseModel):
     is_verified: bool
     created_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Job posting schemas
@@ -91,8 +90,7 @@ class JobResponse(BaseModel):
     status: str
     created_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Job application schemas
@@ -108,8 +106,7 @@ class JobApplicationResponse(BaseModel):
     status: str
     applied_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Application status update schemas
@@ -137,8 +134,7 @@ class HumanReviewResponse(BaseModel):
     reason: Optional[str]
     created_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Search and filter schemas
@@ -156,8 +152,7 @@ class EmbeddingCreate(BaseModel):
     force_regenerate: bool = False
     applied_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Admin approval schemas
@@ -207,8 +202,7 @@ class InterviewSessionResponse(BaseModel):
     recommended_resources: Optional[List[Dict[str, Any]]]
     question_count: Optional[int] = None
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class QuestionResponse(BaseModel):
@@ -225,8 +219,7 @@ class QuestionResponse(BaseModel):
     max_score: float
     skills_tested: Optional[List[str]]
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AnswerSubmit(BaseModel):
@@ -250,8 +243,7 @@ class AnswerEvaluation(BaseModel):
     weaknesses: Optional[List[str]]
     improvement_suggestions: Optional[str]
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SessionCompleteRequest(BaseModel):
@@ -288,8 +280,7 @@ class SkillAssessmentResponse(BaseModel):
     skill_breakdown: Optional[Dict[str, float]]
     completed_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LearningPathResponse(BaseModel):
@@ -314,8 +305,7 @@ class LearningPathResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class InterviewHistoryResponse(BaseModel):
@@ -351,8 +341,7 @@ class LiveInterviewSessionResponse(BaseModel):
     credits_used: int
     websocket_url: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LiveInterviewEndRequest(BaseModel):
@@ -390,8 +379,7 @@ class CreditTransactionResponse(BaseModel):
     description: Optional[str]
     created_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AdminCreditAdjustment(BaseModel):
@@ -492,6 +480,5 @@ class ProfileResponse(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime]
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 

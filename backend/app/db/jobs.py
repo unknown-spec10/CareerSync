@@ -93,9 +93,8 @@ class JobRecommendation(Base):
     job_id = Column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
     score = Column(Float)
     explain = Column(JSON, nullable=True)  # Structured explanation
-    # Tracking pipeline vocabulary (aligned with VALID_JOB_STATUS_TRANSITIONS in app.py
-    # and the frontend applications board). Legacy DBs only defined the first three
-    # values; widening is handled by migration 0002.
+    # Tracking pipeline vocabulary (kept in step with the frontend applications board).
+    # Legacy DBs only defined the first three values; widening is handled by migration 0002.
     status = Column(
         Enum('recommended', 'viewed', 'dismissed', 'applied', 'interviewing',
              'offered', 'accepted', 'rejected', 'withdrawn', name='job_rec_status'),

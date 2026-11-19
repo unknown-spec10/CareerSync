@@ -291,7 +291,7 @@ export default function MyApplicationsPage() {
                           {app.company}
                           {app.interview_date && ` • ${new Date(app.interview_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
                         </p>
-                        <button
+                        <button type="button"
                           onClick={() => handlePrepareAI(app)}
                           className="text-caption text-blue-600 dark:text-blue-400 hover:underline mt-1 inline-block font-medium"
                         >

@@ -102,10 +102,8 @@ export default function FilterBar({
             onChange={(e) => updateFilter('sort', e.target.value)}
             className="app-input-sm w-auto max-w-[8.5rem] !px-2 sm:max-w-none sm:!px-3"
           >
-            {showApplicantFeatures ? (
+            {showApplicantFeatures && (
               <option value="relevance">Sort: Relevance</option>
-            ) : (
-              <option value="popular">Sort: Popular</option>
             )}
             <option value="recent">Sort: Recent</option>
             <option value="title">Sort: A-Z</option>

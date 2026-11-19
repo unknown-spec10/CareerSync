@@ -53,15 +53,18 @@ async def apply_to_job(
     # Get student's applicant profile
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
-    
+        # The profile row does not exist yet; 404, matching the profile/credits routes,
+        # rather than the old 400.
+        raise HTTPException(status_code=404, detail="Please upload your resume first")
+
     # Check if already applied
     existing = db.query(JobApplication).filter(
         JobApplication.applicant_id == applicant.id,
         JobApplication.job_id == job_id
     ).first()
     if existing:
-        raise HTTPException(status_code=400, detail="You have already applied to this job")
+        # Duplicate application: a state conflict (409), not a malformed request.
+        raise HTTPException(status_code=409, detail="You have already applied to this job")
     
     # Create application
     application = JobApplication(
@@ -84,12 +87,19 @@ async def apply_to_job(
     db.commit()
     db.refresh(application)
 
-    # Pre-compute recommendation for immediate employer dashboard visibility
+    # Pre-compute recommendation for immediate employer dashboard visibility.
+    # Best-effort: the application is already committed, so a failure here must not
+    # fail the request — but it is logged with its traceback so a scoring defect does
+    # not hide behind the routine "recommendation will be computed on demand" path.
     try:
         from ..recommendation.ranking import ensure_applicant_job_recommendation
         ensure_applicant_job_recommendation(applicant.id, job_id, db)
-    except Exception as e:
-        logger.warning(f"Could not pre-compute recommendation on application: {e}")
+    except Exception:
+        logger.error(
+            "Pre-compute recommendation failed for applicant_id=%s job_id=%s; the "
+            "application is committed and the recommendation will be computed on demand.",
+            applicant.id, job_id, exc_info=True,
+        )
     
     logger.info(f"Student {applicant.display_name} applied to job {job.title}")
     return application

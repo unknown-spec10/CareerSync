@@ -106,9 +106,10 @@ export default function SecuritySection({ accountActive, toast }) {
             <h4 className="font-bold text-ink mb-6">Change Password</h4>
             <div className="space-y-4">
               <div>
-                <label className="app-label block mb-2">Current Password</label>
+                <label htmlFor="current-password" className="app-label block mb-2">Current Password</label>
                 <div className="relative">
                   <input
+                    id="current-password"
                     type={showPasswords.current ? 'text' : 'password'}
                     value={passwords.current}
                     onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
@@ -125,9 +126,10 @@ export default function SecuritySection({ accountActive, toast }) {
               </div>
 
               <div>
-                <label className="app-label block mb-2">New Password</label>
+                <label htmlFor="new-password" className="app-label block mb-2">New Password</label>
                 <div className="relative">
                   <input
+                    id="new-password"
                     type={showPasswords.new ? 'text' : 'password'}
                     value={passwords.new}
                     onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
@@ -144,9 +146,10 @@ export default function SecuritySection({ accountActive, toast }) {
               </div>
 
               <div>
-                <label className="app-label block mb-2">Confirm New Password</label>
+                <label htmlFor="confirm-password" className="app-label block mb-2">Confirm New Password</label>
                 <div className="relative">
                   <input
+                    id="confirm-password"
                     type={showPasswords.confirm ? 'text' : 'password'}
                     value={passwords.confirm}
                     onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
@@ -176,7 +179,7 @@ export default function SecuritySection({ accountActive, toast }) {
           {/* Danger Zone */}
           <div className="p-6 bg-red-50 rounded-card border border-red-200 dark:border-red-500/30 dark:bg-red-500/10">
             <h4 className="font-bold text-red-900 dark:text-red-200 mb-4">Danger Zone</h4>
-            <button
+            <button type="button"
               onClick={() => setDeactivateDialogOpen(true)}
               disabled={!accountActive}
               className={`w-full px-6 py-3 text-white rounded-card transition font-semibold ${

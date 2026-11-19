@@ -91,10 +91,20 @@ const TransactionHistoryPage = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 text-ink font-body">
-      <div className="mb-8">
-        <p className="eyebrow mb-2">Credits</p>
-        <h1 className="app-page-title mb-2">Credit Transaction History</h1>
-        <p className="app-page-subtitle">Track your credit usage, refills, and bonuses</p>
+      <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="eyebrow mb-2">Credits</p>
+          <h1 className="app-page-title mb-2">Credit Transaction History</h1>
+          <p className="app-page-subtitle">Track your credit usage, refills, and bonuses</p>
+        </div>
+        <button
+          type="button"
+          onClick={fetchTransactions}
+          className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
+        >
+          <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+          Refresh
+        </button>
       </div>
 
       {/* Filter Buttons */}
@@ -104,7 +114,7 @@ const TransactionHistoryPage = () => {
           <span className="text-caption font-medium text-ink-muted">Filter:</span>
           <div className="flex space-x-2">
             {['all', 'spend', 'refill', 'bonus'].map(type => (
-              <button
+              <button type="button"
                 key={type}
                 onClick={() => setFilter(type)}
                 className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
@@ -197,7 +207,7 @@ const TransactionHistoryPage = () => {
             <Clock className="w-12 h-12 mx-auto mb-4 opacity-50" />
             <p>No transactions found</p>
             {filter !== 'all' && (
-              <button
+              <button type="button"
                 onClick={() => setFilter('all')}
                 className="mt-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
               >

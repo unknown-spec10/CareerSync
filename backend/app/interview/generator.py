@@ -10,7 +10,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session as DBSession
 
 from ..config import INTERVIEW_CONFIG_V2
-from ..core.llm_router import llm_router
+from ..core.llm_router import AdapterClientError, llm_router
 from .prompts import QUESTION_GENERATION_PROMPT, PERSONA_PROMPTS
 from .fallback_questions import get_fallback_questions
 from .subtopic_taxonomy_builder import SubtopicTaxonomyBuilder
@@ -452,7 +452,8 @@ def generate_questions(
         # If the provider returned fewer questions than requested, pad with fallback
         if len(validated) < total_count:
             logger.warning(
-                "Chat provider returned %d questions, expected %d. Padding with fallback.",
+                "Chat provider returned %d questions, expected %d. Padding with the "
+                "hardcoded fallback question bank.",
                 len(validated), total_count
             )
             fallback = get_fallback_questions(
@@ -465,7 +466,17 @@ def generate_questions(
         return validated
 
     except Exception as e:
-        logger.warning("Question generation failed (%s). Using fallback questions.", e)
+        # Provider-side outcomes (no key configured, provider unreachable, budget/circuit
+        # breaker, unusable JSON) are the expected reason to fall back: one line, no
+        # traceback. Everything else — DB, taxonomy, prompt formatting — is a defect in
+        # this pipeline, so its traceback is kept and the message says what fell back.
+        provider_side = isinstance(e, (AdapterClientError, RuntimeError, ValueError))
+        logger.warning(
+            "Question generation failed (%s: %s); using the hardcoded fallback question "
+            "bank instead.",
+            type(e).__name__, e,
+            exc_info=not provider_side,
+        )
         return get_fallback_questions(
             target_role=context.get("target_role", "Software Engineer"),
             difficulty=difficulty,

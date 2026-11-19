@@ -149,8 +149,9 @@ fallback list.
   creation, and only the complete route moves it to `"completed"`.
 - `source` in the generated payload is `"youtube"` when at least one video passed the filter and
   `"llm_generated"` otherwise (including the no-key and quota paths).
-- `ValueError` is the generator's error channel and the route maps it to HTTP 400; any other
-  exception becomes HTTP 500 with a generic detail.
+- The route maps the generator's failures to the `AGENTS.md` vocabulary: insufficient credits or
+  usage caps → **402**, unknown session/applicant → **404**, a session that has not completed →
+  **409**, any other exception → 500 with a generic detail.
 - Generation is synchronous inside the request: two LLM calls, one search per weak skill, one
   batched stats call and one LeetCode fetch, with no job queue.
 
@@ -159,8 +160,8 @@ fallback list.
 - There is no refund path. Because the spend happens after persistence, a failure before it
   costs nothing, but a failed `spend_credits` leaves the path delivered for free with only a
   warning in the log.
-- Insufficient credits surface as HTTP 400, not 402, because `check_eligibility`'s message is
-  raised as `ValueError`; the recommendations bypass uses 402.
+- ~~Insufficient credits surface as HTTP 400~~ — fixed: eligibility now answers 402, matching the
+  recommendations bypass.
 - `LearningPathPage`'s `topics_outline` branch looks for `topic`/`subtopics`, but the generator
   stores `roadmap_stages` (`week`, `skill_focus`, `action`, ...), so that branch renders nothing
   and the journey is built from courses, projects and practice items only.

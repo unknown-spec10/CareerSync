@@ -39,7 +39,7 @@ export default function CreditsSection({
               Next refill in {creditInfo.next_refill_days}d {creditInfo.next_refill_hours}h
             </p>
           </div>
-          <button
+          <button type="button"
             onClick={onViewHistory}
             className="w-full px-6 py-3 text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary font-semibold flex items-center justify-center gap-2"
           >

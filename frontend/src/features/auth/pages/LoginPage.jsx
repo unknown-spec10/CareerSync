@@ -407,12 +407,13 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="app-label block mb-2">
+              <label htmlFor="login-email" className="app-label block mb-2">
                 Email Address
               </label>
               <div className="relative">
                 <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                 <input
+                  id="login-email"
                   type="email"
                   required
                   placeholder="you@example.com"
@@ -424,12 +425,13 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="app-label block mb-2">
+              <label htmlFor="login-password" className="app-label block mb-2">
                 Password
               </label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
                 <input
+                  id="login-password"
                   type={showPassword ? "text" : "password"}
                   required
                   placeholder="Enter your password"

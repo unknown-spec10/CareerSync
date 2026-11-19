@@ -8,7 +8,7 @@ import logging
 import uuid
 from typing import Optional, List, Dict, Tuple
 
-from sqlalchemy.orm import Session as DBSession, joinedload
+from sqlalchemy.orm import Session as DBSession, contains_eager, joinedload
 
 from ..config import INTERVIEW_CONFIG_V2
 from ..db import InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath
@@ -281,6 +281,9 @@ def get_weak_skills_for_sessions(
     answers = (
         db.query(InterviewAnswer)
         .join(InterviewQuestion, InterviewAnswer.question_id == InterviewQuestion.id)
+        # The loop below reads a.question.skill_tag for every answer; without this the
+        # ORM lazy-loads one question per row (an N+1 even though the join is present).
+        .options(contains_eager(InterviewAnswer.question))
         .filter(
             InterviewAnswer.session_id.in_(session_ids),
             InterviewAnswer.status == "evaluated",

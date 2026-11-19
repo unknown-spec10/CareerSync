@@ -380,7 +380,7 @@ export default function InterviewSessionPage() {
             You left this practice session early, so it was marked as abandoned and can&apos;t be resumed.
             Your submitted answers were kept. Start a fresh session to continue practicing.
           </p>
-          <button
+          <button type="button"
             onClick={() => navigate('/dashboard/interview')}
             className="app-btn-primary w-full"
           >
@@ -401,7 +401,7 @@ export default function InterviewSessionPage() {
             This session is no longer active and can&apos;t be resumed.
             Sessions expire after 24 hours. Start a fresh session to continue practicing.
           </p>
-          <button
+          <button type="button"
             onClick={() => navigate('/dashboard/interview')}
             className="app-btn-primary w-full"
           >
@@ -421,7 +421,7 @@ export default function InterviewSessionPage() {
           <XCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
           <h2 className="font-display text-title text-ink mb-2">Session Not Found</h2>
           <p className="text-body text-ink-muted mb-6">{recoverError || 'Session not found.'}</p>
-          <button 
+          <button type="button" 
             onClick={() => navigate('/dashboard/interview')}
             className="app-btn-primary w-full"
           >
@@ -442,7 +442,7 @@ export default function InterviewSessionPage() {
           <h2 className="font-display text-title text-ink mb-2">Couldn&apos;t Load Session</h2>
           <p className="text-body text-ink-muted mb-6">{recoverError}</p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <button
+            <button type="button"
               onClick={retryRecovery}
               disabled={isRecovering}
               aria-busy={isRecovering}
@@ -450,7 +450,7 @@ export default function InterviewSessionPage() {
             >
               {isRecovering ? 'Retrying...' : 'Retry'}
             </button>
-            <button
+            <button type="button"
               onClick={() => navigate('/dashboard/interview')}
               className="app-btn-secondary"
             >
@@ -506,7 +506,7 @@ export default function InterviewSessionPage() {
         {/* Sticky session header: quit action + pacing timer stay visible while scrolling */}
         <div className="sticky -top-4 md:-top-8 z-20 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-3 mb-6 bg-canvas backdrop-blur-sm border-b border-hairline">
           <div className="flex items-center justify-between gap-2 flex-wrap max-w-container-max mx-auto">
-          <button 
+          <button type="button" 
             onClick={() => setShowExitModal(true)}
             className="inline-flex items-center gap-1 text-caption font-semibold text-ink-muted hover:text-red-600 transition-colors"
           >
@@ -634,7 +634,7 @@ export default function InterviewSessionPage() {
             
             {voiceMode && (
               <div className="flex items-center gap-3 pt-3 border-t border-hairline w-full text-caption font-semibold text-ink-muted flex-wrap">
-                <button 
+                <button type="button" 
                   onClick={handleReplayQuestion}
  className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-primary-600 transition-colors bg-surface-sunken hover:bg-surface-raised border border-hairline rounded-card px-3 py-2 shadow-soft-xs"
                   title="Replay question narration"
@@ -642,7 +642,7 @@ export default function InterviewSessionPage() {
                   <Volume2 className="w-3.5 h-3.5 text-primary-600" />
                   <span>Replay Narration</span>
                 </button>
-                <button 
+                <button type="button" 
                   onClick={handleToggleMute}
  className="inline-flex items-center gap-1.5 whitespace-nowrap hover:text-primary-600 transition-colors bg-surface-sunken hover:bg-surface-raised border border-hairline rounded-card px-3 py-2 shadow-soft-xs"
                   title={isMuted ? "Unmute narration" : "Mute narration"}
@@ -870,7 +870,7 @@ export default function InterviewSessionPage() {
 
         {/* Action button */}
         <div className="space-y-3">
-          <button
+          <button type="button"
             id="submit-answer-btn"
             onClick={handleSubmit}
             disabled={isSubmitting || !answer.trim()}
