@@ -6,13 +6,17 @@ SQLAlchemy uses descriptors that allow runtime assignment even though static typ
 These are not runtime errors - the code works correctly.
 """
 # pyright: reportAttributeAccessIssue=false
+import contextlib
 import datetime
-from typing import Tuple, Optional, Dict
+import logging
+from typing import Iterator, Tuple, Optional, Dict
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from ..config import CREDIT_CONFIG
 from ..db import CreditAccount, CreditTransaction, CreditUsageStats, SystemConfiguration
+
+logger = logging.getLogger(__name__)
 
 
 class InsufficientCreditsError(Exception):
@@ -90,26 +94,31 @@ class CreditService:
         # Compare dates - handle SQLAlchemy column safely
         next_refill = getattr(account, 'next_refill_at', None)
         if next_refill and now >= next_refill:
-            # Apply refill
+            # Apply refill. The ledger must record what was *applied*, not the nominal
+            # allowance: the balance is capped at two weeks, so a refill at the cap applies
+            # 0 credits. Logging the nominal 60 made every reconciliation of
+            # `total_earned` against `sum(credit_transactions.amount)` wrong.
             refill_amount = account.weekly_credit_limit
-            account.current_credits = min(
-                account.current_credits + refill_amount,
-                account.weekly_credit_limit * 2  # Max 2 weeks accumulated
-            )
-            account.total_earned += refill_amount
+            before = getattr(account, 'current_credits', 0) or 0
+            after = min(before + refill_amount, account.weekly_credit_limit * 2)
+            applied = after - before
+
+            account.current_credits = after
+            account.total_earned = (getattr(account, 'total_earned', 0) or 0) + applied
             account.last_refill_at = now
             account.next_refill_at = now + datetime.timedelta(days=CREDIT_CONFIG['CREDITS_REFILL_DAYS'])
-            
-            # Log transaction
-            transaction = CreditTransaction(
-                account_id=account.id,
-                transaction_type='refill',
-                amount=refill_amount,
-                balance_after=account.current_credits,
-                activity_type='weekly_refill',
-                description=f"Weekly refill of {refill_amount} credits"
-            )
-            self.db.add(transaction)
+
+            # Only write a ledger row when credits actually moved.
+            if applied > 0:
+                transaction = CreditTransaction(
+                    account_id=account.id,
+                    transaction_type='refill',
+                    amount=applied,
+                    balance_after=account.current_credits,
+                    activity_type='weekly_refill',
+                    description=f"Weekly refill of {applied} credits"
+                )
+                self.db.add(transaction)
             self.db.commit()
             
             return True
@@ -180,39 +189,6 @@ class CreditService:
             weekly_limit = _premium_limit(account, 20, 'MAX_FULL_INTERVIEWS_PER_WEEK')
             current_count = stats.full_interviews_this_week
             limit_name = "full interviews this week"
-            
-            if current_count >= weekly_limit:
-                return False, f"Weekly limit reached ({weekly_limit} {limit_name})", {
-                    'credits': getattr(account, 'current_credits', 0),
-                    'limit_reached': True
-                }
-        elif activity_type == 'micro_session':
-            cost = CREDIT_CONFIG['MICRO_SESSION_COST']
-            daily_limit = _premium_limit(account, 50, 'MAX_MICRO_SESSIONS_PER_DAY')
-            current_count = getattr(stats, 'micro_sessions_today', 0)
-            limit_name = "micro-sessions today"
-            
-            if current_count >= daily_limit:
-                return False, f"Daily limit reached ({daily_limit} {limit_name})", {
-                    'credits': getattr(account, 'current_credits', 0),
-                    'limit_reached': True
-                }
-        elif activity_type == 'coding_question':
-            cost = CREDIT_CONFIG['CODING_QUESTION_COST']
-            daily_limit = _premium_limit(account, 50, 'MAX_CODING_QUESTIONS_PER_DAY')
-            current_count = getattr(stats, 'coding_questions_today', 0)
-            limit_name = "coding questions today"
-            
-            if current_count >= daily_limit:
-                return False, f"Daily limit reached ({daily_limit} {limit_name})", {
-                    'credits': getattr(account, 'current_credits', 0),
-                    'limit_reached': True
-                }
-        elif activity_type == 'project_idea':
-            cost = CREDIT_CONFIG['PROJECT_IDEA_COST']
-            weekly_limit = _premium_limit(account, 30, 'MAX_PROJECT_IDEAS_PER_WEEK')
-            current_count = getattr(stats, 'project_ideas_this_week', 0)
-            limit_name = "project ideas this week"
             
             if current_count >= weekly_limit:
                 return False, f"Weekly limit reached ({weekly_limit} {limit_name})", {
@@ -314,14 +290,6 @@ class CreditService:
             if activity_type == 'full_interview':
                 stats.full_interviews_this_week = getattr(stats, 'full_interviews_this_week', 0) + 1
                 stats.last_full_interview_at = datetime.datetime.utcnow()
-            elif activity_type == 'micro_session':
-                stats.micro_sessions_today = getattr(stats, 'micro_sessions_today', 0) + 1
-                stats.last_micro_session_at = datetime.datetime.utcnow()
-            elif activity_type == 'coding_question':
-                stats.coding_questions_today = getattr(stats, 'coding_questions_today', 0) + 1
-                stats.last_coding_question_at = datetime.datetime.utcnow()
-            elif activity_type == 'project_idea':
-                stats.project_ideas_this_week = getattr(stats, 'project_ideas_this_week', 0) + 1
 
         # Log transaction
         transaction = CreditTransaction(
@@ -339,7 +307,114 @@ class CreditService:
         self.db.refresh(transaction)
 
         return transaction
-    
+
+    def charge_for_success(
+        self,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        *,
+        description: Optional[str] = None,
+        reference_id: Optional[int] = None,
+        reference_type: Optional[str] = None,
+    ) -> None:
+        """Spend credits for work that has already succeeded, or report and re-raise.
+
+        One owner for the spend leg of the check→spend→refund invariant shared by
+        every caller that persists an artefact before charging it. Any failure is
+        logged with its traceback and re-raised, so the caller can undo its work and
+        answer honestly rather than deliver unpaid work.
+        """
+        try:
+            self.spend_credits(
+                applicant_id=applicant_id,
+                activity_type=activity_type,
+                cost=cost,
+                reference_id=reference_id,
+                reference_type=reference_type,
+                description=description,
+            )
+        except Exception as exc:
+            logger.error(
+                "Credit charge failed for applicant %s (%s, cost=%s, reference=%s/%s): %s",
+                applicant_id,
+                activity_type,
+                cost,
+                reference_type,
+                reference_id,
+                exc,
+                exc_info=True,
+            )
+            raise
+
+    @contextlib.contextmanager
+    def charge_for_attempt(
+        self,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        *,
+        description: str,
+        reference_id: Optional[int] = None,
+        reference_type: Optional[str] = None,
+    ) -> Iterator[CreditTransaction]:
+        """Charge *before* the work and refund automatically if the work raises.
+
+        The counterpart to :meth:`charge_for_success` for the check→charge→work
+        order. It exists for flows that persist the paid artefact inside the request
+        (recommendation refresh is the one today): the rows are written before the
+        response, so charging afterwards would deliver paid data for free.
+
+        The spend happens on entry and propagates ``InsufficientCreditsError``
+        unchanged. If the body raises, the charge is refunded through
+        :meth:`refund_credits` and the original exception is re-raised, so a caller
+        can never keep an unpaid-for failure.
+        """
+        transaction = self.spend_credits(
+            applicant_id=applicant_id,
+            activity_type=activity_type,
+            cost=cost,
+            reference_id=reference_id,
+            reference_type=reference_type,
+            description=description,
+        )
+        try:
+            yield transaction
+        except Exception as exc:
+            logger.error(
+                "Work failed after charging applicant %s (%s, cost=%s, reference=%s/%s); "
+                "refunding: %s",
+                applicant_id,
+                activity_type,
+                cost,
+                reference_type,
+                reference_id,
+                exc,
+                exc_info=True,
+            )
+            try:
+                self.refund_credits(
+                    applicant_id,
+                    cost,
+                    reason=f"{activity_type} failed after being charged",
+                )
+                logger.info(
+                    "Refunded %s credits to applicant %s after %s failure",
+                    cost,
+                    applicant_id,
+                    activity_type,
+                )
+            except Exception:
+                logger.error(
+                    "CRITICAL: refund failed for applicant %s after %s failure; "
+                    "the %s-credit charge stands",
+                    applicant_id,
+                    activity_type,
+                    cost,
+                    exc_info=True,
+                )
+            raise
+
     def add_bonus_credits(
         self,
         applicant_id: int,
@@ -427,26 +502,17 @@ class CreditService:
             'next_refill_at': next_refill.isoformat(),
             'usage_today': {
                 'credits': getattr(stats, 'credits_used_today', 0) if stats else 0,
-                'micro_sessions': getattr(stats, 'micro_sessions_today', 0) if stats else 0,
-                'coding_questions': getattr(stats, 'coding_questions_today', 0) if stats else 0,
             },
             'usage_this_week': {
                 'credits': getattr(stats, 'credits_used_this_week', 0) if stats else 0,
                 'full_interviews': getattr(stats, 'full_interviews_this_week', 0) if stats else 0,
-                'project_ideas': getattr(stats, 'project_ideas_this_week', 0) if stats else 0,
             },
             'limits': {
                 'max_daily_credits': CREDIT_CONFIG['MAX_DAILY_CREDITS_USAGE'],
                 'max_full_interviews_weekly': _premium_limit(account, 20, 'MAX_FULL_INTERVIEWS_PER_WEEK'),
-                'max_micro_sessions_daily': _premium_limit(account, 50, 'MAX_MICRO_SESSIONS_PER_DAY'),
-                'max_coding_questions_daily': _premium_limit(account, 50, 'MAX_CODING_QUESTIONS_PER_DAY'),
-                'max_project_ideas_weekly': _premium_limit(account, 30, 'MAX_PROJECT_IDEAS_PER_WEEK'),
             },
             'costs': {
                 'full_interview': CREDIT_CONFIG['FULL_MOCK_INTERVIEW_COST'],
-                'micro_session': CREDIT_CONFIG['MICRO_SESSION_COST'],
-                'coding_question': CREDIT_CONFIG['CODING_QUESTION_COST'],
-                'project_idea': CREDIT_CONFIG['PROJECT_IDEA_COST'],
                 'learning_path': (
                     int(self.db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first().value)
                     if self.db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first()
@@ -454,47 +520,6 @@ class CreditService:
                 ),
             }
         }
-    
-    def check_and_deduct_credits(
-        self,
-        applicant_id: int,
-        activity_type: str,
-        credits_required: int
-    ) -> Tuple[bool, Optional[str]]:
-        """
-        Check if user has enough credits and atomically deduct them if available.
-
-        Concurrency-safe: uses the same conditional-update pattern as
-        spend_credits, so concurrent requests cannot both pass the balance
-        check (TOCTOU protection).
-
-        Returns:
-            (success: bool, error_message: Optional[str])
-        """
-        account = self.get_or_create_account(applicant_id)
-        self.check_and_refill(account)
-
-        updated = self.db.query(CreditAccount).filter(
-            CreditAccount.id == account.id,
-            CreditAccount.current_credits >= credits_required,
-        ).update(
-            {"current_credits": CreditAccount.current_credits - credits_required},
-            synchronize_session=False,
-        )
-        if not updated:
-            self.db.rollback()
-            current = self.db.query(CreditAccount.current_credits).filter(
-                CreditAccount.id == account.id
-            ).scalar() or 0
-            next_refill = getattr(account, 'next_refill_at', datetime.datetime.utcnow())
-            days_until = max(0, (next_refill - datetime.datetime.utcnow()).days)
-            return False, (
-                f"Insufficient credits. Need {credits_required}, have {current}. "
-                f"Next refill in {days_until} days."
-            )
-
-        self.db.commit()
-        return True, None
     
     def record_transaction(
         self,

@@ -13,9 +13,10 @@ import logging
 import secrets
 import time
 
+from ...api_deps import get_db
 from ...config import settings
 from ...auth import get_password_hash, create_access_token
-from ..deps import get_db, rate_limit
+from ..deps import rate_limit
 
 logger = logging.getLogger(__name__)
 

@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.db import SessionLocal, User, Applicant, InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath, CreditAccount, CreditUsageStats
 from app.config import CREDIT_CONFIG, settings
-from app.interview.learning_path_generator import parse_iso8601_duration, filter_and_rank_videos, generate_learning_path
+from app.learning.discovery import parse_iso8601_duration
+from app.learning.generator import filter_and_rank_videos, generate_learning_path
 
 @pytest.fixture(scope="module")
 def db():
@@ -152,7 +153,7 @@ def test_filter_and_rank_videos():
 
 @patch("app.learning.generator.search_youtube_with_rotation")
 @patch("app.learning.generator.fetch_video_stats_with_rotation")
-@patch("app.learning.generator.llm_router.generate_chat_completion")
+@patch("app.learning.prompts.llm_router.generate_chat_completion")
 def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock_stats, mock_search, db, test_user_and_applicant, monkeypatch):
     """Test full learning path generation orchestration including credit spending and daily limits."""
     user, applicant = test_user_and_applicant
@@ -251,9 +252,9 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     path = generate_learning_path(session.id, db)
     
     assert path is not None
-    assert path.id is not None
-    assert path.skill_gaps["DBMS"] == "weak"
-    assert path.recommended_courses[0]["video_id"] == "dbms_vid1"
+    assert path["id"] is not None
+    assert path["skill_gaps"]["DBMS"] == "weak"
+    assert path["recommended_courses"][0]["video_id"] == "dbms_vid1"
     
     # Verify credits deducted (cost = 10)
     db.refresh(acct)
@@ -261,7 +262,7 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     
     # 5. Test idempotency / caching: running a second time on the same session should not deduct credits
     path2 = generate_learning_path(session.id, db)
-    assert path2.id == path.id
+    assert path2["id"] == path["id"]
     db.refresh(acct)
     assert acct.current_credits == start_credits - 10  # still -10
     
@@ -276,7 +277,14 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     path3 = generate_learning_path(session2.id, db)
     assert path3 is not None
     
-    # Let's generate for session3 (should fail due to cap = 2 daily limit)
+    # Let's generate for session3: the daily cap now trips in
+    # CreditService.check_eligibility's daily-usage guard (two 10-credit
+    # generations against MAX_DAILY_CREDITS_USAGE) before the generator's own
+    # 2-per-day check, so assert that exact user-facing contract.
     with pytest.raises(ValueError) as exc_info:
         generate_learning_path(session3.id, db)
-    assert "daily limit" in str(exc_info.value).lower()
+    daily_cap = CREDIT_CONFIG["MAX_DAILY_CREDITS_USAGE"]
+    assert str(exc_info.value) == (
+        f"Daily usage limit reached ({daily_cap}/{daily_cap} credits used today). "
+        "Remaining today: 0"
+    )

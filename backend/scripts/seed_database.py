@@ -26,7 +26,6 @@ from app.db import (  # noqa: E402
     UserFeedback,
     LearningPath,
     ApplicantEmbedding,
-    EmbeddingsIndex,
     HumanReview,
     InterviewAnswer,
     InterviewQuestion,
@@ -1044,7 +1043,6 @@ def clear_database(db):
     db.query(JobEmbeddingsCache).delete()
     db.query(JobMetadata).delete()
     db.query(ApplicantEmbedding).delete()
-    db.query(EmbeddingsIndex).delete()
 
     # 3. Purge ancillary tables
     db.query(LearningPath).delete()
@@ -1141,7 +1139,7 @@ def ensure_resume_artifacts(db, applicant: Applicant, skill_names):
             applicant_id=applicant.id,
             raw_llm_output=normalized,
             normalized=normalized,
-            field_confidences={"skills": 0.95, "experience": 0.90},
+            per_section_confidence={"skills": 0.95, "experience": 0.90},
             llm_provenance={"provider": "seed", "model": "static"},
             needs_review=False,
         )
@@ -1270,7 +1268,7 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
     # 2. Run the dynamic recommendation engine for every applicant to backfill true scores!
     try:
         import app.recommendation.explainer as explainer
-        import app.recommendation.engine as engine
+        import app.recommendation.persistence as persistence
         import app.recommendation.ranking as ranking
         import app.recommendation.reranking as reranking
         
@@ -1293,11 +1291,11 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
             }
 
         # Dynamic mock injection for all namespaces that looked up the
-        # explainer names at import time (explainer, engine shim, ranking, reranking)
+        # explainer names at import time (explainer, ranking, reranking,
+        # persistence — the bounded null-explanation retry).
         explainer.generate_explanation = mock_generate_explanation
         explainer.generate_employer_match_analysis = mock_generate_employer_match_analysis
-        engine.generate_explanation = mock_generate_explanation
-        engine.generate_employer_match_analysis = mock_generate_employer_match_analysis
+        persistence.generate_explanation = mock_generate_explanation
         ranking.generate_explanation = mock_generate_explanation
         ranking.generate_employer_match_analysis = mock_generate_employer_match_analysis
         reranking.generate_explanation = mock_generate_explanation

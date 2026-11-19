@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.main import app
 from app.auth import get_current_user
-from app.interview.router import get_db as interview_get_db, MAX_EVAL_RETRIES
+from app.api_deps import get_db as interview_get_db
+from app.interview.common import MAX_EVAL_RETRIES
 from app.db import (
     Base, User, Applicant, InterviewSession, InterviewQuestion, InterviewAnswer,
 )
@@ -83,13 +84,9 @@ def fixture_client(env, monkeypatch):
     def override_user():
         return env["db"].query(User).filter(User.id == STUDENT_ID).first()
 
-    # Background retries must use the throwaway DB, not the real one.
-    # (importlib needed: the package's `router` attribute shadows the submodule.)
-    # Post-split the endpoints live in interview.sessions/streaming; patch those
-    # plus the aggregator shim (kept for backward compatibility).
-    import importlib
-    interview_router_module = importlib.import_module("app.interview.router")
-    monkeypatch.setattr(interview_router_module, "SessionLocal", TestingSessionLocal)
+    # Background retries must use the throwaway DB, not the real one. The poll
+    # path is sessions.get_results -> BackgroundTask -> sessions.SessionLocal(),
+    # so that is the module attribute to patch (streaming holds its own copy).
     monkeypatch.setattr("app.interview.sessions.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("app.interview.streaming.SessionLocal", TestingSessionLocal)
 

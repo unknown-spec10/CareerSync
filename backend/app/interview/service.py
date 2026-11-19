@@ -263,30 +263,46 @@ def get_running_score(session_id: str, db: DBSession) -> float:
     return sum(a.score for a in answers) / len(answers)
 
 
-def get_weak_skills(session_id: str, db: DBSession) -> List[str]:
-    """Return skill tags with average score below WEAK_SKILL_THRESHOLD."""
+def get_weak_skills_for_sessions(
+    session_ids: List[str],
+    db: DBSession,
+    limit: Optional[int] = None,
+) -> List[str]:
+    """Skill tags whose average score across ``session_ids`` is below the configured threshold.
+
+    The single implementation behind the per-session helper and the two history call
+    sites (interview start and skill-gap context), which each re-derived the same
+    aggregation against a hardcoded 0.60 and could drift from ``WEAK_SKILL_THRESHOLD``.
+    """
+    if not session_ids:
+        return []
+
     threshold = INTERVIEW_CONFIG_V2["WEAK_SKILL_THRESHOLD"]
     answers = (
         db.query(InterviewAnswer)
         .join(InterviewQuestion, InterviewAnswer.question_id == InterviewQuestion.id)
         .filter(
-            InterviewAnswer.session_id == session_id,
+            InterviewAnswer.session_id.in_(session_ids),
             InterviewAnswer.status == "evaluated",
+            InterviewAnswer.score.isnot(None),
         )
         .all()
     )
 
     skill_scores: Dict[str, List[float]] = {}
     for a in answers:
-        if a.score is not None:
-            tag = a.question.skill_tag
-            skill_scores.setdefault(tag, []).append(a.score)
+        skill_scores.setdefault(a.question.skill_tag, []).append(a.score)
 
     weak = [
         skill for skill, scores in skill_scores.items()
         if (sum(scores) / len(scores)) < threshold
     ]
-    return weak
+    return weak[:limit] if limit is not None else weak
+
+
+def get_weak_skills(session_id: str, db: DBSession) -> List[str]:
+    """Return skill tags with average score below WEAK_SKILL_THRESHOLD."""
+    return get_weak_skills_for_sessions([session_id], db)
 
 
 def get_missing_concepts_summary(session_id: str, db: DBSession) -> str:
@@ -310,10 +326,11 @@ def get_missing_concepts_summary(session_id: str, db: DBSession) -> str:
 # Results computation
 # ---------------------------------------------------------------------------
 
-def build_full_results(session: InterviewSession, db: DBSession) -> dict:
-    """
-    Compute and return the complete results payload.
-    Called once all answer evaluations are complete.
+def compute_results(session: InterviewSession, db: DBSession) -> dict:
+    """Compute the complete results payload without changing session state.
+
+    Read paths must use this. `build_full_results` also completes the session, and a GET
+    must never do that — the skill-gap stream used to end the interview it was analysing.
     """
     answers = (
         db.query(InterviewAnswer)
@@ -327,12 +344,6 @@ def build_full_results(session: InterviewSession, db: DBSession) -> dict:
     # Compute overall score
     evaluated = [a for a in answers if a.status == "evaluated" and a.score is not None]
     overall = sum(a.score for a in evaluated) / len(evaluated) if evaluated else 0.0
-
-    # Persist overall score
-    session.overall_score = overall
-    session.status = "completed"
-    session.completed_at = datetime.datetime.utcnow()
-    db.commit()
 
     # Skill breakdown
     skill_scores: Dict[str, List[float]] = {}
@@ -387,6 +398,25 @@ def build_full_results(session: InterviewSession, db: DBSession) -> dict:
         "study_plan": session.study_plan,
         "learning_path_id": learning_path_id,
     }
+
+
+def finalize_session(session: InterviewSession, db: DBSession, overall_score: float) -> None:
+    """Persist the outcome and close the session.
+
+    This is the interview's only completion transition. Call it from an explicit action
+    (`POST /finish`, `GET /results`), never from a read-only view.
+    """
+    session.overall_score = overall_score
+    session.status = "completed"
+    session.completed_at = datetime.datetime.utcnow()
+    db.commit()
+
+
+def build_full_results(session: InterviewSession, db: DBSession) -> dict:
+    """Compute the payload and finalize the session — the `/results` behaviour."""
+    payload = compute_results(session, db)
+    finalize_session(session, db, payload["overall_score"])
+    return payload
 
 
 # ---------------------------------------------------------------------------

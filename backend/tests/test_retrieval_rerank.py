@@ -102,9 +102,9 @@ def test_retrieval_returns_ranked_tfidf_candidates_no_network():
 def test_retrieval_hard_filters_drop_obvious_mismatch_but_top_up():
     applicant = make_applicant(["Python"], n_exp=0)
     jobs = make_jobs()
-    from app.recommendation.retrieval import get_applicant_profile
+    from app.resume.profile_view import summary_fields
 
-    profile = get_applicant_profile(applicant)
+    profile = summary_fields(applicant)
     # On-site Mumbai job requiring 5yrs does not pass for a fresher in Bengaluru.
     assert passes_hard_filters(profile, jobs[1]) is False
     # Remote Python job always passes.

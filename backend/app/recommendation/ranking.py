@@ -16,6 +16,7 @@ from typing import List, Optional, Tuple
 from sqlalchemy.orm import Session, joinedload
 
 from ..db import Applicant, Job, JobRecommendation, active_job_criteria
+from ..resume import profile_view
 from .aggregator import (
     aggregate_scores,
     compute_academic_fit,
@@ -24,16 +25,18 @@ from .aggregator import (
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
 from .explainer import generate_explanation, generate_employer_match_analysis
-from .retrieval import get_applicant_profile, get_tfidf_scorer, retrieve_candidate_jobs
+
+# Persistence-side helper: the interview-domain read used by the scoring stage.
+# The bounded explanation-retry write lives in .persistence too, but its owner is
+# `reranking.persist_recommendations` (plus scripts/verify_llm_cost_guards.py);
+# ranking does not re-export it.
+from .persistence import fetch_interview_score
+from .retrieval import get_tfidf_scorer, retrieve_candidate_jobs
 from .scorers.document_scorer import DocumentScorer
 from .scorers.personalization_scorer import PersonalizationScorer
 from .scorers.semantic_scorer import SemanticScorer
 from .scorers.temporal_scorer import TemporalScorer
 from .scorers.tfidf_scorer import TfidfScorer
-
-# A recommendation row that failed to get an explanation this many times
-# stops being retried; rewriting the row (a fresh generation) resets it.
-MAX_EXPLANATION_ATTEMPTS = 3
 
 logger = logging.getLogger(__name__)
 
@@ -51,24 +54,6 @@ class RankingContext:
         self.document_scorer = DocumentScorer(self.embedder)
 
 
-def fetch_interview_score(db: Session, applicant_id: int) -> Optional[float]:
-    """Latest completed interview score normalized to 0.0 - 1.0, or None."""
-    from ..db import InterviewSession
-
-    latest = (
-        db.query(InterviewSession)
-        .filter(
-            InterviewSession.applicant_id == applicant_id,
-            InterviewSession.status == "completed",
-        )
-        .order_by(InterviewSession.completed_at.desc())
-        .first()
-    )
-    if latest and latest.overall_score is not None:
-        return float(latest.overall_score) / 100.0
-    return None
-
-
 def score_pair(
     applicant: Applicant,
     job: Job,
@@ -81,11 +66,10 @@ def score_pair(
 
     tfidf_score comes from retrieval (no TF-IDF work happens here).
     """
-    profile = get_applicant_profile(applicant)
+    profile = profile_view.summary_fields(applicant)
     user_skills = profile["skills"]
     experience_items = profile["experience_items"]
-    normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-    education_items = normalized.get("education", [])
+    education_items = profile_view.education(applicant)
 
     if interview_score is None:
         interview_score = fetch_interview_score(db, applicant.id)
@@ -153,8 +137,7 @@ def run_pipeline_for_applicant_job(
     TF-IDF is scored here only for this legacy path; the staged pipeline
     (retrieve -> score_pair) never calls this.
     """
-    normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-    user_skills = normalized.get("skills", [])
+    user_skills = profile_view.skills(applicant)
     tfidf_score = tfidf_scorer.score(user_skills, job.id)
 
     ctx = RankingContext.__new__(RankingContext)
@@ -251,6 +234,12 @@ def compute_recommendations(applicant_id: int, db: Session) -> dict:
     Preserves the former engine.compute_recommendations return shape.
     New code should use recommendation.service.get_recommendations instead.
     """
+    # Deliberately lazy and deliberately kept: this legacy shim is the only
+    # edge `ranking -> service`, and it exists solely for callers of the old
+    # engine API. `service` imports `ranking` at module scope, so hoisting
+    # this import would close a real cycle. New code must import
+    # `recommendation.service` directly; nothing in the staged pipeline
+    # (retrieve -> rank -> rerank -> persist) calls this function.
     from .service import get_recommendations as facade_get_recommendations
 
     result = facade_get_recommendations(applicant_id, db, purpose="jobs")
@@ -260,71 +249,6 @@ def compute_recommendations(applicant_id: int, db: Session) -> dict:
             for r in result.get("job_recommendations", [])
         ]
     }
-
-
-def retry_null_explanations(applicant_id: int, db: Session, limit: int = 10) -> None:
-    """Fetch and retry explanation generation for cached recommendations that failed both LLM backends."""
-    null_recs = (
-        db.query(JobRecommendation)
-        .join(Job)
-        .filter(
-            JobRecommendation.applicant_id == applicant_id,
-            JobRecommendation.explanation.is_(None),
-            JobRecommendation.engine_version == "v2",
-        )
-        .order_by(JobRecommendation.score.desc())
-        .limit(limit)
-        .all()
-    )
-
-    if not null_recs:
-        return
-
-    logger.info(f"Retrying {len(null_recs)} null explanations for applicant_id={applicant_id}...")
-    applicant = db.query(Applicant).filter(Applicant.id == applicant_id).first()
-    if not applicant:
-        return
-
-    # Backfill only explanation fields: computed_at must keep the generation
-    # timestamp written by persist_recommendations so one call leaves exactly
-    # one generation (a bump here fragments the run into two computed_at
-    # batches ~1s apart).
-    for rec in null_recs:
-        # Bound the retries: rows that keep failing would otherwise re-buy a
-        # call on every single recommendation generation, forever.
-        breakdown = dict(rec.score_breakdown or {})
-        attempts = int(breakdown.get("explanation_attempts") or 0)
-        if attempts >= MAX_EXPLANATION_ATTEMPTS:
-            continue
-        breakdown["explanation_attempts"] = attempts + 1
-        rec.score_breakdown = breakdown
-        try:
-            explanation, explanation_source = generate_explanation(
-                applicant, rec.job, breakdown, db=db
-            )
-            if explanation:
-                rec.explanation = explanation
-                if rec.score_breakdown:
-                    rec.score_breakdown["explanation_source"] = explanation_source
-                is_fallback = explanation_source == "offline_fallback"
-                rec.is_fallback = is_fallback
-                rec.fallback_source = "explainer" if is_fallback else None
-                rec.explain = {
-                    "reasons": [explanation],
-                    "summary": explanation,
-                    "key_strengths": [],
-                    "improvement_areas": [],
-                    "employer_reasons": rec.explain.get("employer_reasons") if rec.explain else None,
-                    "employer_gaps": rec.explain.get("employer_gaps") if rec.explain else None,
-                }
-        except Exception as e:
-            logger.error(f"Failed to compute retry explanation for job_id={rec.job_id}: {e}")
-
-    try:
-        db.commit()
-    except Exception as e:
-        logger.error(f"Failed to commit retried explanations: {e}")
-        db.rollback()
 
 
 def ensure_applicant_job_recommendation(
@@ -372,8 +296,7 @@ def ensure_applicant_job_recommendation(
     ctx.document_scorer = DocumentScorer(embedder)
 
     try:
-        normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-        user_skills = normalized.get("skills", [])
+        user_skills = profile_view.skills(applicant)
         breakdown = score_pair(
             applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id)
         )

@@ -15,8 +15,9 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from ..db import Applicant, Job, JobRecommendation
+from ..resume import profile_view
 from .explainer import generate_employer_match_analysis, generate_explanation
-from .ranking import fetch_interview_score, retry_null_explanations
+from .persistence import fetch_interview_score, retry_null_explanations
 
 logger = logging.getLogger(__name__)
 
@@ -42,20 +43,10 @@ PURPOSE_WEIGHTS = {
 }
 
 
-def _skill_names(skills) -> List[str]:
-    names = []
-    for s in skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            names.append(name)
-    return names
-
-
 def missing_skills_for(applicant: Applicant, job: Job) -> List[str]:
     """Job-required skills absent from the applicant profile (case-insensitive)."""
-    normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-    have = {n.lower().strip() for n in _skill_names(normalized.get("skills", []))}
-    return [s for s in _skill_names(job.required_skills) if s.lower().strip() not in have]
+    have = {name.lower() for name in profile_view.skills(applicant)}
+    return [s for s in profile_view.skill_names(job.required_skills) if s.lower() not in have]
 
 
 def gap_signal(applicant: Applicant, job: Job, breakdown: dict) -> float:
@@ -65,7 +56,7 @@ def gap_signal(applicant: Applicant, job: Job, breakdown: dict) -> float:
     score: roles with several learnable gaps and semantic potential score
     higher. Deterministic, no network calls.
     """
-    required = _skill_names(job.required_skills)
+    required = profile_view.skill_names(job.required_skills)
     if not required:
         return 0.0
     missing_frac = len(missing_skills_for(applicant, job)) / len(required)
@@ -244,7 +235,7 @@ def attach_explanations(
             # offline sentence, never a network call.
             if not explanation:
                 if lightweight:
-                    matched = [s for s in _skill_names(job.required_skills)
+                    matched = [s for s in profile_view.skill_names(job.required_skills)
                                if s not in entry["missing_skills"]][:2]
                     if matched:
                         explanation = (

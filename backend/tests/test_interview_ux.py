@@ -33,7 +33,7 @@ from app.db import (
     InterviewQuestion,
     InterviewAnswer,
 )
-from app.interview.router import get_db as interview_get_db
+from app.api_deps import get_db as interview_get_db
 
 engine = create_engine(
     "sqlite:///:memory:",

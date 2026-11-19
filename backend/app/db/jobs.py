@@ -92,10 +92,9 @@ class JobRecommendation(Base):
     applicant_id = Column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
     job_id = Column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
     score = Column(Float)
-    scoring_breakdown = Column(JSON, nullable=True)  # skill_score, acad_score, geo_score
     explain = Column(JSON, nullable=True)  # Structured explanation
     # Tracking pipeline vocabulary (aligned with VALID_JOB_STATUS_TRANSITIONS in app.py
-    # and the frontend ApplicationTracker board). Legacy DBs only defined the first three
+    # and the frontend applications board). Legacy DBs only defined the first three
     # values; widening is handled by migration 0002.
     status = Column(
         Enum('recommended', 'viewed', 'dismissed', 'applied', 'interviewing',
@@ -118,6 +117,11 @@ class JobRecommendation(Base):
 
     __table_args__ = (
         Index('idx_applicant_job', 'applicant_id', 'job_id'),
+        # One row per (applicant, job). Declared here so a fresh create_all database
+        # enforces it; the name must match ensure_schema_shims()'s CREATE UNIQUE INDEX
+        # ... IF NOT EXISTS, which repairs databases created before this declaration.
+        Index('uq_job_recommendations_applicant_job', 'applicant_id', 'job_id',
+              unique=True),
     )
 
 

@@ -1,6 +1,67 @@
 import re
 import datetime
+from collections import Counter
 from sqlalchemy.orm import Session
+
+from . import profile_view
+
+
+# Per-engine cache for the market baseline: (engine id, limit) -> (monotonic time, skills).
+# Purely an optimisation — losing it on a cold start costs one query, nothing else.
+_MARKET_SKILL_CACHE: dict = {}
+_MARKET_SKILL_TTL_SECONDS = 600
+
+
+def _experience_text(entry: dict) -> str:
+    """Return an experience entry's text from whichever key the producer used.
+
+    ``extractors.py`` writes ``responsibilities``; older records and fixtures use
+    ``description``. Reading only one of them scored every real resume as having no
+    bullets and no metrics.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    return entry.get("responsibilities") or entry.get("description") or ""
+
+
+def _project_link(entry: dict) -> str:
+    """Return a project's link from whichever key the producer used (``url`` or ``link``)."""
+    if not isinstance(entry, dict):
+        return ""
+    return entry.get("url") or entry.get("link") or ""
+
+
+def _market_top_skills(db: Session, limit: int = 20) -> list:
+    """Most-demanded skills across publicly visible jobs.
+
+    The baseline used when a scorecard is generated without a target job. Reading every
+    active job's ``required_skills`` JSON is a few megabytes of payload, so the ranking is
+    cached per engine for ten minutes and rebuilt when it expires.
+    """
+    import time
+
+    from ..db.helpers import active_job_criteria
+    from ..db.jobs import Job
+
+    cache_key = (id(db.get_bind()), limit)
+    cached = _MARKET_SKILL_CACHE.get(cache_key)
+    now = time.monotonic()
+    if cached and (now - cached[0]) < _MARKET_SKILL_TTL_SECONDS:
+        return list(cached[1])
+
+    counts: Counter = Counter()
+    rows = (
+        db.query(Job.required_skills)
+        .filter(*active_job_criteria(datetime.datetime.utcnow()))
+        .all()
+    )
+    for (skills,) in rows:
+        for name in profile_view.skill_names(skills):
+            counts[name.lower()] += 1
+
+    top = [name for name, _count in counts.most_common(limit)]
+    _MARKET_SKILL_CACHE[cache_key] = (now, top)
+    return list(top)
 
 
 def score_resume(parsed_data: dict, job_skills: list = None, db: Session = None) -> dict:
@@ -55,24 +116,17 @@ def score_resume(parsed_data: dict, job_skills: list = None, db: Session = None)
 def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Session = None) -> tuple:
     """Compare parsed skills against target job skills or dynamic market demand baseline."""
     suggestions = []
-    resume_skills = parsed_data.get("skills", [])
-    
     # Handle list of dicts/strings for resume skills
-    resume_skills_set = set()
-    for s in resume_skills:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            resume_skills_set.add(name.lower().strip())
+    resume_skills_set = {
+        name.lower() for name in profile_view.skill_names(profile_view.skill_entries(parsed_data))
+    }
 
     target_skills = []
     is_job_specific = False
 
     if job_skills:
         is_job_specific = True
-        for s in job_skills:
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                target_skills.append(name.lower().strip())
+        target_skills = [name.lower() for name in profile_view.skill_names(job_skills)]
     elif db:
         # Market demand baseline: the top skills across active jobs. Scanning
         # every active job's required_skills is ~2 MB of row payload, so the
@@ -128,8 +182,8 @@ def _calculate_completeness(parsed_data: dict) -> tuple:
     points = 0
     
     # 1. Summary
-    has_summary = bool(parsed_data.get("summary")) or (
-        parsed_data.get("personal_info") and bool(parsed_data.get("personal_info", {}).get("summary"))
+    has_summary = bool(parsed_data.get("summary")) or bool(
+        profile_view.personal(parsed_data).get("summary")
     )
     if has_summary:
         points += 25
@@ -137,22 +191,24 @@ def _calculate_completeness(parsed_data: dict) -> tuple:
         suggestions.append("Add a professional summary or profile overview at the beginning of your resume.")
 
     # 2. Education
-    education = parsed_data.get("education", [])
-    if isinstance(education, list) and len(education) > 0:
+    # The owner returns only dict entries, and [] for a missing section or a non-list body —
+    # the "absent" answer the old isinstance(list) guard gave.
+    education = profile_view.education(parsed_data)
+    if len(education) > 0:
         points += 25
     else:
         suggestions.append("Add an 'Education' section detailing your degrees, institution names, and graduation years.")
 
     # 3. Experience
-    experience = parsed_data.get("experience", [])
-    if isinstance(experience, list) and len(experience) > 0:
+    experience = profile_view.experience(parsed_data)
+    if len(experience) > 0:
         points += 25
     else:
         suggestions.append("Add an 'Experience' or 'Work History' section listing your relevant roles and responsibilities.")
 
     # 4. Skills
-    skills = parsed_data.get("skills", [])
-    if isinstance(skills, list) and len(skills) > 0:
+    skills = profile_view.skill_entries(parsed_data)
+    if len(skills) > 0:
         points += 25
     else:
         suggestions.append("Add a dedicated 'Skills' section listing your technical competencies.")
@@ -166,12 +222,12 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
     score = 100
     
     # Heuristic 1: Check for extremely long unstructured text blocks (suggesting lack of clean lists/bullets)
-    exp_list = parsed_data.get("experience", [])
+    exp_list = profile_view.experience(parsed_data)
     has_bullets = False
     has_long_blocks = False
     
     for exp in exp_list:
-        desc = exp.get("description", "") or ""
+        desc = _experience_text(exp)
         # Check if description uses common list bullet characters
         if any(char in desc for char in ("•", "-", "*", "▪", "◦")):
             has_bullets = True
@@ -199,10 +255,10 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
         suggestions.append("Ensure your employment dates include the year (e.g., '2022' or 'YYYY') so ATS checkers can compute tenure.")
 
     # Heuristic 3: Check for empty/missing project URLs or links
-    proj_list = parsed_data.get("projects", [])
+    proj_list = profile_view.projects(parsed_data)
     missing_links = False
     for p in proj_list:
-        if not p.get("link"):
+        if not _project_link(p):
             missing_links = True
             break
             
@@ -216,14 +272,14 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
 def _calculate_experience_depth(parsed_data: dict) -> tuple:
     """Measure if candidate quantifies achievements with numbers, percentages, or money metrics."""
     suggestions = []
-    exp_list = parsed_data.get("experience", [])
+    exp_list = profile_view.experience(parsed_data)
     
     if not exp_list:
         return 50, ["Add professional or internship experience to show practical application of skills."]
 
     metric_roles = 0
     for exp in exp_list:
-        desc = exp.get("description", "") or ""
+        desc = _experience_text(exp)
         # Regex to scan for metrics: percentages, dollar/rupee sums, numbers of users, scale, counts
         has_metrics = bool(re.search(
             r'\b\d+(?:\s*%|\+)?\b|\$\s*\d+|\b\d+\s*(?:million|percent|USD|INR|developers|users|clients|projects|team|employees)\b', 
@@ -249,9 +305,7 @@ def _calculate_contact_info(parsed_data: dict) -> tuple:
     suggestions = []
     points = 0
     
-    personal = parsed_data.get("personal_info") or parsed_data.get("personal", {})
-    if not isinstance(personal, dict):
-        personal = {}
+    personal = profile_view.personal(parsed_data)
 
     # Email
     email = personal.get("email") or parsed_data.get("email")

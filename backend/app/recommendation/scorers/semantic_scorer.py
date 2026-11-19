@@ -1,5 +1,6 @@
 import logging
 from ..embedder import Embedder
+from ...resume.profile_view import skill_names
 
 logger = logging.getLogger(__name__)
 
@@ -26,11 +27,7 @@ class SemanticScorer:
             applicant:   SQLAlchemy Applicant ORM object. When provided, the skill
                          embedding is persisted to DB for reuse on future runs.
         """
-        user_skill_names = []
-        for s in user_skills:
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                user_skill_names.append(name)
+        user_skill_names = skill_names(user_skills)
 
         if not user_skill_names:
             return 0.0
@@ -52,12 +49,7 @@ class SemanticScorer:
 
         # Helper payload builder for caching job skills
         def _build_job_skills_payload(j) -> str:
-            job_skill_names = []
-            for s in j.required_skills or []:
-                name = s.get("name", "") if isinstance(s, dict) else str(s)
-                if name:
-                    job_skill_names.append(name)
-            return ", ".join(job_skill_names)
+            return ", ".join(skill_names(j.required_skills))
 
         # Get or compute cached job embedding vector
         job_vector = self.embedder.get_job_embedding(job.id, _build_job_skills_payload, job)

@@ -13,6 +13,7 @@ from typing import Dict
 from sqlalchemy.orm import Session
 
 from ..db import Applicant, Job
+from ..resume import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -24,17 +25,12 @@ def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> Dict[str, 
 
     status: Dict[str, str] = {"skills": "skipped", "document": "skipped"}
     try:
-        normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-        skill_names = []
-        for s in normalized.get("skills", []):
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                skill_names.append(name)
-        if not skill_names:
+        names = profile_view.skills(applicant)
+        if not names:
             return status
 
         embedder = Embedder(db)
-        skills_text = ", ".join(skill_names)
+        skills_text = ", ".join(names)
         try:
             embedder.get_applicant_embedding(
                 applicant=applicant,
@@ -67,24 +63,14 @@ def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> Dict[str, 
 
 def _job_skills_payload(job: Job) -> str:
     """Mirrors SemanticScorer's job-skills payload (same cache key)."""
-    names = []
-    for s in job.required_skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            names.append(name)
-    return ", ".join(names)
+    return ", ".join(profile_view.skill_names(job.required_skills))
 
 
 def _job_document_payload(job: Job) -> str:
     """Mirrors DocumentScorer's job-document payload (same cache key)."""
     from ..utils import truncate_for_llm
 
-    names = []
-    for s in job.required_skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            names.append(name)
-    skills_str = ", ".join(names)
+    skills_str = ", ".join(profile_view.skill_names(job.required_skills))
     desc_safe = truncate_for_llm(job.description or "", "recommendation_max_chars")
     payload = f"Title: {job.title or ''}. Description: {desc_safe}."
     if skills_str:

@@ -1,4 +1,6 @@
-"""Learning paths — personalized study plans generated from interview results."""
-from .router import interview_learning_router, router
+"""Learning paths — personalized study plans generated from interview results.
 
-__all__ = ["router", "interview_learning_router"]
+Deliberately import-free: the routers load the learning generator stack, and
+importing this package should not. `from app.learning import router` still
+resolves because Python imports the submodule on attribute lookup.
+"""

@@ -3,6 +3,8 @@ import re
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from ...resume.profile_view import skill_names
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,17 +34,8 @@ class TfidfScorer:
             self.job_id_to_index[job.id] = idx
 
             # Collect required and optional skills
-            req_skills = []
-            for s in job.required_skills or []:
-                name = s.get("name", "") if isinstance(s, dict) else str(s)
-                if name:
-                    req_skills.append(name)
-
-            opt_skills = []
-            for s in getattr(job, "optional_skills", None) or []:
-                name = s.get("name", "") if isinstance(s, dict) else str(s)
-                if name:
-                    opt_skills.append(name)
+            req_skills = skill_names(job.required_skills)
+            opt_skills = skill_names(getattr(job, "optional_skills", None))
 
             skills_text = " ".join(req_skills + opt_skills)
             doc_content = f"{job.title or ''} {job.description or ''} {skills_text}"
@@ -68,11 +61,9 @@ class TfidfScorer:
 
         # Extract words from user skills list
         user_tokens = set()
-        for skill in user_skills:
-            name = skill.get("name", "") if isinstance(skill, dict) else str(skill)
-            if name:
-                tokens = re.findall(r"\b\w+\b", name.lower())
-                user_tokens.update(tokens)
+        for name in skill_names(user_skills):
+            tokens = re.findall(r"\b\w+\b", name.lower())
+            user_tokens.update(tokens)
 
         if not user_tokens:
             return 0.0

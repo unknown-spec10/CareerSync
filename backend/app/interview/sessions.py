@@ -13,6 +13,7 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
 
+from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
 from ..core.credit_service import CreditService
 from ..db import (
@@ -25,10 +26,9 @@ from ..db import (
 from .common import (
     MAX_EVAL_RETRIES,
     _abandon_token_is_valid,
-    _get_applicant,
     _make_abandon_token,
     _question_to_out,
-    get_db,
+    get_owned_session,
 )
 from .evaluator import run_evaluation
 from .generator import build_session_context, generate_questions
@@ -48,6 +48,7 @@ from .service import (
     get_active_session,
     get_current_question,
     get_next_question,
+    get_weak_skills_for_sessions,
     mark_session_abandoned,
 )
 
@@ -145,21 +146,13 @@ def start_interview(
             .all()
         )
         
-        # Aggregate scores
-        skill_scores = {}
+        # Aggregate missing concepts; weak-skill aggregation has one owner in
+        # `interview.service` and is driven by the configured threshold there.
+        past_weak_skills = get_weak_skills_for_sessions(past_session_ids, db, limit=5)
         for a in past_answers:
-            tag = a.question.skill_tag
-            skill_scores.setdefault(tag, []).append(a.score)
             if a.missing_concepts:
                 past_missing_concepts.extend(a.missing_concepts)
-                
-        # Find weak skills (< 60% average)
-        for skill, scores in skill_scores.items():
-            avg = sum(scores) / len(scores)
-            if avg < 0.60:
-                past_weak_skills.append(skill)
-                
-        past_weak_skills = list(set(past_weak_skills))[:5]
+
         past_missing_concepts = list(set(past_missing_concepts))[:10]
 
     # --- Load previously asked questions to avoid duplication ---
@@ -203,17 +196,33 @@ def start_interview(
 
     # --- Deduct credits (after successful session creation) ---
     try:
-        credit_service.spend_credits(
-            applicant_id=applicant_id,
-            activity_type="full_interview",
-            cost=cost,
-            reference_id=None,
+        credit_service.charge_for_success(
+            applicant_id,
+            "full_interview",
+            cost,
             reference_type="interview_session",
             description=f"Started {data.interview_type} interview ({data.num_questions} questions, {data.difficulty})",
         )
     except Exception as e:
-        logger.warning("Credit deduction failed for session %s: %s", session.id, e)
-        # Don't abort — session is already created; log and continue
+        # The session and its questions already exist, but an uncharged session is free
+        # work: the charge is the only control on a paid feature. Abandon the session and
+        # refuse the request rather than letting it through uncharged.
+        logger.error(
+            "Credit deduction failed for session %s; abandoning it: %s",
+            session.id,
+            e,
+            exc_info=True,
+        )
+        try:
+            session.status = "abandoned"
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Could not abandon session %s after a failed charge", session.id)
+        raise HTTPException(
+            status_code=402,
+            detail="Could not charge credits for this session. Please try again.",
+        )
 
     # Count non-reserve questions for question numbering
     non_reserve_total = sum(1 for q in questions_data if not q.get("is_reserve", False))
@@ -248,11 +257,7 @@ def submit_answer(
     check_answer_submit_limits(applicant.id, db)
 
     # Validate session ownership
-    session = db.query(InterviewSession).filter_by(id=data.session_id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(data.session_id, applicant, db)
     if session.status != "active":
         raise HTTPException(status_code=400, detail=f"Session is {session.status}, not active.")
 
@@ -367,11 +372,7 @@ def get_session_state(
     """Return current session state for page-refresh recovery."""
     applicant = _get_applicant(current_user, db)
 
-    session = db.query(InterviewSession).filter_by(id=session_id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(session_id, applicant, db)
 
     answers_submitted = db.query(InterviewAnswer).filter_by(session_id=session_id).count()
     current_q = get_current_question(session_id, db)
@@ -420,11 +421,7 @@ def get_results(
     """
     applicant = _get_applicant(current_user, db)
 
-    session = db.query(InterviewSession).filter_by(id=session_id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(session_id, applicant, db)
 
     answers = db.query(InterviewAnswer).filter_by(session_id=session_id).all()
 
@@ -494,9 +491,11 @@ def abandon_session(
     beacon token is available the frontend must call the public alias below.
     """
     applicant = _get_applicant(current_user, db)
-    session = db.query(InterviewSession).filter_by(id=session_id).first()
-    if session and session.applicant_id == applicant.id:
-        mark_session_abandoned(session_id, db)
+    # This used to be `if session and session.applicant_id == applicant.id: ...` — another
+    # applicant's session answered 204 while doing nothing, i.e. reported success for a
+    # request that must never have been authorised. Ownership now raises 403.
+    get_owned_session(session_id, applicant, db)
+    mark_session_abandoned(session_id, db)
 
 
 @router.post("/abandon-beacon/{session_id}", status_code=204)
@@ -513,6 +512,10 @@ def abandon_session_beacon(
     """
     if not abandon_token:
         raise HTTPException(status_code=401, detail="Missing abandon token.")
+    # Deliberately not get_owned_session: sendBeacon cannot carry a Bearer identity, so
+    # there is no "applicant" here to own the row. Authorisation is the per-session HMAC
+    # token below, and it already answers 404 for a missing session before 403 for a bad
+    # token, the same order as the helper.
     session = db.query(InterviewSession).filter_by(id=session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
@@ -613,11 +616,7 @@ def finish_interview(
 ):
     """Finish an ongoing mock interview session early/mid-way."""
     applicant = _get_applicant(current_user, db)
-    session = db.query(InterviewSession).filter_by(id=session_id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(session_id, applicant, db)
 
     if session.status == "active":
         import datetime

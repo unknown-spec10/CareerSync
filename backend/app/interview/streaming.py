@@ -13,6 +13,7 @@ from typing import AsyncGenerator, List
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session as DBSession
 
+from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
 from ..db import (
     InterviewAnswer,
@@ -22,16 +23,16 @@ from ..db import (
 )
 from .common import (
     SSE_STREAM_TIMEOUT_SECONDS,
-    _get_applicant,
     _stream_cached_plan,
-    get_db,
+    get_owned_session,
     wrap_sse_with_heartbeat,
 )
 from .evaluator import stream_feedback, stream_hint
 from .schemas import SessionQuestionItem
 from .service import (
-    build_full_results,
+    compute_results,
     get_missing_concepts_summary,
+    get_weak_skills_for_sessions,
     sse_response,
 )
 
@@ -56,9 +57,7 @@ async def stream_hint_endpoint(
     if not answer:
         raise HTTPException(status_code=404, detail="Answer not found.")
 
-    session = db.query(InterviewSession).filter_by(id=answer.session_id).first()
-    if not session or session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(answer.session_id, applicant, db)
 
     question = db.query(InterviewQuestion).filter_by(id=answer.question_id).first()
     missing = answer.missing_concepts or []
@@ -108,9 +107,7 @@ async def stream_feedback_endpoint(
     if not answer:
         raise HTTPException(status_code=404, detail="Answer not found.")
 
-    session = db.query(InterviewSession).filter_by(id=answer.session_id).first()
-    if not session or session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    session = get_owned_session(answer.session_id, applicant, db)
 
     question = db.query(InterviewQuestion).filter_by(id=question_id).first()
 
@@ -198,11 +195,7 @@ def get_session_questions(
 ):
     """Retrieve all non-reserve questions in the session along with their answer state."""
     applicant = _get_applicant(current_user, db)
-    session = db.query(InterviewSession).filter_by(id=session_id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if session.applicant_id != applicant.id:
-        raise HTTPException(status_code=403, detail="Not your session.")
+    get_owned_session(session_id, applicant, db)
 
     questions = (
         db.query(InterviewQuestion)
@@ -310,10 +303,8 @@ async def skill_gap_analysis_endpoint(
     Streams structured skill gap analysis JSON character-by-character (or serves cached JSON).
     """
     applicant = _get_applicant(current_user, db)
-    
-    session = db.query(InterviewSession).filter_by(id=session_id, applicant_id=applicant.id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Interview session not found.")
+
+    session = get_owned_session(session_id, applicant, db)
         
     # Serve cached skill gap analysis if it exists inside session.study_plan
     if session.study_plan and session.study_plan.strip().startswith("{"):
@@ -322,8 +313,10 @@ async def skill_gap_analysis_endpoint(
             wrap_sse_with_heartbeat(_stream_cached_plan(session.study_plan))
         )
 
-    # Build skill scores
-    results_payload = build_full_results(session, db)
+    # Read model only: this route must not complete the session it is analysing.
+    # `build_full_results` also finalizes, and using it here meant opening gap analysis
+    # mid-interview ended the session and made `/answer` return 400.
+    results_payload = compute_results(session, db)
     skill_scores = {}
     for entry in results_payload.get("skill_breakdown", []):
         skill_scores[entry["skill"]] = entry["score"]
@@ -331,15 +324,15 @@ async def skill_gap_analysis_endpoint(
     skill_scores_json = json.dumps(skill_scores)
     missing_concepts = get_missing_concepts_summary(session_id, db) or "No specific missing concepts"
     
-    # Target role + experience level
+    # Target role + seniority, through the parsed record's one accessor. Reading
+    # `target_role` / `total_experience` off `normalized` directly always fell back to the
+    # defaults, because the parser never writes those keys.
+    from ..resume.profile_view import experience_level as _experience_level
+    from ..resume.profile_view import target_role as _target_role
+
     parsed_record = applicant.parsed_record
-    target_role = "Software Developer"
-    experience_level = "junior"
-    if parsed_record and parsed_record.normalized:
-        normalized = parsed_record.normalized
-        target_role = normalized.get("target_role") or normalized.get("objective", {}).get("target_role") or "Software Developer"
-        exp_years = float(normalized.get("total_experience") or normalized.get("work_experience_years") or 0.0)
-        experience_level = "junior" if exp_years < 2.0 else "mid-level" if exp_years < 5.0 else "senior"
+    target_role = _target_role(parsed_record) or "Software Developer"
+    experience_level = _experience_level(parsed_record)
 
     # History context
     past_sessions = (
@@ -353,25 +346,11 @@ async def skill_gap_analysis_endpoint(
     )
     past_weak_skills = []
     if past_sessions:
-        past_ids = [s.id for s in past_sessions]
-        past_answers = (
-            db.query(InterviewAnswer)
-            .join(InterviewQuestion, InterviewAnswer.question_id == InterviewQuestion.id)
-            .filter(
-                InterviewAnswer.session_id.in_(past_ids),
-                InterviewAnswer.status == "evaluated",
-                InterviewAnswer.score.isnot(None),
-            )
-            .all()
+        # One aggregation, configured threshold: the loop that lived here compared
+        # against a hardcoded 0.60 and so disagreed with the results payload.
+        past_weak_skills = get_weak_skills_for_sessions(
+            [s.id for s in past_sessions], db
         )
-        past_skill_scores = {}
-        for a in past_answers:
-            tag = a.question.skill_tag
-            past_skill_scores.setdefault(tag, []).append(a.score)
-        for skill, scores in past_skill_scores.items():
-            if (sum(scores) / len(scores)) < 0.60:
-                past_weak_skills.append(skill)
-        past_weak_skills = list(set(past_weak_skills))
         
     if past_weak_skills:
         history_context = f"Candidate's historical weak skills from previous sessions: {', '.join(past_weak_skills)}"

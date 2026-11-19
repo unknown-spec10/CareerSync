@@ -127,7 +127,7 @@ def _override_get_db(db_session):
 def fixture_anon_client(db_session):
     app.dependency_overrides[get_db] = _override_get_db(db_session)
     try:
-        from app.interview.router import get_db as interview_get_db
+        from app.api_deps import get_db as interview_get_db
 
         app.dependency_overrides[interview_get_db] = _override_get_db(db_session)
     except Exception:
@@ -145,7 +145,7 @@ def fixture_auth_client(db_session):
 
     app.dependency_overrides[get_db] = _override_get_db(db_session)
     try:
-        from app.interview.router import get_db as interview_get_db
+        from app.api_deps import get_db as interview_get_db
 
         app.dependency_overrides[interview_get_db] = _override_get_db(db_session)
     except Exception:

@@ -8,14 +8,13 @@ import datetime
 
 
 class LLMParsedRecord(Base):
-    """Normalized LLM output + provenance (replaces ResumeParsed)"""
+    """Normalized parse output plus provenance — the current parsed record"""
     __tablename__ = 'llm_parsed_records'
 
     applicant_id = Column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), primary_key=True)
     raw_llm_output = Column(JSON, nullable=False)  # Store raw for audit
     normalized = Column(JSON, nullable=False)  # Validated shape
-    field_confidences = Column(JSON, nullable=True)  # Per-field confidences (legacy)
-    per_section_confidence = Column(JSON, nullable=True)  # Per-section heuristic scores (redesign)
+    per_section_confidence = Column(JSON, nullable=True)  # Per-section heuristic scores
     llm_provenance = Column(JSON, nullable=True)  # Model name, tokens, call id
     needs_review = Column(Boolean, default=False, index=True)
     # State machine status: 'processing' | 'accepted' | 'pending_review' | 'failed'
@@ -27,20 +26,6 @@ class LLMParsedRecord(Base):
 
     # Relationships
     applicant = relationship('Applicant', back_populates='parsed_record')
-
-
-class EmbeddingsIndex(Base):
-    """Reference between applicant and external vector store"""
-    __tablename__ = 'embeddings_index'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    applicant_id = Column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
-    vector_store_id = Column(String(128), nullable=True)
-    vector_type = Column(String(50))  # e.g., 'resume_summary', 'skills'
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-
-    # Relationships
-    applicant = relationship('Applicant', back_populates='embeddings')
 
 
 class ApplicantEmbedding(Base):
@@ -80,20 +65,3 @@ class CanonicalSkill(Base):
     # pgvector embedding for semantic skill normalization (Pass 2)
     # Populated once by seed_skill_embeddings.py, updated when new skills are added.
     embedding = _vector_column(768)
-
-
-# ============================================================
-# LEGACY COMPATIBILITY (Keep for migration)
-# ============================================================
-
-class ResumeParsed(Base):
-    """Legacy table - migrate to LLMParsedRecord"""
-    __tablename__ = 'resume_parsed'
-
-    id = Column(Integer, primary_key=True)
-    applicant_id = Column(Integer, index=True)
-    raw_gemini = Column(JSON)
-    normalized = Column(JSON)
-    provenance = Column(JSON)
-    flags = Column(JSON)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)

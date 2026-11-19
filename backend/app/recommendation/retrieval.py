@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from ..db import Applicant, Job
+from ..resume import profile_view
 from .scorers.tfidf_scorer import TfidfScorer
 
 logger = logging.getLogger(__name__)
@@ -39,20 +40,6 @@ def get_tfidf_scorer(db: Session, active_jobs: list) -> TfidfScorer:
         _tfidf_scorer_jobs_hash = jobs_hash
 
     return _tfidf_scorer_cache
-
-
-def get_applicant_profile(applicant: Applicant) -> Dict:
-    """Extract the normalized fields retrieval needs from a parsed applicant."""
-    normalized = applicant.parsed_record.normalized if applicant.parsed_record else {}
-    personal = normalized.get("personal", {}) or normalized.get("personal_info", {})
-    applicant_loc = personal.get("location") or (
-        f"{applicant.location_city or ''}, {applicant.location_state or ''}".strip(", ")
-    )
-    return {
-        "skills": normalized.get("skills", []),
-        "experience_items": normalized.get("experience", []),
-        "location": applicant_loc or None,
-    }
 
 
 def passes_hard_filters(profile: Dict, job: Job) -> bool:
@@ -106,7 +93,7 @@ def retrieve_candidate_jobs(
     if not active_jobs:
         return []
 
-    profile = get_applicant_profile(applicant)
+    profile = profile_view.summary_fields(applicant)
     scorer = get_tfidf_scorer(db, active_jobs) if db is not None else _build_scorer(active_jobs)
 
     scored_all = [(job, scorer.score(profile["skills"], job.id)) for job in active_jobs]
@@ -137,7 +124,6 @@ def _build_scorer(active_jobs: list) -> TfidfScorer:
 # Re-exported for ranking convenience (single import site for structured fits).
 __all__ = [
     "RETRIEVAL_TOP_K",
-    "get_applicant_profile",
     "get_tfidf_scorer",
     "passes_hard_filters",
     "retrieve_candidate_jobs",

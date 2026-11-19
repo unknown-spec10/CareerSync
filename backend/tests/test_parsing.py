@@ -9,10 +9,9 @@ if str(p) not in sys.path:
     sys.path.insert(0, str(p))
 
 from app.resume.ingest import clean_text, PdfTextExtractor
-from app.resume.extractors import extract_numeric_snippets
+from app.resume.extractors import extract_numeric_snippets, extract_skills
 from app.resume.preprocess_ocr import TesseractOCR
 from app.resume.validators_numeric import SimpleNumericValidator
-from app.resume.skill_mapper_simple import SimpleSkillMapper
 from app.resume.parse_service import ResumeParserService
 
 
@@ -77,32 +76,22 @@ def test_cgpa_normalization():
 
 
 def test_skill_mapping():
-    """Test skill mapping to canonical IDs."""
+    """Test skill extraction against the live rule-based taxonomy matcher."""
     print("\n=== Test 4: Skill Mapping ===")
-    
-    mapper = SimpleSkillMapper()
-    taxonomy = mapper.get_canonical_skills()
-    
-    test_skills = ["Python", "Machine Learning", "React", "Java", "Unknown Skill"]
-    mapped = mapper.map(test_skills)
-    
-    print(f"Mapped skills:")
-    for skill in mapped:
-        print(f"  {skill['name']} -> {skill['canonical_id']}")
-    
-    # Check mappings align with taxonomy file
-    python_skill = next(s for s in mapped if "Python" in s['name'])
-    assert python_skill['canonical_id'] == taxonomy.get('python')
-    
-    ml_skill = next(s for s in mapped if "Machine Learning" in s['name'])
-    assert ml_skill['canonical_id'] == taxonomy.get('machine learning')
-    
-    react_skill = next(s for s in mapped if "React" in s['name'])
-    assert react_skill['canonical_id'] == taxonomy.get('react')
-    
-    unknown_skill = next(s for s in mapped if "Unknown" in s['name'])
-    assert unknown_skill['canonical_id'] is None
-    
+
+    result = extract_skills("Python, Machine Learning, React, Java, Unknown Skill")
+    skills = result["skills"]
+    by_name = {skill["name"].lower(): skill for skill in skills}
+
+    for expected in ("python", "machine learning", "react", "java"):
+        assert expected in by_name, f"{expected} not recognized"
+        assert by_name[expected]["match_type"] in ("exact", "fuzzy", "substring")
+
+    unknown = by_name.get("unknown skill")
+    assert unknown is not None, "unknown skill should be retained for curation"
+    assert unknown["match_type"] == "unrecognized"
+
+    print(f"Mapped skills: {[skill['name'] for skill in skills]}")
     print("[OK] Skill mapping works correctly")
 
 

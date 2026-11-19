@@ -12,8 +12,7 @@ Reused as-is from the existing codebase:
 - SimpleNumericValidator.normalize_cgpa (validators_numeric.py) for grades.
 - The canonical skill taxonomy file (resume/skill_taxonomy.json, built by
   skill_taxonomy_builder.py) + rapidfuzz WRatio matching at
-  SKILL_FUZZY_THRESHOLD — i.e. Pass 1 of skill_normalizer.py, without the
-  LLM-embedding Pass 2.
+  SKILL_FUZZY_THRESHOLD - the same offline fuzzy pass used by the parser.
 - Project word-boundary convention: names >= 3 chars match on \\b boundaries,
   shorter ones require exact match.
 
@@ -457,7 +456,7 @@ _taxonomy_cache: Optional[Dict[str, str]] = None
 
 
 def _load_taxonomy() -> Dict[str, str]:
-    """Canonical name-lower → display name. Mirrors SimpleSkillMapper paths."""
+    """Canonical name-lower → display name. Mirrors the offline fuzzy matcher."""
     global _taxonomy_cache
     if _taxonomy_cache is not None:
         return _taxonomy_cache
@@ -499,8 +498,8 @@ def _match_skill(candidate: str, tax: Dict[str, str]) -> Optional[Tuple[str, str
     """(display_name, match_type, confidence) or None. rapidfuzz Pass-1 only.
 
     Order mirrors the existing matchers: exact → case-insensitive exact →
-    substring (as in SimpleSkillMapper._fuzzy_match, 0.95) → rapidfuzz
-    WRatio at SKILL_FUZZY_THRESHOLD (as in SkillNormalizer Pass 1).
+    substring (0.95 confidence) → rapidfuzz
+    WRatio at SKILL_FUZZY_THRESHOLD (the offline fuzzy pass).
     Candidates shorter than 3 chars require an exact match (project
     word-boundary convention).
     """

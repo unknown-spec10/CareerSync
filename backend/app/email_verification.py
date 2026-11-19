@@ -43,209 +43,200 @@ def _smtp_send(msg, gmail_user: str, gmail_password: str) -> None:
         server.send_message(msg)
 
 
-def send_verification_email(to_email: str, verification_token: str, user_name: str) -> bool:
-    """Send verification email via Gmail SMTP"""
+def _send(
+    subject: str,
+    html: str,
+    *,
+    to_email: str,
+    text: str,
+    what: str,
+) -> bool:
+    """Deliver one multipart email through Gmail, reporting failure as ``False``.
+
+    One owner for the credential check, the MIME envelope and the failure handling
+    the three notifications below used to repeat. ``what`` only names the message in
+    the log line, so each sender keeps its historical wording and return value.
+    """
     try:
-        # Get Gmail credentials from settings
         gmail_user = settings.GMAIL_USER
         gmail_password = settings.GMAIL_APP_PASSWORD
-        
+
         if not gmail_user or not gmail_password:
             logger.error("Gmail credentials not configured in environment")
             return False
-        
-        # Create verification link
-        frontend_url = settings.FRONTEND_URL or "http://localhost:5173"
-        verification_link = f"{frontend_url}/verify-email?token={verification_token}"
-        
-        # Create message
+
         msg = MIMEMultipart('alternative')
-        msg['Subject'] = 'Verify Your Career Guidance Account'
+        msg['Subject'] = subject
         msg['From'] = f"Career Guidance <{gmail_user}>"
         msg['To'] = to_email
-        
-        # HTML email body
-        html = f"""
-        <html>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                    <h2 style="color: #6366f1;">Welcome to Career Guidance Platform!</h2>
-                    <p>Hello {user_name},</p>
-                    <p>Thank you for registering with Career Guidance. Please verify your email address to complete your registration.</p>
-                    <div style="text-align: center; margin: 30px 0;">
-                        <a href="{verification_link}" 
-                           style="background-color: #6366f1; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;">
-                            Verify Email Address
-                        </a>
-                    </div>
-                    <p style="color: #666; font-size: 14px;">
-                        Or copy and paste this link in your browser:<br>
-                        <a href="{verification_link}" style="color: #6366f1;">{verification_link}</a>
-                    </p>
-                    <p style="color: #666; font-size: 14px;">
-                        This link will expire in 24 hours.
-                    </p>
-                    <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
-                    <p style="color: #999; font-size: 12px;">
-                        If you didn't create an account, please ignore this email.
-                    </p>
-                </div>
-            </body>
-        </html>
-        """
-        
-        # Plain text fallback
-        text = f"""
-        Welcome to Career Guidance Platform!
-        
-        Hello {user_name},
-        
-        Thank you for registering with Career Guidance. Please verify your email address by clicking the link below:
-        
-        {verification_link}
-        
-        This link will expire in 24 hours.
-        
-        If you didn't create an account, please ignore this email.
-        """
-        
-        part1 = MIMEText(text, 'plain')
-        part2 = MIMEText(html, 'html')
-        msg.attach(part1)
-        msg.attach(part2)
-        
-        # Send email via Gmail SMTP
+
+        msg.attach(MIMEText(text, 'plain'))
+        msg.attach(MIMEText(html, 'html'))
+
         _smtp_send(msg, gmail_user, gmail_password)
-        
-        logger.info(f"Verification email sent to {to_email}")
         return True
-        
     except Exception as e:
-        logger.error(f"Failed to send verification email to {to_email}: {e}")
+        logger.error("Failed to send %s to %s: %s", what, to_email, e, exc_info=True)
         return False
+
+
+def send_verification_email(to_email: str, verification_token: str, user_name: str) -> bool:
+    """Send verification email via Gmail SMTP"""
+    # Create verification link
+    frontend_url = settings.FRONTEND_URL or "http://localhost:5173"
+    verification_link = f"{frontend_url}/verify-email?token={verification_token}"
+
+    # HTML email body
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #6366f1;">Welcome to Career Guidance Platform!</h2>
+                <p>Hello {user_name},</p>
+                <p>Thank you for registering with Career Guidance. Please verify your email address to complete your registration.</p>
+                <div style="text-align: center; margin: 30px 0;">
+                    <a href="{verification_link}" 
+                       style="background-color: #6366f1; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;">
+                        Verify Email Address
+                    </a>
+                </div>
+                <p style="color: #666; font-size: 14px;">
+                    Or copy and paste this link in your browser:<br>
+                    <a href="{verification_link}" style="color: #6366f1;">{verification_link}</a>
+                </p>
+                <p style="color: #666; font-size: 14px;">
+                    This link will expire in 24 hours.
+                </p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">
+                    If you didn't create an account, please ignore this email.
+                </p>
+            </div>
+        </body>
+    </html>
+    """
+
+    # Plain text fallback
+    text = f"""
+    Welcome to Career Guidance Platform!
+
+    Hello {user_name},
+
+    Thank you for registering with Career Guidance. Please verify your email address by clicking the link below:
+
+    {verification_link}
+
+    This link will expire in 24 hours.
+
+    If you didn't create an account, please ignore this email.
+    """
+
+    if not _send(
+        'Verify Your Career Guidance Account',
+        html,
+        to_email=to_email,
+        text=text,
+        what="verification email",
+    ):
+        return False
+
+    logger.info("Verification email sent to %s", to_email)
+    return True
 
 
 def send_verification_code_email(to_email: str, code: str, user_name: str) -> bool:
     """Send a verification CODE email via Gmail SMTP."""
-    try:
-        gmail_user = settings.GMAIL_USER
-        gmail_password = settings.GMAIL_APP_PASSWORD
+    ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
 
-        if not gmail_user or not gmail_password:
-            logger.error("Gmail credentials not configured in environment")
-            return False
-
-        ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
-
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = 'Your Career Guidance Verification Code'
-        msg['From'] = f"Career Guidance <{gmail_user}>"
-        msg['To'] = to_email
-
-        html = f"""
-        <html>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                    <h2 style="color: #6366f1;">Verify your email</h2>
-                    <p>Hello {user_name},</p>
-                    <p>Use the verification code below to complete your registration:</p>
-                    <div style="text-align: center; margin: 30px 0;">
-                        <div style="display: inline-block; padding: 14px 24px; font-size: 24px; letter-spacing: 6px; font-weight: 700; background: #f3f4f6; border-radius: 8px; border: 1px solid #e5e7eb;">
-                            {code}
-                        </div>
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #6366f1;">Verify your email</h2>
+                <p>Hello {user_name},</p>
+                <p>Use the verification code below to complete your registration:</p>
+                <div style="text-align: center; margin: 30px 0;">
+                    <div style="display: inline-block; padding: 14px 24px; font-size: 24px; letter-spacing: 6px; font-weight: 700; background: #f3f4f6; border-radius: 8px; border: 1px solid #e5e7eb;">
+                        {code}
                     </div>
-                    <p style="color: #666; font-size: 14px;">This code expires in {ttl_min} minutes.</p>
-                    <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
-                    <p style="color: #999; font-size: 12px;">If you didn't create an account, please ignore this email.</p>
                 </div>
-            </body>
-        </html>
-        """
+                <p style="color: #666; font-size: 14px;">This code expires in {ttl_min} minutes.</p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">If you didn't create an account, please ignore this email.</p>
+            </div>
+        </body>
+    </html>
+    """
 
-        text = f"""
-        Your verification code is: {code}
+    text = f"""
+    Your verification code is: {code}
 
-        This code expires in {ttl_min} minutes.
-        """
+    This code expires in {ttl_min} minutes.
+    """
 
-        part1 = MIMEText(text, 'plain')
-        part2 = MIMEText(html, 'html')
-        msg.attach(part1)
-        msg.attach(part2)
-
-        _smtp_send(msg, gmail_user, gmail_password)
-
-        logger.info(f"Verification code email sent to {to_email}")
-        return True
-    except Exception as e:
-        logger.error(f"Failed to send verification code to {to_email}: {e}")
+    if not _send(
+        'Your Career Guidance Verification Code',
+        html,
+        to_email=to_email,
+        text=text,
+        what="verification code",
+    ):
         return False
+
+    logger.info("Verification code email sent to %s", to_email)
+    return True
 
 
 def send_password_reset_code_email(to_email: str, code: str, user_name: str) -> bool:
     """Send a password reset CODE email via Gmail SMTP."""
-    try:
-        gmail_user = settings.GMAIL_USER
-        gmail_password = settings.GMAIL_APP_PASSWORD
+    ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
 
-        if not gmail_user or not gmail_password:
-            logger.error("Gmail credentials not configured in environment")
-            return False
-
-        ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
-
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = 'Your Career Guidance Password Reset Code'
-        msg['From'] = f"Career Guidance <{gmail_user}>"
-        msg['To'] = to_email
-
-        html = f"""
-        <html>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                    <h2 style="color: #6366f1;">Password Reset Request</h2>
-                    <p>Hello {user_name},</p>
-                    <p>You requested a password reset for your Career Guidance account. Use the code below to reset your password:</p>
-                    <div style="text-align: center; margin: 30px 0;">
-                        <div style="display: inline-block; padding: 14px 24px; font-size: 24px; letter-spacing: 6px; font-weight: 700; background: #fef3c7; border-radius: 8px; border: 1px solid #fbbf24;">
-                            {code}
-                        </div>
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #6366f1;">Password Reset Request</h2>
+                <p>Hello {user_name},</p>
+                <p>You requested a password reset for your Career Guidance account. Use the code below to reset your password:</p>
+                <div style="text-align: center; margin: 30px 0;">
+                    <div style="display: inline-block; padding: 14px 24px; font-size: 24px; letter-spacing: 6px; font-weight: 700; background: #fef3c7; border-radius: 8px; border: 1px solid #fbbf24;">
+                        {code}
                     </div>
-                    <p style="color: #666; font-size: 14px;">This code expires in {ttl_min} minutes.</p>
-                    <p style="color: #dc2626; font-size: 14px; font-weight: 600;">⚠️ If you didn't request this password reset, please ignore this email and ensure your account is secure.</p>
-                    <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
-                    <p style="color: #999; font-size: 12px;">For security reasons, never share this code with anyone.</p>
                 </div>
-            </body>
-        </html>
-        """
+                <p style="color: #666; font-size: 14px;">This code expires in {ttl_min} minutes.</p>
+                <p style="color: #dc2626; font-size: 14px; font-weight: 600;">⚠️ If you didn't request this password reset, please ignore this email and ensure your account is secure.</p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">For security reasons, never share this code with anyone.</p>
+            </div>
+        </body>
+    </html>
+    """
 
-        text = f"""
-        Password Reset Request
+    text = f"""
+    Password Reset Request
 
-        Hello {user_name},
+    Hello {user_name},
 
-        You requested a password reset for your Career Guidance account.
-        
-        Your reset code is: {code}
+    You requested a password reset for your Career Guidance account.
 
-        This code expires in {ttl_min} minutes.
+    Your reset code is: {code}
 
-        If you didn't request this password reset, please ignore this email and ensure your account is secure.
-        """
+    This code expires in {ttl_min} minutes.
 
-        part1 = MIMEText(text, 'plain')
-        part2 = MIMEText(html, 'html')
-        msg.attach(part1)
-        msg.attach(part2)
+    If you didn't request this password reset, please ignore this email and ensure your account is secure.
+    """
 
-        _smtp_send(msg, gmail_user, gmail_password)
-
-        logger.info(f"Password reset code email sent to {to_email}")
-        return True
-    except Exception as e:
-        logger.error(f"Failed to send password reset code to {to_email}: {e}")
+    if not _send(
+        'Your Career Guidance Password Reset Code',
+        html,
+        to_email=to_email,
+        text=text,
+        what="password reset code",
+    ):
         return False
+
+    logger.info("Password reset code email sent to %s", to_email)
+    return True
 
 
 def is_code_expired(created_at: datetime, ttl_minutes: int = 30) -> bool:

@@ -30,7 +30,12 @@ pdfplumber>=0.11.8
 Pillow>=12.0.0
 
 # Local embeddings (MiniLM via ONNX Runtime; no deep-learning framework, no FAISS)
-onnxruntime>=1.20.0
+# ONNX Runtime is pinned below 1.32 on Windows only: 1.32 crashes the interpreter (access
+# violation in the pybind initialiser) when it is imported after scikit-learn 1.4, which
+# bundles vcomp140.dll. Linux images are unaffected, so they keep the newer runtime.
+# `backend/tests/conftest.py` additionally imports onnxruntime first for deterministic order.
+onnxruntime>=1.20.0,<1.32; sys_platform == "win32"
+onnxruntime>=1.20.0; sys_platform != "win32"
 tokenizers>=0.21.0
 huggingface_hub>=0.30.0
 # numpy is imported directly (OCR preprocessing, embedder) — not just transitive.

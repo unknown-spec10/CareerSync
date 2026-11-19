@@ -1,5 +1,6 @@
 import logging
 from ..embedder import Embedder
+from ...resume import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -20,24 +21,19 @@ class DocumentScorer:
         if not parsed or not parsed.normalized:
             return ""
 
-        normalized = parsed.normalized
-
         # Extract name and location
-        personal = normalized.get("personal", {}) or normalized.get("personal_info", {})
-        name = personal.get("name") or applicant.display_name or "Candidate"
-        location = personal.get("location") or f"{applicant.location_city or ''}, {applicant.location_state or ''}".strip(", ")
+        parsed_personal = profile_view.personal(parsed)
+        name = parsed_personal.get("name") or applicant.display_name or "Candidate"
+        location = profile_view.location(applicant)
 
         # Skills list
-        skills_list = []
-        for s in normalized.get("skills", []):
-            name_s = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name_s:
-                skills_list.append(name_s)
-        skills_str = ", ".join(list(dict.fromkeys(skills_list))[:25])
+        skills_str = ", ".join(
+            list(dict.fromkeys(profile_view.skill_names(profile_view.skill_entries(parsed))))[:25]
+        )
 
         # Education
         edu_list = []
-        for edu in normalized.get("education", []):
+        for edu in profile_view.education(parsed):
             degree = edu.get("degree", "")
             field = edu.get("field", "")
             inst = edu.get("institution", "") or edu.get("college", "")
@@ -52,7 +48,7 @@ class DocumentScorer:
 
         # Experience
         exp_list = []
-        for exp in normalized.get("experience", []):
+        for exp in profile_view.experience(parsed):
             role = exp.get("role") or exp.get("title", "")
             comp = exp.get("company", "")
             desc = exp.get("description", "")
@@ -65,7 +61,7 @@ class DocumentScorer:
         exp_str = "; ".join(exp_list[:3])
 
         # Simple experience years check
-        years = len(normalized.get("experience", []))
+        years = len(profile_view.experience(parsed))
 
         summary_parts = [f"{name} is a professional with {years} years of experience."]
         if location:
@@ -101,12 +97,7 @@ class DocumentScorer:
         # Helper payload builder for caching job document text
         def _build_job_doc_payload(j) -> str:
             from ...utils import truncate_for_llm
-            req_skills = []
-            for s in j.required_skills or []:
-                name = s.get("name", "") if isinstance(s, dict) else str(s)
-                if name:
-                    req_skills.append(name)
-            skills_str = ", ".join(req_skills)
+            skills_str = ", ".join(profile_view.skill_names(j.required_skills))
 
             desc_safe = truncate_for_llm(j.description or "", "recommendation_max_chars")
             payload = f"Title: {j.title or ''}. Description: {desc_safe}."

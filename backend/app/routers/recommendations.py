@@ -1,30 +1,82 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
+import datetime
+from typing import Optional, Tuple
+
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, func
+from ..api_deps import get_db
 from ..db import (
     Applicant,
     Employer,
     Job,
+    JobApplication,
     JobRecommendation,
     LLMParsedRecord,
 )
 
-from ..config import API_MESSAGES
+from ..config import API_MESSAGES, CREDIT_CONFIG
 from ..auth import get_current_user
 from ..recommendation.service import (
     MORE_MATCHES_DEFAULT_LIMIT,
     PRESENT_PURPOSES,
     split_present,
 )
-from .deps import get_db, authorize_applicant_access
+from .deps import authorize_applicant_access, resolve_applicant
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
 
+# ── Per-applicant generation lock ───────────────────────────────────────────
+# The cooldown is advisory, not a lock: two concurrent requests both read the same
+# last_computed, both pass the check, both charge a bypass, and both run the
+# delete-then-insert — which can persist the same job twice now that the rows carry no
+# unique key. Serializing per applicant makes the cooldown check, the optional charge and
+# the rewrite one critical section.
+#
+# This is an in-process lock, which matches the single-instance demo. A deployment that ran
+# more than one instance would need the database-level guard instead (the unique index on
+# (applicant_id, job_id) is the backstop); see docs/architecture/serverless-decisions.md.
+_GENERATION_LOCKS: "dict[int, asyncio.Lock]" = {}
+
+
+def _generation_lock(applicant_id: int) -> "asyncio.Lock":
+    """Return the process-wide lock for one applicant's recommendation generation."""
+    lock = _GENERATION_LOCKS.get(applicant_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _GENERATION_LOCKS[applicant_id] = lock
+    return lock
+
+
 router = APIRouter()
+
+
+def cooldown_state(
+    applicant_id: int,
+    db: Session,
+) -> Tuple[Optional[datetime.datetime], bool, Optional[datetime.datetime]]:
+    """Return ``(last_computed, in_cooldown, expires_at)`` for one applicant.
+
+    The GET and POST routes each computed the same max(computed_at), window and
+    expiry by hand. One owner keeps the two answers — and the refresh bypass they
+    gate — in step; both callers may still read the cost from ``CREDIT_CONFIG``.
+    """
+    last_computed = db.query(func.max(JobRecommendation.computed_at)).filter(
+        JobRecommendation.applicant_id == applicant_id
+    ).scalar()
+    if not last_computed:
+        return None, False, None
+
+    cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
+    elapsed_seconds = (datetime.datetime.utcnow() - last_computed).total_seconds()
+    if elapsed_seconds < cooldown_hours * 3600:
+        expires_at = last_computed + datetime.timedelta(hours=cooldown_hours)
+        return last_computed, True, expires_at
+    return last_computed, False, None
 
 
 @router.get("/api/recommendations/{applicant_id}")
@@ -46,17 +98,8 @@ async def get_applicant_recommendations(
     """
     if purpose not in PRESENT_PURPOSES:
         raise HTTPException(status_code=400, detail=f"Unknown recommendation purpose: {purpose!r}")
-    # Resolve applicant identifier
-    applicant = None
-    try:
-        if str(applicant_id).isdigit():
-            applicant = db.query(Applicant).filter(Applicant.id == int(applicant_id)).first()
-    except Exception:
-        applicant = None
-
-    if not applicant:
-        applicant = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
-
+    # Resolve applicant identifier (digits or `app_<hex>`) through the shared helper.
+    applicant = resolve_applicant(db, applicant_id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant not found")
 
@@ -78,31 +121,12 @@ async def get_applicant_recommendations(
     ).all()
     
     # Cooldown Check
-    from sqlalchemy import func
-    import datetime
-    from ..config import CREDIT_CONFIG
-    
-    last_computed = db.query(func.max(JobRecommendation.computed_at)).filter(
-        JobRecommendation.applicant_id == resolved_id
-    ).scalar()
-    
+    last_computed, in_cooldown, cooldown_expires_at = cooldown_state(resolved_id, db)
+
     cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
     cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
-    
-    in_cooldown = False
-    cooldown_expires_at = None
-    
-    if last_computed:
-        now_time = datetime.datetime.utcnow()
-        time_passed = now_time - last_computed
-        cooldown_seconds = cooldown_hours * 3600
-        
-        if time_passed.total_seconds() < cooldown_seconds:
-            in_cooldown = True
-            cooldown_expires_at = last_computed + datetime.timedelta(hours=cooldown_hours)
-            
+
     # Fetch job applications to determine status tracker
-    from ..db import JobApplication
     job_apps = db.query(JobApplication).filter(JobApplication.applicant_id == resolved_id).all()
     app_status_map = {app.job_id: app.status for app in job_apps}
 
@@ -125,7 +149,7 @@ async def get_applicant_recommendations(
                 },
                 "match_score": float(rec.score) if rec.score else 0,
                 "score": float(rec.score) if rec.score else 0,
-                "scoring_breakdown": rec.score_breakdown if rec.score_breakdown is not None else rec.scoring_breakdown,
+                "scoring_breakdown": rec.score_breakdown,
                 "explanation": rec.explanation,
                 "explain": rec.explain,
                 "status": rec.status,
@@ -170,9 +194,6 @@ async def generate_recommendations_for_applicant(
     If recommendations were computed recently, the user must set bypass_cooldown=True
     and spend 5 credits to force recalculation. Otherwise, refreshes are free.
     """
-    from sqlalchemy import func
-    import datetime
-    from ..config import CREDIT_CONFIG
     from ..core.credit_service import CreditService, InsufficientCreditsError
 
     # Validate applicant and parsed data
@@ -188,108 +209,108 @@ async def generate_recommendations_for_applicant(
     if not llm_record:
         raise HTTPException(status_code=400, detail=API_MESSAGES['NO_PARSED_DATA'])
 
-    # Cooldown Check
-    last_computed = db.query(func.max(JobRecommendation.computed_at)).filter(
-        JobRecommendation.applicant_id == applicant_id
-    ).scalar()
+    # Serialize the whole read-check-charge-rewrite sequence for this applicant.
+    lock = _generation_lock(applicant_id)
+    async with lock:
+        # Cooldown Check
+        last_computed, in_cooldown, cooldown_expires_at = cooldown_state(applicant_id, db)
 
-    cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
-    cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
-    
-    credits_spent = 0
-    in_cooldown = False
-    cooldown_expires_at = None
+        cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
+        cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
 
-    if last_computed:
-        now_time = datetime.datetime.utcnow()
-        time_passed = now_time - last_computed
-        cooldown_seconds = cooldown_hours * 3600
-        
-        if time_passed.total_seconds() < cooldown_seconds:
-            in_cooldown = True
-            cooldown_expires_at = last_computed + datetime.timedelta(hours=cooldown_hours)
-            
-            if not bypass_cooldown:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "status": "cooldown",
-                        "last_computed_at": last_computed.isoformat(),
-                        "cooldown_expires_at": cooldown_expires_at.isoformat(),
-                        "bypass_cost": cost,
-                        "detail": f"Recommendations were refreshed recently. You can wait or spend {cost} credits to bypass."
-                    }
-                )
-            else:
-                # Deduct 5 credits
-                credit_service = CreditService(db)
-                eligible, msg, context = credit_service.check_eligibility(
-                    applicant_id,
-                    'recommendation_refresh',
-                    custom_cost=cost
-                )
-                if not eligible:
-                    raise HTTPException(status_code=402, detail=msg)
+        credits_spent = 0
+        charge = None
 
-                try:
-                    credit_service.spend_credits(
-                        applicant_id,
-                        activity_type='recommendation_refresh',
-                        cost=cost,
-                        description=f"Bypassed recommendations cooldown (charged {cost} credits)"
-                    )
-                except InsufficientCreditsError:
-                    # Race: balance dropped between eligibility check and the
-                    # atomic spend — respond with the proper 402, not a 500.
-                    raise HTTPException(
-                        status_code=402,
-                        detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown."
-                    )
-                credits_spent = cost
+        if in_cooldown and not bypass_cooldown:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "cooldown",
+                    "last_computed_at": last_computed.isoformat(),
+                    "cooldown_expires_at": cooldown_expires_at.isoformat(),
+                    "bypass_cost": cost,
+                    "detail": f"Recommendations were refreshed recently. You can wait or spend {cost} credits to bypass."
+                }
+            )
 
-    # Clear existing recommendations
-    db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant_id).delete()
-    db.commit()
+        if in_cooldown:
+            # Charge before the work: the recommendation rows are persisted inside this
+            # request, so charging after generation would hand out paid data unpaid.
+            # `charge_for_attempt` owns the spend and the compensating refund.
+            credit_service = CreditService(db)
+            eligible, msg, _context = credit_service.check_eligibility(
+                applicant_id,
+                'recommendation_refresh',
+                custom_cost=cost
+            )
+            if not eligible:
+                raise HTTPException(status_code=402, detail=msg)
 
-    # Generate via shared staged facade (persists records internally).
-    # Imported from recommendation_service (re-export of the facade) so the
-    # class remains patchable at that module path in tests.
-    try:
-        import asyncio
-        from ..recommendation.recommendation_service import RecommendationService
-        service = RecommendationService(db)
-        result = await asyncio.to_thread(service.get_recommendations, applicant_id)
-    except Exception as e:
-        logger.error(f"Failed to generate recommendations via service: {e}", exc_info=True)
-        # Compensating refund: credits were deducted before regeneration started.
-        if credits_spent > 0:
+            charge = credit_service.charge_for_attempt(
+                applicant_id,
+                'recommendation_refresh',
+                cost,
+                description=f"Bypassed recommendations cooldown (charged {cost} credits)",
+            )
+            credits_spent = cost
+
+        async def _generate_and_persist() -> dict:
+            """Clear stale rows, then regenerate through the shared staged facade.
+
+            The facade persists the new rows internally, so this work must stay inside
+            the request. On failure it answers 500; the charge taken above is refunded
+            on the way out of the `charge_for_attempt` context.
+            """
+            db.query(JobRecommendation).filter(
+                JobRecommendation.applicant_id == applicant_id
+            ).delete()
+            db.commit()
+
             try:
-                CreditService(db).refund_credits(
+                # Imported from the real facade module (not the re-export shim) at call
+                # time so `app.recommendation.service.RecommendationService` stays patchable.
+                from ..recommendation.service import RecommendationService
+                service = RecommendationService(db)
+                return await asyncio.to_thread(service.get_recommendations, applicant_id)
+            except Exception as e:
+                logger.error(
+                    "Failed to generate recommendations via service for applicant %s: %s",
                     applicant_id,
-                    credits_spent,
-                    reason="Recommendation generation failed after cooldown bypass",
+                    e,
+                    exc_info=True,
                 )
-                logger.info(f"Refunded {credits_spent} bypass credits to applicant {applicant_id}")
-            except Exception as refund_err:
-                logger.error(f"CRITICAL: refund failed for applicant {applicant_id}: {refund_err}")
-        raise HTTPException(status_code=500, detail="Failed to generate recommendations")
+                raise HTTPException(status_code=500, detail="Failed to generate recommendations")
 
-    job_count = len(result.get('job_recommendations', []))
+        if charge is None:
+            result = await _generate_and_persist()
+        else:
+            try:
+                with charge:
+                    result = await _generate_and_persist()
+            except InsufficientCreditsError:
+                # Race: the balance dropped between the eligibility check and the
+                # atomic spend — answer with the proper 402, not a 500.
+                raise HTTPException(
+                    status_code=402,
+                    detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown."
+                )
 
-    logger.info(f"✓ Generated {job_count} job recommendations for applicant {applicant_id}")
+        job_count = len(result.get('job_recommendations', []))
 
-    # Get updated credits summary
-    credit_service = CreditService(db)
-    summary = credit_service.get_account_summary(applicant_id)
-    credits_left = summary.get('current_credits', 0)
+        logger.info(f"✓ Generated {job_count} job recommendations for applicant {applicant_id}")
 
-    # Return success with metadata and updated balance
-    return {
-        "status": "success",
-        "message": "Recommendations generated successfully",
-        "job_recommendations_count": job_count,
-        "credits_spent": credits_spent,
-        "credits_left": credits_left,
-        "cooldown_active": in_cooldown,
-        "cooldown_expires_at": cooldown_expires_at.isoformat() if cooldown_expires_at else None
-    }
+        # Get updated credits summary
+        credit_service = CreditService(db)
+        summary = credit_service.get_account_summary(applicant_id)
+        credits_left = summary.get('current_credits', 0)
+
+        # Return success with metadata and updated balance
+        return {
+            "status": "success",
+            "message": "Recommendations generated successfully",
+            "job_recommendations_count": job_count,
+            "credits_spent": credits_spent,
+            "credits_left": credits_left,
+            "cooldown_active": in_cooldown,
+            "cooldown_expires_at": cooldown_expires_at.isoformat() if cooldown_expires_at else None
+        }

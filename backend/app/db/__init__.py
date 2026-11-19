@@ -12,12 +12,10 @@ Layout:
     core.py          User, Applicant, Upload, Employer, AuditLog, SecurityAttempt, SystemConfiguration
     jobs.py          Job, JobMetadata, JobRecommendation, JobApplication,
                      JobEmbedding, JobEmbeddingsCache, UserFeedback, HumanReview
-    resume_models.py ResumeParsed, LLMParsedRecord, EmbeddingsIndex,
-                     ApplicantEmbedding, CanonicalSkill
+    resume_models.py LLMParsedRecord, ApplicantEmbedding, CanonicalSkill
     interview.py     InterviewSession, InterviewQuestion, InterviewAnswer,
                      InterviewSchedule, InterviewFeedback, SkillAssessment, LearningPath
     credits.py       CreditAccount, CreditTransaction, CreditUsageStats
-    mentors.py       Mentor, MentorRequest
     helpers.py       engine, SessionLocal, init_db, active_job_criteria
 """
 
@@ -48,9 +46,7 @@ from .jobs import (
     HumanReview,
 )
 from .resume_models import (
-    ResumeParsed,
     LLMParsedRecord,
-    EmbeddingsIndex,
     ApplicantEmbedding,
     CanonicalSkill,
 )
@@ -67,10 +63,6 @@ from .credits import (
     CreditAccount,
     CreditTransaction,
     CreditUsageStats,
-)
-from .mentors import (
-    Mentor,
-    MentorRequest,
 )
 from .helpers import (
     engine,
@@ -105,9 +97,7 @@ __all__ = [
     "UserFeedback",
     "HumanReview",
     # resume_models
-    "ResumeParsed",
     "LLMParsedRecord",
-    "EmbeddingsIndex",
     "ApplicantEmbedding",
     "CanonicalSkill",
     # interview
@@ -122,9 +112,6 @@ __all__ = [
     "CreditAccount",
     "CreditTransaction",
     "CreditUsageStats",
-    # mentors
-    "Mentor",
-    "MentorRequest",
     # rate limit
     "RateLimitState",
     # helpers

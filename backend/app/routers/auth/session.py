@@ -13,6 +13,7 @@ import logging
 import secrets
 from typing import Optional
 
+from ...api_deps import get_db
 from ...utils import sanitize_text, sanitize_filename, validate_email
 from ...config import settings
 from ...schemas import UserRegister, Token, UserResponse
@@ -20,7 +21,8 @@ from ...auth import (
     get_password_hash, verify_password, create_access_token,
     get_current_user,
 )
-from ..deps import get_db, get_user_or_404
+from ..deps import get_user_or_404
+from ...db.helpers import latest_applicant_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -206,9 +208,9 @@ async def get_current_user_info(current_user=Depends(get_current_user)):
     if user_response.profile_picture_url:
         # Serve through the API: the bucket stays private (it also holds resumes)
         # and the URL stays valid no matter where the object physically lives.
-        from ..media import public_avatar_url
+        from ..media import avatar_public_url
 
-        user_response.profile_picture_url = public_avatar_url(current_user.id)
+        user_response.profile_picture_url = avatar_public_url(current_user.id)
     logger.info(f"user_response.profile_picture_url returned: {user_response.profile_picture_url}")
     return user_response
 
@@ -236,8 +238,7 @@ async def update_profile(
         setattr(user, 'phone', sanitize_text(phone, max_length=20) or None)
 
     if location is not None:
-        from ...db import Applicant
-        applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+        applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
             setattr(applicant, 'location_city', sanitize_text(location, max_length=100))
 
@@ -272,6 +273,7 @@ async def upload_profile_picture(
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
     from ...core.storage import get_storage_client
+    from ..media import avatar_key, avatar_object_key, avatar_public_url
 
     # 1. Validate file extension
     file_ext = Path(file.filename).suffix.lower() if file.filename else ""
@@ -299,34 +301,22 @@ async def upload_profile_picture(
 
     # 3. Create path/key
     res_name = sanitize_filename(file.filename or "avatar.png")
-    avatar_key = f"avatars/{current_user.id}/{res_name}"
+    new_avatar_key = avatar_key(current_user.id, res_name)
 
     # 4. Upload file
     storage_client = get_storage_client()
     try:
         user = get_user_or_404(db, current_user.id)
 
-        old_avatar = getattr(user, "profile_picture_url", None)
-        if old_avatar:
-            old_key = None
-            if settings.STORAGE_BACKEND == "gcs":
-                if f"avatars/{current_user.id}/" in old_avatar:
-                    parts = old_avatar.split(f"avatars/{current_user.id}/")
-                    if len(parts) > 1:
-                        old_key = f"avatars/{current_user.id}/{parts[-1]}"
-            else:
-                if f"avatars/{current_user.id}/" in old_avatar:
-                    parts = old_avatar.split("static/")
-                    if len(parts) > 1:
-                        old_key = parts[-1]
+        old_avatar = user.profile_picture_url
+        old_key = avatar_object_key(old_avatar, current_user.id) if old_avatar else ""
+        if old_key and old_key != new_avatar_key:
+            try:
+                storage_client.delete_file(old_key)
+            except Exception as del_err:
+                logger.warning(f"Failed to delete old avatar file {old_key}: {del_err}")
 
-            if old_key and old_key != avatar_key:
-                try:
-                    storage_client.delete_file(old_key)
-                except Exception as del_err:
-                    logger.warning(f"Failed to delete old avatar file {old_key}: {del_err}")
-
-        storage_client.upload_fileobj(file.file, avatar_key, is_public=True)
+        storage_client.upload_fileobj(file.file, new_avatar_key, is_public=True)
     except Exception as e:
         logger.error(f"Failed to upload profile picture: {e}")
         raise HTTPException(
@@ -336,10 +326,8 @@ async def upload_profile_picture(
 
     # Store the object key, never an absolute bucket URL: the bucket, the
     # credentials or the serving path can change without breaking the row.
-    from ..media import public_avatar_url
-
-    setattr(user, "profile_picture_url", avatar_key)
-    avatar_display_url = public_avatar_url(user.id)
+    setattr(user, "profile_picture_url", new_avatar_key)
+    avatar_display_url = avatar_public_url(user.id)
     db.commit()
 
     return {
@@ -356,25 +344,16 @@ async def delete_profile_picture(
 ):
     """Delete the profile picture for the current user"""
     from ...core.storage import get_storage_client
+    from ..media import avatar_object_key
 
     user = get_user_or_404(db, current_user.id)
 
-    old_avatar = getattr(user, "profile_picture_url", None)
+    old_avatar = user.profile_picture_url
     if not old_avatar:
         return {"status": "success", "message": "No profile picture to delete"}
 
     storage_client = get_storage_client()
-    old_key = None
-    if settings.STORAGE_BACKEND == "gcs":
-        if f"avatars/{current_user.id}/" in old_avatar:
-            parts = old_avatar.split(f"avatars/{current_user.id}/")
-            if len(parts) > 1:
-                old_key = f"avatars/{current_user.id}/{parts[-1]}"
-    else:
-        if f"avatars/{current_user.id}/" in old_avatar:
-            parts = old_avatar.split("static/")
-            if len(parts) > 1:
-                old_key = parts[-1]
+    old_key = avatar_object_key(old_avatar, current_user.id)
 
     if old_key:
         try:

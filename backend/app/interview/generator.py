@@ -19,21 +19,23 @@ logger = logging.getLogger(__name__)
 
 
 def build_session_context(parsed_record: dict) -> dict:
+    """Extract interview-relevant fields from the parsed record.
+
+    Delegates to `app.resume.profile_view`, which owns the shape of `normalized`. The
+    previous version read keys the parser never writes (`experience_years`,
+    `desired_role`, `work_experience`) and `projects[].title` instead of `.name`, so every
+    session context claimed "Software Engineer" with zero experience.
     """
-    Extract interview-relevant fields from the LLMParsedRecord.normalized JSON.
-    Returns a safe dict with defaults for all fields.
-    """
-    normalized = parsed_record.get("normalized", parsed_record) if parsed_record else {}
+    from ..resume.profile_view import summary_fields
+
+    fields = summary_fields(parsed_record)
     return {
-        "skills": normalized.get("skills", []),
-        "experience_years": normalized.get("experience_years", 0),
-        "target_role": normalized.get("target_role") or normalized.get("desired_role") or "Software Engineer",
-        "education": normalized.get("education", {}),
-        "projects": [p.get("title", "") for p in normalized.get("projects", []) if isinstance(p, dict)][:5],
-        "work_experience": [
-            w.get("company", "") + " — " + w.get("title", "")
-            for w in normalized.get("work_experience", []) if isinstance(w, dict)
-        ][:4],
+        "skills": fields["skills"],
+        "experience_years": fields["experience_years"],
+        "target_role": fields["target_role"] or "Software Engineer",
+        "education": fields["education"],
+        "projects": fields["projects"][:5],
+        "work_experience": fields["work_experience"],
     }
 
 
@@ -110,8 +112,10 @@ def select_subtopics_for_session(
         last_asked = max(h["created_at"] for h in hist)
         days_since = (current_time - last_asked).total_seconds() / 86400.0
         
-        # Categorize with cooldown limits: Weak (7d), Moderate (14d), Strong (30d)
-        if avg_score < 0.60:
+        # Categorize with cooldown limits: Weak (7d), Moderate (14d), Strong (30d).
+        # The weak threshold is configured, not spelled out here, so this selector and
+        # the study-plan aggregation (`service.get_weak_skills`) agree on "weak".
+        if avg_score < INTERVIEW_CONFIG_V2["WEAK_SKILL_THRESHOLD"]:
             if days_since >= 7.0:
                 weak_ready_pool.append((sub_orig, days_since))
             else:

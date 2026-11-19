@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Text, DateTime, JSON, Boolean, Enum,
-    ForeignKey, Index,
+    ForeignKey, Index, text,
 )
 from sqlalchemy.orm import relationship
 from .base import Base
@@ -68,11 +68,23 @@ class Applicant(Base):
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
+    # A user has at most one applicant profile. The index is partial because user_id is
+    # nullable: legacy rows without an owner are allowed, two owned rows are not.
+    # ensure_schema_shims() creates it for databases that predate this declaration.
+    __table_args__ = (
+        Index(
+            'uq_applicants_user_id',
+            'user_id',
+            unique=True,
+            sqlite_where=text('user_id IS NOT NULL'),
+            postgresql_where=text('user_id IS NOT NULL'),
+        ),
+    )
+
     # Relationships
     user = relationship('User', back_populates='applicant')
     uploads = relationship('Upload', back_populates='applicant', cascade='all, delete-orphan')
     parsed_record = relationship('LLMParsedRecord', back_populates='applicant', uselist=False, cascade='all, delete-orphan')
-    embeddings = relationship('EmbeddingsIndex', back_populates='applicant', cascade='all, delete-orphan')
     job_recommendations = relationship('JobRecommendation', back_populates='applicant', cascade='all, delete-orphan')
     job_applications = relationship('JobApplication', back_populates='applicant', cascade='all, delete-orphan')
     human_reviews = relationship('HumanReview', back_populates='applicant', cascade='all, delete-orphan')
@@ -91,12 +103,23 @@ class Upload(Base):
     file_name = Column(String(255))
     file_type = Column(Enum('resume', 'marksheet', 'other', name='file_type'))
     storage_path = Column(String(1024))
-    file_hash = Column(String(64), unique=True, index=True)
+    # Not globally unique: identical bytes are a legitimate upload for a *different*
+    # applicant. Uniqueness is per applicant, declared below as a named index so a fresh
+    # ``create_all`` database gets it without the startup shim (the shim keeps the same
+    # name for databases created before this declaration). A global unique constraint
+    # here made a second account's upload resolve to the first owner's applicant when
+    # that parse had been accepted.
+    file_hash = Column(String(64))
     ocr_used = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships
     applicant = relationship('Applicant', back_populates='uploads')
+
+    __table_args__ = (
+        # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
+        Index('uq_uploads_applicant_file_hash', 'applicant_id', 'file_hash', unique=True),
+    )
 
 
 # ============================================================
@@ -121,7 +144,12 @@ class Employer(Base):
 
     # Relationships
     user = relationship('User', back_populates='employer')
-    jobs = relationship('Job', back_populates='employer', cascade='all, delete-orphan')
+    # Deliberately no `delete-orphan`: deleting a user account must not silently take the
+    # company's job listings with it, because each job cascades on to every applicant's
+    # `job_applications` and `job_recommendations` rows. `admin_delete_user` refuses while
+    # the employer still owns jobs; the FK cascade remains the DB-level backstop for a
+    # deliberate, checked deletion.
+    jobs = relationship('Job', back_populates='employer')
 
 
 # ============================================================

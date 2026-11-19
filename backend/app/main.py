@@ -11,12 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 import os
 
-from .config import settings, IS_SUPABASE
+from .api_deps import get_db
+from .config import settings
 from .auth import (
     get_current_user, get_current_user_optional,
 )
 from .routers.deps import (
-    get_db,
     _mask,
     validate_env,
     _record_failed_code_attempt,
@@ -34,7 +34,6 @@ from .routers.credits import router as credits_router
 from .routers.misc import router as misc_router
 from .routers.media import router as media_router
 from .routers.admin import router as admin_router
-from .routers.internal import router as internal_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,7 +89,6 @@ app.include_router(credits_router)
 app.include_router(misc_router)
 app.include_router(media_router)
 app.include_router(admin_router)
-app.include_router(internal_router)
 
 
 @app.get("/")
@@ -170,154 +168,26 @@ def health_deep():
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize database and RAG system on startup"""
+    """Bring the database up and seed the small, idempotent startup state."""
     try:
         # Validate environment variables first
         validate_env()
-        # Never log the full DSN — it contains the database password.
-        logger.info("DB DSN resolved (credentials masked): host=%s db=%s user=%s",
-                    _mask(settings.PG_HOST), _mask(settings.PG_DB), _mask(settings.PG_USER))
+        logger.info("Database backend: %s (%s)", settings.DB_BACKEND, settings.SQLITE_PATH)
 
-        if settings.DB_BACKEND.lower() == "sqlite":
-            # Demo profile: the schema is created from the models, no network,
-            # no CREATE DATABASE dance.
-            from .db import init_db
+        # Demo profile: one SQLite file, restored by docker-entrypoint.py at boot.
+        # There is no database server to provision and no migration chain, so the
+        # schema comes straight from the models. Postgres dialects are still
+        # supported by the model layer, but nothing in this profile opens one.
+        from .db import init_db
 
-            init_db()
-            logger.info("✓ SQLite demo database ready at %s", settings.SQLITE_PATH)
-        elif IS_SUPABASE:
-            # Supabase: database is cloud-managed — skip CREATE DATABASE entirely
-            logger.info("Supabase detected — skipping CREATE DATABASE (cloud-managed)")
-            from .db import init_db
-            init_db()
-            logger.info("✓ Supabase tables initialized (CREATE TABLE IF NOT EXISTS)")
-        elif settings.PG_HOST:
-            # Local PostgreSQL: ensure the target database exists, then create tables
-            import psycopg2
-            from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
-            pg_db = settings.PG_DB or 'resumes'
-            conn = psycopg2.connect(
-                host=settings.PG_HOST,
-                port=settings.PG_PORT or 5432,
-                user=settings.PG_USER or 'postgres',
-                password=settings.PG_PASSWORD or '',
-                dbname='postgres',  # connect to default db first
-            )
-            conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
-            cur = conn.cursor()
-            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (pg_db,))
-            if not cur.fetchone():
-                cur.execute(f'CREATE DATABASE "{pg_db}"')
-                logger.info(f"✓ Database '{pg_db}' created")
-            else:
-                logger.info(f"✓ Database '{pg_db}' already exists")
-            cur.close()
-            conn.close()
+        init_db()
+        logger.info("SQLite demo database ready at %s", settings.SQLITE_PATH)
 
-            # Create tables
-            from .db import init_db
-            init_db()
-            logger.info("✓ Local PostgreSQL tables initialized")
-        else:
-            # PG_DSN-only mode: initialize schema directly on configured PostgreSQL database
-            from .db import init_db
-            init_db()
-            logger.info("✓ PostgreSQL tables initialized (PG_DSN mode)")
-        
-        # Self-healing alteration to inject new enum value for recommendation_refresh and fallback columns
-        try:
-            from sqlalchemy import text
-            from .db import SessionLocal
-            from .db import engine as _schema_engine
+        # Additive schema repairs that create_all() cannot perform: columns added after the
+        # demo snapshot was baked, and the uploads index that used to be globally unique.
+        from .db.helpers import ensure_schema_shims
 
-            # Columns added after the demo snapshot was baked: create_all()
-            # never adds columns to existing tables, so both backends need this.
-            for statement in (
-                "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
-                "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
-            ):
-                try:
-                    with _schema_engine.begin() as _conn:
-                        _conn.execute(text(statement))
-                    logger.info("✓ added missing column: %s", statement.split("ADD COLUMN ")[-1])
-                except Exception:
-                    pass  # already present
-
-            if _schema_engine.dialect.name == "sqlite":
-                # SQLite builds its schema from the models via create_all; the
-                # PostgreSQL DDL below (enum types, ivfflat, pg_index) is
-                # meaningless there. Raising into the broad handler keeps this
-                # block unchanged and silent.
-                raise RuntimeError("sqlite profile: schema comes from create_all")
-
-            with SessionLocal() as db_session:
-                try:
-                    db_session.execute(text("ALTER TYPE activity_type ADD VALUE 'recommendation_refresh'"))
-                    db_session.commit()
-                    logger.info("✓ Added 'recommendation_refresh' to activity_type PostgreSQL enum")
-                except Exception:
-                    db_session.rollback()
-
-                # Add fallback columns if missing
-                try:
-                    db_session.execute(text("ALTER TABLE job_recommendations ADD COLUMN is_fallback BOOLEAN DEFAULT FALSE"))
-                    db_session.commit()
-                    logger.info("✓ Added 'is_fallback' column to job_recommendations")
-                except Exception:
-                    db_session.rollback()
-
-                try:
-                    db_session.execute(text("ALTER TABLE job_recommendations ADD COLUMN fallback_source VARCHAR(100)"))
-                    db_session.commit()
-                    logger.info("✓ Added 'fallback_source' column to job_recommendations")
-                except Exception:
-                    db_session.rollback()
-
-                # Clean up unique index on applicant_id in applicant_embeddings if it is unique
-                try:
-                    res = db_session.execute(text(
-                        "SELECT indisunique FROM pg_index i "
-                        "JOIN pg_class c ON c.oid = i.indexrelid "
-                        "WHERE c.relname = 'ix_applicant_embeddings_applicant_id'"
-                    )).fetchone()
-                    if res and res[0]:
-                        db_session.execute(text("DROP INDEX IF EXISTS ix_applicant_embeddings_applicant_id"))
-                        db_session.commit()
-                        db_session.execute(text(
-                            "CREATE INDEX ix_applicant_embeddings_applicant_id ON applicant_embeddings (applicant_id)"
-                        ))
-                        db_session.commit()
-                        logger.info("✓ Replaced unique index on applicant_embeddings.applicant_id with non-unique index")
-                except Exception as e:
-                    db_session.rollback()
-                    logger.warning(f"Failed to migrate unique index on applicant_embeddings: {e}")
-
-                # Create composite unique index on (applicant_id, embedding_model)
-                try:
-                    db_session.execute(text(
-                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_applicant_embeddings_applicant_model "
-                        "ON applicant_embeddings (applicant_id, embedding_model)"
-                    ))
-                    db_session.commit()
-                    logger.info("✓ Verified composite unique index uq_applicant_embeddings_applicant_model")
-                except Exception as e:
-                    db_session.rollback()
-                    logger.warning(f"Failed to create composite unique index: {e}")
-
-                # Create ivfflat index on job_embeddings_cache
-                try:
-                    db_session.execute(text(
-                        "CREATE INDEX IF NOT EXISTS idx_job_emb_cache_ivfflat "
-                        "ON job_embeddings_cache USING ivfflat (embedding vector_cosine_ops) WITH (lists = 10)"
-                    ))
-                    db_session.commit()
-                    logger.info("✓ Verified ivfflat index idx_job_emb_cache_ivfflat")
-                except Exception as e:
-                    db_session.rollback()
-                    logger.warning(f"Failed to create ivfflat index on job_embeddings_cache: {e}")
-        except Exception as e:
-            # Under SQLite or if already altered, we safely ignore
-            pass
+        ensure_schema_shims()
 
         # Admin seeding from env (idempotent; no-op unless both set; never logs values).
         try:

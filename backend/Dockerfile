@@ -74,8 +74,17 @@ COPY --chown=appuser:appuser app/ ./app/
 COPY --chown=appuser:appuser docker-entrypoint.py ./
 # Litestream retention/interval policy (bounded replica growth).
 COPY --chown=appuser:appuser litestream.yml /etc/litestream.yml
-# Read-only seed; the entrypoint copies it to $SQLITE_PATH on first boot.
-COPY --chown=appuser:appuser data/demo.db /app/demo.db
+# Read-only seed; the entrypoint copies it to $SQLITE_PATH on first boot. The seed is
+# gitignored (it holds a slice of production rows), so a fresh clone has no demo.db — a
+# literal `COPY data/demo.db` would then fail the build. Copy the directory instead, move the
+# seed if it exists, and discard the staging copy so nothing else from data/ ships.
+COPY --chown=appuser:appuser data/ /tmp/seed/
+RUN if [ -f /tmp/seed/demo.db ]; then \
+        cp /tmp/seed/demo.db /app/demo.db && echo "baked demo seed"; \
+    else \
+        echo "no baked demo seed — the service will start with an empty database"; \
+    fi \
+    && rm -rf /tmp/seed
 
 USER appuser
 

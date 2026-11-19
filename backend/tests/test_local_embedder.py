@@ -131,10 +131,16 @@ def test_coerce_embedding_vector_tolerates_stored_shapes():
 
 def test_tolerant_vector_processor_reads_json_lists():
     """ORM layer must not crash on legacy JSON-stored embedding lists."""
+    from sqlalchemy.dialects import sqlite as sa_sqlite
+
     from app.db import _vector_column
 
-    proc = _vector_column().type.result_processor("default", None)
-    assert proc([0.1, 0.2]) == [0.1, 0.2]
+    # result_processor() needs a real dialect, not the string "default".
+    # SQLite is representative here: the demo DB stores vectors as JSON text.
+    proc = _vector_column().type.result_processor(sa_sqlite.dialect(), None)
+    decoded = proc("[0.1, 0.2]")
+    assert decoded == [0.1, 0.2]
+    assert all(isinstance(value, float) for value in decoded)
 
 
 def test_job_embedding_in_memory_cache_reuses_vector():

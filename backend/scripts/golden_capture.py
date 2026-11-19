@@ -1,6 +1,6 @@
 """Capture golden full-ranking output BEFORE the retrieval+ranking refactor.
 
-Uses the current engine's run_pipeline_for_applicant_job with embeddings
+Uses the current ranking pipeline's run_pipeline_for_applicant_job with embeddings
 forced unavailable (deterministic TF-IDF + structured path, no network).
 Output: tests/golden_recommendations.json — per-applicant ranked job order.
 """
@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.recommendation.engine import run_pipeline_for_applicant_job
+from app.recommendation.ranking import run_pipeline_for_applicant_job
 from app.recommendation.scorers.tfidf_scorer import TfidfScorer
 from app.recommendation.scorers.semantic_scorer import SemanticScorer
 from app.recommendation.scorers.personalization_scorer import PersonalizationScorer

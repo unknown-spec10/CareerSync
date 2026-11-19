@@ -2,10 +2,13 @@
 
 Single home for the small utilities used by both route modules
 (:mod:`sessions` and :mod:`streaming`): the sendBeacon HMAC helpers,
-the request DB dependency, applicant resolution, question shaping,
-the retry budget, the generic async-generator streaming adapters, and
-the SSE hygiene wrappers (idle timeout + heartbeat comments, audit §4.2).
-No routes are defined here.
+question shaping, the retry budget, the generic async-generator streaming
+adapters, and the SSE hygiene wrappers (idle timeout + heartbeat comments,
+audit §4.2). No routes are defined here.
+
+The generic request dependencies (``get_db``, ``_get_applicant``) live in
+:mod:`app.api_deps`, so ``learning`` does not import interview private helpers
+(P1-13). This module exposes only interview-specific helpers.
 """
 import asyncio
 import json
@@ -17,7 +20,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session as DBSession
 
 from ..config import settings, INTERVIEW_CONFIG_V2
-from ..db import Applicant, InterviewQuestion, SessionLocal
+from ..db import Applicant, InterviewQuestion, InterviewSession
 from .schemas import QuestionOut
 
 logger = logging.getLogger(__name__)
@@ -73,22 +76,30 @@ def _abandon_token_is_valid(session, token: Optional[str]) -> bool:
     return hmac.compare_digest(expected, str(token))
 
 
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+def get_owned_session(
+    session_id: str,
+    applicant: Applicant,
+    db: DBSession,
+    *,
+    required: bool = True,
+) -> Optional[InterviewSession]:
+    """Fetch an interview session the applicant owns.
 
+    One definition replaces variants that returned 404, 403, or silently did nothing.
+    Ordering is deliberate and must not change: a missing session is 404 before ownership
+    is considered, so the error does not reveal whether a session id exists.
 
-def _get_applicant(current_user, db: DBSession) -> Applicant:
-    """Resolve the Applicant record from the authenticated user."""
-    if not getattr(current_user, "is_active", True):
-        raise HTTPException(status_code=403, detail="Account is deactivated")
-    applicant = db.query(Applicant).filter_by(user_id=current_user.id).first()
-    if not applicant:
-        raise HTTPException(status_code=404, detail="Applicant profile not found.")
-    return applicant
+    With ``required=False`` a missing session returns ``None`` instead of raising; a
+    session owned by someone else still raises 403, because that is not a missing row.
+    """
+    session = db.query(InterviewSession).filter_by(id=session_id).first()
+    if not session:
+        if not required:
+            return None
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.applicant_id != applicant.id:
+        raise HTTPException(status_code=403, detail="Not your session.")
+    return session
 
 
 def _question_to_out(q: InterviewQuestion, number: int, total: int, hint: Optional[str] = None) -> QuestionOut:
@@ -156,34 +167,5 @@ async def wrap_sse_with_heartbeat(
     finally:
         if pending is not None and not pending.done():
             pending.cancel()
-
-
-# ---------------------------------------------------------------------------
-async def run_generator_in_thread(sync_gen) -> AsyncGenerator[Any, None]:
-    """Utility to run a synchronous generator in a background thread and yield asynchronously."""
-    import queue
-    import asyncio
-    q = queue.Queue(maxsize=10)
-    loop = asyncio.get_running_loop()
-
-    def producer():
-        try:
-            for item in sync_gen:
-                q.put(item)
-        except Exception as e:
-            q.put(e)
-        finally:
-            q.put(None)
-
-    # Offload the synchronous iteration to the thread pool executor (without awaiting)
-    loop.run_in_executor(None, producer)
-
-    while True:
-        item = await asyncio.to_thread(q.get)
-        if item is None:
-            break
-        if isinstance(item, Exception):
-            raise item
-        yield item
 
 

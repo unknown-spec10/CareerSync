@@ -31,7 +31,6 @@ services:
       STORAGE_BACKEND: local
       FILE_STORAGE_PATH: /tmp/raw_files
       GCP_PROJECT: ""
-      CLOUD_TASKS_ENABLED: "false"
       RATE_LIMIT_DB_BACKED: "true"
       # Browser talks to the nginx frontend on :3000, so CORS must allow it.
       CORS_ORIGINS: ${LOCAL_CORS_ORIGINS:-http://localhost:8090,http://127.0.0.1:8090}

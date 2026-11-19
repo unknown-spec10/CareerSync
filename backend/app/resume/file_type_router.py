@@ -17,24 +17,16 @@ Public API (unchanged):
 """
 
 import logging
-import re
 import zipfile
 import xml.etree.ElementTree as ET
-from enum import Enum
 from pathlib import Path
 from typing import Tuple
 
 import pdfplumber  # type: ignore
 
-from ..config import ROUTER_THRESHOLDS
+from .signals import ResumeType, classify_resume_type, clean_resume_text as _clean
 
 logger = logging.getLogger(__name__)
-
-
-class ResumeType(str, Enum):
-    TEXT    = "text"    # Type A — clean ATS-friendly PDF
-    VISUAL  = "visual"  # Type B — designed/multi-column PDF
-    SCANNED = "scanned" # Type C — image-only / scanned PDF
 
 
 def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
@@ -42,9 +34,6 @@ def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
     Determine the PDF type using three zero-cost heuristic signals.
     Returns (ResumeType, diagnostic_dict).
     """
-    min_chars = ROUTER_THRESHOLDS.get("min_chars_per_page", 200)
-    ws_limit   = ROUTER_THRESHOLDS.get("whitespace_ratio_limit", 0.40)
-
     diagnostics: dict = {
         "pages_checked": 0,
         "avg_chars_per_page": 0,
@@ -76,18 +65,9 @@ def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
             diagnostics["whitespace_ratio"]   = round(ws_ratio, 3)
             diagnostics["has_images"]          = has_images
 
-            if avg_chars < min_chars:
-                diagnostics["detected_type"] = ResumeType.SCANNED
-                return ResumeType.SCANNED, diagnostics
-            if has_images:
-                diagnostics["detected_type"] = ResumeType.VISUAL
-                return ResumeType.VISUAL, diagnostics
-            if ws_ratio > ws_limit:
-                diagnostics["detected_type"] = ResumeType.VISUAL
-                return ResumeType.VISUAL, diagnostics
-
-            diagnostics["detected_type"] = ResumeType.TEXT
-            return ResumeType.TEXT, diagnostics
+            detected = classify_resume_type(avg_chars, has_images, ws_ratio)
+            diagnostics["detected_type"] = detected
+            return detected, diagnostics
 
     except Exception as e:
         logger.warning(f"FileTypeRouter: detection failed for {pdf_path}: {e}")
@@ -167,11 +147,3 @@ class FileTypeRouter:
 
         text, _, _ = ocr_image_file(image_path)
         return text
-
-
-def _clean(text: str) -> str:
-    """Normalize whitespace and remove non-ASCII control characters."""
-    s = text.replace("\r", "\n")
-    s = re.sub(r"\n{3,}", "\n\n", s)
-    s = re.sub(r"[^\x09\x0A\x0D\x20-\x7E\u00A0-\uFFFF]", " ", s)
-    return s.strip()

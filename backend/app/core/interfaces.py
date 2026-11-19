@@ -26,11 +26,6 @@ class NumericValidator(ABC):
     def validate_dates(self, start: Optional[str], end: Optional[str]) -> Dict: ...
 
 
-class SkillMapper(ABC):
-    @abstractmethod
-    def map(self, skills: List[str]) -> List[Dict]: ...
-
-
 class VectorStore(ABC):
     @abstractmethod
     def upsert(self, id: str, vector: List[float], metadata: dict): ...

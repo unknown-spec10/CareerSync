@@ -18,8 +18,21 @@ import re
 from typing import Any, Dict
 
 from ..config import CONFIDENCE_WEIGHTS
+from . import profile_view
 
 logger = logging.getLogger(__name__)
+
+
+def _unreadable_section(section: Dict[str, Any]) -> bool:
+    """True when a section payload carries content the shape accessors cannot read.
+
+    ``profile_view.education`` and ``profile_view.experience`` return ``[]`` both for a
+    section the resume omitted and for one whose body is a dict/string instead of a list of
+    entries. This scorer must keep telling those apart: an omitted section is normal, an
+    unreadable one is an extraction failure. Reading the payload's values — never a key
+    name — is how it keeps that distinction without hand-unwrapping the normalized record.
+    """
+    return any(bool(value) for value in profile_view.normalized_of(section).values())
 
 
 class ConfidenceScorer:
@@ -55,17 +68,16 @@ class ConfidenceScorer:
         if not education_data or "error" in education_data:
             return 0.30
 
-        entries = education_data.get("education", [])
+        entries = profile_view.education(education_data)
         if not entries:
-            return 0.40  # some resumes genuinely omit this (unlikely for our use case)
+            # Absent/empty section → 0.40; a body we cannot read → extraction failure (0.30).
+            return 0.30 if _unreadable_section(education_data) else 0.40
 
         entry_fields = ["institution", "degree", "field", "end_year", "grade"]
         scores = []
         has_any_grade = False
 
         for entry in entries:
-            if not isinstance(entry, dict):
-                continue
             present = sum(1 for f in entry_fields if entry.get(f) is not None)
             entry_score = present / len(entry_fields)
             if entry.get("grade") is not None:
@@ -92,20 +104,19 @@ class ConfidenceScorer:
         if not experience_data or "error" in experience_data:
             return 0.30
 
-        entries = experience_data.get("experience", [])
+        entries = profile_view.experience(experience_data)
 
-        # Heuristic: if the resume is long but no experience found → failure signal
+        # Heuristic: no usable entries is a failure signal when the section carried content
+        # we could not read, or when the resume is long enough that it must have had roles.
         if not entries:
-            if resume_word_count > 500:
-                return 0.30  # very likely extraction missed it
+            if _unreadable_section(experience_data) or resume_word_count > 500:
+                return 0.30
             return 0.80  # short resume may genuinely have no experience (fresher)
 
         entry_fields = ["company", "title", "start_date", "end_date", "responsibilities"]
         scores = []
 
         for entry in entries:
-            if not isinstance(entry, dict):
-                continue
             present = 0
             for f in entry_fields:
                 val = entry.get(f)
@@ -127,10 +138,7 @@ class ConfidenceScorer:
         if not skills_data or "error" in skills_data:
             return 0.30
 
-        skills = skills_data.get("skills", [])
-        if not isinstance(skills, list):
-            return 0.30
-
+        skills = profile_view.skill_entries(skills_data)
         count = len([s for s in skills if s and str(s).strip()])
         if count < 3:
             return 0.30  # fewer than 3 almost always indicates extraction failure
@@ -147,25 +155,16 @@ class ConfidenceScorer:
         if not projects_data or "error" in projects_data:
             return 0.80  # assume absence, not failure
 
-        entries = projects_data.get("projects", [])
-        if entries is None:
-            return 0.80  # explicitly null → section not present
-
-        if isinstance(entries, list) and len(entries) == 0:
-            # Empty list returned — could mean the LLM found the section but got nothing
-            # We trust the LLM here: if it returned [], section was likely absent
+        entries = profile_view.projects(projects_data)
+        if not entries:
+            # Absent, empty or unreadable: an optional section, so assume it was not present.
             return 0.80
 
         entry_fields = ["name", "description", "tech_stack"]
         scores = []
         for entry in entries:
-            if not isinstance(entry, dict):
-                continue
             present = sum(1 for f in entry_fields if entry.get(f))
             scores.append(present / len(entry_fields))
-
-        if not scores:
-            return 0.80
 
         return round(sum(scores) / len(scores), 4)
 

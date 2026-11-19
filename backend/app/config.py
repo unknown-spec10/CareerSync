@@ -125,19 +125,15 @@ class Settings(BaseSettings):
     # EMBEDDING_TIMEOUT_SECONDS (dead Google embedding path + unused providers).
     GROQ_STT_MODEL: str = "whisper-large-v3"
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
-    MAX_PARSE_TOKENS: int = 12000
-    
-    # Parsing thresholds
-    LLM_CONFIDENCE_THRESHOLD: float = 0.7
-    CGPA_MISMATCH_THRESHOLD: float = 0.2
-    MAX_SUMMARY_SENTENCES: int = 10
-    MAX_UNKNOWN_SKILLS: int = 5
-    LONG_DOC_WORD_THRESHOLD: int = 2000
-    
-    # API server
-    API_HOST: str = "localhost"
-    API_PORT: int = 8000
-    
+
+    # Deleted in P1-17 (no reader anywhere, verified with grep + getattr/os.environ):
+    # API_HOST / API_PORT (uvicorn is configured by the container command),
+    # MAX_PARSE_TOKENS (parsing is offline and rule-based), and the parsing
+    # thresholds LLM_CONFIDENCE_THRESHOLD, CGPA_MISMATCH_THRESHOLD,
+    # MAX_SUMMARY_SENTENCES, MAX_UNKNOWN_SKILLS, LONG_DOC_WORD_THRESHOLD.
+    # Parse confidence actually comes from CONFIDENCE_WEIGHTS below plus the live
+    # bars RULE_AUTO_ACCEPT_THRESHOLD / RULE_REVIEW_THRESHOLD in resume/rule_parser.py.
+
     # JWT Authentication (must come from environment in production)
     SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
@@ -161,21 +157,25 @@ class Settings(BaseSettings):
     )
 
     # ============================================================================
-    # SKILL NORMALIZATION THRESHOLDS (two-pass redesign)
-    # Configurable via .env so they can be tuned without code changes.
+    # SKILL NORMALIZATION THRESHOLD
+    # Configurable via .env so it can be tuned without code changes.
     # ============================================================================
-    # Pass 1: rapidfuzz WRatio threshold (0-100 scale)
+    # Pass 1: rapidfuzz WRatio threshold (0-100 scale). There is no env knob for
+    # pass 2: SemanticMatcher's methods carry the 0.70 cosine default inline.
     SKILL_FUZZY_THRESHOLD: float = 82.0
-    # Pass 2: pgvector cosine similarity threshold (0.0-1.0 scale)
-    SKILL_SEMANTIC_THRESHOLD: float = 0.80
-    
+
     # ============================================================================
-    # SEMANTIC SKILL MATCHING CONFIGURATION
-    # Uses embeddings + taxonomy for intelligent skill normalization & matching
+    # SEMANTIC SKILL MATCHING
+    # Uses embeddings + taxonomy for intelligent skill normalization & matching.
+    # P1-17 deleted SEMANTIC_MATCHING_ENABLED (the matcher enables itself from
+    # ONNX runtime + model availability in core/semantic_matching.py, so the
+    # toggle never changed a run) and SKILL_SEMANTIC_THRESHOLD (no reader).
+    # SEMANTIC_SIMILARITY_THRESHOLD is KEPT because it does have a reader: it is
+    # the --threshold default in the manual probe
+    # tests/probe_semantic_indexing_strategy.py.
     # ============================================================================
-    SEMANTIC_MATCHING_ENABLED: bool = True              # Feature toggle
     EMBEDDING_CACHE_MAX_ITEMS: int = 2000               # In-memory embedding cache cap
-    SEMANTIC_SIMILARITY_THRESHOLD: float = 0.70         # Min confidence for canonical match
+    SEMANTIC_SIMILARITY_THRESHOLD: float = 0.70         # Default for the semantic probe
     
     # Google Search API for skill taxonomy builder
     GOOGLE_API_KEY: str | None = None
@@ -235,15 +235,6 @@ class Settings(BaseSettings):
     # Async parsing pipeline
     ASYNC_PARSE_ENABLED: bool = True
 
-    # Cloud Tasks (resume parse dispatch) — Cloud Run only; leave blank for local BackgroundTasks
-    CLOUD_TASKS_ENABLED: bool = False  # Enable Cloud Tasks dispatch for resume parsing
-    CLOUD_TASKS_PROJECT: str = ""  # GCP project ID for Cloud Tasks
-    CLOUD_TASKS_LOCATION: str = "us-central1"  # Region of the Cloud Tasks queue
-    CLOUD_TASKS_QUEUE: str = "career-sync-parse"  # Queue name for parse tasks
-    CLOUD_TASKS_TARGET_URL: str = ""  # Base URL of the service (audience for OIDC)
-    CLOUD_TASKS_SERVICE_ACCOUNT: str = ""  # Service account email for OIDC token
-    CLOUD_TASKS_SECRET: str = ""  # Shared secret for X-Internal-Token header
-
 # ── AI Input Limits ───────────────────────────────────────────────
 AI_INPUT_CONFIG = {
     # Max characters sent to any LLM for resume structuring
@@ -268,13 +259,15 @@ AI_INPUT_CONFIG = {
 # These are tuned code sets, NOT environment-driven: they are intentionally
 # plain module constants rather than Settings fields, so .env/compose
 # changes cannot silently alter scoring, state machines, or credit costs.
-# Env-tunable thresholds live on Settings above
-# (LLM_CONFIDENCE_THRESHOLD, CGPA_MISMATCH_THRESHOLD == 0.2,
-# MAX_UNKNOWN_SKILLS, MAX_SUMMARY_SENTENCES, LONG_DOC_WORD_THRESHOLD).
-# Deleted as dead/duplicate (zero code readers, verified by grep):
-#   LLM_CONFIDENCE_THRESHOLD / MAX_UNKNOWN_SKILLS module copies (Settings wins),
-#   CGPA_MISMATCH_THRESHOLD == 0.5 copy (Settings 0.2 wins; neither had a
-#   Python reader — Settings wins via .env.example + compose wiring),
+# The only env-tunable thresholds are the Settings fields declared above
+# (SKILL_FUZZY_THRESHOLD, EMBEDDING_CACHE_MAX_ITEMS, SEMANTIC_SIMILARITY_THRESHOLD
+# for the manual probe). P1-17 deleted the five that were previously described
+# here as "env-tunable" — LLM_CONFIDENCE_THRESHOLD, CGPA_MISMATCH_THRESHOLD,
+# MAX_UNKNOWN_SKILLS, MAX_SUMMARY_SENTENCES and LONG_DOC_WORD_THRESHOLD — because
+# none of them had a reader: parse confidence uses CONFIDENCE_WEIGHTS below and
+# the live bars RULE_AUTO_ACCEPT_THRESHOLD / RULE_REVIEW_THRESHOLD in
+# resume/rule_parser.py.
+# Deleted earlier as dead/duplicate (zero code readers, verified by grep):
 #   SEMANTIC_MATCHING_CONFIG / JOB_RECOMMENDATION_WEIGHTS /
 #   RECOMMENDATION_WEIGHTS (zero readers; live scoring in
 #   recommendation/aggregator.py uses inline literals).
@@ -293,13 +286,14 @@ CONFIDENCE_WEIGHTS = {
 }
 
 # ── Parse status: state machine outcomes ────────────────────────────────────
+# The live acceptance bars are RULE_AUTO_ACCEPT_THRESHOLD / RULE_REVIEW_THRESHOLD in
+# resume/rule_parser.py (0.75 / 0.50). The PARSE_*_THRESHOLD copies that used to live here
+# had no readers and were deleted, so nobody tunes a value that changes nothing.
 PARSE_STATUS_PROCESSING    = 'processing'     # Background task running
-PARSE_STATUS_ACCEPTED      = 'accepted'       # AUTO_ACCEPT ≥ 0.85
-PARSE_STATUS_PENDING_REVIEW = 'pending_review' # NEEDS_REVIEW 0.60–0.84
-PARSE_STATUS_FAILED        = 'failed'         # RE_PARSE exhausted
+PARSE_STATUS_ACCEPTED      = 'accepted'       # rule_parser auto-accept (≥ 0.75)
+PARSE_STATUS_PENDING_REVIEW = 'pending_review' # Needs review (0.50–0.74)
+PARSE_STATUS_FAILED        = 'failed'         # Extraction failed
 
-PARSE_AUTO_ACCEPT_THRESHOLD = 0.85
-PARSE_REVIEW_THRESHOLD      = 0.60
 SECTION_RETRY_THRESHOLD     = 0.70   # Retry individual section if below this
 
 # ── File type router: detection heuristics ──────────────────────────────────
@@ -314,23 +308,10 @@ MAX_RESUME_TEXT_WORDS = 2000  # Maximum words before summarization
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 
-# ── Interview & assessment configuration ────────────────────────────────────
-INTERVIEW_CONFIG = {
-    'SESSION_DURATION_SECONDS': 1800,  # 30 minutes for full interview
-    'MICRO_SESSION_DURATION_SECONDS': 300,  # 5 minutes for micro-session
-    'SCORE_FRESHNESS_MONTHS': 6,  # Prompt retake after 6 months
-    'MCQ_COUNT_RANGE': (10, 10),  # 10 MCQ questions per session
-    'SHORT_ANSWER_COUNT_RANGE': (0, 0),  # 0 short answer questions (focus on MCQ)
-    'MIN_PASSING_SCORE': 40.0,  # Minimum score to pass
-    'DIFFICULTY_ADJUSTMENT_THRESHOLD': 70.0,  # Increase difficulty if score > 70
-    'MAX_SESSIONS_PER_DAY': 10,  # Max any interview sessions per day
-}
-
-LIVE_INTERVIEW_CONFIG = {
-    'SESSION_DURATION_SECONDS': 1800,  # 30 minutes
-    'HEARTBEAT_SECONDS': 20,
-    'START_ACTIVITY_TYPE': 'full_interview',  # Reuse existing credit policy
-}
+# ── Interview configuration ─────────────────────────────────────────────────
+# The v1 assessment config block (MCQ counts, passing score, micro-session length)
+# was deleted with the other pricing for features this build does not have. Live
+# interview tuning is INTERVIEW_CONFIG_V2 below; usage limits are INTERVIEW_LIMITS.
 
 # Interview System v2 — configuration (provider-agnostic; models come from
 # MODEL_CHAT_* slots resolved by core/llm_router.py)
@@ -361,32 +342,24 @@ INTERVIEW_LIMITS = {
 
 # ── Credit-based quota system ───────────────────────────────────────────────
 CREDIT_CONFIG = {
-    # Credit costs
+    # Credit costs. Only the features that actually exist are priced here: a full
+    # mock interview (charged as the requested question count, with this as the
+    # default), learning-path generation, and the recommendation refresh bypass.
     'FULL_MOCK_INTERVIEW_COST': 10,  # 1 full interview = 10 credits
-    'LIVE_INTERVIEW_COST': 10,  # 1 live interview = 10 credits
-    'MICRO_SESSION_COST': 1,  # 1 micro-session (1 question) = 1 credit
-    'CODING_QUESTION_COST': 1,  # 1 coding question = 1 credit
-    'PROJECT_IDEA_COST': 2,  # 1 project idea generation = 2 credits
     'LEARNING_PATH_GENERATION_COST': 10,  # 1 learning path generation = 10 credits
     'RECOMMENDATION_REFRESH_COST': 5,  # Refreshing recommendations within cooldown = 5 credits
     'RECOMMENDATION_REFRESH_COOLDOWN_HOURS': 24,  # Cooldown between free refreshes
 
     # Credit limits (free tier)
-    'DEFAULT_WEEKLY_CREDITS': 60,  # 60 credits per week (4 full + 20 micro)
-    'MAX_DAILY_CREDITS_USAGE': 20,  # Daily cap of 20 credits protects the 2 GB VM from burst LLM load; <= 0 disables the cap.
+    'DEFAULT_WEEKLY_CREDITS': 60,  # 60 credits per week
+    'MAX_DAILY_CREDITS_USAGE': 20,  # Daily cap that bounds per-account LLM spend; <= 0 disables it
     'CREDITS_REFILL_DAYS': 7,  # Refill every 7 days from last refill
 
     # Session limits
     'MAX_FULL_INTERVIEWS_PER_WEEK': 4,  # 4 full interviews per week
-    'MAX_MICRO_SESSIONS_PER_DAY': 10,  # 10 micro-sessions per day
-    'MAX_CODING_QUESTIONS_PER_DAY': 10,  # 10 coding questions per day
-    'MAX_PROJECT_IDEAS_PER_WEEK': 10,  # 10 project ideas per week
 
     # Token budgets (for optimization)
     'FULL_MOCK_TOKEN_BUDGET': 5000,  # Target 5k tokens per full interview
-    'MICRO_SESSION_TOKEN_BUDGET': 800,  # Target 800 tokens per micro-session
-    'CODING_QUESTION_TOKEN_BUDGET': 500,  # Target 500 tokens per coding question
-    'PROJECT_IDEA_TOKEN_BUDGET': 1000,  # Target 1k tokens per project idea
 }
 
 # ── Interview question types / categories / difficulty ──────────────────────
@@ -419,11 +392,14 @@ INTERVIEW_SCORE_MULTIPLIERS = {
 
 # ── File upload limits ──────────────────────────────────────────────────────
 MAX_FILE_SIZE_MB = 10
-ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.doc', '.txt'}
+# Only formats the ingest layer actually handles: text/table PDFs, DOCX, and plain text.
+# `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
+# the OCR-capable image formats are deliberately not offered until the OCR stack ships with
+# the image, so an upload can never be accepted and then silently produce nothing.
+ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.txt'}
 ALLOWED_MIME_TYPES = {
     'application/pdf',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/msword',
     'text/plain',
 }
 
@@ -434,7 +410,7 @@ DEFAULT_BATCH_SIZE = 100
 API_MESSAGES = {
     'APPLICANT_NOT_FOUND': 'Applicant not found',
     'NO_PARSED_DATA': 'No parsed resume data found. Please parse resume first.',
-    'INVALID_FILE_TYPE': 'Invalid file type. Supported: PDF, DOCX, DOC, TXT',
+    'INVALID_FILE_TYPE': 'Invalid file type. Supported: PDF, DOCX, TXT',
     'JOB_NOT_FOUND': 'Job not found',
     'UPLOAD_SUCCESS': 'File uploaded successfully',
     'PARSE_SUCCESS': 'Resume parsed successfully',

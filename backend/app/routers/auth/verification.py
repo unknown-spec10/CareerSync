@@ -9,10 +9,10 @@ import datetime as dt
 import logging
 import secrets
 
+from ...api_deps import get_db
 from ...config import settings
 from ...schemas import VerifyCodeRequest
 from ..deps import (
-    get_db,
     rate_limit,
     _record_failed_code_attempt,
     _clear_code_attempts,

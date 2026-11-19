@@ -76,23 +76,37 @@ def test_user_and_applicant(db):
 
 
 def test_build_session_context():
-    """Test extracting session context from LLM parsed records."""
+    """Session context is derived from the parser's real sections.
+
+    This test used to feed a hand-written record with `experience_years`, `target_role`,
+    a dict `education`, `projects[].title` and `work_experience` — none of which the parser
+    writes. It therefore passed while every real candidate got "junior" and "Software
+    Engineer". The record below is parser-shaped (`experience`, `projects[].name`, ...), and
+    the assertions are on values derived from it.
+    """
     raw_record = {
         "normalized": {
-            "skills": ["Python", "SQL", "React"],
-            "experience_years": 3,
-            "target_role": "Backend Developer",
-            "education": {"degree": "B.Tech"},
-            "projects": [{"title": "Project A"}, {"title": "Project B"}],
-            "work_experience": [{"company": "Google", "title": "SWE"}]
+            "personal": {"name": "Ada Lovelace"},
+            "skills": [{"name": "Python"}, {"name": "SQL"}, {"name": "React"}],
+            "education": [{"institution": "IIT", "degree": "B.Tech", "year": "2018"}],
+            "experience": [{
+                "company": "Google",
+                "title": "Senior SWE",
+                "start_date": "2019-01",
+                "end_date": "2024-01",
+                "responsibilities": "Built search",
+            }],
+            "projects": [{"name": "Project A"}, {"name": "Project B"}],
         }
     }
     context = build_session_context(raw_record)
-    assert context["experience_years"] == 3
-    assert context["target_role"] == "Backend Developer"
+
+    assert context["target_role"] == "Senior SWE", "target role comes from the latest role"
+    assert context["experience_years"] == 5.0, "derived from the dated role"
     assert "Python" in context["skills"]
-    assert "Project A" in context["projects"]
-    assert "Google — SWE" in context["work_experience"]
+    assert context["projects"] == ["Project A", "Project B"]
+    assert context["work_experience"] == ["Google — Senior SWE"]
+    assert isinstance(context["education"], list)
 
 
 def test_fallback_questions():

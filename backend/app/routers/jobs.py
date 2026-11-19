@@ -3,20 +3,19 @@
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from ..api_deps import get_db
 from ..db import (
     Employer,
     Job,
     JobMetadata,
 )
 from ..db import active_job_criteria
+import datetime
 from typing import Optional, cast
 from ..config import (
     API_MESSAGES,
 )
 import logging
-from .deps import (
-    get_db,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +42,6 @@ async def get_jobs(
     db: Session = Depends(get_db)
 ):
     """Get all active jobs with advanced search, filtering, and sorting support"""
-    import datetime
     from sqlalchemy import or_, desc, cast, String
     from sqlalchemy.orm import joinedload
     from ..db import Job, Employer
@@ -137,14 +135,15 @@ async def get_job_details(job_id: int, db: Session = Depends(get_db)):
     """
     from ..db import JobMetadata
 
-    job = db.query(Job).filter(Job.id == job_id).first()
+    # One predicate for public visibility: approved *and* unexpired. Re-writing it here
+    # dropped the expiry half, so an expired job stayed readable through this endpoint
+    # while `/api/jobs` correctly hid it (see `active_job_criteria` in app/db/helpers.py).
+    job = (
+        db.query(Job)
+        .filter(Job.id == job_id, *active_job_criteria(datetime.datetime.utcnow()))
+        .first()
+    )
     if not job:
-        raise HTTPException(status_code=404, detail=API_MESSAGES['JOB_NOT_FOUND'])
-
-    # Only approved jobs are visible publicly. Employer-specific views (pending/rejected) should be done through
-    # the employer endpoints which already enforce ownership. To keep the public job details endpoint simple and safe,
-    # we return details only for approved jobs here.
-    if getattr(job, 'status', None) != 'approved':
         raise HTTPException(status_code=404, detail=API_MESSAGES['JOB_NOT_FOUND'])
 
     employer = db.query(Employer).filter(Employer.id == job.employer_id).first()

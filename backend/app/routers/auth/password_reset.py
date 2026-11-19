@@ -9,10 +9,10 @@ from typing import Optional
 import datetime as dt
 import logging
 
+from ...api_deps import get_db
 from ...config import settings
 from ...auth import get_password_hash, verify_password, get_current_user
 from ..deps import (
-    get_db,
     get_user_or_404,
     rate_limit,
     _record_failed_code_attempt,

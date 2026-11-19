@@ -162,12 +162,16 @@ def validate_env():
     pg_user = settings.PG_USER
     pg_db = settings.PG_DB
 
-    if not pg_host and not pg_dsn:
-        errors.append("PG_HOST is missing (or provide PG_DSN)")
-    if not pg_user and not pg_dsn:
-        errors.append("PG_USER is missing (or provide PG_DSN)")
-    if not pg_db and not pg_dsn:
-        errors.append("PG_DB is missing (or provide PG_DSN)")
+    # This profile runs a single SQLite file, so there is nothing to require from the
+    # discrete PG_* settings — they exist only for the seeding script, which reads the
+    # source database, and for porting to a Postgres target.
+    if settings.DB_BACKEND.lower() != "sqlite":
+        if not pg_host and not pg_dsn:
+            errors.append("PG_HOST is missing (or provide PG_DSN)")
+        if not pg_user and not pg_dsn:
+            errors.append("PG_USER is missing (or provide PG_DSN)")
+        if not pg_db and not pg_dsn:
+            errors.append("PG_DB is missing (or provide PG_DSN)")
 
     # Critical: JWT Secret Key
     # A strong secret is mandatory in ANY production environment (APP_ENV=production
@@ -198,7 +202,9 @@ def validate_env():
         warnings.append("GMAIL_USER or GMAIL_APP_PASSWORD not set - email verification disabled")
 
     # Always print a masked summary for quick diagnosis
-    if IS_SUPABASE:
+    if settings.DB_BACKEND.lower() == "sqlite":
+        env_mode = "SQLite demo (single instance)"
+    elif IS_SUPABASE:
         env_mode = "Supabase (cloud)"
     elif pg_host:
         env_mode = "Local PostgreSQL"
@@ -254,16 +260,6 @@ def rate_limit(request: Request, max_requests: int = 5, window: int = 60) -> boo
     # Add current request
     rate_limiting_storage[key].append(current_time)
     return True
-
-
-def get_db():
-    """FastAPI dependency for database sessions"""
-    from ..db import SessionLocal
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def resolve_applicant(db: Session, applicant_id) -> Optional["Applicant"]:

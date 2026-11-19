@@ -3,8 +3,13 @@ from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import sessionmaker
 from ..config import settings, IS_SUPABASE
 from .base import Base
+from .core import Applicant
 from .jobs import Job
+import logging
 import os
+
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -131,6 +136,117 @@ SessionLocal = sessionmaker(bind=engine)
 def init_db():
     """Create all tables"""
     Base.metadata.create_all(bind=engine)
+
+
+def _shim_failure_is_expected(exc: Exception) -> bool:
+    """True when the error just means the repair was already applied.
+
+    The shim re-runs on every boot, so the two normal outcomes are "this column
+    is already there" (``duplicate column``) and "this object already exists".
+    Everything else is a real problem worth a warning, and is still tolerated so
+    one broken repair cannot abort startup.
+    """
+    message = str(exc).lower()
+    return "already exists" in message or "duplicate column" in message
+
+
+def ensure_schema_shims(target_engine=None) -> None:
+    """Apply the additive schema repairs that ``create_all`` cannot do.
+
+    ``Base.metadata.create_all`` never alters an existing table, so a column added to a
+    model is absent from a database that was created before it, and an index declared with
+    ``unique=True`` keeps its old shape forever. Both cases are fixed here, idempotently,
+    and every statement is individually tolerant so one failure cannot abort startup.
+
+    Failures are not silent: an expected "already applied" outcome is logged at DEBUG,
+    anything else at WARNING with the statement text, and the run ends with one INFO
+    summary. A shim that has been silently failing for months is how the missing
+    ``ix_users_login_subject`` survived.
+
+    Called from ``main.startup_event``; exposed as a function so a test can prove the
+    behaviour against a scratch database.
+    """
+    from sqlalchemy import text
+
+    schema_engine = target_engine or engine
+    statements = (
+        # Columns added after the baked demo snapshot was produced.
+        "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
+        "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
+        # Google login filters on login_subject. The model declares index=True, but
+        # create_all cannot add an index to a table that already exists and an old
+        # snapshot never got one, so every Google login scanned the users table.
+        "CREATE INDEX IF NOT EXISTS ix_users_login_subject ON users (login_subject)",
+        # uploads.file_hash was globally unique, so a byte-identical resume uploaded by a
+        # second account short-circuited to the first owner's applicant. Re-scope the
+        # constraint to the pair that actually identifies a duplicate.
+        "DROP INDEX IF EXISTS ix_uploads_file_hash",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_uploads_applicant_file_hash "
+        "ON uploads (applicant_id, file_hash)",
+        # Tables the models no longer define. Nothing ever wrote them, but the baked demo
+        # file and every Litestream replica still carry them, so dropping them here is what
+        # actually removes them from a running database.
+        "DROP TABLE IF EXISTS resume_parsed",
+        "DROP TABLE IF EXISTS embeddings_index",
+        # One recommendation row per (applicant, job). Concurrent generations could
+        # interleave delete-then-insert and persist the same job twice; the router also
+        # serializes generation per applicant, and this index is the backstop for a second
+        # process. The delete keeps the newest row where old data already has duplicates.
+        "DELETE FROM job_recommendations WHERE id NOT IN "
+        "(SELECT MAX(id) FROM job_recommendations GROUP BY applicant_id, job_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_job_recommendations_applicant_job "
+        "ON job_recommendations (applicant_id, job_id)",
+        # One applicant profile per user. Partial, because `user_id` is nullable and legacy
+        # rows without an owner must survive. The model declares the same index, so a fresh
+        # database gets it from create_all and an existing one gets it here.
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_applicants_user_id "
+        "ON applicants (user_id) WHERE user_id IS NOT NULL",
+    )
+    applied = 0
+    already_present = 0
+    failed = 0
+    for statement in statements:
+        try:
+            with schema_engine.begin() as connection:
+                connection.execute(text(statement))
+            applied += 1
+        except Exception as exc:  # noqa: BLE001 — already applied, or not applicable to this engine
+            if _shim_failure_is_expected(exc):
+                already_present += 1
+                logger.debug("schema shim already applied: %s", statement)
+            else:
+                failed += 1
+                logger.warning("schema shim statement failed: %s", statement, exc_info=True)
+    logger.info(
+        "schema shims: %d/%d statements applied, %d already present, %d failed",
+        applied,
+        len(statements),
+        already_present,
+        failed,
+    )
+
+
+def latest_applicant_for_user(db, user_id, *, with_parsed: bool = False):
+    """Return the applicant row that represents this user, or None.
+
+    One definition replaces fourteen inline variants that disagreed about which row is
+    "theirs": some took the newest (`order_by(desc(id))`), some took an arbitrary
+    `first()`. A user can legitimately have more than one row (two concurrent first
+    uploads used to race), and the profile page and the credit balance resolving different
+    rows is undebuggable after the fact. Newest wins; the partial unique index below is the
+    real fix for the duplicates.
+
+    ``with_parsed=True`` eager-loads ``parsed_record`` for callers that serialise it, so the
+    resolver does not turn one joined query into two.
+    """
+    if user_id is None:
+        return None
+    query = db.query(Applicant)
+    if with_parsed:
+        from sqlalchemy.orm import joinedload
+
+        query = query.options(joinedload(Applicant.parsed_record))
+    return query.filter(Applicant.user_id == user_id).order_by(Applicant.id.desc()).first()
 
 
 def active_job_criteria(now):

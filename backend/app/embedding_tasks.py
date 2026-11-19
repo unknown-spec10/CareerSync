@@ -1,4 +1,11 @@
-"""Celery tasks for asynchronous embedding generation and indexing."""
+# pyright: reportAttributeAccessIssue=false
+"""Embedding and index generation helpers.
+
+Runs the offline MiniLM encoder over an applicant or job and stores the vector, plus the
+parse-completion task that persists a parse result and chains the embedding and
+recommendation steps. There is no Celery or external worker in this project: the task runs
+in-process (a FastAPI BackgroundTask on the demo, or a Cloud Tasks callback in production).
+"""
 
 from __future__ import annotations
 
@@ -10,6 +17,7 @@ from typing import Any, Dict, List, Optional, cast
 from .config import settings
 from .core.semantic_matching import SemanticMatcher
 from .db import Applicant, Job, LLMParsedRecord, SessionLocal
+from .resume import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +30,20 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
     """
     import asyncio
     from .resume.parse_service import ResumeParserService
-    from .config import PARSE_STATUS_ACCEPTED, PARSE_STATUS_PENDING_REVIEW
+    from .config import (
+        PARSE_STATUS_ACCEPTED,
+        PARSE_STATUS_FAILED,
+    )
 
     from .core.storage import get_local_directory
+    # Lazy, like the imports above: importing the upload module at module scope closed a
+    # cycle (embedding_tasks → resume.uploads → tasks.dispatch → embedding_tasks). The
+    # package import keeps the dependency a call-time lookup, which also means tests can
+    # patch `app.resume.uploads.persist_parse_result` and be seen.
+    from .resume import uploads
 
     db = SessionLocal()
+    applicant = None
     try:
         applicant = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
         if not applicant:
@@ -37,7 +54,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             LLMParsedRecord.applicant_id == applicant.id
         ).first()
         if llm_record_existing:
-            llm_record_existing.parse_status = "processing"  # type: ignore
+            llm_record_existing.parse_status = "processing"
             db.commit()
         else:
             # Create a minimal placeholder so polling endpoint shows 'processing'
@@ -65,57 +82,18 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
                 parser.run_parse_async(str(p), applicant_id, db_session=db)
             )
 
-        normalized = parsed_result.get("normalized", {})
+        # Unrecognised skills are appended to the curation queue by the parser. They are
+        # deliberately NOT expanded into the taxonomy here: that requires outbound Google
+        # Search calls, and Cloud Run throttles CPU to ~0 once this response is sent, so a
+        # fire-and-forget thread would be frozen mid-flight. Run the offline job instead:
+        # ``python scripts/expand_unrecognized_skills.py``.
+
+        # Persist the outcome through the same helper the synchronous parse route uses, so
+        # the two entry points cannot drift apart again (the sync path used to skip the
+        # human_reviews row and the chain below).
+        uploads.persist_parse_result(applicant, parsed_result, db)
+
         parse_status = parsed_result.get("parse_status", PARSE_STATUS_ACCEPTED)
-        unrecognized_skills = parsed_result.get("unrecognized_skills", [])
-        per_section_confidence = parsed_result.get("per_section_confidence", {})
-
-        # ── Taxonomy expansion: fire-and-forget in a daemon thread ──────────
-        # Skills that failed both fuzzy and semantic normalization are sent to
-        # SkillTaxonomyBuilder.append_new_skills() → Google Search enrichment
-        # → canonical_skills DB sync, so future parses can recognise them.
-        if unrecognized_skills:
-            from .background_tasks import expand_unrecognized_skills_background
-            expand_unrecognized_skills_background(unrecognized_skills)
-
-        # Update applicant profile fields from contact section
-        personal_info = normalized.get("personal") or normalized.get("personal_info") or {}
-        if isinstance(personal_info, dict):
-            if personal_info.get("name"):
-                applicant.display_name = personal_info["name"]  # type: ignore
-            if personal_info.get("location"):
-                location_parts = str(personal_info["location"]).split(",")
-                applicant.location_city = location_parts[0].strip() if location_parts else None  # type: ignore
-                applicant.location_state = location_parts[1].strip() if len(location_parts) > 1 else None  # type: ignore
-
-        # Persist parsed record with all new v2 fields
-        if llm_record_existing:
-            llm_record_existing.raw_llm_output = parsed_result  # type: ignore
-            llm_record_existing.normalized = normalized  # type: ignore
-            llm_record_existing.llm_provenance = parsed_result.get("llm_provenance", {})  # type: ignore
-            llm_record_existing.needs_review = parsed_result.get("needs_review", False)  # type: ignore
-            llm_record_existing.parse_status = parse_status  # type: ignore
-            llm_record_existing.unrecognized_skills = unrecognized_skills  # type: ignore
-            llm_record_existing.per_section_confidence = per_section_confidence  # type: ignore
-        else:
-            db.add(
-                LLMParsedRecord(
-                    applicant_id=applicant.id,
-                    raw_llm_output=parsed_result,
-                    normalized=normalized,
-                    llm_provenance=parsed_result.get("llm_provenance", {}),
-                    needs_review=parsed_result.get("needs_review", False),
-                    parse_status=parse_status,
-                    unrecognized_skills=unrecognized_skills,
-                    per_section_confidence=per_section_confidence,
-                )
-            )
-
-        db.commit()
-
-        # Create human review entry for NEEDS_REVIEW parses
-        if parse_status == PARSE_STATUS_PENDING_REVIEW:
-            _create_human_review_entry(db, applicant.id, per_section_confidence)
 
         # Only chain embedding + recommendations for AUTO_ACCEPT quality data
         if parse_status == PARSE_STATUS_ACCEPTED:
@@ -154,48 +132,27 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             "status": parse_status,
             "overall_confidence": parsed_result.get("overall_confidence", 0.0),
         }
+    except Exception:
+        # Without this the "processing" row committed above stays there forever: the
+        # frontend polls indefinitely and there is no recovery path. Record the failure in
+        # a fresh transaction, then re-raise so the traceback reaches the logs.
+        logger.exception("Parse task failed for applicant %s", applicant_id)
+        try:
+            db.rollback()
+            failed_record = (
+                db.query(LLMParsedRecord)
+                .filter(LLMParsedRecord.applicant_id == getattr(applicant, "id", None))
+                .first()
+            )
+            if failed_record is not None:
+                failed_record.parse_status = PARSE_STATUS_FAILED
+                failed_record.needs_review = True
+                db.commit()
+        except Exception:
+            logger.exception("Could not mark the parse as failed for %s", applicant_id)
+        raise
     finally:
         db.close()
-
-
-def _create_human_review_entry(db, applicant_db_id: int, section_scores: dict) -> None:
-    """
-    Create a human_reviews entry flagging which sections had low confidence.
-    Used by NEEDS_REVIEW state machine output.
-    """
-    from .db import HumanReview
-    import json
-
-    low_sections = {
-        section: score
-        for section, score in section_scores.items()
-        if section != "overall" and isinstance(score, float) and score < 0.70
-    }
-
-    if not low_sections:
-        return
-
-    try:
-        review = HumanReview(
-            applicant_id=applicant_db_id,
-            field="parse_confidence",
-            original_value=json.dumps({"low_confidence_sections": low_sections}),
-            corrected_value=None,
-            reason=(
-                f"Auto-flagged by parse pipeline v2: "
-                f"low confidence sections: {', '.join(low_sections.keys())}"
-            ),
-        )
-        db.add(review)
-        db.commit()
-        logger.info(
-            "Created human review entry for applicant %s — low sections: %s",
-            applicant_db_id,
-            low_sections,
-        )
-    except Exception as e:
-        logger.error(f"Failed to create human review entry: {e}")
-        db.rollback()
 
 
 def generate_recommendations_task(
@@ -255,22 +212,21 @@ def _build_job_payload(job: Job) -> str:
 
 
 def _build_applicant_payload(applicant: Applicant, normalized: Dict[str, Any]) -> str:
-    skills = _normalize_skill_names(normalized.get("skills", []))[:30]
+    skills = profile_view.skills(normalized)[:30]
 
     roles: List[str] = []
-    for item in (normalized.get("experience") or [])[:3]:
-        if isinstance(item, dict) and item.get("title"):
+    for item in profile_view.experience(normalized)[:3]:
+        if item.get("title"):
             roles.append(str(item.get("title")))
 
     degrees: List[str] = []
-    for item in (normalized.get("education") or [])[:2]:
-        if isinstance(item, dict):
-            degree = item.get("degree")
-            field = item.get("field")
-            if degree and field:
-                degrees.append(f"{degree} in {field}")
-            elif degree:
-                degrees.append(str(degree))
+    for item in profile_view.education(normalized)[:2]:
+        degree = item.get("degree")
+        field = item.get("field")
+        if degree and field:
+            degrees.append(f"{degree} in {field}")
+        elif degree:
+            degrees.append(str(degree))
 
     return " | ".join(
         [
@@ -306,10 +262,10 @@ def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
 
         values = vector.tolist()
         if existing is not None:
-            setattr(existing, "embedding_vector", values)
-            setattr(existing, "embedding_provider", provider)
-            setattr(existing, "embedding_model", settings.EMBEDDING_MODEL)
-            setattr(existing, "source_hash", payload_hash)
+            existing.embedding_vector = values
+            existing.embedding_provider = provider
+            existing.embedding_model = settings.EMBEDDING_MODEL
+            existing.source_hash = payload_hash
         else:
             db.add(
                 JobEmbedding(
@@ -362,10 +318,10 @@ def generate_resume_embedding_task(applicant_db_id: int) -> Dict[str, Any]:
 
         values = vector.tolist()
         if existing is not None:
-            setattr(existing, "embedding_vector", values)
-            setattr(existing, "embedding_provider", provider)
-            setattr(existing, "embedding_model", settings.EMBEDDING_MODEL)
-            setattr(existing, "source_hash", payload_hash)
+            existing.embedding_vector = values
+            existing.embedding_provider = provider
+            existing.embedding_model = settings.EMBEDDING_MODEL
+            existing.source_hash = payload_hash
         else:
             db.add(
                 ApplicantEmbedding(

@@ -15,6 +15,7 @@ from sqlalchemy import desc, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..api_deps import get_db
 from ..auth import require_role
 from ..db import (
     Applicant,
@@ -29,7 +30,6 @@ from ..db import (
     User,
 )
 from ..schemas import AdminCreditAdjustment
-from .deps import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -254,8 +254,13 @@ async def admin_delete_user(
     """Delete a user account.
 
     Refuses to remove admins or your own account, and refuses when the account
-    still owns rows (applications, recommendations, audit entries) so data is
-    never orphaned silently — deactivate those instead with PATCH.
+    still owns rows (jobs, applications, recommendations, audit entries) so data is
+    never destroyed silently — deactivate those instead with PATCH.
+
+    The employer check is explicit because deleting an employer used to run an ORM
+    cascade: the company's job listings went with it, and each job cascaded on to every
+    applicant's `job_applications` and `job_recommendations` rows. That is other users'
+    data, so it is refused rather than cascaded.
     """
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -270,6 +275,19 @@ async def admin_delete_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Refusing to delete an admin account",
         )
+
+    employer = getattr(user, "employer", None)
+    if employer is not None:
+        owned_jobs = db.query(Job).filter(Job.employer_id == employer.id).count()
+        if owned_jobs:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
+                    "those listings and every applicant's application to them. Delete or "
+                    "reassign the listings first, or deactivate the account instead."
+                ),
+            )
 
     email = user.email
     try:

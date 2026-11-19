@@ -13,11 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..db import InterviewSession, LearningPath
-from ..interview.common import _get_applicant, get_db
+from ..db import LearningPath
+from ..interview.common import get_owned_session
 from ..schemas import LearningPathResponse
-from .generator import generate_learning_path
+from .generator import CreditChargeFailed, generate_learning_path
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +44,7 @@ def trigger_generate_learning_path(
     Charges 10 credits, enforces daily cap of 2 per user.
     """
     applicant = _get_applicant(current_user, db)
-    session = db.query(InterviewSession).filter_by(id=session_id, applicant_id=applicant.id).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Interview session not found.")
+    get_owned_session(session_id, applicant, db)
 
     try:
         path = generate_learning_path(session_id, db)
@@ -55,6 +54,10 @@ def trigger_generate_learning_path(
         }
     except HTTPException:
         raise
+    except CreditChargeFailed as e:
+        # The path was already removed by the generator; the request failed for money
+        # reasons, so answer 402 rather than a generic 400/500.
+        raise HTTPException(status_code=402, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

@@ -18,6 +18,7 @@ import numpy as np
 
 from ..core.llm_router import AdapterClientError, llm_router
 from ..core.rate_limiter import opencode_limiter
+from ..resume import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -35,21 +36,12 @@ _PARTIAL_MATCH_THRESHOLD = 0.50
 
 def build_explanation_prompt(applicant, job, breakdown) -> str:
     """Build the prompt for explanation generation."""
-    candidate_skills = []
-    if applicant.parsed_record and applicant.parsed_record.normalized:
-        skills = applicant.parsed_record.normalized.get("skills", [])
-        for s in skills:
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                candidate_skills.append(name)
+    candidate_skills = profile_view.skill_names(profile_view.skill_entries(applicant))
     candidate_skills_str = ", ".join(list(dict.fromkeys(candidate_skills))[:20])
 
-    job_skills = []
-    for s in job.required_skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            job_skills.append(name)
-    job_skills_str = ", ".join(list(dict.fromkeys(job_skills))[:20])
+    job_skills_str = ", ".join(
+        list(dict.fromkeys(profile_view.skill_names(job.required_skills)))[:20]
+    )
 
     exp_years = job.min_experience_years if job.min_experience_years is not None else 0
 
@@ -149,22 +141,15 @@ def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
             logger.warning(f"Could not load applicant embedding from DB: {e}")
 
     # Step 2: collect job skills
-    job_skills = []
-    for s in job.required_skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            job_skills.append(name)
+    job_skills = profile_view.skill_names(job.required_skills)
 
     # Step 3: STRING MATCH path (offline — no embedding API calls).
     # (The pre-cutover live-embedding semantic path required GEMINI_API_KEY
     # and was removed; string match is the deterministic offline fallback.)
 
-    candidate_skills_lower: set = set()
-    if applicant.parsed_record and applicant.parsed_record.normalized:
-        for s in applicant.parsed_record.normalized.get("skills", []):
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                candidate_skills_lower.add(name.lower().strip())
+    candidate_skills_lower: set = {
+        name.lower() for name in profile_view.skill_names(profile_view.skill_entries(applicant))
+    }
 
     matched_skills = [s for s in job_skills if s.lower().strip() in candidate_skills_lower]
     missing_skills = [s for s in job_skills if s.lower().strip() not in candidate_skills_lower]
@@ -235,19 +220,10 @@ def generate_employer_match_analysis(applicant, job, breakdown, db=None) -> dict
 
     Falls back immediately to pgvector-aware offline analysis if the LLM fails.
     """
-    candidate_skills = []
-    if applicant.parsed_record and applicant.parsed_record.normalized:
-        for s in applicant.parsed_record.normalized.get("skills", []):
-            name = s.get("name", "") if isinstance(s, dict) else str(s)
-            if name:
-                candidate_skills.append(name)
+    candidate_skills = profile_view.skill_names(profile_view.skill_entries(applicant))
     candidate_skills_str = ", ".join(list(dict.fromkeys(candidate_skills))[:20])
 
-    job_skills = []
-    for s in job.required_skills or []:
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name:
-            job_skills.append(name)
+    job_skills = profile_view.skill_names(job.required_skills)
     job_skills_str = ", ".join(list(dict.fromkeys(job_skills))[:20])
 
     prompt = f"""You are an expert recruiter and talent acquisition assistant.

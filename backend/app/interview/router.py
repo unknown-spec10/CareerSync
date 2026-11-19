@@ -5,8 +5,10 @@ Structural split only — no behavior change. Route implementations live in
 (hint/feedback/skill-gap SSE + transcription). Learning-path endpoints live
 in the top-level :mod:`app.learning` package.
 
-This module re-exports the combined ``router`` plus the historical helper
-names so existing imports (``app.py``, tests) keep working unchanged.
+This module re-exports the combined ``router`` plus the historical handler
+names so existing imports (``app.main``, tests) keep working unchanged. The
+request dependencies are not among them: they live in :mod:`app.api_deps` and
+are imported from there.
 """
 from fastapi import APIRouter
 
@@ -15,12 +17,9 @@ from .common import (
     SSE_HEARTBEAT_INTERVAL_SECONDS,
     SSE_STREAM_TIMEOUT_SECONDS,
     _abandon_token_is_valid,
-    _get_applicant,
     _make_abandon_token,
     _question_to_out,
     _stream_cached_plan,
-    get_db,
-    run_generator_in_thread,
     wrap_sse_with_heartbeat,
 )
 from .sessions import (
@@ -53,31 +52,26 @@ router = APIRouter()
 router.include_router(sessions_router)
 router.include_router(streaming_router)
 
-# Learning-path routers now live in app.learning; re-exported
-# here so ``from .interview.router import learning_path_router`` keeps working.
-from ..learning.router import interview_learning_router, router as learning_path_router  # noqa: E402
-
-# Re-exported for tests / monkeypatching compatibility.
-from ..db import SessionLocal  # noqa: E402,F401
+# The learning-path routers are NOT re-exported here. They live in ``app.learning.router``,
+# and importing that module from this one closed a cycle:
+#   app.learning.router -> app.interview.common -> app.interview.__init__
+#   -> app.interview.router -> app.learning.router (partially initialised)
+# which made a single-module import (e.g. `pytest tests/test_learning_path.py` alone) fail
+# while a full-suite run that had already imported `app.main` masked it. Import them from
+# ``app.learning.router`` directly.
 
 __all__ = [
     "router",
     "sessions_router",
     "streaming_router",
-    "learning_path_router",
-    "interview_learning_router",
-    "get_db",
-    "SessionLocal",
     "MAX_EVAL_RETRIES",
     "SSE_STREAM_TIMEOUT_SECONDS",
     "SSE_HEARTBEAT_INTERVAL_SECONDS",
     "wrap_sse_with_heartbeat",
     "_make_abandon_token",
     "_abandon_token_is_valid",
-    "_get_applicant",
     "_question_to_out",
     "_stream_cached_plan",
-    "run_generator_in_thread",
     "start_interview",
     "submit_answer",
     "get_session_state",

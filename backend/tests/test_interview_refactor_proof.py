@@ -23,11 +23,11 @@ from app.auth import get_current_user
 from app.db import (
     Base, User, Applicant, InterviewSession, InterviewQuestion, InterviewAnswer,
 )
+from app.api_deps import get_db as interview_get_db
 from app.interview.common import (
     MAX_EVAL_RETRIES,
     _abandon_token_is_valid,
     _make_abandon_token,
-    get_db as interview_get_db,
 )
 from app.interview import sessions as sessions_module
 from app.interview import streaming as streaming_module

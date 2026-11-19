@@ -14,12 +14,12 @@ from app.main import app
 from app.auth import get_current_user
 from app.config import settings
 from app.db import Base, User, Applicant, InterviewSession
-from app.interview.router import get_db as interview_get_db
+from app.api_deps import get_db as interview_get_db
 from app.interview.common import (
     _abandon_token_is_valid,
     _make_abandon_token,
 )
-from app.routers.deps import get_db
+from app.api_deps import get_db
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -154,7 +154,7 @@ def test_beacon_rejects_deactivated_owner(db_session, teardown_overrides):
 def test_avatar_rejects_mislabeled_executable(db_session, teardown_overrides):
     import io
     from unittest.mock import MagicMock, patch
-    from app.routers.deps import get_db as deps_get_db
+    from app.api_deps import get_db as deps_get_db
 
     user = db_session["db"].query(User).filter_by(id=1).first()
 

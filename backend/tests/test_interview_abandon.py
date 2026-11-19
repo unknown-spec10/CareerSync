@@ -22,10 +22,10 @@ from app.main import app
 from app.auth import get_current_user
 from app.db import Base, User, Applicant, InterviewSession, SessionLocal
 from app.interview import router as interview_router
+from app.api_deps import get_db as interview_get_db
 from app.interview.router import (
     _make_abandon_token,
     _abandon_token_is_valid,
-    get_db as interview_get_db,
 )
 
 engine = create_engine(

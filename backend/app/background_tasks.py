@@ -5,7 +5,6 @@ without blocking the API response.
 """
 
 import logging
-import threading
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from .config import settings
@@ -159,26 +158,6 @@ def expand_unrecognized_skills(unrecognized: List[str]) -> None:
 
     except Exception as e:
         BackgroundTaskRunner.log_task_error("expand_unrecognized_skills", e)
-
-
-def expand_unrecognized_skills_background(unrecognized: List[str]) -> None:
-    """
-    Fire expand_unrecognized_skills() in a daemon thread so the parse pipeline
-    is not blocked waiting for Google Search API responses.
-    """
-    if not unrecognized:
-        return
-    t = threading.Thread(
-        target=expand_unrecognized_skills,
-        args=(unrecognized,),
-        daemon=True,
-        name="taxonomy-expander",
-    )
-    t.start()
-    logger.info(
-        "expand_unrecognized_skills_background: spawned thread for %d skills",
-        len(unrecognized),
-    )
 
 
 def cleanup_expired_jobs_async():

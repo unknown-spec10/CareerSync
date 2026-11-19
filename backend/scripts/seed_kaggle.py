@@ -245,7 +245,7 @@ def build_applicant(i: int, row: dict, rng: random.Random) -> tuple:
         "applicant_key": key,
         "raw_llm_output": {"source": "kaggle_resume_dataset_1200", "row": i},
         "normalized": normalized,
-        "field_confidences": {"skills": 0.9, "experience": 0.8, "education": 0.85},
+        "per_section_confidence": {"skills": 0.9, "experience": 0.8, "education": 0.85},
         "llm_provenance": {"provider": "seed", "model": "kaggle_offline"},
         "needs_review": False,
         "parse_status": "accepted",
@@ -397,7 +397,7 @@ def load_to_db(out_dir: Path) -> None:
                 db.add(LLMParsedRecord(applicant_id=app_id,
                                        raw_llm_output=r["raw_llm_output"],
                                        normalized=r["normalized"],
-                                       field_confidences=r["field_confidences"],
+                                       per_section_confidence=r["per_section_confidence"],
                                        llm_provenance=r["llm_provenance"],
                                        needs_review=False, parse_status="accepted"))
                 record_applicants.add(app_id)

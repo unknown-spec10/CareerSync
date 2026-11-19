@@ -20,7 +20,7 @@ from app.recommendation.aggregator import (
     compute_academic_fit
 )
 from app.recommendation.embedder import Embedder, GeminiEmbeddingUnavailable
-from app.recommendation.engine import run_pipeline_for_applicant_job, compute_recommendations
+from app.recommendation.ranking import run_pipeline_for_applicant_job, compute_recommendations
 
 
 class MockJob:

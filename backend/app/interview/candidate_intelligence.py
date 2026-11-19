@@ -32,16 +32,18 @@ def generate_longitudinal_profile(applicant_id: int, db: DBSession) -> Optional[
             return None
 
         parsed_record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant_id).first()
-        resume_data = parsed_record.normalized if parsed_record else {}
 
-        # Format resume context
+        # Format resume context through the accessor that owns `normalized`'s shape.
+        from ..resume.profile_view import summary_fields
+
+        fields = summary_fields(parsed_record)
         resume_context = {
-            "name": applicant.display_name or "Candidate",
+            "name": applicant.display_name or fields["name"] or "Candidate",
             "location": f"{applicant.location_city or ''}, {applicant.location_state or ''}",
-            "target_role": resume_data.get("target_role") or resume_data.get("objective", {}).get("target_role") or "Software Developer",
-            "experience_years": resume_data.get("total_experience") or resume_data.get("work_experience_years") or 0.0,
-            "skills": [s.get("name") for s in resume_data.get("skills", []) if s.get("name")] if isinstance(resume_data.get("skills"), list) else [],
-            "projects": [p.get("name") for p in resume_data.get("projects", []) if p.get("name")] if isinstance(resume_data.get("projects"), list) else []
+            "target_role": fields["target_role"] or "Software Developer",
+            "experience_years": fields["experience_years"],
+            "skills": fields["skills"],
+            "projects": fields["projects"],
         }
 
         # 2. Resolve interview sessions

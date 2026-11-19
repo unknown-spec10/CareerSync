@@ -20,8 +20,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
 from ..db import Employer, Job, SessionLocal
+from .persistence import fetch_interview_score
 from .precompute import ensure_applicant_embeddings
-from .ranking import compute_ranked_for_applicant, fetch_interview_score
+from .ranking import compute_ranked_for_applicant
 from .reranking import (
     TOP_N_EXPLANATIONS,
     attach_explanations,

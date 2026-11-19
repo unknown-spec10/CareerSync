@@ -1,4 +1,4 @@
-"""Task dispatch helpers for async work (Cloud Tasks + local fallbacks).""" 
+"""Parse-task dispatch helpers."""
 
-__all__ = ["create_parse_task"]
-from .cloud_tasks import create_parse_task
+__all__ = ["dispatch_parse_task"]
+from .dispatch import dispatch_parse_task

@@ -5,7 +5,6 @@ Covers:
 - spend_credits atomically decrements and logs a transaction
 - spend_credits refuses (raises InsufficientCreditsError) when balance is too low
 - concurrent double-spend is impossible (second spend raises, no negative balance)
-- check_and_deduct_credits atomic failure path
 - refund_credits restores the balance
 - recommendation-bypass refund on generation failure (API level)
 """
@@ -161,22 +160,9 @@ def test_concurrent_double_spend_is_prevented():
                 time.sleep(0.2)
 
 
-def test_check_and_deduct_atomic_failure(env):
-    svc = CreditService(env["db"])
-    ok, err = svc.check_and_deduct_credits(env["applicant"].id, "full_interview", 50)
-    assert not ok and err and "Insufficient" in err
-    env["db"].expire(env["account"])
-    assert env["account"].current_credits == 10
-
-    ok, err = svc.check_and_deduct_credits(env["applicant"].id, "full_interview", 7)
-    assert ok and err is None
-    env["db"].expire(env["account"])
-    assert env["account"].current_credits == 3
-
-
 def test_refund_restores_balance(env):
     svc = CreditService(env["db"])
-    svc.check_and_deduct_credits(env["applicant"].id, "full_interview", 6)
+    svc.spend_credits(env["applicant"].id, "full_interview", 6)
     env["db"].expire(env["account"])
     assert env["account"].current_credits == 4
 
@@ -231,7 +217,7 @@ def test_bypass_cooldown_refunds_on_generation_failure(authed_client, env, monke
         def get_recommendations(self, applicant_id):
             raise RuntimeError("LLM provider down")
 
-    import app.recommendation.recommendation_service as rec_service_module
+    import app.recommendation.service as rec_service_module
     monkeypatch.setattr(rec_service_module, "RecommendationService", FakeService)
 
     resp = authed_client.post(

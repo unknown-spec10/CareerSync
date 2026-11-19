@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.db import Job, Applicant, LLMParsedRecord, JobRecommendation
 from app.recommendation.explainer import generate_explanation, generate_employer_match_analysis
-from app.recommendation.engine import ensure_applicant_job_recommendation
+from app.recommendation.ranking import ensure_applicant_job_recommendation
 
 
 class MockJob:
@@ -130,7 +130,7 @@ def test_embedding_failure_falls_back_to_tfidf():
     """
     from app.recommendation.embedder import Embedder, GeminiEmbeddingUnavailable
 
-    from app.recommendation.engine import run_pipeline_for_applicant_job
+    from app.recommendation.ranking import run_pipeline_for_applicant_job
     from app.recommendation.scorers.tfidf_scorer import TfidfScorer
     from app.recommendation.scorers.semantic_scorer import SemanticScorer
     from app.recommendation.scorers.personalization_scorer import PersonalizationScorer

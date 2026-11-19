@@ -1,4 +1,5 @@
 """Tests for DB-backed rate limiter behaviour."""
+import logging
 import time
 
 from app.core import rate_limiter
@@ -13,39 +14,61 @@ def test_rate_limiter_public_api():
     assert hasattr(rl, "report_failure")
 
 
-def test_rate_limiter_fallback_no_db(monkeypatch):
-    rl = rate_limiter.RateLimiter(calls_per_minute=10, name="test_fallback")
-    monkeypatch.setattr(rl, "_db_backed", lambda: True)
+def test_rate_limiter_fallback_no_db(monkeypatch, caplog):
+    """DB unreachable → documented in-process degradation, never an exception.
 
-    class DummySession:
+    The module docstring states the contract: "When the database is
+    unreachable the class degrades to the original in-process behaviour: a
+    rate limiter must never be the reason an AI call fails." The real seam is
+    the session loader inside ``RateLimiter._run_locked`` (it imports
+    ``SessionLocal`` from ``app.db.helpers``); there is no ``_db_backed``
+    switch any more. Make that session raise and assert the in-process pacing
+    and circuit breaker still answer.
+    """
+    import app.db.helpers as helpers
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", True)
+
+    class UnavailableSession:
         def __init__(self):
-            pass
+            self.queries = 0
 
         def query(self, *args, **kwargs):
-            raise Exception("no db")
+            self.queries += 1
+            raise RuntimeError("database unavailable")
+
+        def rollback(self):
+            pass
 
         def close(self):
             pass
 
-    def dummy_sessionlocal():
-        return DummySession()
+    sessions = []
 
-    import app.core.rate_limiter as rlmod
+    def unavailable_sessionlocal():
+        session = UnavailableSession()
+        sessions.append(session)
+        return session
 
-    monkeypatch.setattr(rlmod, "SessionLocal", dummy_sessionlocal, raising=False)
-    # Also patch via db.helpers
-    try:
-        import app.db.helpers as helpers
+    monkeypatch.setattr(helpers, "SessionLocal", unavailable_sessionlocal)
 
-        monkeypatch.setattr(helpers, "SessionLocal", dummy_sessionlocal)
-    except Exception:
-        pass
+    rl = rate_limiter.RateLimiter(calls_per_minute=10, name="test_fallback")
+    rl._last_call_time = time.monotonic() - 10  # in-process path has nothing to wait for
 
-    rl._last_call_time = time.monotonic() - 10
-    rl.acquire_sync()
-    assert rl.allow_call() in (True, False)
-    rl.report_success()
-    rl.report_failure()
+    with caplog.at_level(logging.WARNING, logger=rate_limiter.__name__):
+        rl.acquire_sync()  # must not raise into the AI call path
+        assert rl.allow_call() is True
+
+        rl.report_failure()
+        assert rl.allow_call() is False  # in-process breaker tripped OPEN
+
+        rl.report_success()
+        assert rl.allow_call() is True  # in-process breaker closed again
+
+    assert sessions, "limiter never attempted the DB-backed path"
+    assert all(session.queries for session in sessions)
+    assert "using in-process state" in caplog.text
 
 
 def test_singletons_present():

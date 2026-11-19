@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.main import app, get_current_user_optional, get_db
 from app.auth import get_current_user
-from app.interview.router import get_db as interview_get_db
+from app.api_deps import get_db as interview_get_db
 from app.db import (
     Base, User, Applicant, Employer, Job, JobApplication, JobRecommendation,
 )

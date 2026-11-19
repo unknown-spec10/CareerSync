@@ -3,6 +3,8 @@ import io
 import pytest
 from unittest.mock import MagicMock, patch
 from pathlib import Path
+from urllib.parse import urlparse
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -85,11 +87,17 @@ def test_upload_profile_picture_success(mock_get_storage, client, db_session):
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "success"
-        assert "/static/avatars/999/test_avatar.png" in data["profile_picture_url"]
+        # Avatars are served through the media proxy, not the retired
+        # /static/... path. avatar_public_url() builds an absolute URL from
+        # settings.BACKEND_URL; assert both the exact value and the path shape.
+        expected_url = f"{(settings.BACKEND_URL or '').rstrip('/')}/api/media/avatar/999"
+        assert data["profile_picture_url"] == expected_url
+        assert urlparse(data["profile_picture_url"]).path == "/api/media/avatar/999"
 
-        # Verify database updated
+        # Verify database updated: the row stores the storage object key,
+        # never the public URL (see the upload handler's comment).
         user = db_session.query(User).filter(User.id == 999).first()
-        assert user.profile_picture_url == "/static/avatars/999/test_avatar.png"
+        assert user.profile_picture_url == "avatars/999/test_avatar.png"
 
         # Verify storage client upload was called
         mock_storage.upload_fileobj.assert_called_once()

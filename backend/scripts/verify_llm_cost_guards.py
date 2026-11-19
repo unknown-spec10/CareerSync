@@ -20,7 +20,7 @@ Session = sessionmaker(bind=engine)
 db = Session()
 
 from app.db import Applicant, Job, JobRecommendation  # noqa: E402
-from app.recommendation import ranking, reranking  # noqa: E402
+from app.recommendation import persistence, ranking, reranking  # noqa: E402
 
 results = []
 
@@ -68,6 +68,8 @@ def fake_explanation(applicant, job, breakdown, db=None):
 reranking.generate_employer_match_analysis = fake_analysis
 reranking.generate_explanation = fake_explanation
 ranking.generate_explanation = fake_explanation
+# The bounded null-explanation retry now lives in recommendation/persistence.py.
+persistence.generate_explanation = fake_explanation
 
 # ------------------------------------------------- 1. cached analysis reuse
 rec = JobRecommendation(
@@ -112,7 +114,7 @@ rec2 = JobRecommendation(
     applicant_id=1,
     job_id=101,
     score=80.0,
-    score_breakdown={"explanation_attempts": ranking.MAX_EXPLANATION_ATTEMPTS},
+    score_breakdown={"explanation_attempts": persistence.MAX_EXPLANATION_ATTEMPTS},
     explanation=None,
     engine_version="v2",
     computed_at=datetime.datetime.utcnow(),
@@ -121,13 +123,13 @@ db.add(rec2)
 db.commit()
 
 calls["explanation"] = 0
-ranking.retry_null_explanations(1, db, limit=5)
+persistence.retry_null_explanations(1, db, limit=5)
 check("exhausted row is skipped", calls["explanation"] == 0, f"calls={calls['explanation']}")
 
 rec2.score_breakdown = {"explanation_attempts": 0}
 db.commit()
 calls["explanation"] = 0
-ranking.retry_null_explanations(1, db, limit=5)
+persistence.retry_null_explanations(1, db, limit=5)
 db.refresh(rec2)
 check("first attempt runs", calls["explanation"] == 1, f"calls={calls['explanation']}")
 check(

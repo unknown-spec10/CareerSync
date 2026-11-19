@@ -298,7 +298,10 @@ class LearningPathResponse(BaseModel):
     applicant_id: int
     job_id: Optional[int] = None
     generated_from: str
-    source_session_id: Optional[int]
+    # Interview sessions use UUIDs, and learning_paths.source_session_id is a
+    # String(36) holding one. It was typed int here, which made every
+    # interview-generated path fail response validation with `int_parsing`.
+    source_session_id: Optional[str]
     skill_gaps: Dict[str, Any]
     recommended_courses: Optional[List[Dict[str, Any]]]
     recommended_projects: Optional[List[Dict[str, Any]]]

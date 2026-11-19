@@ -38,9 +38,9 @@ from app.db import (
     User,
 )
 from app.interview import evaluator as eval_mod
+from app.api_deps import get_db as interview_get_db
 from app.interview.common import (
     MAX_EVAL_RETRIES,
-    get_db as interview_get_db,
     wrap_sse_with_heartbeat,
 )
 
@@ -414,8 +414,9 @@ class _FakeYTClient:
 
 
 def test_youtube_single_key_success_and_exhaustion(monkeypatch):
+    import app.learning.discovery as discovery
     import app.learning.generator as gen_mod
-    monkeypatch.setattr(gen_mod.httpx, "Client", _FakeYTClient)
+    monkeypatch.setattr(discovery.httpx, "Client", _FakeYTClient)
     _FakeYTClient.seen_keys = []
 
     with pytest.raises(gen_mod.YouTubeQuotaExhausted):
@@ -440,6 +441,7 @@ def test_youtube_single_key_success_and_exhaustion(monkeypatch):
 
 def test_youtube_cache_hit_avoids_repeat_calls(scale_env, monkeypatch):
     import app.learning.generator as gen_mod
+    import app.learning.prompts as prompts
     db = scale_env["db"]
     _, applicant = _seed_user_applicant(db, f"yt_{uuid.uuid4().hex[:6]}")
 
@@ -498,7 +500,7 @@ def test_youtube_cache_hit_avoids_repeat_calls(scale_env, monkeypatch):
     })
     monkeypatch.setattr(gen_mod, "fetch_leetcode_problems_for_skills", lambda *a, **k: [])
     monkeypatch.setattr(
-        gen_mod.llm_router, "generate_chat_completion",
+        prompts.llm_router, "generate_chat_completion",
         lambda **kw: {"content": (
             '{"skill_gaps": {"DBMS": "weak"},'
             ' "roadmap_stages": [{"week": "Week 1", "skill_focus": "DBMS",'
@@ -526,6 +528,7 @@ def test_youtube_cache_hit_avoids_repeat_calls(scale_env, monkeypatch):
 
 def test_youtube_quota_exhaustion_keeps_labelled_template_fallback(scale_env, monkeypatch):
     import app.learning.generator as gen_mod
+    import app.learning.prompts as prompts
     db = scale_env["db"]
     _, applicant = _seed_user_applicant(db, f"ytf_{uuid.uuid4().hex[:6]}")
     session, _pairs = _seed_qa(
@@ -545,7 +548,7 @@ def test_youtube_quota_exhaustion_keeps_labelled_template_fallback(scale_env, mo
     def _llm_down(**kwargs):
         raise RuntimeError("LLM down")
 
-    monkeypatch.setattr(gen_mod.llm_router, "generate_chat_completion", _llm_down)
+    monkeypatch.setattr(prompts.llm_router, "generate_chat_completion", _llm_down)
 
     # No credits needed to reach the fallback: eligibility passes with a
     # fresh account? generate_learning_path checks credits first — seed them.

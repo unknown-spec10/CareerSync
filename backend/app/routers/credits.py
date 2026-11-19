@@ -3,11 +3,12 @@
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from ..api_deps import get_db
 from ..db import (
-    Applicant,
     CreditAccount,
     CreditTransaction,
 )
+from ..db.helpers import latest_applicant_for_user
 from typing import List
 from ..schemas import (
     CreditAccountResponse,
@@ -18,9 +19,6 @@ from ..auth import (
 )
 import logging
 import datetime as dt
-from .deps import (
-    get_db,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -53,12 +51,7 @@ def get_credit_balance(
     """
     from ..core.credit_service import CreditService
     
-    applicant = (
-        db.query(Applicant)
-        .filter(Applicant.user_id == current_user.id)
-        .order_by(desc(Applicant.id))
-        .first()
-    )
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
     
@@ -80,12 +73,7 @@ def get_credit_transactions(
     """
     from ..db import CreditAccount, CreditTransaction
     
-    applicant = (
-        db.query(Applicant)
-        .filter(Applicant.user_id == current_user.id)
-        .order_by(desc(Applicant.id))
-        .first()
-    )
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
     
@@ -128,9 +116,9 @@ def upgrade_to_premium(
     Sets is_premium to True, increases weekly limit to 300, and adjusts current credits to 300.
     """
     from ..core.credit_service import CreditService
-    from ..db import Applicant, CreditTransaction
+    from ..db import CreditTransaction
     
-    applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
         
@@ -185,9 +173,9 @@ def downgrade_to_free(
     Resets is_premium to False, sets weekly limit to 60, and caps credits at 60.
     """
     from ..core.credit_service import CreditService
-    from ..db import Applicant, CreditTransaction
+    from ..db import CreditTransaction
     
-    applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
         
@@ -202,24 +190,27 @@ def downgrade_to_free(
     if account.current_credits > 60:
         lost_amount = account.current_credits - 60
         account.current_credits = 60
-        
-        # Log transaction
+
+        # Log transaction. `transaction_type` must be one of the values the column's enum
+        # actually declares (spend/refill/bonus/refund) — writing 'charge' only worked on
+        # SQLite, where the enum is a plain VARCHAR; a Postgres target would reject it.
+        # Spend amounts are stored negative.
         transaction = CreditTransaction(
             account_id=account.id,
-            transaction_type='charge',
-            amount=lost_amount,
+            transaction_type='spend',
+            amount=-lost_amount,
             balance_after=account.current_credits,
-            activity_type='full_interview',  # generic charge
-            description="Downgraded to Free: Credits adjusted back to 60"
+            activity_type='admin_adjustment',
+            description="Downgraded to Free: credits above 60 removed"
         )
         db.add(transaction)
     else:
         transaction = CreditTransaction(
             account_id=account.id,
-            transaction_type='charge',
+            transaction_type='spend',
             amount=0,
             balance_after=account.current_credits,
-            activity_type='full_interview',
+            activity_type='admin_adjustment',
             description="Downgraded to Free tier subscription"
         )
         db.add(transaction)

@@ -1,7 +1,9 @@
 """
 Tests for SkillTaxonomyBuilder and the taxonomy expansion pipeline.
 
-- test_google_search_credentials: Live integration test — skipped if API keys missing.
+- test_google_search_credentials: Live integration test — opt-in only. It makes
+  a real Google Custom Search request, so it runs only when RUN_LIVE_SEARCH=1
+  (and GOOGLE_API_KEY / GOOGLE_SEARCH_ENGINE_ID are set); otherwise it skips.
 - test_search_skill_relevance_fallback: Unit test — verifies graceful fallback when no API keys.
 - test_append_new_skills_no_api: Unit test — verifies append_new_skills writes to JSON files
   even without Google API access (zero-score fallback).
@@ -10,6 +12,7 @@ Tests for SkillTaxonomyBuilder and the taxonomy expansion pipeline.
 """
 
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -42,8 +45,14 @@ def _has_google_credentials() -> bool:
 def test_google_search_credentials():
     """
     Live integration test: verify Google Custom Search API returns valid results.
-    Skipped automatically if GOOGLE_API_KEY / GOOGLE_SEARCH_ENGINE_ID are absent.
+
+    Opt-in — a live billed/networked call must never run in the default suite.
+    Set RUN_LIVE_SEARCH=1 (with GOOGLE_API_KEY and GOOGLE_SEARCH_ENGINE_ID) to
+    enable it; without the flag the test skips.
     """
+    if os.environ.get("RUN_LIVE_SEARCH") != "1":
+        pytest.skip("live Google search disabled — set RUN_LIVE_SEARCH=1 to run")
+
     builder = SkillTaxonomyBuilder()
 
     if not builder.api_key:

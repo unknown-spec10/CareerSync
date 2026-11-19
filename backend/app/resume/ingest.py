@@ -6,9 +6,9 @@ No LLMs anywhere in this module. No network calls. Pure local heuristics.
 Job: turn a resume file (.pdf / .txt / .docx / image) into ordered raw text
 plus per-page diagnostics, reusing the existing project's components:
 
-- Detection uses FileTypeRouter's THREE signals and ROUTER_THRESHOLDS
-  (chars/page floor → scanned, embedded images → visual, whitespace
-  ratio → visual) — see file_type_router.py `_detect_type`.
+- Detection uses the shared signals in `signals.py` (the same THREE signals and
+  ROUTER_THRESHOLDS as the router: chars/page floor → scanned, embedded images
+  → visual, whitespace ratio → visual) — see `classify_resume_type`.
 - Text extraction runs a layout-aware pass first (column-aware reading
   order + extract_tables for tabular resumes), then falls back to the
   existing PdfTextExtractor chain (pdfplumber → pdfminer → pdftotext).
@@ -32,7 +32,7 @@ from pdfminer.high_level import extract_text
 
 from ..config import ROUTER_THRESHOLDS
 from ..core.interfaces import TextExtractor
-from .file_type_router import ResumeType
+from .signals import ResumeType, classify_resume_type, clean_resume_text as _clean
 
 logger = logging.getLogger(__name__)
 
@@ -165,21 +165,6 @@ def _tables_text(page) -> Tuple[str, int]:
 
 
 # ─────────────────────────────────────────────────────────────
-# Detection: FileTypeRouter's three signals, per page + aggregate
-# ─────────────────────────────────────────────────────────────
-
-def _classify(avg_chars: float, has_images: bool, ws_ratio: float) -> ResumeType:
-    """Same three signals and ROUTER_THRESHOLDS as FileTypeRouter._detect_type."""
-    if avg_chars < ROUTER_THRESHOLDS.get("min_chars_per_page", 200):
-        return ResumeType.SCANNED
-    if has_images:
-        return ResumeType.VISUAL
-    if ws_ratio > ROUTER_THRESHOLDS.get("whitespace_ratio_limit", 0.40):
-        return ResumeType.VISUAL
-    return ResumeType.TEXT
-
-
-# ─────────────────────────────────────────────────────────────
 # Main entry point
 # ─────────────────────────────────────────────────────────────
 
@@ -241,7 +226,7 @@ def _ingest_pdf(path: Path) -> IngestResult:
     avg_chars = total_chars / len(pages)
     ws_ratio = total_ws / total_chars if total_chars else 0.0
     has_images = any(p.has_images for p in pages)
-    resume_type = _classify(avg_chars, has_images, ws_ratio)
+    resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)
 
     raw_text = "\n\n".join(p.text for p in pages if p.text).strip()
 
@@ -258,7 +243,7 @@ def _ingest_pdf(path: Path) -> IngestResult:
             raw_text = fallback.strip()
             # Re-check: recovered text changes the scanned verdict, not images.
             avg_chars = len(raw_text) / len(pages)
-            resume_type = _classify(avg_chars, has_images, ws_ratio)
+            resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)
 
     if all(p.scanned for p in pages):
         flags.append("all_pages_scanned")
@@ -327,10 +312,3 @@ def ingest_resume(file_path: str) -> IngestResult:
     except Exception as e:
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT,
                             flags=[f"read_error:{e!s}"])
-
-
-def _clean(text: str) -> str:
-    s = text.replace("\r", "\n")
-    s = re.sub(r"\n{3,}", "\n\n", s)
-    s = re.sub(r"[^\x09\x0A\x0D\x20-\x7E\u00A0-\uFFFF]", " ", s)
-    return s.strip()

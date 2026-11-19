@@ -2,10 +2,9 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 from fastapi import APIRouter, HTTPException, Depends, Body, status, Query
 from fastapi.responses import RedirectResponse, FileResponse
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc
+from sqlalchemy.orm import Session
+from ..api_deps import get_db
 from ..db import (
-    Applicant,
     AuditLog,
     Employer,
     Job,
@@ -14,6 +13,8 @@ from ..db import (
     Upload,
     User,
 )
+from ..db.helpers import latest_applicant_for_user
+from ..resume import profile_view
 from typing import Optional
 from ..config import settings
 from ..auth import (
@@ -25,9 +26,6 @@ from ..auth import (
 from pathlib import Path
 import logging
 import datetime as dt
-from .deps import (
-    get_db,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +38,10 @@ async def get_student_profile(
     db: Session = Depends(get_db)
 ):
     """Get student resume profile with parsed data"""
-    from ..db import Applicant, LLMParsedRecord
-    
-    # Always use the latest applicant record linked to this user.
-    applicant = (
-        db.query(Applicant)
-        .filter(Applicant.user_id == current_user.id)
-        .options(joinedload(Applicant.parsed_record))
-        .order_by(desc(Applicant.id))
-        .first()
-    )
+
+    # Always use the latest applicant record linked to this user. `with_parsed` keeps the
+    # parsed record in the same round trip — this handler serialises it below.
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
     
     if not applicant:
         # Return empty profile structure if no applicant found
@@ -90,10 +82,8 @@ async def get_student_profile(
         val = normalized.get(key, default)
         return val if isinstance(val, list) else default
 
-    skills = get_list("skills", [])
-    parsed_personal = normalized.get("personal_info") or normalized.get("personal", {})
-    if not isinstance(parsed_personal, dict):
-        parsed_personal = {}
+    skills = profile_view.skill_entries(parsed)
+    parsed_personal = profile_view.personal(parsed)
 
     auth_name = (getattr(current_user, 'name', None) or '').strip()
     auth_phone = (getattr(current_user, 'phone', None) or '').strip()
@@ -113,12 +103,7 @@ async def get_student_profile(
     summary = normalized.get("summary")
 
     if not summary:
-        top_skills = []
-        for skill in skills[:5]:
-            if isinstance(skill, dict) and skill.get("name"):
-                top_skills.append(str(skill.get("name")))
-            elif isinstance(skill, str):
-                top_skills.append(skill)
+        top_skills = profile_view.skill_names(skills[:5])
 
         person_name = personal_info.get("name") if isinstance(personal_info, dict) else None
         if person_name and top_skills:
@@ -133,9 +118,9 @@ async def get_student_profile(
     # Generate a presigned URL for the profile picture if stored in GCS
     profile_pic = getattr(current_user, "profile_picture_url", None)
     if profile_pic:
-        from .media import public_avatar_url
+        from .media import avatar_public_url
 
-        profile_pic = public_avatar_url(current_user.id)
+        profile_pic = avatar_public_url(current_user.id)
 
     return {
         "applicant_id": applicant.id,
@@ -160,16 +145,11 @@ async def get_student_resume_scorecard(
     db: Session = Depends(get_db)
 ):
     """Calculate and return the student's ATS Resume Score Card"""
-    from ..db import Applicant, LLMParsedRecord, Job
+    from ..db import LLMParsedRecord, Job
     from ..resume.ats_scorer import score_resume
     
     # Fetch current student's applicant record
-    applicant = (
-        db.query(Applicant)
-        .filter(Applicant.user_id == current_user.id)
-        .order_by(desc(Applicant.id))
-        .first()
-    )
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found. Please upload a resume first.")
 
@@ -227,7 +207,7 @@ async def preview_resume(
     URLs leak into history, logs, and Referer headers.
     """
     from fastapi.responses import RedirectResponse, FileResponse
-    from ..db import Applicant, Upload, User
+    from ..db import Upload, User
     from ..core.storage import get_storage_client
     from ..auth import decode_access_token
 
@@ -259,7 +239,7 @@ async def preview_resume(
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
         
-    applicant = db.query(Applicant).filter(Applicant.user_id == user.id).order_by(desc(Applicant.id)).first()
+    applicant = latest_applicant_for_user(db, user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
         
@@ -320,12 +300,7 @@ async def get_current_student_applicant(current_user = Depends(require_role("stu
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
     # recommendations use the most recent parsed resume/profile data.
-    applicant = (
-        db.query(Applicant)
-        .filter(Applicant.user_id == current_user.id)
-        .order_by(desc(Applicant.id))
-        .first()
-    )
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found. Please upload your resume.")
     return {
@@ -345,9 +320,9 @@ async def get_student_job_applications(
     db: Session = Depends(get_db)
 ):
     """Get all job applications by current student"""
-    from ..db import JobApplication, Job, Applicant, Employer
+    from ..db import JobApplication, Job, Employer
     
-    applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return {"applications": [], "total": 0}
     
@@ -379,9 +354,9 @@ async def update_student_job_application_status(
     current_user = Depends(require_role("student"))
 ):
     """Allows students to accept/decline offers or withdraw their applications"""
-    from ..db import JobApplication, Applicant, AuditLog
+    from ..db import JobApplication, AuditLog
     
-    applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=403, detail="Applicant profile not found")
         

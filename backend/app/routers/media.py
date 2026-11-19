@@ -17,19 +17,20 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from ..api_deps import get_db
 from ..auth import get_current_user
 from ..config import settings
 from ..core.storage import get_storage_client
 from ..db import User
-from .deps import get_db
 
 router = APIRouter(tags=["media"])
 
 
-def public_avatar_url(user_id: int) -> str:
+def avatar_public_url(user_id: int) -> str:
     """Absolute URL the SPA can put straight into an <img> tag."""
     base = (settings.BACKEND_URL or "").rstrip("/")
     return f"{base}/api/media/avatar/{user_id}"
+
 
 _AVATAR_MARKER = "avatars/"
 _DEFAULT_COLOURS = (
@@ -38,15 +39,29 @@ _DEFAULT_COLOURS = (
 )
 
 
-def avatar_key(user: User) -> str:
-    """Object key for a user's avatar, tolerant of legacy absolute URLs."""
-    stored = (getattr(user, "profile_picture_url", None) or "").strip()
-    if stored:
-        if "/avatars/" in stored:
-            return "avatars/" + stored.split("/avatars/", 1)[1].strip("/")
-        if stored.startswith("avatars/"):
-            return stored
-    return f"avatars/{user.id}/me.jpg"
+def avatar_key(user_id: int, filename: str) -> str:
+    """Object key for a newly uploaded avatar — one scheme for every backend."""
+    return f"avatars/{user_id}/{filename}"
+
+
+def avatar_object_key(stored: str, user_id: int) -> str:
+    """Resolve a stored ``profile_picture_url`` to this user's avatar object key.
+
+    Rows may hold a bare key (``avatars/7/me.jpg``) or a legacy absolute URL
+    (``https://storage.googleapis.com/…/avatars/7/me.jpg``, a retired S3 host, or
+    ``/static/avatars/7/me.jpg``); only the part from ``avatars/`` onwards is used.
+    Returns "" when the value names no avatar under this user, so callers fall back
+    to :func:`avatar_key` or skip the delete instead of acting on a guess.
+    """
+    value = (stored or "").strip()
+    if not value:
+        return ""
+    if "/avatars/" in value:
+        value = "avatars/" + value.split("/avatars/", 1)[1]
+    value = value.strip("/")
+    if not value.startswith(f"avatars/{user_id}/"):
+        return ""
+    return value
 
 
 def _initials(user: User) -> str:
@@ -84,7 +99,10 @@ def get_avatar(
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
 
-    key = avatar_key(user)
+    key = (
+        avatar_object_key(user.profile_picture_url, user.id)
+        or avatar_key(user.id, "me.jpg")
+    )
     # Prefer a short-lived signed URL: the browser fetches straight from the
     # bucket, so no image bytes pass through the API. Falls back to streaming
     # when signing is not permitted (no SignBlob role) or the backend is local.

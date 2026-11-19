@@ -2,12 +2,14 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
+from ..api_deps import get_db
 from ..db import (
-    Applicant,
     Job,
     JobApplication,
     UserFeedback,
+    active_job_criteria,
 )
+from ..db.helpers import latest_applicant_for_user
 from ..schemas import (
     JobApplicationCreate,
     JobApplicationResponse,
@@ -16,9 +18,6 @@ from ..auth import (
     require_role,
 )
 import logging
-from .deps import (
-    get_db,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +36,22 @@ async def apply_to_job(
     db: Session = Depends(get_db)
 ):
     """Student applies to a job"""
-    from ..db import Job, JobApplication, Applicant
-    
-    # Verify job exists and is approved
-    job = db.query(Job).filter(Job.id == job_id, Job.status == 'approved').first()
+    import datetime
+
+    from ..db import Job, JobApplication
+
+    # Public-visibility predicate, shared with the listings: approved *and* unexpired.
+    # Filtering on status alone let a student apply to a job nobody could see.
+    job = (
+        db.query(Job)
+        .filter(Job.id == job_id, *active_job_criteria(datetime.datetime.utcnow()))
+        .first()
+    )
     if not job:
         raise HTTPException(status_code=404, detail="Job not found or not available")
     
     # Get student's applicant profile
-    applicant = db.query(Applicant).filter(Applicant.user_id == current_user.id).first()
+    applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=400, detail="Please upload your resume first")
     

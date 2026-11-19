@@ -10,9 +10,9 @@ import sys
 import pytest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import app as app_module
+from app.routers.deps import validate_env
 from app.config import settings
 
 
@@ -36,14 +36,14 @@ def test_production_requires_strong_secret(monkeypatch):
     settings.APP_ENV = "production"
     settings.SECRET_KEY = "too-short"
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
-        app_module.validate_env()
+        validate_env()
 
 
 def test_development_allows_weak_secret(monkeypatch):
     _configure()
     settings.APP_ENV = "development"
     settings.SECRET_KEY = "short-but-dev-only"
-    app_module.validate_env()  # should not raise
+    validate_env()  # should not raise
 
 
 def test_render_forces_production_behaviour(monkeypatch):
@@ -52,11 +52,11 @@ def test_render_forces_production_behaviour(monkeypatch):
     settings.SECRET_KEY = ""
     monkeypatch.setenv("RENDER", "1")
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
-        app_module.validate_env()
+        validate_env()
 
 
 def test_production_with_strong_secret_passes(monkeypatch):
     _configure()
     settings.APP_ENV = "production"
     settings.SECRET_KEY = "x" * 48
-    app_module.validate_env()  # should not raise
+    validate_env()  # should not raise
