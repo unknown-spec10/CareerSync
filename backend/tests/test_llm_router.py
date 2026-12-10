@@ -10,6 +10,7 @@
   the shared _mock_completion helper may be reused directly as a stubbed
   return value, never via a global flag.
 """
+import logging
 from unittest.mock import patch, MagicMock
 import pytest
 
@@ -61,7 +62,8 @@ def run_around_tests():
     # Pin slots to the defaults; individual tests override via settings.
     settings.MODEL_CHAT_PRIMARY_PROVIDER = "opencode"
     settings.MODEL_CHAT_PRIMARY_NAME = ""
-    # Flag defaults off; reasoning_effort tests opt in explicitly.
+    # Pin the flag off for payload-shape tests; the production default is now
+    # True, asserted separately by the settings test below.
     settings.OPENCODE_DISABLE_REASONING = False
 
     yield
@@ -290,6 +292,9 @@ def test_opencode_stream_success(mock_post):
     assert out == "hello world"
     body = mock_post.call_args.kwargs["json"]
     assert body["stream"] is True
+    # The transport must be put in streaming mode too; a mock that accepts any
+    # kwargs would otherwise hide a dropped `stream=True` on requests.post.
+    assert mock_post.call_args.kwargs["stream"] is True
 
 
 def test_primary_name_override_and_unknown_primary():
@@ -439,15 +444,275 @@ def test_opencode_disable_reasoning_flag_false_omits_field(mock_post):
     assert "reasoning_effort" not in mock_post.call_args.kwargs["json"]
 
 
-def test_opencode_disable_reasoning_settings_default_is_false():
-    # The env-driven field exists on Settings and defaults to False, so an
-    # unset OPENCODE_DISABLE_REASONING keeps the old request body exactly.
+def test_opencode_disable_reasoning_defaults_to_true():
+    # Local dev, tests and Cloud Run must agree: an unset variable disables
+    # reasoning. Setting it to false is the explicit opt-in that re-enables it.
     from app.config import Settings
 
     assert "OPENCODE_DISABLE_REASONING" in Settings.model_fields
-    assert Settings.model_fields["OPENCODE_DISABLE_REASONING"].default is False
+    assert Settings.model_fields["OPENCODE_DISABLE_REASONING"].default is True
     # Standard pydantic-style bool parsing (truthy/falsey env strings).
     assert Settings(OPENCODE_DISABLE_REASONING="true").OPENCODE_DISABLE_REASONING is True
     assert Settings(OPENCODE_DISABLE_REASONING="0").OPENCODE_DISABLE_REASONING is False
+
+
+@patch("app.core.llm_router.requests.post")
+def test_router_passes_a_scalar_timeout_to_the_adapter(mock_post):
+    """The adapter owns the (connect, read) tuple; the router must not wrap it twice.
+
+    Passing `timeout=(5, timeout)` into a method that already does
+    `timeout=(5, timeout)` produced `(5, (5, 60))`, which `requests` rejects on
+    every chat and stream call. Mocked HTTP calls hid it because a mock accepts
+    any timeout shape.
+    """
+    mock_post.return_value = _opencode_ok("ok")
+    llm_router.generate_chat_completion(
+        [{"role": "user", "content": "Hello"}], provider="opencode"
+    )
+    assert mock_post.call_args.kwargs["timeout"] == (5, 60)
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200, sse_lines=[_sse_chunk("hi"), "data: [DONE]"]
+    )
+    assert "".join(
+        llm_router.generate_chat_completion_stream(
+            [{"role": "user", "content": "Hi"}], provider="opencode"
+        )
+    ) == "hi"
+    assert mock_post.call_args.kwargs["timeout"] == (5, 60)
+
+
+# ---------------------------------------------------------------------------
+# Empty-content guard (reasoning tokens consume the whole max_tokens budget)
+# ---------------------------------------------------------------------------
+
+
+@patch("app.core.llm_router.requests.post")
+def test_empty_non_streaming_body_truncated_by_reasoning_raises_explicitly(mock_post, caplog):
+    from app.core.llm_router import OpenCodeAdapter
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        json_data={
+            "choices": [{
+                "message": {"content": "", "reasoning_content": "thinking..."},
+                "finish_reason": "length",
+            }],
+            "usage": {
+                "completion_tokens": 600,
+                "completion_tokens_details": {"reasoning_tokens": 600},
+            },
+        },
+    )
+
+    with caplog.at_level(logging.ERROR, logger="app.core.llm_router"):
+        with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
+            OpenCodeAdapter().chat(
+                messages=[{"role": "user", "content": "hi"}],
+                model="m", temperature=0.2, max_tokens=600,
+                response_format=None, timeout=30,
+            )
+    assert "finish_reason=length" in caplog.text
+    assert "reasoning_tokens=600" in caplog.text
+
+
+@patch("app.core.llm_router.requests.post")
+def test_empty_non_streaming_body_without_length_still_uses_generic_error(mock_post):
+    from app.core.llm_router import OpenCodeAdapter
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        json_data={"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]},
+    )
+    with pytest.raises(RuntimeError, match="Empty response candidates"):
+        OpenCodeAdapter().chat(
+            messages=[{"role": "user", "content": "hi"}],
+            model="m", temperature=0.2, max_tokens=150,
+            response_format=None, timeout=30,
+        )
+
+
+@patch("app.core.llm_router.requests.post")
+def test_stream_with_no_deltas_and_length_finish_reason_raises(mock_post, caplog):
+    from app.core.llm_router import OpenCodeAdapter
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        sse_lines=[
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}],'
+            '"usage":{"completion_tokens":600,'
+            '"completion_tokens_details":{"reasoning_tokens":600}}}',
+            "data: [DONE]",
+        ],
+    )
+
+    with caplog.at_level(logging.ERROR, logger="app.core.llm_router"):
+        with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
+            list(OpenCodeAdapter().stream(
+                messages=[{"role": "user", "content": "hi"}],
+                model="m", temperature=0.2, max_tokens=600, timeout=30,
+            ))
+    assert "finish_reason=length" in caplog.text
+
+
+@patch("app.core.llm_router.requests.post")
+def test_stream_with_deltas_and_length_finish_reason_is_allowed(mock_post):
+    from app.core.llm_router import OpenCodeAdapter
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        sse_lines=[
+            'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+            "data: [DONE]",
+        ],
+    )
+    assert list(OpenCodeAdapter().stream(
+        messages=[{"role": "user", "content": "hi"}],
+        model="m", temperature=0.2, max_tokens=600, timeout=30,
+    )) == ["hi"]
+
+
+# ---------------------------------------------------------------------------
+# Per-call extra_headers / reasoning_effort (live-interview seams, Phase 0)
+# ---------------------------------------------------------------------------
+
+
+def test_extra_headers_override_sticky_session_but_keep_defaults():
+    from app.core.llm_router import OpenCodeAdapter
+
+    adapter = OpenCodeAdapter()
+    headers = adapter._headers({"x-opencode-session": "live-sess-123"})
+
+    assert headers["x-opencode-session"] == "live-sess-123"
+    # Defaults the caller cannot accidentally drop by omitting them.
+    assert headers["Authorization"] == "Bearer oc_test_key"
+    assert headers["Content-Type"] == "application/json"
+    assert headers["User-Agent"] == "career-guidance-backend/1.0"
+    # No overrides: the process-stable session id still applies.
+    assert adapter._headers()["x-opencode-session"] == adapter._headers(None)[
+        "x-opencode-session"
+    ]
+
+
+@patch("app.core.llm_router.requests.post")
+def test_extra_headers_sent_on_chat_and_stream(mock_post):
+    mock_post.return_value = _opencode_ok("ok")
+    llm_router.generate_chat_completion(
+        [{"role": "user", "content": "Hello"}], provider="opencode",
+        extra_headers={"x-opencode-session": "live-sess-123"},
+    )
+    assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
+    assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer oc_test_key"
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
+    )
+    assert "".join(
+        llm_router.generate_chat_completion_stream(
+            [{"role": "user", "content": "Hi"}], provider="opencode",
+            extra_headers={"x-opencode-session": "live-sess-123"},
+        )
+    ) == "hi"
+    assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
+
+
+@patch("app.core.llm_router.requests.post")
+def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
+    from app.core.llm_router import OpenCodeAdapter
+
+    settings.OPENCODE_DISABLE_REASONING = True
+    adapter = OpenCodeAdapter()
+
+    # Explicit effort wins over the global disable flag (shared _body).
+    body = adapter._body(
+        [{"role": "user", "content": "hi"}], "m", 0.2, 4000, None,
+        reasoning_effort="low",
+    )
+    assert body["reasoning_effort"] == "low"
+
+    # ...and through the router on both transports.
+    mock_post.return_value = _opencode_ok("ok")
+    llm_router.generate_chat_completion(
+        [{"role": "user", "content": "Hello"}], provider="opencode",
+        reasoning_effort="low",
+    )
+    assert mock_post.call_args.kwargs["json"]["reasoning_effort"] == "low"
+
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
+    )
+    assert "".join(
+        llm_router.generate_chat_completion_stream(
+            [{"role": "user", "content": "Hi"}], provider="opencode",
+            reasoning_effort="low",
+        )
+    ) == "hi"
+    assert mock_post.call_args.kwargs["json"]["reasoning_effort"] == "low"
+
+
+@patch("app.core.llm_router.requests.post")
+def test_no_per_call_overrides_keeps_historical_body_and_header(mock_post):
+    # The autouse fixture pins OPENCODE_DISABLE_REASONING=False: with no
+    # per-call arguments the request must be byte-identical to before
+    # Phase 0 (no reasoning_effort key, process-stable session header).
+    from app.core.llm_router import _SESSION_ID
+
+    mock_post.return_value = _opencode_ok("ok")
+    llm_router.generate_chat_completion(
+        [{"role": "user", "content": "Hello"}], provider="opencode"
+    )
+    sent = mock_post.call_args.kwargs["json"]
+    assert "reasoning_effort" not in sent
+    assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == _SESSION_ID
+
+
+@patch("app.core.llm_router.requests.post")
+def test_stream_response_format_passthrough(mock_post):
+    # adapter.stream() previously hardcoded response_format=None; the router
+    # param must reach the body now.
+    mock_post.return_value = MockOpenAIResponse(
+        status_code=200,
+        sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
+    )
+    assert "".join(
+        llm_router.generate_chat_completion_stream(
+            [{"role": "user", "content": "Hi"}], provider="opencode",
+            response_format={"type": "json_object"},
+        )
+    ) == "hi"
+    assert mock_post.call_args.kwargs["json"]["response_format"] == {
+        "type": "json_object"
+    }
+
+
+@patch("app.core.llm_router.requests.post")
+def test_debrief_shaped_call_combines_all_three_overrides(mock_post):
+    # The Phase 3 debrief shape (confirmed A1): json_object + explicit
+    # reasoning_effort="low" overriding the global disable + sticky
+    # per-session header, in one non-streaming call.
+    settings.OPENCODE_DISABLE_REASONING = True
+    mock_post.return_value = _opencode_ok('{"executive_summary": "ok"}')
+
+    res = llm_router.generate_chat_completion(
+        [{"role": "user", "content": "Evaluate this mock interview."}],
+        provider="opencode",
+        capability="chat",
+        response_format={"type": "json_object"},
+        max_tokens=4000,
+        timeout=120,
+        extra_headers={"x-opencode-session": "live-sess-123"},
+        reasoning_effort="low",
+    )
+
+    assert res["content"] == '{"executive_summary": "ok"}'
+    sent = mock_post.call_args.kwargs["json"]
+    assert sent["response_format"] == {"type": "json_object"}
+    assert sent["reasoning_effort"] == "low"
+    assert sent["max_tokens"] == 4000
+    assert mock_post.call_args.kwargs["timeout"] == (5, 120)
+    assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
 
 

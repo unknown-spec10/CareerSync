@@ -46,7 +46,6 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "web
 # the thing is gone, so legitimate "there is no Alembic here" notes stay allowed.
 RETIRED = {
     "resume_pipeline": "the package was flattened to backend/app/",
-    "alembic": "Alembic was dropped from this fork",
     ".github/workflows": "GitHub Actions was removed",
     "app/constants.py": "settings live in backend/app/config.py",
     "skill_normalizer": "module deleted",
@@ -187,8 +186,9 @@ Every HTTP route this service exposes, extracted from the router decorators in
 `backend/app/`. Paths are the full mounted paths; handlers live in the file recorded in
 [architecture/backend.md](../architecture/backend.md).
 
-`Auth` is read from the handler's dependency: `user` requires a valid bearer token,
-`admin` requires an admin role, `-` is public.
+`Auth` is read from the handler's dependency: `user` requires a valid bearer token and,
+where the handler declares `require_role("student")`, the student role; `admin` requires an
+admin role; `-` is public (the interview abandon beacon is authorised by an HMAC query token).
 
 Routes are verified against the code by `pytest tests/test_docs.py`, so this file cannot
 silently drift.

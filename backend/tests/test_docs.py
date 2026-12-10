@@ -77,7 +77,7 @@ def test_guard_actually_detects_drift() -> None:
     assert real and any(p.exists() for p in real)
     # Routes are really collected: the interview surface is the largest one here.
     paths = {r.path for r in guard.collect_routes()}
-    assert "/api/interview/start" in paths
+    assert "/api/live-interview/sessions" in paths
     assert len(paths) > 50
 
 

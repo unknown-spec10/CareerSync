@@ -9,7 +9,8 @@ block existed. It now asserts what callers observe instead:
   with ``.get()``, on both its fresh and its cached branch;
 * the moved helpers keep their behaviour where they are now owned;
 * patching the owning prompt module's JSON repair still steers the entry point, because
-  that lookup happens inside :mod:`app.learning.prompts`.
+  that lookup happens inside :mod:`app.learning.prompts` — a failed repair aborts the
+  generation instead of charging for a template.
 
 The orchestrator resolves the search/LeetCode names it imports in its own module
 namespace, so those patches stay at ``app.learning.generator``: they are the seam the
@@ -20,6 +21,7 @@ Private in-memory engine only: no ``SessionLocal``, no ``with TestClient(...)``.
 from __future__ import annotations
 
 import datetime
+import json
 import uuid
 
 import pytest
@@ -36,9 +38,9 @@ from app.db import (
     Base,
     CreditAccount,
     CreditUsageStats,
-    InterviewAnswer,
-    InterviewQuestion,
-    InterviewSession,
+    LiveDebrief,
+    LiveProblem,
+    LiveSession,
     User,
 )
 from app.core.time import utcnow
@@ -49,12 +51,37 @@ STATS = {
 }
 
 
-def _llm_down(**_kwargs):
-    raise RuntimeError("LLM unavailable")
+def _valid_path_reply(**kwargs):
+    """A real (minimal) model reply per call: diagnose, then grounded assembly.
+
+    There is no template fallback for the paid artefact, so both calls must
+    produce real output; the stub tells them apart by prompt.
+    """
+    prompt = kwargs["messages"][0]["content"]
+    if "diagnosing concrete learning objectives" in prompt:
+        return {"content": json.dumps({"objectives": [{
+            "title": "Explain Python concurrency fundamentals",
+            "evidence": "Misunderstood the GIL.",
+            "youtube_queries": ["python gil tutorial", "python threads explained"],
+            "leetcode_tags": ["concurrency"],
+            "leetcode_difficulty_hint": "Medium",
+            "kind": "coding",
+        }]})}
+    return {"content": json.dumps({
+        "roadmap_stages": [{
+            "week": "Week 1", "objective_ref": "O1", "skill_focus": "Python",
+            "action": "Practise", "why_recommended": "Weak skill",
+            "what_it_achieves": "Fluency", "video_ref": None, "problems": [],
+        }],
+        "recommended_projects": [{
+            "title": "Threaded CLI", "description": "Build it; done when threads are explained.",
+            "skills_practiced": ["Python"],
+        }],
+    })}
 
 
-def _seed_session(db) -> InterviewSession:
-    """One completed interview with a weak, evaluated answer — the entry point's input."""
+def _seed_session(db) -> LiveSession:
+    """One READY live session whose debrief carries a weak area — the entry point's input."""
     user = User(
         email=f"split_{uuid.uuid4().hex[:8]}@example.com", password_hash="x",
         role="student", name="Split", is_active=True, is_verified=True,
@@ -78,24 +105,26 @@ def _seed_session(db) -> InterviewSession:
     db.add(CreditUsageStats(account_id=account.id))
     db.commit()
 
-    session = InterviewSession(
-        id=str(uuid.uuid4()), applicant_id=applicant.id, interview_type="technical",
-        difficulty="medium", total_questions=1, status="completed",
+    if db.get(LiveProblem, "rate-limiter") is None:
+        db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        db.flush()
+    session = LiveSession(
+        id=str(uuid.uuid4()), applicant_id=applicant.id, problem_id="rate-limiter",
+        status="ready", overall_score=0.3, completed_at=utcnow(),
     )
     db.add(session)
     db.flush()
-    question = InterviewQuestion(
-        id=str(uuid.uuid4()), session_id=session.id, order_index=0,
-        question_text="What does the GIL do?", skill_tag="Python",
-        difficulty_level="medium",
-    )
-    db.add(question)
-    db.flush()
-    db.add(InterviewAnswer(
-        id=str(uuid.uuid4()), session_id=session.id, question_id=question.id,
-        answer_text="Shallow answer.", score=0.3, feedback="Shallow.",
-        missing_concepts=["GIL"], status="evaluated",
-    ))
+    db.add(LiveDebrief(session_id=session.id, payload={
+        "executive_summary": "Weak on Python concurrency.",
+        "rubric": {
+            "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
+            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+        },
+        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow answer."}],
+        "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
+    }))
     db.commit()
     return session
 
@@ -121,8 +150,8 @@ def learning_env():
 def _offline_pipeline(monkeypatch):
     """Keep the pipeline off the network: no YouTube key, no LeetCode, no chat provider."""
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "")
-    monkeypatch.setattr(generator, "fetch_leetcode_problems_for_skills", lambda *a, **k: [])
-    monkeypatch.setattr(prompts.llm_router, "generate_chat_completion", _llm_down)
+    monkeypatch.setattr(generator, "fetch_leetcode_candidates", lambda *a, **k: [])
+    monkeypatch.setattr(prompts.llm_router, "generate_chat_completion", _valid_path_reply)
 
 
 def test_generate_learning_path_returns_the_plain_dict_the_route_reads(
@@ -137,7 +166,14 @@ def test_generate_learning_path_returns_the_plain_dict_the_route_reads(
     assert type(path) is dict
     assert path.get("path_id") == path["id"]
     assert path["already_exists"] is False
-    assert path["skill_gaps"]["Python"] == "weak"
+    # skill_gaps is computed deterministically from the seeded rubric
+    # (1/5 weak; 3/5 = 0.6 moderate) — the model no longer emits it.
+    assert path["skill_gaps"] == {
+        "Problem Solving": "weak",
+        "Code Quality": "moderate",
+        "Communication": "moderate",
+        "AI Collaboration": "moderate",
+    }
 
     # The session-idempotency branch is the second return site.
     cached = generator.generate_learning_path(session.id, db)
@@ -146,17 +182,19 @@ def test_generate_learning_path_returns_the_plain_dict_the_route_reads(
     assert cached.get("path_id") == path["id"]
 
 
-def test_patching_the_owning_prompt_module_steers_the_entry_point(
+def test_patching_the_owning_prompt_module_aborts_the_entry_point(
     learning_env, monkeypatch
 ):
-    """``build_learning_path_json`` resolves its JSON repair inside ``learning.prompts``.
+    """``assemble_curriculum`` resolves its JSON repair inside ``learning.prompts``.
 
-    Patching the owning module must be enough to drive the orchestrator's fallback; the
-    moved code is reached through the public entry point, not through a re-export.
+    Patching the owning module's repair must abort the paid generation — there is no
+    template fallback to charge for. (Diagnose degrades to its deterministic
+    fallback under the same breakage; assembly is the paid artefact.) The moved
+    code is reached through the public entry point, not through a re-export.
     """
     db, session = learning_env
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "")
-    monkeypatch.setattr(generator, "fetch_leetcode_problems_for_skills", lambda *a, **k: [])
+    monkeypatch.setattr(generator, "fetch_leetcode_candidates", lambda *a, **k: [])
     monkeypatch.setattr(
         prompts.llm_router, "generate_chat_completion",
         lambda **kw: {"content": '{"not": "a learning path"}'},
@@ -167,10 +205,12 @@ def test_patching_the_owning_prompt_module_steers_the_entry_point(
 
     monkeypatch.setattr(prompts, "parse_json_payload", _unrepairable)
 
-    path = generator.generate_learning_path(session.id, db)
+    with pytest.raises(prompts.ProviderOutputUnavailable):
+        generator.generate_learning_path(session.id, db)
 
-    assert path["source"] == "llm_generated"
-    assert path["skill_gaps"]["Python"] == "weak"
+    assert db.query(generator.LearningPath).count() == 0
+    account = db.query(CreditAccount).first()
+    assert account.current_credits == 50
 
 
 def test_moved_duration_and_json_helpers_keep_their_behaviour():
@@ -195,7 +235,7 @@ def test_moved_video_ranking_keeps_its_heuristics():
         },
     ]
 
-    ranked = discovery.filter_and_rank_videos(videos, STATS, {"freeCodeCamp.org"})
+    ranked = discovery.rank_candidate_videos(videos, STATS, {"freeCodeCamp.org"})
 
     assert [video["video_id"] for video in ranked] == ["vid_good"]
     assert ranked[0]["score"] > 0

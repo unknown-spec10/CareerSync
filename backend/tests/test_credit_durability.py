@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.main import app, get_db
 from app.auth import get_current_user
 from app.db import (
-    Base, User, Applicant, CreditAccount, CreditTransaction,
+    Base, User, Applicant, CreditAccount, CreditTransaction, CreditUsageStats,
 )
 from app.core.credit_service import (
     CreditService, InsufficientCreditsError,
@@ -174,6 +174,110 @@ def test_refund_restores_balance(env):
     env["db"].expire(env["account"])
     assert env["account"].current_credits == 10
     assert tx.transaction_type == "refund"
+
+
+def _usage_stats(db, account) -> CreditUsageStats:
+    """The spend increments counters only when the usage row already exists."""
+    stats = CreditUsageStats(account_id=account.id)
+    db.add(stats)
+    db.commit()
+    db.refresh(stats)
+    return stats
+
+
+def test_refund_reverses_the_daily_and_weekly_credit_counters(env):
+    """C28: a refund must release the quota the spend consumed, not just the balance."""
+    db = env["db"]
+    stats = _usage_stats(db, env["account"])
+    svc = CreditService(db)
+
+    svc.spend_credits(env["applicant"].id, "recommendation_refresh", 5)
+    db.commit()
+    db.refresh(stats)
+    assert (stats.credits_used_today, stats.credits_used_this_week) == (5, 5)
+
+    svc.refund_credits(
+        env["applicant"].id,
+        5,
+        reason="provider down",
+        activity_type="recommendation_refresh",
+    )
+    db.commit()
+    db.refresh(stats)
+    assert (stats.credits_used_today, stats.credits_used_this_week) == (0, 0)
+    assert env["account"].current_credits == 10
+
+
+def test_a_refund_clamps_the_usage_counters_at_zero(env):
+    """A counter reset between spend and refund must not produce a negative counter."""
+    db = env["db"]
+    stats = _usage_stats(db, env["account"])
+    stats.credits_used_today = 2
+    stats.credits_used_this_week = 2
+    db.commit()
+
+    CreditService(db).refund_credits(
+        env["applicant"].id,
+        5,
+        reason="late refund",
+        activity_type="full_interview",
+    )
+    db.commit()
+    db.refresh(stats)
+    assert (stats.credits_used_today, stats.credits_used_this_week) == (0, 0)
+    assert stats.full_interviews_this_week == 0
+
+
+def test_a_refunded_full_interview_reverses_the_interview_counter(env):
+    """A refunded `full_interview` must also free its weekly interview slot."""
+    db = env["db"]
+    account = env["account"]
+    account.current_credits = 20
+    account.total_earned = 20
+    db.commit()
+    stats = _usage_stats(db, account)
+
+    with pytest.raises(RuntimeError, match="session failed"):
+        with CreditService(db).charge_for_attempt(
+            env["applicant"].id,
+            "full_interview",
+            6,
+            description="failed interview",
+        ):
+            raise RuntimeError("session failed")
+
+    db.expire_all()
+    assert (
+        stats.credits_used_today,
+        stats.credits_used_this_week,
+        stats.full_interviews_this_week,
+    ) == (0, 0, 0)
+    assert account.current_credits == 20
+
+
+def test_a_refunded_recommendation_leaves_the_interview_counter_alone(env):
+    """Only an interview refund frees an interview slot; a bypass refund frees credits."""
+    db = env["db"]
+    account = env["account"]
+    account.current_credits = 20
+    account.total_earned = 20
+    db.commit()
+    stats = _usage_stats(db, account)
+    svc = CreditService(db)
+
+    svc.spend_credits(env["applicant"].id, "full_interview", 6)
+    db.commit()
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        with svc.charge_for_attempt(
+            env["applicant"].id, "recommendation_refresh", 5, description="bypass"
+        ):
+            raise RuntimeError("provider down")
+
+    db.expire_all()
+    assert (stats.credits_used_today, stats.credits_used_this_week) == (6, 6)
+    assert stats.full_interviews_this_week == 1
+    assert account.current_credits == 14
 
 
 # ---------------------------------------------------------------------------

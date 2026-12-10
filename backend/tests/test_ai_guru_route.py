@@ -1,0 +1,174 @@
+"""Behaviour of ``GET /api/interview/ai-guru``.
+
+The route is a student-only read of ``Applicant.candidate_profile``: it answers
+``{"status": "no_sessions", "message": ...}`` while the profile is empty and otherwise
+returns the stored profile unchanged. ``test_interview_refactor_proof.py`` only proves the
+path is registered (it is in ``GOLDEN_ROUTES``), so a handler returning ``{}`` — or raising
+for every caller — stayed green. These tests pin the payload and the ownership boundary.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.api_deps import get_db as interview_get_db  # noqa: E402
+from app.auth import get_current_user  # noqa: E402
+from app.db import Applicant, Base, User  # noqa: E402
+from app.main import app  # noqa: E402
+
+URL = "/api/interview/ai-guru"
+
+STUDENT_ID = 711          # student whose profile is empty
+SEEDED_STUDENT_ID = 712   # student with a stored profile
+BARE_STUDENT_ID = 713     # student with no applicant row at all
+ADMIN_ID = 714
+
+PROFILE = {
+    "dimensions": {"communication": 0.8, "technical_depth": 0.55},
+    "summary": "Clear explanations; system design answers stay shallow.",
+    "sessions_count": 2,
+}
+
+engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+@pytest.fixture()
+def env():
+    Base.metadata.create_all(bind=engine)
+    db = TestingSessionLocal()
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID, email="guru.empty@example.com", password_hash="x",
+                role="student", name="Empty Profile", is_active=True, is_verified=True,
+            ),
+            User(
+                id=SEEDED_STUDENT_ID, email="guru.seeded@example.com", password_hash="x",
+                role="student", name="Seeded Profile", is_active=True, is_verified=True,
+            ),
+            User(
+                id=BARE_STUDENT_ID, email="guru.bare@example.com", password_hash="x",
+                role="student", name="Bare Student", is_active=True, is_verified=True,
+            ),
+            User(
+                id=ADMIN_ID, email="guru.admin@example.com", password_hash="x",
+                role="admin", name="AI Guru Admin", is_active=True, is_verified=True,
+            ),
+        ]
+    )
+    db.flush()
+    empty_applicant = Applicant(
+        user_id=STUDENT_ID, applicant_id="app_" + "1" * 32,
+        display_name="Empty Profile", candidate_profile=None,
+    )
+    seeded_applicant = Applicant(
+        user_id=SEEDED_STUDENT_ID, applicant_id="app_" + "2" * 32,
+        display_name="Seeded Profile", candidate_profile=dict(PROFILE),
+    )
+    db.add_all([empty_applicant, seeded_applicant])
+    db.commit()
+
+    state = {"user_id": STUDENT_ID}
+
+    def override_db():
+        yield db
+
+    def override_user():
+        return db.query(User).filter(User.id == state["user_id"]).first()
+
+    app.dependency_overrides[interview_get_db] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+    client = TestClient(app)
+    try:
+        yield {
+            "client": client,
+            "db": db,
+            "state": state,
+            "applicants": {
+                STUDENT_ID: empty_applicant,
+                SEEDED_STUDENT_ID: seeded_applicant,
+            },
+        }
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+
+
+def login_as(env, user_id):
+    env["state"]["user_id"] = user_id
+
+
+# ------------------------------------------------------------------ empty profile
+
+
+@pytest.mark.parametrize("empty_value", [None, {}], ids=["null", "empty-dict"])
+def test_missing_profile_answers_no_sessions(env, empty_value):
+    """An empty profile must send the unlock marker, not ``{}`` or a 500."""
+    applicant = env["applicants"][STUDENT_ID]
+    applicant.candidate_profile = empty_value
+    env["db"].commit()
+
+    login_as(env, STUDENT_ID)
+    resp = env["client"].get(URL)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "no_sessions"
+    assert isinstance(body["message"], str) and body["message"].strip()
+    assert "live interview" in body["message"].lower()
+
+
+# ------------------------------------------------------------------ stored profile
+
+
+def test_stored_profile_is_returned_with_its_dimensions(env):
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].get(URL)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == PROFILE, "the route reads the stored profile, it does not reshape it"
+    assert body["dimensions"]["communication"] == 0.8
+    assert isinstance(body["dimensions"]["communication"], float)
+    assert "status" not in body, "a real profile must not carry the no_sessions marker"
+
+
+# ------------------------------------------------------------------ ownership
+
+
+def test_profile_is_scoped_to_the_caller(env):
+    login_as(env, STUDENT_ID)
+    assert env["client"].get(URL).json()["status"] == "no_sessions"
+
+    login_as(env, SEEDED_STUDENT_ID)
+    assert env["client"].get(URL).json() == PROFILE
+
+    # Switching back must not leak the other student's cached profile.
+    login_as(env, STUDENT_ID)
+    assert env["client"].get(URL).json()["status"] == "no_sessions"
+
+
+def test_non_student_is_forbidden(env):
+    login_as(env, ADMIN_ID)
+    assert env["client"].get(URL).status_code == 403
+
+
+def test_student_without_an_applicant_row_gets_404(env):
+    login_as(env, BARE_STUDENT_ID)
+    resp = env["client"].get(URL)
+    assert resp.status_code == 404
+    assert "applicant" in resp.json()["detail"].lower()

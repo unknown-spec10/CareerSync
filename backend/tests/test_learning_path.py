@@ -12,11 +12,41 @@ from unittest.mock import patch, MagicMock
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.db import SessionLocal, User, Applicant, InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath, CreditAccount, CreditUsageStats
+from app.db import SessionLocal, User, Applicant, LiveDebrief, LiveProblem, LiveSession, LearningPath, CreditAccount, CreditUsageStats, SystemConfiguration
 from app.config import CREDIT_CONFIG, settings
-from app.learning.discovery import parse_iso8601_duration
-from app.learning.generator import filter_and_rank_videos, generate_learning_path
+from app.learning.discovery import parse_iso8601_duration, youtube_cache_key
+from app.learning.discovery import rank_candidate_videos
+from app.learning.generator import generate_learning_path
 from app.core.time import utcnow
+
+
+def _ready_live_session(db, applicant, overall_score=0.3):
+    """A READY live session whose debrief carries the DBMS weak area the
+    old Q/A fixtures used to express (generator reads debriefs now)."""
+    if db.get(LiveProblem, "rate-limiter") is None:
+        db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        db.flush()
+    session = LiveSession(
+        applicant_id=applicant.id, problem_id="rate-limiter",
+        status="ready", overall_score=overall_score, completed_at=utcnow(),
+    )
+    db.add(session)
+    db.flush()
+    db.add(LiveDebrief(session_id=session.id, payload={
+        "executive_summary": "Weak on DBMS indexing.",
+        "rubric": {
+            "problem_solving": {"score": 1, "max": 5, "summary": "Missing B-Tree indexing depth."},
+            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+        },
+        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "DBMS indexing gaps", "code_diff": "", "note": "No B-Tree detail."}],
+        "study_plan": [{"title": "B-Tree indexing", "detail": "Learn clustered vs non-clustered indexes."}],
+    }))
+    db.commit()
+    db.refresh(session)
+    return session
+
 
 @pytest.fixture(scope="module")
 def db():
@@ -77,11 +107,9 @@ def test_user_and_applicant(db):
     db.query(CreditUsageStats).filter_by(account_id=credit_account.id).delete()
     db.query(CreditAccount).filter_by(applicant_id=applicant.id).delete()
     
-    sessions = db.query(InterviewSession).filter_by(applicant_id=applicant.id).all()
+    sessions = db.query(LiveSession).filter_by(applicant_id=applicant.id).all()
     for s in sessions:
-        db.query(InterviewAnswer).filter_by(session_id=s.id).delete()
-        db.query(InterviewQuestion).filter_by(session_id=s.id).delete()
-        db.delete(s)
+        db.delete(s)  # cascades turns/events/debrief at the ORM level
         
     db.delete(applicant)
     db.delete(user)
@@ -97,8 +125,8 @@ def test_parse_iso8601_duration():
     assert parse_iso8601_duration("Invalid") == 0
 
 
-def test_filter_and_rank_videos():
-    """Verify video quality score heuristics (views, duration, and trusted channel checks)."""
+def test_rank_candidate_videos():
+    """Verify video scoring (floor, sweet spot, trusted channel, engagement)."""
     videos = [
         {
             "video_id": "vid1",
@@ -140,10 +168,10 @@ def test_filter_and_rank_videos():
     
     trusted_channels = {"freeCodeCamp.org", "CS50", "Fireship"}
     
-    ranked = filter_and_rank_videos(videos, stats_map, trusted_channels)
-    
+    ranked = rank_candidate_videos(videos, stats_map, trusted_channels)
+
     # Assertions
-    # vid3 is disqualified because duration is < 600 seconds (10 mins)
+    # vid3 is below the 3-minute sanity floor (120s), so it is dropped.
     video_ids = [v["video_id"] for v in ranked]
     assert "vid3" not in video_ids
     
@@ -164,41 +192,9 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     # keys are intentionally empty). Patch the canonical (not shim) call sites.
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "test-youtube-key")
     
-    # 1. Setup mock interview session
-    session = InterviewSession(
-        applicant_id=applicant.id,
-        interview_type="technical",
-        difficulty="medium",
-        total_questions=2,
-        status="completed"
-    )
-    db.add(session)
-    db.commit()
-    db.refresh(session)
+    # 1. Setup a READY live session (debrief carries the DBMS weak area)
+    session = _ready_live_session(db, applicant, overall_score=0.4)
     
-    q1 = InterviewQuestion(
-        session_id=session.id,
-        order_index=0,
-        question_text="Tell me about indexing in DBMS.",
-        skill_tag="DBMS",
-        difficulty_level="medium"
-    )
-    db.add(q1)
-    db.commit()
-    db.refresh(q1)
-    
-    ans1 = InterviewAnswer(
-        session_id=session.id,
-        question_id=q1.id,
-        answer_text="Indexing is used to retrieve data faster.",
-        score=0.40,
-        feedback="Fair, but lacks B-Tree details.",
-        missing_concepts=["B-Tree Indexing", "Clustered Indexes"],
-        status="evaluated"
-    )
-    db.add(ans1)
-    db.commit()
-
     # 2. Setup API mocks
     mock_search.return_value = [
         {
@@ -218,31 +214,37 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
         }
     }
     
-    # Mock query generation call and pathway generation call
-    mock_res_queries = {"content": '[{"skill": "DBMS", "query": "dbms indexing tutorial", "priority": "high"}]'}
+    # Mock diagnose call and grounded-assembly call. Assembly picks the
+    # retrieved video/problem by ref (V1/P1); hydration supplies the rest.
+    mock_res_queries = {"content": (
+        '{"objectives": [{"title": "Handle empty inputs and boundary checks in indexing code",'
+        ' "evidence": "Missing B-Tree indexing depth.",'
+        ' "youtube_queries": ["dbms indexing tutorial", "dbms b-tree tutorial"],'
+        ' "leetcode_tags": ["database"], "leetcode_difficulty_hint": "Easy", "kind": "coding"}]}'
+    )}
     mock_res_pathway = {"content": """{
-        "skill_gaps": {"DBMS": "weak"},
         "roadmap_stages": [{
             "week": "Week 1",
-            "skill_focus": "DBMS",
+            "objective_ref": "O1",
+            "skill_focus": "DBMS indexing boundaries",
             "action": "Learn database indexing",
-            "why_recommended": "DBMS is weak",
+            "why_recommended": "DBMS indexing is weak",
             "what_it_achieves": "DBMS knowledge",
-            "video": {
-                "title": "DBMS Indexing Full Tutorial",
-                "url": "https://youtube.com/watch?v=dbms_vid1",
-                "video_id": "dbms_vid1",
-                "channel_title": "freeCodeCamp.org",
-                "thumbnail_url": "http://img.com",
-                "duration_minutes": 25
-            }
+            "video_ref": "V1",
+            "problems": [{"problem_ref": "P1", "practice_focus": "Say the index trade-off aloud before coding."}]
         }],
-        "recommended_projects": [],
-        "practice_problems": [],
-        "priority_skills": ["DBMS"]
+        "recommended_projects": [{
+            "title": "Indexing drill app",
+            "description": "Build a tiny query demo; done when empty-input queries are handled.",
+            "skills_practiced": ["DBMS"]
+        }]
     }"""}
     
-    mock_generate_chat_completion.side_effect = [mock_res_queries, mock_res_pathway]
+    # Each new generation makes one query-planning call and one structuring call.
+    # There is no template fallback any more, so every generation needs real output.
+    mock_generate_chat_completion.side_effect = [
+        mock_res_queries, mock_res_pathway, mock_res_queries, mock_res_pathway,
+    ]
     
     # 3. Check starting credits
     acct = db.query(CreditAccount).filter_by(applicant_id=applicant.id).first()
@@ -254,8 +256,12 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     
     assert path is not None
     assert path["id"] is not None
-    assert path["skill_gaps"]["DBMS"] == "weak"
+    # skill_gaps is computed from the rubric in Python now: problem_solving
+    # 1/5 is weak, the 3/5 dimensions are moderate — never the model's word.
+    assert path["skill_gaps"]["Problem Solving"] == "weak"
     assert path["recommended_courses"][0]["video_id"] == "dbms_vid1"
+    assert path["topics_outline"][0]["video"]["video_id"] == "dbms_vid1"
+    assert path["practice_problems"][0]["practice_focus"]
     
     # Verify credits deducted (cost = 10)
     db.refresh(acct)
@@ -268,11 +274,8 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
     assert acct.current_credits == start_credits - 10  # still -10
     
     # 6. Test daily limit: create more completed sessions to hit the cap of 2 per day
-    session2 = InterviewSession(applicant_id=applicant.id, interview_type="technical", difficulty="medium", total_questions=1, status="completed")
-    session3 = InterviewSession(applicant_id=applicant.id, interview_type="technical", difficulty="medium", total_questions=1, status="completed")
-    db.add(session2)
-    db.add(session3)
-    db.commit()
+    session2 = _ready_live_session(db, applicant)
+    session3 = _ready_live_session(db, applicant)
     
     # Let's generate for session2 (should succeed, taking daily count to 2)
     path3 = generate_learning_path(session2.id, db)
@@ -289,3 +292,162 @@ def test_generate_learning_path_orchestrator(mock_generate_chat_completion, mock
         f"Daily usage limit reached ({daily_cap}/{daily_cap} credits used today). "
         "Remaining today: 0"
     )
+
+
+def test_generate_learning_path_holds_no_transaction_across_network_calls(
+    db, monkeypatch
+):
+    """The generator must not carry an open DB transaction into a network call.
+
+    Reads (idempotency, daily count, weak skills, parsed record) auto-begin a
+    transaction; if it is not ended after the read phase, SQLite keeps that read
+    transaction — and its write lock — for the provider's latency and every
+    YouTube/LeetCode round trip. The evaluator fixed the same class of bug
+    (``db.commit()`` before the provider call); this pins the learning path.
+    """
+    monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "test-youtube-key")
+    # Isolate the in-process cache so the search below is a real cache miss.
+    monkeypatch.setattr("app.learning.generator._YOUTUBE_MEMORY_CACHE", {})
+
+    tag = uuid.uuid4().hex[:8]
+    user = User(
+        email=f"lp_txn_{tag}@example.com",
+        password_hash="fake_hash",
+        role="student",
+        is_verified=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    applicant = Applicant(
+        user_id=user.id,
+        applicant_id=f"app_lp_txn_{tag}",
+        display_name="Learning Path Transaction Test",
+    )
+    db.add(applicant)
+    db.commit()
+    db.refresh(applicant)
+
+    account = CreditAccount(
+        applicant_id=applicant.id,
+        current_credits=50,
+        total_earned=50,
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
+        weekly_credit_limit=60,
+    )
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    db.add(CreditUsageStats(account_id=account.id))
+    db.commit()
+
+    session = _ready_live_session(db, applicant)
+
+    query = f"dbms indexing tutorial {tag}"  # unique => config-cache miss too
+    cached_query = f"dbms b-tree tutorial {tag}"
+    cached_videos = [{
+        "video_id": "dbms_vid2",
+        "title": "DBMS B-Tree Deep Dive",
+        "channel": "CS50",
+        "thumbnail": "http://img2.com",
+        "published_at": "2024-01-01T00:00:00Z",
+    }]
+    # Pre-seed the SystemConfiguration cache so the second query is a hit. A hit does
+    # no save (no commit), which is exactly how a read transaction used to leak into
+    # the stats and LeetCode calls.
+    cache_row = SystemConfiguration(
+        key=youtube_cache_key(cached_query),
+        value={"query": cached_query, "results": cached_videos, "cached_at": utcnow().isoformat()},
+        description="test cached YouTube search",
+        category="cache",
+    )
+    db.add(cache_row)
+    db.commit()
+
+    observed = {"llm": [], "search": [], "stats": [], "leetcode": []}
+    pathway = {"content": """{
+        "roadmap_stages": [{
+            "week": "Week 1",
+            "objective_ref": "O1",
+            "skill_focus": "DBMS indexing",
+            "action": "Learn indexing",
+            "why_recommended": "DBMS is weak",
+            "what_it_achieves": "DBMS knowledge",
+            "video_ref": "V1",
+            "problems": [{"problem_ref": "P1", "practice_focus": "Narrate the trade-off before coding."}]
+        }],
+        "recommended_projects": [{
+            "title": "Indexing demo",
+            "description": "Build a query demo; done when it handles empty input.",
+            "skills_practiced": ["DBMS"]
+        }]
+    }"""}
+
+    def llm_stub(**kwargs):
+        observed["llm"].append(db.in_transaction())
+        if len(observed["llm"]) == 1:
+            return {"content": (
+                '{"objectives": [{"title": "DBMS indexing boundaries",'
+                ' "evidence": "Missing B-Tree indexing depth.",'
+                f' "youtube_queries": ["{query}", "{cached_query}"],'
+                ' "leetcode_tags": ["database"], "leetcode_difficulty_hint": "Easy",'
+                ' "kind": "coding"}]}'
+            )}
+        return pathway
+
+    def search_stub(*args, **kwargs):
+        observed["search"].append(db.in_transaction())
+        return [{
+            "video_id": "dbms_vid1",
+            "title": "DBMS Indexing Full Tutorial",
+            "channel": "freeCodeCamp.org",
+            "thumbnail": "http://img.com",
+            "published_at": "2024-01-01T00:00:00Z",
+        }]
+
+    def stats_stub(*args, **kwargs):
+        observed["stats"].append(db.in_transaction())
+        return {
+            "dbms_vid1": {"view_count": 80000, "like_count": 5000, "duration_iso": "PT25M"},
+            "dbms_vid2": {"view_count": 90000, "like_count": 6000, "duration_iso": "PT30M"},
+        }
+
+    def leetcode_stub(*args, **kwargs):
+        observed["leetcode"].append(db.in_transaction())
+        return [{
+            "title": "Database Indexing Practice", "platform": "LeetCode",
+            "difficulty": "Easy", "url": "https://leetcode.com/problems/database-indexing/",
+            "slug": "database-indexing", "tags": ["database"], "objective_id": "O1",
+        }]
+
+    try:
+        with patch("app.learning.generator.search_youtube_with_rotation", side_effect=search_stub), \
+             patch("app.learning.generator.fetch_video_stats_with_rotation", side_effect=stats_stub), \
+             patch("app.learning.generator.fetch_leetcode_candidates", side_effect=leetcode_stub), \
+             patch("app.learning.prompts.llm_router.generate_chat_completion", side_effect=llm_stub):
+            path = generate_learning_path(session.id, db)
+
+        assert path["id"] is not None
+        # One miss (a real search) and one pre-seeded cache hit for the backup
+        # query; stats run once per retrieval round (primary, then new backup ids).
+        assert len(observed["search"]) == 1
+        assert len(observed["stats"]) == 2
+        assert len(observed["leetcode"]) == 1
+        assert len(observed["llm"]) == 2
+        assert observed == {
+            "llm": [False, False],
+            "search": [False],
+            "stats": [False, False],
+            "leetcode": [False],
+        }, f"open transaction inside a network/provider call: {observed}"
+    finally:
+        db.rollback()
+        db.query(LearningPath).filter_by(applicant_id=applicant.id).delete()
+        db.query(SystemConfiguration).filter_by(key=youtube_cache_key(cached_query)).delete()
+        db.query(CreditUsageStats).filter_by(account_id=account.id).delete()
+        db.query(CreditAccount).filter_by(applicant_id=applicant.id).delete()
+        db.delete(session)  # cascades its debrief row at the ORM level
+        db.delete(applicant)
+        db.delete(user)
+        db.commit()

@@ -30,8 +30,10 @@ from app.db import (
     CreditAccount,
     CreditTransaction,
     CreditUsageStats,
-    InterviewSession,
     LearningPath,
+    LiveDebrief,
+    LiveProblem,
+    LiveSession,
 )
 from app.learning import generator as generator_module
 from app.learning.generator import generate_learning_path
@@ -74,14 +76,26 @@ def _seed(db):
     db.add(CreditUsageStats(account_id=account.id))
     db.commit()
 
-    interview = InterviewSession(
-        applicant_id=applicant.id,
-        interview_type="technical",
-        difficulty="medium",
-        total_questions=1,
-        status="completed",
+    if db.get(LiveProblem, "rate-limiter") is None:
+        db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        db.flush()
+    interview = LiveSession(
+        applicant_id=applicant.id, problem_id="rate-limiter",
+        status="ready", overall_score=0.3, completed_at=utcnow(),
     )
     db.add(interview)
+    db.flush()
+    db.add(LiveDebrief(session_id=interview.id, payload={
+        "executive_summary": "Weak on Python concurrency.",
+        "rubric": {
+            "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
+            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+        },
+        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow."}],
+        "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
+    }))
     db.commit()
     db.refresh(interview)
     return applicant, account, interview
@@ -89,20 +103,32 @@ def _seed(db):
 
 def _payload(**kwargs):
     return {
-        "skill_gaps": {"Python": "weak"},
-        "roadmap_stages": [],
-        "recommended_projects": [],
-        "practice_problems": [],
-        "priority_skills": ["Python"],
+        "roadmap_stages": [{
+            "week": "Week 1", "objective_ref": "O1", "skill_focus": "Python",
+            "action": "Practise core Python.", "why_recommended": "Weakest area.",
+            "what_it_achieves": "Idiomatic Python.", "video_ref": None, "problems": [],
+        }],
+        "recommended_projects": [{
+            "title": "CLI tool", "description": "Build a small CLI; done when it handles bad input.",
+            "skills_practiced": ["Python"],
+        }],
     }
 
 
 def _offline(monkeypatch):
     """Keep the pipeline off the network/LLM regardless of the ambient environment."""
     monkeypatch.setattr(generator_module.settings, "YOUTUBE_DATA_API_KEY", "")
-    monkeypatch.setattr(generator_module, "generate_search_queries", lambda **kw: [])
     monkeypatch.setattr(
-        generator_module, "fetch_leetcode_problems_for_skills", lambda *a, **kw: []
+        generator_module, "diagnose_objectives",
+        lambda **kw: [{
+            "id": "O1", "title": "Python core", "evidence": "",
+            "youtube_queries": ["python tutorial", "python explained"],
+            "leetcode_tags": ["array"], "leetcode_difficulty_hint": "Easy",
+            "kind": "coding",
+        }],
+    )
+    monkeypatch.setattr(
+        generator_module, "fetch_leetcode_candidates", lambda *a, **kw: []
     )
 
 
@@ -125,7 +151,7 @@ def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
         raise AssertionError("a cached path must be returned before any generation")
 
     _offline(monkeypatch)
-    monkeypatch.setattr(generator_module, "build_learning_path_json", _must_not_run)
+    monkeypatch.setattr(generator_module, "assemble_curriculum", _must_not_run)
 
     result = generate_learning_path(interview.id, db)
 
@@ -134,7 +160,8 @@ def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
     assert set(result) == {
         "id", "path_id", "already_exists", "skill_gaps", "recommended_courses",
         "recommended_projects", "practice_problems", "topics_outline",
-        "priority_skills", "status", "progress_percentage", "path",
+        "priority_skills", "status", "progress_percentage", "is_deleted",
+        "deleted_at", "generation_source", "path",
     }
     db.refresh(account)
     assert account.current_credits == 50
@@ -151,7 +178,7 @@ def test_lost_insert_race_returns_the_winner_without_a_second_charge(db, monkeyp
             applicant_id=applicant.id,
             generated_from="interview",
             source_session_id=str(interview.id),
-            skill_gaps={"Python": "weak", "session_id": str(interview.id)},
+            skill_gaps={"Python": "weak"},
             status="active",
             progress_percentage=0.0,
         )
@@ -169,7 +196,7 @@ def test_lost_insert_race_returns_the_winner_without_a_second_charge(db, monkeyp
         return _payload()
 
     _offline(monkeypatch)
-    monkeypatch.setattr(generator_module, "build_learning_path_json", _competing_request_wins)
+    monkeypatch.setattr(generator_module, "assemble_curriculum", _competing_request_wins)
 
     result = generate_learning_path(interview.id, db)
 
