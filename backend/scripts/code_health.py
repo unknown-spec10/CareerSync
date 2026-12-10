@@ -368,6 +368,35 @@ def unused_settings() -> List[str]:
     return sorted(unused)
 
 
+def unused_constants() -> List[str]:
+    """Module-level UPPERCASE constants in `app/config.py` that no code outside it names.
+
+    `unused_settings` above covers the Settings fields; these are the plain code constants
+    (status vocabulary, thresholds, allow-lists) that readers mistake for live knobs.
+    A *doc* naming a constant is not a reader — that is the trap this checks for; only
+    `app/` (minus config.py), `backend/scripts/` and `backend/tests/` count. Matching is a
+    word-boundary regex on source text, so a name surviving only in a comment counts as
+    referenced: like the other text-level checks here it under-reports rather than cries wolf.
+    """
+    tree = ast.parse((APP / "config.py").read_text(encoding="utf-8"))
+    targets = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets.extend(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            targets.append(node.target)
+    names = [t.id for t in targets
+             if isinstance(t, ast.Name) and re.fullmatch(r"[A-Z][A-Z0-9_]*", t.id)]
+
+    consumers = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for root in (APP, BACKEND / "scripts", BACKEND / "tests")
+        for p in py_files(root)
+        if p != APP / "config.py"
+    )
+    return sorted(n for n in names if not re.search(rf"\b{n}\b", consumers))
+
+
 # ───────────────────────────────────────────────────────────── tests
 
 
@@ -533,6 +562,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     layering = layering_violations(graph)
     clones = duplicate_blocks()
     unused = unused_settings()
+    dead_constants = unused_constants()
     coverage = test_coverage_by_module(files)
     frontend = analyse_frontend()
     drift = api_contract_drift(frontend["api_calls"], backend_routes())
@@ -568,6 +598,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     print(f"Import cycles: {len(cycles)}  Layering violations: {len(layering)}")
     print(f"Duplicate {DUP_WINDOW}-line blocks: {len(clones)}")
     print(f"Settings fields never read outside config.py: {len(unused)}")
+    print(f"Module constants never read outside config.py: {len(dead_constants)}")
     print(f"Tests reference {coverage['modules_referenced_by_tests']}/"
           f"{coverage['app_modules_total']} app modules")
     print(f"Frontend: {frontend['files']} files, {frontend['total_lines']} lines, "
@@ -593,6 +624,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         print(f"  {v['module']} -> {v['imports']}")
     print("\nSettings read nowhere:")
     for name in unused:
+        print(f"  {name}")
+    print("\nModule constants read nowhere:")
+    for name in dead_constants:
         print(f"  {name}")
     print("\nModules with no test reference:")
     for path in coverage["modules_never_referenced"][:args.top]:
@@ -623,6 +657,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             "layering": layering,
             "duplicates": clones[:60],
             "unused_settings": unused,
+            "unused_constants": dead_constants,
             "coverage": coverage,
             "frontend": {k: v for k, v in frontend.items() if k != "api_calls"},
             "frontend_api_calls": [{"method": m, "path": p, "file": f}
