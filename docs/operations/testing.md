@@ -255,15 +255,15 @@ applications, credits + transactions + upgrade, resume results, learning paths, 
 profile, admin users/jobs/dashboard, interview pages, AI Guru — plus the components
 and hooks that drive them (`Modal`/`ConfirmDialog`, toast, the live interview
 workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
-`useRecommendations`). `src/shared/hooks/useDialog.test.jsx` reproduces the
+`useRecommendations`). The dialog hook test reproduces the
 StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
-and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
+and a genuine Esc/backdrop dismissal still reaches the owner. A static read-owner test is the
 guard that keeps `GET /api/student/applications/jobs` to its one owner,
 `src/shared/api/readSseLines.test.js` pins the one SSE reader (a frame or a multi-byte character split
-across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
+across chunks, the flushed tail, cancellation), an accessibility-controls test is the guard for
 the controls a screen reader could not reach — the auth outcome banners, the password-visibility
 toggle names, the interview controls and the learning-path actions — and
-`src/test/shellChunk.test.js` is the static guard that keeps framer-motion out of the entry chunk:
+A shell-chunk test is the static guard that keeps framer-motion out of the entry chunk:
 it follows the static imports from `src/app/App.jsx` and allows only the `MotionConfig` config
 export, so a new eager importer of the animation runtime fails the suite instead of quietly growing
 the first download.

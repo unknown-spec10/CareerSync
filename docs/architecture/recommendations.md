@@ -2,7 +2,7 @@
 
 > Scope: how one applicant's job recommendations are retrieved, scored, reranked, explained and
 > persisted in the demo profile, plus the 24-hour refresh cooldown and its 5-credit bypass.
-> Source of truth: `backend/app/recommendation/service.py`, `backend/app/recommendation/presentation.py`, `backend/app/routers/recommendations.py`.
+> Source of truth: `backend/app/recommendation/service.py`, `backend/app/routers/recommendations.py`.
 
 ## Responsibilities
 

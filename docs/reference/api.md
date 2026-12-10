@@ -87,7 +87,7 @@ silently drift.
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
-| `GET` | `/api/media/avatar/{user_id}` | `get_avatar` | - |
+| `GET` | `/api/media/avatar/{user_id}` | `get_avatar` | user |
 
 ## Static files
 

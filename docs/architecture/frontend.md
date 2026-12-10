@@ -50,7 +50,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `audio/` (TTS adapter) |
 | `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
 | `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read and owns the status write (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
-| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `###`/`##` headings, `**bold**`, `- ` list items and blank-line paragraphs into React elements, and every other construct — links, images, code fences, tables, raw HTML — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
+| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component (the job-description renderer): it parses `###`/`##` headings, `**bold**`, `- ` list items and blank-line paragraphs into React elements, and every other construct — links, images, code fences, tables, raw HTML — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
 | `frontend/src/test/setup.js` | Vitest setup: jest-dom, framer-motion passthrough, browser API stubs |
 | `frontend/vite.config.mjs` | Dev server, API base resolution, env injection |
 | `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias |
@@ -192,7 +192,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     (`credits`, `user`, `applications`) — that is how the header wallet and the upgrade page used to
     disagree, and how a status write used to leave the layout bell and the job board's Applied badges
     stale. The applications list has one owner: `loadApplications` in `shared/api/queries.js`, pinned
-    by `src/test/applicationReadOwner.test.js`; every consumer (layout bell, job board, job details,
+    by a static read-owner test; every consumer (layout bell, job board, job details,
     dashboard, My Applications) reads it through the cache and the apply/status writes invalidate it.
     An apply invalidates it on every outcome, not only on success: a duplicate answers **409**, so the
     rejected apply re-reads the shared list, and if that re-read also fails the job stays marked
@@ -354,9 +354,9 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   gzip), against 114 kB raw for the runtime. Entry chunk before → after: **408.93 kB raw / 129.61 kB
   gzip → 295.10 kB raw / 92.49 kB gzip** (−27.8% raw). The mobile menu stays mounted and closes by
   collapsing its grid row, so both directions animate; `inert` keeps the closed panel out of the tab
-  order. `frontend/src/test/shellChunk.test.js` walks the static import graph from `App.jsx` and
+  order. A shell-chunk test walks the static import graph from `App.jsx` and
   fails if any framer-motion export other than `MotionConfig` becomes reachable from the entry.
-- **Vendor code sits in long-lived chunks.** `frontend/vendorChunks.mjs` (wired into
+- **Vendor code sits in long-lived chunks.** the vendor-chunk map (wired into
   `vite.config.mjs` as `build.rollupOptions.output.manualChunks`) splits `react` + `react-dom` +
   `scheduler` into `vendor-react` (**142.22 kB raw / 45.57 kB gzip**), `react-router` +
   `react-router-dom` + `@remix-run` into `vendor-router` (**21.57 / 8.03**) and `axios` into
@@ -365,7 +365,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   the entry alone; the vendor URLs stay in the browser cache. `framer-motion` is deliberately not a
   manual chunk — the entry imports `MotionConfig`, so chunking the package would make the whole
   ~110 kB runtime an eager dependency — and Lucide is left to Rollup's per-icon shared chunks, which
-  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins both exclusions.
+  keep the admin-only icons out of the shell. An assets test pins both exclusions.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
@@ -381,7 +381,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   one-year `immutable` one.
 - **Job descriptions do not load a markdown engine.** The seeded descriptions use only `###`/`##`
   headings, `**bold**`, `- ` list items and blank-line paragraphs, so
-  `frontend/src/features/jobs/components/JobDescription.jsx` renders exactly that as React elements
+  The job-description renderer renders exactly that as React elements
   (no HTML string anywhere, so no `dangerouslySetInnerHTML` and no sanitizer to get wrong).
   `react-markdown` + `rehype-sanitize` + `hast-util-sanitize` used to be a dedicated
   `skillMatch` chunk of **124.09 kB raw / 38.50 kB gzip**, static-imported by `/jobs` and
