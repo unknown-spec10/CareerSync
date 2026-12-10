@@ -415,7 +415,6 @@ ALLOWED_MIME_TYPES = {
 }
 
 # ── Database ────────────────────────────────────────────────────────────────
-DEFAULT_BATCH_SIZE = 100
 
 # ── API response messages ───────────────────────────────────────────────────
 API_MESSAGES = {
