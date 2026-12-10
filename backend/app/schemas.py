@@ -2,7 +2,7 @@
 Pydantic models for API request/response schemas
 """
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
 from enum import Enum
 # Auth schemas
@@ -283,6 +283,30 @@ class SkillAssessmentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RoadmapStage(BaseModel):
+    """One stage of the generated week-by-week roadmap.
+
+    This is the shape ``app.learning.prompts.assemble_curriculum`` produces (after
+    the generator hydrates its V*/P* refs) and persists into
+    ``learning_paths.topics_outline``.
+
+    ``week`` stays a union rather than an int: the prompt template writes "Week 3",
+    while the offline fallback and some older rows store a bare integer. Coercing one
+    into the other would either fail validation or silently rewrite paid content.
+    Extra keys are allowed because a row generated before this model existed can hold
+    a legacy topic tree (``topic``/``subtopics``) which the detail route must keep
+    serving unchanged.
+    """
+    week: Optional[Union[int, str]] = None
+    skill_focus: Optional[str] = None
+    action: Optional[str] = None
+    why_recommended: Optional[str] = None
+    what_it_achieves: Optional[str] = None
+    video: Optional[Dict[str, Any]] = None
+
+    model_config = ConfigDict(extra="allow")
+
+
 class LearningPathResponse(BaseModel):
     """Personalized learning path"""
     id: int
@@ -293,18 +317,47 @@ class LearningPathResponse(BaseModel):
     # String(36) holding one. It was typed int here, which made every
     # interview-generated path fail response validation with `int_parsing`.
     source_session_id: Optional[str]
+    # Provenance of the paid payload, persisted on the row at generation time so
+    # the detail GET reports the same value the POST returned.
+    generation_source: str = "llm_generated"
     skill_gaps: Dict[str, Any]
     recommended_courses: Optional[List[Dict[str, Any]]]
     recommended_projects: Optional[List[Dict[str, Any]]]
     practice_problems: Optional[List[Dict[str, Any]]]
-    topics_outline: Optional[List[Dict[str, Any]]]
+    topics_outline: Optional[List[RoadmapStage]]
     priority_skills: Optional[List[str]]
     status: str
     progress_percentage: float
+    # Soft-delete bookkeeping is on the row, not inside `skill_gaps`. The list page
+    # splits active vs. trash on these and computes the 30-day countdown from
+    # `deleted_at`.
+    is_deleted: bool = False
+    deleted_at: Optional[datetime] = None
     already_exists: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
     
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LearningPathSummary(BaseModel):
+    """List projection for ``GET /api/learning-paths/applicant/{applicant_id}``.
+
+    The four generated documents (``topics_outline``, ``recommended_courses``,
+    ``recommended_projects``, ``practice_problems``) dominate a row and are only
+    rendered by the detail page, which fetches ``LearningPathResponse`` by id.
+    The trash split and countdown read the top-level ``is_deleted``/``deleted_at``
+    columns (they used to be smuggled through ``skill_gaps``).
+    """
+    id: int
+    skill_gaps: Dict[str, Any]
+    priority_skills: Optional[List[str]]
+    status: str
+    progress_percentage: float
+    is_deleted: bool = False
+    deleted_at: Optional[datetime] = None
+    created_at: datetime
+
     model_config = ConfigDict(from_attributes=True)
 
 

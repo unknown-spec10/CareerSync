@@ -1,18 +1,27 @@
-"""Learning-path discovery clients: LeetCode and YouTube.
+"""Learning-path discovery clients: the bundled LeetCode catalog and YouTube.
 
-Extracted from :mod:`app.learning.generator` (P1-10) with no behaviour change:
-the LeetCode client and its hardcoded fallback bank, the YouTube Data API v3
-client (single configured key), the ``SystemConfiguration``-backed search
-result cache, and the pure-Python video quality heuristics.
+Extracted from :mod:`app.learning.generator` (P1-10). It owns:
+
+* the **bundled** LeetCode problem catalog (:data:`LEETCODE_CATALOG_PATH`) and its
+  selection rules. A learning-path request never calls leetcode.com: the live API is
+  slow, rate-limits cloud IPs, and an empty response used to silently degrade the paid
+  ``practice_problems`` payload. ``scripts/refresh_leetcode_catalog.py`` is the offline
+  path that refreshes the JSON;
+* the YouTube Data API v3 client (single configured key), the
+  ``SystemConfiguration``-backed search-result cache with a negative entry for quota
+  exhaustion, and the pure-Python video quality heuristics.
 
 Nothing here orchestrates a learning path; that stays in ``generator``.
 """
 import datetime
 import hashlib
+import json
 import logging
 import math
 import re
+import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -25,139 +34,386 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# LeetCode
+# LeetCode — bundled catalog, no network
 # ---------------------------------------------------------------------------
 
-def get_fallback_leetcode_problems(weak_skills: List[str], experience_level: str) -> List[Dict[str, Any]]:
-    """
-    Returns standard, universally valid LeetCode problems as a robust fallback.
-    """
-    import random
+LEETCODE_CATALOG_PATH = Path(__file__).with_name("leetcode_catalog.json")
 
-    easy_probs = [
-        {"title": "Two Sum", "platform": "LeetCode", "difficulty": "Easy", "url": "https://leetcode.com/problems/two-sum/"},
-        {"title": "Valid Parentheses", "platform": "LeetCode", "difficulty": "Easy", "url": "https://leetcode.com/problems/valid-parentheses/"},
-        {"title": "Merge Two Sorted Lists", "platform": "LeetCode", "difficulty": "Easy", "url": "https://leetcode.com/problems/merge-two-sorted-lists/"},
-        {"title": "Best Time to Buy and Sell Stock", "platform": "LeetCode", "difficulty": "Easy", "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock/"},
-        {"title": "Valid Palindrome", "platform": "LeetCode", "difficulty": "Easy", "url": "https://leetcode.com/problems/valid-palindrome/"}
+# Which difficulties a band may be served. Unknown levels keep the historical
+# easy-only default.
+_DIFFICULTY_BANDS: Dict[str, Tuple[str, ...]] = {
+    "senior": ("Medium", "Hard"),
+    "mid-level": ("Easy", "Medium"),
+}
+_DEFAULT_DIFFICULTY_BAND: Tuple[str, ...] = ("Easy",)
+
+_MAX_CANDIDATES = 8
+_MIN_CANDIDATES = 6
+_MAX_PER_OBJECTIVE = 2
+
+_catalog_cache: Optional[List[Dict[str, Any]]] = None
+_catalog_lock = threading.Lock()
+
+
+def load_leetcode_catalog() -> List[Dict[str, Any]]:
+    """Load the bundled catalog once into memory.
+
+    A missing or unreadable file is logged and treated as an empty catalog; a learning
+    path must still generate (the LLM structure and videos are independent of it).
+    """
+    global _catalog_cache
+    if _catalog_cache is not None:
+        return _catalog_cache
+    with _catalog_lock:
+        if _catalog_cache is None:
+            try:
+                payload = json.loads(LEETCODE_CATALOG_PATH.read_text(encoding="utf-8"))
+                problems = payload.get("problems", [])
+                _catalog_cache = [p for p in problems if isinstance(p, dict)]
+                logger.info(
+                    "Loaded %d bundled LeetCode problem(s).", len(_catalog_cache),
+                )
+            except Exception as e:
+                logger.error("Could not load the bundled LeetCode catalog: %s", e)
+                _catalog_cache = []
+    return _catalog_cache
+
+
+def _catalog_problem_payload(problem: Dict[str, Any]) -> Dict[str, Any]:
+    """Shape one catalog entry into the response contract."""
+    slug = problem.get("slug") or ""
+    return {
+        "title": problem.get("title"),
+        "platform": "LeetCode",
+        "difficulty": problem.get("difficulty"),
+        "url": f"https://leetcode.com/problems/{slug}/",
+    }
+
+
+def _allowed_difficulties(experience_level: str) -> Tuple[str, ...]:
+    return _DIFFICULTY_BANDS.get(experience_level, _DEFAULT_DIFFICULTY_BAND)
+
+
+# Skill phrases from the interview evaluator are short labels ("Redis", "Async
+# Python", "Celery/Scheduling"), not problem titles. Stopwords are dropped so the
+# default "Software Engineering Core" label does not match every problem on the word
+# "engineering"; the remaining words are mapped to the topic-tag vocabulary the live
+# catalog now exposes.
+_STOPWORDS = frozenset({
+    "and", "are", "for", "from", "with", "using", "the", "level", "core", "basic",
+    "basics", "fundamental", "fundamentals", "concept", "concepts", "knowledge",
+    "understanding", "proficiency", "experience", "interview", "software",
+    "engineering", "developer", "development", "skill", "skills", "problem",
+})
+
+# Domain terms that do not appear verbatim in a LeetCode title/tag but do have a
+# well-known algorithmic counterpart. Kept small and explicit on purpose: a guessed
+# synonym would steer a paid payload towards unrelated problems.
+_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+    "redis": ("hash table",),
+    "cache": ("hash table",),
+    "caching": ("hash table",),
+    "async": ("concurrency",),
+    "asyncio": ("concurrency",),
+    "asynchronous": ("concurrency",),
+    "thread": ("concurrency",),
+    "threads": ("concurrency",),
+    "threading": ("concurrency",),
+    "scheduler": ("queue",),
+    "scheduling": ("queue",),
+    "celery": ("queue",),
+    "etl": ("array", "string"),
+    "pipeline": ("array", "string"),
+    "sql": ("database",),
+    "postgres": ("database",),
+    "postgresql": ("database",),
+    "mysql": ("database",),
+    "db": ("database",),
+    "tree": ("binary tree",),
+    "trees": ("binary tree",),
+    "dp": ("dynamic programming",),
+}
+
+# Only plural forms we actually see in weak-skill labels; never strip a trailing "s"
+# blindly ("async" must stay "async").
+_PLURAL_TO_SINGULAR = {
+    "arrays": "array", "strings": "string", "graphs": "graph", "trees": "tree",
+    "queues": "queue", "stacks": "stack", "heaps": "heap", "lists": "list",
+    "matrices": "matrix",
+}
+
+_TAG_MATCH_BONUS = 5
+_TAG_EXACT_BONUS = 2
+
+
+def _skill_tokens(skill: str) -> List[str]:
+    """Tokenise a weak-skill label into phrase, meaningful words and tag synonyms."""
+    lowered = (skill or "").strip().lower()
+    if not lowered:
+        return []
+    words = [
+        _PLURAL_TO_SINGULAR.get(w, w)
+        for w in re.split(r"[^a-z0-9+#]+", lowered)
+        if len(w) > 2 and w not in _STOPWORDS
     ]
+    if not words:
+        return []
 
-    medium_probs = [
-        {"title": "Add Two Numbers", "platform": "LeetCode", "difficulty": "Medium", "url": "https://leetcode.com/problems/add-two-numbers/"},
-        {"title": "Longest Substring Without Repeating Characters", "platform": "LeetCode", "difficulty": "Medium", "url": "https://leetcode.com/problems/longest-substring-without-repeating-characters/"},
-        {"title": "3Sum", "platform": "LeetCode", "difficulty": "Medium", "url": "https://leetcode.com/problems/3sum/"},
-        {"title": "Container With Most Water", "platform": "LeetCode", "difficulty": "Medium", "url": "https://leetcode.com/problems/container-with-most-water/"},
-        {"title": "Group Anagrams", "platform": "LeetCode", "difficulty": "Medium", "url": "https://leetcode.com/problems/group-anagrams/"}
-    ]
+    tokens: List[str] = []
 
-    hard_probs = [
-        {"title": "Median of Two Sorted Arrays", "platform": "LeetCode", "difficulty": "Hard", "url": "https://leetcode.com/problems/median-of-two-sorted-arrays/"},
-        {"title": "Merge k Sorted Lists", "platform": "LeetCode", "difficulty": "Hard", "url": "https://leetcode.com/problems/merge-k-sorted-lists/"},
-        {"title": "Trapping Rain Water", "platform": "LeetCode", "difficulty": "Hard", "url": "https://leetcode.com/problems/trapping-rain-water/"},
-        {"title": "Edit Distance", "platform": "LeetCode", "difficulty": "Hard", "url": "https://leetcode.com/problems/edit-distance/"},
-        {"title": "Minimum Window Substring", "platform": "LeetCode", "difficulty": "Hard", "url": "https://leetcode.com/problems/minimum-window-substring/"}
-    ]
+    def add(token: str) -> None:
+        normalised = " ".join(token.split())
+        if normalised and normalised not in tokens:
+            tokens.append(normalised)
 
-    if experience_level == "senior":
-        pool = medium_probs + hard_probs
-    elif experience_level == "mid-level":
-        pool = easy_probs + medium_probs
-    else:
-        pool = easy_probs
-
-    return random.sample(pool, min(len(pool), 3))
+    # The whole phrase is the strongest signal ("linked list" beats "linked").
+    add(" ".join(words))
+    for word in words:
+        add(word)
+        for synonym in _SYNONYMS.get(word, ()):
+            add(synonym)
+    return tokens
 
 
-def fetch_leetcode_problems_for_skills(weak_skills: List[str], experience_level: str) -> List[Dict[str, Any]]:
+def _normalise_tag(tag: Any) -> str:
+    return " ".join(str(tag).lower().replace("-", " ").split())
+
+
+def _tag_hit_score(tags: List[str], token: str) -> int:
+    """2 for an exact tag, 1 for a whole-word tag mention, 0 for no tag match."""
+    best = 0
+    for tag in tags:
+        if tag == token:
+            best = max(best, 2)
+        elif re.search(rf"\b{re.escape(token)}\b", tag):
+            best = max(best, 1)
+    return best
+
+
+def _text_hit(text: str, token: str) -> bool:
+    """Whole-word match for single words, phrase match for multi-word tokens.
+
+    Without the word boundary "redis" matches "redistribute" and "async" matches a
+    title like "asynchronous" for the wrong reason; the tag mapping is the real
+    signal for those skills.
     """
-    Fetches real LeetCode problems, filters them to match weak skills and experience levels.
+    if not token:
+        return False
+    if " " in token:
+        return token in text
+    return re.search(rf"\b{re.escape(token)}\b", text) is not None
+
+
+def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
+    """How strongly one problem matches one weak skill (0 = no match).
+
+    Topic tags outrank title and slug matching: with thousands of free problems the
+    tag is the only signal that reliably identifies e.g. a concurrency or database
+    problem whose title says nothing about the skill.
     """
-    import random
+    slug = str(problem.get("slug") or "").lower().replace("-", " ")
+    title = str(problem.get("title") or "").lower()
+    tags = [_normalise_tag(tag) for tag in (problem.get("tags") or [])]
+    score = 0
+    for token in tokens:
+        if _text_hit(slug, token):
+            score += 3
+        if _text_hit(title, token):
+            score += 2
+        tag_hit = _tag_hit_score(tags, token) if token else 0
+        if tag_hit:
+            score += _TAG_MATCH_BONUS + (_TAG_EXACT_BONUS if tag_hit == 2 else 0)
+    return score
 
-    try:
-        response = httpx.get("https://leetcode.com/api/problems/algorithms/", timeout=10)
-        if response.status_code != 200:
-            return get_fallback_leetcode_problems(weak_skills, experience_level)
-        data = response.json()
-        pairs = data.get("stat_status_pairs", [])
-    except Exception as e:
-        logger.error("Error fetching LeetCode problems: %s", e)
-        return get_fallback_leetcode_problems(weak_skills, experience_level)
 
-    # Map experience level to allowed difficulties
-    if experience_level == "senior":
-        allowed_levels = [2, 3]  # Medium, Hard
-    elif experience_level == "mid-level":
-        allowed_levels = [1, 2]  # Easy, Medium
-    else:
-        allowed_levels = [1]  # Easy only for junior/students
+def _ranked_for_skill(
+    catalog: List[Dict[str, Any]], skill: str,
+) -> List[Tuple[int, Dict[str, Any]]]:
+    """Band-filtered catalog ordered by match strength, stable on catalog order.
 
-    matched_problems = []
+    The old implementation used ``random.sample``, so the same weak skills produced a
+    different paid payload each run and no test could pin it. Ties break on catalog
+    order, which is also the refresh script's order.
+    """
+    tokens = _skill_tokens(skill)
+    if not tokens:
+        return []
+    scored = [
+        (_skill_match_score(problem, tokens), problem) for problem in catalog
+    ]
+    scored = [item for item in scored if item[0] > 0]
+    scored.sort(key=lambda item: -item[0])
+    return scored
 
-    # We want to select at least 1-2 questions per weak skill
-    for skill in weak_skills:
-        skill_lower = skill.lower().replace(" ", "-")
-        # Find candidates
-        candidates = []
-        for p in pairs:
-            if p.get("paid_only"):
-                continue
-            level = p.get("difficulty", {}).get("level", 1)
-            if level not in allowed_levels:
-                continue
 
-            stat = p.get("stat", {})
-            title = stat.get("question__title", "")
-            slug = stat.get("question__title_slug", "")
+def _padding_candidates(
+    catalog: List[Dict[str, Any]], tokens: List[str],
+) -> List[Tuple[int, int, Dict[str, Any]]]:
+    """Order the band by relevance to *any* weak skill, then breadth of tags.
 
-            # Simple keyword match on slug/title
-            if skill_lower in slug or any(word in slug for word in skill_lower.split("-")):
-                candidates.append(p)
+    Padding is unavoidable when a skill has no matching problem, but taking the
+    first N rows of a 4,000-problem catalog is not: prefer problems that still touch
+    a weak-skill token, then the most broadly tagged ones, and break ties on slug so
+    the result stays deterministic.
+    """
+    ranked = [
+        (_skill_match_score(problem, tokens), len(problem.get("tags") or []), problem)
+        for problem in catalog
+    ]
+    ranked.sort(key=lambda item: (-item[0], -item[1], str(item[2].get("slug") or "")))
+    return ranked
 
-        # If no specific matches, fall back to matching any sub-words or general list
-        if not candidates:
-            # Let's search for partial words
-            for p in pairs:
-                if p.get("paid_only"):
+
+def _normalise_slug(value: Any) -> str:
+    return "-".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+
+
+def _normalise_title(value: Any) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+
+
+def _excluded_problem_keys(exclude_problems: Any) -> Tuple[set, set]:
+    """(slugs, titles) of problems to exclude, normalised both ways.
+
+    The interview problem is identified by its live-bank slug ("rate-limiter")
+    and title ("Design a Sliding-Window Rate Limiter"); a catalog row matches
+    when either side normalises to the catalog slug or the catalog title, so
+    slug-vs-title spelling differences cannot smuggle the attempted problem
+    back into the candidate pool.
+    """
+    slugs: set = set()
+    titles: set = set()
+    for entry in exclude_problems or []:
+        if isinstance(entry, dict):
+            slug_value, title_value = entry.get("slug") or entry.get("id"), entry.get("title")
+        else:
+            slug_value, title_value = entry, entry
+        for slug in (_normalise_slug(slug_value), _normalise_slug(title_value)):
+            if slug:
+                slugs.add(slug)
+        for title in (_normalise_title(slug_value), _normalise_title(title_value)):
+            if title:
+                titles.add(title)
+    return slugs, titles
+
+
+def _objective_tokens(objective: Dict[str, Any]) -> List[str]:
+    """Exact-tag tokens for one objective, falling back to its title words."""
+    tags: List[str] = []
+    for tag in objective.get("leetcode_tags") or []:
+        normalised = _normalise_tag(tag)
+        if normalised and normalised not in tags:
+            tags.append(normalised)
+    if tags:
+        return tags
+    return _skill_tokens(str(objective.get("title") or ""))
+
+
+def fetch_leetcode_candidates(
+    objectives: List[Dict[str, Any]],
+    experience_level: str,
+    exclude_problems: Any = None,
+) -> List[Dict[str, Any]]:
+    """Build the P1..P8 candidate pool from the bundled catalog, offline.
+
+    The experience band is a hard gate (junior: easy; mid-level: easy+medium;
+    senior: medium+hard) — an objective's difficulty hint only *ranks* within
+    the band, it never overrides it. Paid-only problems and the excluded
+    (already attempted) problem never enter the pool. Each objective claims
+    its top two tag-matched problems round-robin; the pool is then padded to
+    six with the best remaining matches across all objectives, capped at
+    eight. Deterministic: ties break on catalog order.
+
+    Each candidate is the response payload plus ``slug``, ``tags`` and the
+    ``objective_id`` that sourced it; the generator assigns ``P*`` refs.
+    """
+    allowed = set(_allowed_difficulties(experience_level))
+    excluded_slugs, excluded_titles = _excluded_problem_keys(exclude_problems)
+    catalog = [
+        problem
+        for problem in load_leetcode_catalog()
+        if not problem.get("paid_only")
+        and problem.get("difficulty") in allowed
+        and _normalise_slug(problem.get("slug")) not in excluded_slugs
+        and _normalise_title(problem.get("title")) not in excluded_titles
+    ]
+    if not catalog or not objectives:
+        return []
+
+    # Ranked (score desc, catalog order) problem indexes per objective.
+    ranked_per_objective: List[List[int]] = []
+    score_by_objective: List[Dict[int, int]] = []
+    for objective in objectives:
+        tokens = _objective_tokens(objective)
+        hint = objective.get("leetcode_difficulty_hint")
+        scores: Dict[int, int] = {}
+        if tokens:
+            for index, problem in enumerate(catalog):
+                score = _skill_match_score(problem, tokens)
+                if score > 0:
+                    if hint and problem.get("difficulty") == hint:
+                        score += 3
+                    scores[index] = score
+        score_by_objective.append(scores)
+        ranked_per_objective.append(
+            sorted(scores, key=lambda idx: (-scores[idx], idx))
+        )
+
+    selected: List[Dict[str, Any]] = []
+    seen: set = set()
+
+    def _claim(index: int, objective_id: Any) -> None:
+        problem = catalog[index]
+        payload = _catalog_problem_payload(problem)
+        payload["slug"] = problem.get("slug")
+        payload["tags"] = list(problem.get("tags") or [])
+        payload["objective_id"] = objective_id
+        selected.append(payload)
+        seen.add(index)
+
+    # Top two per objective, round-robin by rank so every objective is
+    # represented before any objective takes its second problem.
+    for rank in range(_MAX_PER_OBJECTIVE):
+        for pos, objective in enumerate(objectives):
+            if len(selected) >= _MAX_CANDIDATES:
+                break
+            ranked = ranked_per_objective[pos]
+            if rank < len(ranked) and ranked[rank] not in seen:
+                _claim(ranked[rank], objective.get("id"))
+        if len(selected) >= _MAX_CANDIDATES:
+            break
+
+    # Pad to a usable pool with the best remaining cross-objective matches.
+    if len(selected) < _MIN_CANDIDATES:
+        totals: Dict[int, int] = {}
+        for scores in score_by_objective:
+            for index, score in scores.items():
+                totals[index] = totals.get(index, 0) + score
+        if not totals:
+            all_tokens: List[str] = []
+            for objective in objectives:
+                for token in _objective_tokens(objective):
+                    if token not in all_tokens:
+                        all_tokens.append(token)
+            for _score, _tag_count, problem in _padding_candidates(catalog, all_tokens):
+                index = catalog.index(problem)
+                if index not in seen:
+                    _claim(index, None)
+                    if len(selected) >= _MIN_CANDIDATES:
+                        break
+        else:
+            for index in sorted(totals, key=lambda idx: (-totals[idx], idx)):
+                if index in seen:
                     continue
-                level = p.get("difficulty", {}).get("level", 1)
-                if level not in allowed_levels:
-                    continue
+                best_pos = max(
+                    range(len(objectives)),
+                    key=lambda pos: score_by_objective[pos].get(index, 0),
+                )
+                _claim(index, objectives[best_pos].get("id"))
+                if len(selected) >= _MIN_CANDIDATES:
+                    break
 
-                stat = p.get("stat", {})
-                slug = stat.get("question__title_slug", "")
-                if any(word in slug for word in skill_lower.split("-") if len(word) > 2):
-                    candidates.append(p)
-
-        # If still no candidates, pick a few random ones from general algorithms
-        if not candidates:
-            candidates = [p for p in pairs if not p.get("paid_only") and p.get("difficulty", {}).get("level", 1) in allowed_levels]
-
-        if candidates:
-            # Select up to 2 questions randomly for this skill
-            selection = random.sample(candidates, min(len(candidates), 2))
-            for p in selection:
-                stat = p.get("stat", {})
-                level = p.get("difficulty", {}).get("level", 1)
-                diff_str = "Easy" if level == 1 else "Medium" if level == 2 else "Hard"
-                prob = {
-                    "title": stat.get("question__title"),
-                    "platform": "LeetCode",
-                    "difficulty": diff_str,
-                    "url": f"https://leetcode.com/problems/{stat.get('question__title_slug')}/"
-                }
-                # Avoid duplicates
-                if prob not in matched_problems:
-                    matched_problems.append(prob)
-
-    # Return up to 5 problems in total. If we have fewer than 3, pad with fallback problems to ensure value
-    if len(matched_problems) < 3:
-        fallbacks = get_fallback_leetcode_problems(weak_skills, experience_level)
-        for fb in fallbacks:
-            if fb not in matched_problems:
-                matched_problems.append(fb)
-
-    return matched_problems[:5]
+    return selected[:_MAX_CANDIDATES]
 
 
 # ---------------------------------------------------------------------------
@@ -201,9 +457,10 @@ def parse_iso8601_duration(duration_str: str) -> int:
 #
 # A single YOUTUBE_DATA_API_KEY serves video discovery. Successful search
 # results are cached per query for YOUTUBE_CACHE_TTL_DAYS (memory first,
-# SystemConfiguration second — no schema change). When the key is exhausted
-# the caller keeps the existing LLM-template fallback, labelled with
-# source=llm_generated.
+# SystemConfiguration second — no schema change). A quota-exhausted search is
+# cached as a **negative** entry for 60 minutes so a burst of learning paths
+# stops hammering a key that is already over quota. When the key is exhausted
+# the caller keeps the LLM-template fallback, labelled source=llm_generated.
 # ---------------------------------------------------------------------------
 
 class YouTubeQuotaExhausted(Exception):
@@ -233,9 +490,19 @@ def youtube_cache_key(query: str) -> str:
 
 _YOUTUBE_MEMORY_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 
+# A negative entry lives for one hour: long enough to stop a burst of requests from
+# retrying an exhausted key, short enough to recover without a restart.
+YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES = float(
+    INTERVIEW_CONFIG_V2.get("YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES", 60)
+)
+
 
 def _youtube_cache_ttl_seconds() -> float:
     return float(INTERVIEW_CONFIG_V2.get("YOUTUBE_CACHE_TTL_DAYS", 7)) * 86400.0
+
+
+def _youtube_negative_ttl_seconds() -> float:
+    return float(YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES) * 60.0
 
 
 def load_youtube_cache(
@@ -244,6 +511,9 @@ def load_youtube_cache(
     memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
 ) -> Optional[List[Dict[str, Any]]]:
     """Return cached search results for (skill, query) when fresh, else None.
+
+    A fresh **negative** entry (quota exhaustion) returns ``[]``: the caller treats
+    that as "known unavailable, do not call the API" rather than a cache miss.
 
     Cache failures never raise — a miss just means a live search.
     ``memory_cache`` lets the orchestrator bind its own cache dict (the
@@ -262,31 +532,41 @@ def load_youtube_cache(
         results = row.value.get("results")
         if not cached_at or not isinstance(results, list):
             return None
+        ttl = (
+            _youtube_negative_ttl_seconds()
+            if row.value.get("negative")
+            else _youtube_cache_ttl_seconds()
+        )
         age = (utcnow() - datetime.datetime.fromisoformat(cached_at)).total_seconds()
-        if age > _youtube_cache_ttl_seconds():
+        if age > ttl:
             return None
-        cache[query.strip().lower()] = (now + _youtube_cache_ttl_seconds(), results)
+        cache[query.strip().lower()] = (now + ttl, results)
         return results
     except Exception as e:
         logger.warning("YouTube cache lookup failed for query '%s': %s", query, e)
         return None
 
 
-def save_youtube_cache(
+def _save_youtube_cache_payload(
     db,
     query: str,
-    videos: List[Dict[str, Any]],
+    results: List[Dict[str, Any]],
+    *,
+    negative: bool,
+    description: str,
     memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
 ) -> None:
-    """Persist search results for (skill, query); never raises."""
     cache = _YOUTUBE_MEMORY_CACHE if memory_cache is None else memory_cache
+    ttl = _youtube_negative_ttl_seconds() if negative else _youtube_cache_ttl_seconds()
     try:
-        cache[query.strip().lower()] = (time.time() + _youtube_cache_ttl_seconds(), videos)
+        cache[query.strip().lower()] = (time.time() + ttl, results)
         payload = {
             "query": query,
-            "results": videos,
+            "results": results,
             "cached_at": utcnow().isoformat(),
         }
+        if negative:
+            payload["negative"] = True
         row = db.query(SystemConfiguration).filter_by(key=youtube_cache_key(query)).first()
         if row:
             row.value = payload
@@ -294,7 +574,7 @@ def save_youtube_cache(
             db.add(SystemConfiguration(
                 key=youtube_cache_key(query),
                 value=payload,
-                description="Cached YouTube search results for learning-path generation (7d TTL)",
+                description=description,
                 category="cache",
             ))
         db.commit()
@@ -306,7 +586,38 @@ def save_youtube_cache(
             pass
 
 
-def search_youtube(query: str, api_key: str, max_results: int = 5) -> List[Dict[str, Any]]:
+def save_youtube_cache(
+    db,
+    query: str,
+    videos: List[Dict[str, Any]],
+    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
+) -> None:
+    """Persist search results for (skill, query); never raises."""
+    _save_youtube_cache_payload(
+        db, query, videos,
+        negative=False,
+        description="Cached YouTube search results for learning-path generation (7d TTL)",
+        memory_cache=memory_cache,
+    )
+
+
+def save_youtube_quota_exhausted(
+    db,
+    query: str,
+    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
+) -> None:
+    """Remember that this key was over quota for this query (60-minute negative cache)."""
+    _save_youtube_cache_payload(
+        db, query, [],
+        negative=True,
+        description="Negative YouTube cache: key was over quota (60m TTL)",
+        memory_cache=memory_cache,
+    )
+
+
+def search_youtube(
+    query: str, api_key: str, max_results: int = 5, timeout: float = 10.0,
+) -> List[Dict[str, Any]]:
     """
     HTTP GET to YouTube Search using httpx.
 
@@ -329,7 +640,7 @@ def search_youtube(query: str, api_key: str, max_results: int = 5) -> List[Dict[
     }
     try:
         with httpx.Client() as client:
-            response = client.get(url, params=params, timeout=10.0)
+            response = client.get(url, params=params, timeout=timeout)
             if _is_quota_error(response.status_code, response.text):
                 logger.warning("YouTube quota exhausted for a configured key (query='%s')", query)
                 raise YouTubeQuotaExhausted(f"YouTube quota exhausted (status {response.status_code})")
@@ -347,6 +658,7 @@ def search_youtube(query: str, api_key: str, max_results: int = 5) -> List[Dict[
                 videos.append({
                     "video_id": video_id,
                     "title": snippet.get("title"),
+                    "description": snippet.get("description") or "",
                     "channel_title": snippet.get("channelTitle"),
                     "thumbnail_url": snippet.get("thumbnails", {}).get("high", {}).get("url") or snippet.get("thumbnails", {}).get("default", {}).get("url"),
                     "published_at": snippet.get("publishedAt")
@@ -359,7 +671,9 @@ def search_youtube(query: str, api_key: str, max_results: int = 5) -> List[Dict[
         return []
 
 
-def fetch_video_stats(video_ids: List[str], api_key: str) -> Dict[str, Dict[str, Any]]:
+def fetch_video_stats(
+    video_ids: List[str], api_key: str, timeout: float = 10.0,
+) -> Dict[str, Dict[str, Any]]:
     """
     One batched HTTP GET to YouTube videos using httpx.
 
@@ -377,7 +691,7 @@ def fetch_video_stats(video_ids: List[str], api_key: str) -> Dict[str, Dict[str,
     }
     try:
         with httpx.Client() as client:
-            response = client.get(url, params=params, timeout=10.0)
+            response = client.get(url, params=params, timeout=timeout)
             if _is_quota_error(response.status_code, response.text):
                 logger.warning("YouTube quota exhausted fetching video stats")
                 raise YouTubeQuotaExhausted(f"YouTube quota exhausted (status {response.status_code})")
@@ -402,56 +716,87 @@ def fetch_video_stats(video_ids: List[str], api_key: str) -> Dict[str, Dict[str,
         return {}
 
 
-def filter_and_rank_videos(
+# Sanity floor for candidate videos. The old strict 50k-view / 10–60-minute
+# cliff (plus relaxed and best-effort passes) rejected plenty of focused
+# tutorials; ranking now does the quality work and the floor only drops
+# Shorts, marathons and dead uploads.
+_MIN_CANDIDATE_VIEWS = 1_000
+_MIN_CANDIDATE_DURATION_SECONDS = 180  # 3 minutes
+_MAX_CANDIDATE_DURATION_SECONDS = 4_500  # 75 minutes
+_SWEET_SPOT_MIN_SECONDS = 360  # 6 minutes
+_SWEET_SPOT_MAX_SECONDS = 1_800  # 30 minutes
+
+
+def rank_candidate_videos(
     videos: List[Dict[str, Any]],
     stats: Dict[str, Dict[str, Any]],
-    trusted_channels: Optional[set] = None
+    trusted_channels: Optional[set] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Pure Python. Merge each video stub with its stats, discard outliers, apply heuristics, and rank.
+    """Pure Python: apply the sanity floor, then score survivors descending.
+
+    Floor: at least 1,000 views and 3–75 minutes (unknown duration — stats
+    missing — is dropped: an unverifiable video cannot be a candidate).
+    Score: ``log10(views)`` plus a 6–30-minute sweet-spot bonus, an
+    engagement-ratio term (likes/views, capped), the trusted-channel bonus
+    and a recency bonus. Focused short tutorials a cliff would have killed
+    survive on the strength of that score. Ties keep search order.
     """
     if trusted_channels is None:
         trusted_channels = TRUSTED_CHANNELS
 
     ranked = []
     for v in videos:
-        v_id = v["video_id"]
+        v_id = v.get("video_id")
+        if not v_id:
+            continue
         v_stats = stats.get(v_id, {"view_count": 0, "duration_seconds": 0, "like_count": 0})
 
-        view_count = v_stats.get("view_count", 0)
-
-        # Support both duration_seconds and duration_iso (via parsing duration_iso if duration_seconds is missing)
-        duration_seconds = v_stats.get("duration_seconds", 0)
-        if not duration_seconds and "duration_iso" in v_stats:
+        view_count = int(v_stats.get("view_count") or 0)
+        like_count = int(v_stats.get("like_count") or 0)
+        duration_seconds = int(v_stats.get("duration_seconds") or 0)
+        if not duration_seconds and v_stats.get("duration_iso"):
             duration_seconds = parse_iso8601_duration(v_stats["duration_iso"])
+
+        if (
+            view_count < _MIN_CANDIDATE_VIEWS
+            or duration_seconds < _MIN_CANDIDATE_DURATION_SECONDS
+            or duration_seconds > _MAX_CANDIDATE_DURATION_SECONDS
+        ):
+            continue
 
         channel_title = v.get("channel_title") or v.get("channel") or ""
 
-        # Discard criteria
-        if view_count < 50000 or duration_seconds < 600 or duration_seconds > 3600:
-            # Skip if strict parameters aren't met
-            continue
-
         score = math.log10(max(view_count, 1))
+        if _SWEET_SPOT_MIN_SECONDS <= duration_seconds <= _SWEET_SPOT_MAX_SECONDS:
+            score += 1.0
+        elif duration_seconds < _SWEET_SPOT_MIN_SECONDS:
+            score += 0.2
+        else:
+            score += 0.4
+        if view_count > 0:
+            score += min(like_count / view_count, 0.10) * 5.0
 
-        # Recency bonus (last 730 days)
         try:
-            pub_date = datetime.datetime.fromisoformat(v["published_at"].replace("Z", "+00:00"))
+            pub_date = datetime.datetime.fromisoformat(
+                str(v.get("published_at") or "").replace("Z", "+00:00")
+            )
             age_days = (datetime.datetime.now(datetime.timezone.utc) - pub_date).days
             if age_days < 730:
                 score += 0.5
         except Exception:
             pass
 
-        # Trusted channel bonus
         if channel_title in trusted_channels:
             score += 1.5
 
         v_copy = v.copy()
         v_copy["score"] = score
         v_copy["view_count"] = view_count
+        v_copy["like_count"] = like_count
         v_copy["duration_minutes"] = int(duration_seconds // 60)
+        v_copy["duration_seconds"] = duration_seconds
         v_copy["url"] = f"https://www.youtube.com/watch?v={v_id}"
+        v_copy["description"] = str(v.get("description") or "")[:300]
         ranked.append(v_copy)
 
     ranked.sort(key=lambda x: x["score"], reverse=True)

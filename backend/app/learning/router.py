@@ -9,17 +9,23 @@ keeps its original interview-prefixed path so the frontend API contract
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session as DBSession
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm import load_only
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..db import LearningPath
-from ..interview.common import get_owned_session
-from ..schemas import LearningPathResponse
-from .generator import CreditChargeFailed, generate_learning_path
-from ..core.time import utcnow
+from ..db import Applicant, LearningPath
+from ..live_interview.common import get_owned_live_session
+from ..schemas import LearningPathResponse, LearningPathSummary
+from .generator import (
+    CreditChargeFailed,
+    InvalidGeneratedPath,
+    PathPurgedError,
+    ProviderOutputUnavailable,
+    generate_learning_path,
+)
+from .paths import is_deleted, restore, soft_delete
 
 logger = logging.getLogger(__name__)
 
@@ -69,20 +75,37 @@ def trigger_generate_learning_path(
     Charges 10 credits, enforces daily cap of 2 per user.
     """
     applicant = _get_applicant(current_user, db)
-    get_owned_session(session_id, applicant, db)
+    get_owned_live_session(session_id, applicant, db)
 
     try:
         path = generate_learning_path(session_id, db)
-        return {
+        response = {
             "path_id": path.get("path_id"),
-            "already_exists": path.get("already_exists", False)
+            "already_exists": path.get("already_exists", False),
         }
+        # Pass through the generator's honest provenance. Every real path carries it;
+        # tests that stub the generator with the historical two-key payload do not.
+        if "generation_source" in path:
+            response["generation_source"] = path["generation_source"]
+        return response
     except HTTPException:
         raise
     except CreditChargeFailed as e:
         # The path was already removed by the generator; the request failed for money
         # reasons, so answer 402 rather than a generic 400/500.
         raise HTTPException(status_code=402, detail=str(e)) from e
+    except InvalidGeneratedPath as e:
+        # Aborted before any write or charge. 422 says the provider's structure was
+        # unusable without echoing its raw text to the client.
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except ProviderOutputUnavailable as e:
+        # The structuring call failed or its reply could not be parsed. The detail is
+        # our fixed safe message: provider output is never echoed to the client.
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    except PathPurgedError as e:
+        # A hard purge removed the paid row but left its ledger key: regenerating would
+        # be free work, so ask for a fresh interview instead.
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         message = str(e)
         raise HTTPException(status_code=_value_error_status(message), detail=message) from e
@@ -99,61 +122,66 @@ def get_learning_path_by_id(
 ):
     """
     Retrieve a learning path by ID. Verified against logged-in user.
+
+    A soft-deleted path is gone from the API's point of view: the id 404s until it is
+    restored, so the detail page cannot open a row in the trash.
     """
     applicant = _get_applicant(current_user, db)
     path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
-    if not path:
+    if not path or is_deleted(path):
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
 
-@router.get("/applicant/{applicant_id}", response_model=List[LearningPathResponse])
+@router.get("/applicant/{applicant_id}", response_model=List[LearningPathSummary])
 def get_learning_paths_by_applicant(
     applicant_id: int,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     db: DBSession = Depends(get_db),
     current_user = Depends(require_role("student"))
 ):
     """
-    Retrieve all learning paths for a given applicant.
+    Retrieve a page of learning paths for a given applicant, newest first.
+
+    Soft-deleted rows are included: the client splits on the top-level ``is_deleted``
+    field and renders the trash countdown from ``deleted_at``. Retention is a startup
+    sweep, never a read.
+
+    The response is a summary projection: the generated JSON documents stay on the
+    by-id route, and ``limit`` defaults to 100 so the list page still gets every
+    demo row without paginating. ``skip``/``limit`` are validated, not clamped.
     """
     applicant = _get_applicant(current_user, db)
+    # Existence first: a 403 for an unknown id would confirm nothing but leaks the
+    # distinction between "someone else's profile" and "no such profile". Resolve the
+    # row, then check ownership.
+    target = db.query(Applicant).filter_by(id=applicant_id).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="Applicant not found.")
     if applicant.id != applicant_id:
         raise HTTPException(status_code=403, detail="Unauthorized access to applicant learning paths.")
 
-    # Lazy garbage collection of soft-deleted paths > 30 days old
-    import datetime
-    all_paths = db.query(LearningPath).filter_by(applicant_id=applicant_id).all()
-    active_paths = []
-
-    deleted_any = False
-    for p in all_paths:
-        if p.skill_gaps and isinstance(p.skill_gaps, dict) and p.skill_gaps.get("is_deleted"):
-            deleted_at_str = p.skill_gaps.get("deleted_at")
-            if deleted_at_str:
-                try:
-                    deleted_at = datetime.datetime.fromisoformat(deleted_at_str)
-                    age = utcnow() - deleted_at
-                    if age.days >= 30:
-                        db.delete(p)
-                        deleted_any = True
-                        continue
-                except (TypeError, ValueError) as exc:
-                    # Best-effort GC: unreadable bookkeeping must not break the list
-                    # read, so the path stays visible instead of being purged.
-                    logger.warning(
-                        "Skipping learning-path garbage collection for path %s: "
-                        "unreadable deleted_at %r (%s).", p.id, deleted_at_str, exc,
-                    )
-        active_paths.append(p)
-
-    if deleted_any:
-        db.commit()
-        # Re-fetch remaining paths after hard deletes
-        active_paths = db.query(LearningPath).filter_by(applicant_id=applicant_id).order_by(LearningPath.created_at.desc()).all()
-    else:
-        # Just sort active paths
-        active_paths.sort(key=lambda x: x.created_at, reverse=True)
-
-    return active_paths
+    return (
+        db.query(LearningPath)
+        # Deferred columns are never serialised by LearningPathSummary, so stop
+        # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
+        # tiebreaker, hence the second sort key.
+        .options(load_only(
+            LearningPath.id,
+            LearningPath.skill_gaps,
+            LearningPath.priority_skills,
+            LearningPath.status,
+            LearningPath.progress_percentage,
+            LearningPath.created_at,
+            LearningPath.is_deleted,
+            LearningPath.deleted_at,
+        ))
+        .filter_by(applicant_id=applicant_id)
+        .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
 
 @router.post("/{path_id}/complete", response_model=LearningPathResponse)
@@ -167,6 +195,11 @@ def mark_learning_path_completed(
     path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
+    if is_deleted(path):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot complete a deleted learning path. Restore it first.",
+        )
 
     path.status = "completed"
     path.progress_percentage = 100.0
@@ -186,13 +219,13 @@ def soft_delete_learning_path(
     path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
+    if is_deleted(path):
+        raise HTTPException(
+            status_code=409,
+            detail="Learning path is already deleted.",
+        )
 
-    skill_gaps = dict(path.skill_gaps) if path.skill_gaps else {}
-    skill_gaps["is_deleted"] = True
-    skill_gaps["deleted_at"] = utcnow().isoformat()
-
-    path.skill_gaps = skill_gaps
-    flag_modified(path, "skill_gaps")
+    soft_delete(path)
 
     db.commit()
     db.refresh(path)
@@ -210,15 +243,13 @@ def restore_learning_path(
     path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
+    if not is_deleted(path):
+        raise HTTPException(
+            status_code=409,
+            detail="Learning path is not deleted; there is nothing to restore.",
+        )
 
-    skill_gaps = dict(path.skill_gaps) if path.skill_gaps else {}
-    if "is_deleted" in skill_gaps:
-        del skill_gaps["is_deleted"]
-    if "deleted_at" in skill_gaps:
-        del skill_gaps["deleted_at"]
-
-    path.skill_gaps = skill_gaps
-    flag_modified(path, "skill_gaps")
+    restore(path)
 
     db.commit()
     db.refresh(path)
