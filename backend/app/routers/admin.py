@@ -18,15 +18,25 @@ from ..api_deps import get_db
 from ..auth import require_role
 from ..db import (
     Applicant,
+    ApplicantEmbedding,
     AuditLog,
     CreditAccount,
     CreditTransaction,
+    CreditUsageStats,
     Employer,
+    HumanReview,
+    InterviewSession,
     Job,
+    JobApplication,
+    JobRecommendation,
+    LearningPath,
+    LiveSession,
+    LLMParsedRecord,
     SecurityAttempt,
     SystemConfiguration,
     Upload,
     User,
+    UserFeedback,
 )
 from ..schemas import AdminCreditAdjustment
 from ..core.time import utcnow
@@ -54,6 +64,132 @@ class JobRejectBody(BaseModel):
 
 def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
     return max(0, skip), min(max(1, limit), 100)
+
+
+# (response key, label, table name). Every table listed here has its rows
+# removed by `DELETE /api/admin/users/{id}`; the precheck must refuse while any
+# of them is non-empty, and the 409/forced-delete response must name each one.
+# `test_admin_delete_cascade.py` walks Base.metadata's FKs to users.id and
+# applicants.id and requires every such table to be either here or in
+# _DIRECT_FK_EXCLUSIONS below, so a new model cannot silently escape the check.
+_DEPENDENT_ROW_LABELS = (
+    ("applications", "application", "job_applications"),
+    ("recommendations", "recommendation", "job_recommendations"),
+    ("uploads", "upload", "uploads"),
+    ("interviews", "interview session", "interview_sessions"),
+    ("live_interviews", "live interview session", "live_sessions"),
+    ("learning_paths", "learning path", "learning_paths"),
+    ("parsed_records", "parsed resume record", "llm_parsed_records"),
+    ("applicant_embeddings", "applicant embedding", "applicant_embeddings"),
+    ("user_feedback", "feedback entry", "user_feedback"),
+    ("human_reviews", "human review", "human_reviews"),
+    ("credit_accounts", "credit account", "credit_accounts"),
+    ("credit_transactions", "credit transaction", "credit_transactions"),
+    ("credit_usage_stats", "credit usage stat", "credit_usage_stats"),
+    ("audit_entries", "audit entry", "audit_logs"),
+)
+
+_DEPENDENT_TABLES = frozenset(table for _, _, table in _DEPENDENT_ROW_LABELS)
+
+# Direct FKs to users.id/applicants.id whose rows are NOT deleted with the user,
+# and why. The introspection test treats an unlisted FK table as a drift bug.
+_DIRECT_FK_EXCLUSIONS = {
+    "applicants": "the user's own profile, removed together with the user",
+    "employers": "guarded by the owned-jobs check; user_id is SET NULL, the company survives",
+    "jobs": "reviewed_by is SET NULL; a reviewed listing is not the reviewer's data",
+}
+
+
+def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
+    """Count every row a user delete would remove.
+
+    The delete endpoint refuses while any of these exist unless the caller
+    passes ``force=true``. Applicant-owned tables are counted through the
+    integer ``Applicant.id`` (never the opaque ``applicant_id`` string);
+    credit children are counted through the account, and audit entries through
+    ``AuditLog.user_id`` because ``User.audit_logs`` cascades on delete.
+    """
+    counts = {key: 0 for key, _, _ in _DEPENDENT_ROW_LABELS}
+    applicant = getattr(user, "applicant", None)
+    if applicant is not None:
+        applicant_id = applicant.id
+        counts["applications"] = (
+            db.query(JobApplication)
+            .filter(JobApplication.applicant_id == applicant_id)
+            .count()
+        )
+        counts["recommendations"] = (
+            db.query(JobRecommendation)
+            .filter(JobRecommendation.applicant_id == applicant_id)
+            .count()
+        )
+        counts["uploads"] = (
+            db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
+        )
+        counts["interviews"] = (
+            db.query(InterviewSession)
+            .filter(InterviewSession.applicant_id == applicant_id)
+            .count()
+        )
+        counts["live_interviews"] = (
+            db.query(LiveSession)
+            .filter(LiveSession.applicant_id == applicant_id)
+            .count()
+        )
+        counts["learning_paths"] = (
+            db.query(LearningPath)
+            .filter(LearningPath.applicant_id == applicant_id)
+            .count()
+        )
+        counts["parsed_records"] = (
+            db.query(LLMParsedRecord)
+            .filter(LLMParsedRecord.applicant_id == applicant_id)
+            .count()
+        )
+        counts["applicant_embeddings"] = (
+            db.query(ApplicantEmbedding)
+            .filter(ApplicantEmbedding.applicant_id == applicant_id)
+            .count()
+        )
+        counts["user_feedback"] = (
+            db.query(UserFeedback)
+            .filter(UserFeedback.applicant_id == applicant_id)
+            .count()
+        )
+        counts["human_reviews"] = (
+            db.query(HumanReview)
+            .filter(HumanReview.applicant_id == applicant_id)
+            .count()
+        )
+        account = (
+            db.query(CreditAccount)
+            .filter(CreditAccount.applicant_id == applicant_id)
+            .first()
+        )
+        if account is not None:
+            counts["credit_accounts"] = 1
+            counts["credit_transactions"] = (
+                db.query(CreditTransaction)
+                .filter(CreditTransaction.account_id == account.id)
+                .count()
+            )
+            counts["credit_usage_stats"] = (
+                db.query(CreditUsageStats)
+                .filter(CreditUsageStats.account_id == account.id)
+                .count()
+            )
+    counts["audit_entries"] = (
+        db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
+    )
+    return counts
+
+
+def _describe_dependent_rows(counts: dict[str, int]) -> str:
+    return ", ".join(
+        f"{counts[key]} {label}{'' if counts[key] == 1 else 's'}"
+        for key, label, _ in _DEPENDENT_ROW_LABELS
+        if counts[key]
+    )
 
 
 def _write_audit(
@@ -257,19 +393,30 @@ async def admin_update_user(
 @router.delete("/api/admin/users/{user_id}")
 async def admin_delete_user(
     user_id: int,
+    force: bool = Query(
+        default=False,
+        description=(
+            "Delete the account even when it still owns applications, recommendations, "
+            "uploads, interviews, learning paths, parsed records, embeddings, feedback, "
+            "reviews, credit rows or audit entries."
+        ),
+    ),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
-    """Delete a user account.
+    """Delete a user account, refusing while it still owns dependent rows.
 
-    Refuses to remove admins or your own account, and refuses when the account
-    still owns rows (jobs, applications, recommendations, audit entries) so data is
-    never destroyed silently — deactivate those instead with PATCH.
+    Admins, your own account, and employers that still own job listings are
+    always refused. Applicants are refused while they own any applicant-owned row:
+    applications, recommendations, uploads, interview sessions, learning paths, a
+    parsed resume record, embeddings, feedback, human reviews, a credit account
+    with its transactions and usage stats, or audit entries. ``force=true`` is the
+    explicit destructive path for those rows and the response lists what was removed.
 
     The employer check is explicit because deleting an employer used to run an ORM
     cascade: the company's job listings went with it, and each job cascaded on to every
     applicant's `job_applications` and `job_recommendations` rows. That is other users'
-    data, so it is refused rather than cascaded.
+    data, so it is refused rather than cascaded — even with ``force=true``.
     """
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -298,9 +445,40 @@ async def admin_delete_user(
                 ),
             )
 
+    counts = _dependent_row_counts(db, user)
+    if any(counts.values()) and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This account still owns {_describe_dependent_rows(counts)}. Deleting it "
+                "would remove those rows, including applications employers received. "
+                "Deactivate the account instead, or repeat the request with force=true to "
+                "delete it and its data."
+            ),
+        )
+
+    applicant = getattr(user, "applicant", None)
+    if force and applicant is not None:
+        # These two tables have no ORM cascade from Applicant — only a DB-level
+        # ON DELETE CASCADE. Delete them explicitly so force=true is complete
+        # even where the database does not enforce foreign keys (the test stub).
+        for model in (ApplicantEmbedding, UserFeedback):
+            db.query(model).filter(model.applicant_id == applicant.id).delete(
+                synchronize_session=False
+            )
+
     email = user.email
     try:
         db.delete(user)
+        _write_audit(
+            db,
+            action="admin_user_delete",
+            target_type="User",
+            target_id=user_id,
+            user_id=current_user.id,
+            details={"email": email, "forced": force, "removed": counts},
+            commit=False,
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -308,17 +486,15 @@ async def admin_delete_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="User still owns records; deactivate instead of deleting",
         )
+    except Exception:
+        db.rollback()
+        raise
 
-    logger.info(f"Admin {current_user.email} deleted user {user_id} ({email})")
-    _write_audit(
-        db,
-        action="admin_user_delete",
-        target_type="User",
-        target_id=user_id,
-        user_id=current_user.id,
-        details={"email": email},
+    logger.info(
+        f"Admin {current_user.email} deleted user {user_id} ({email})"
+        f"{' with force=true' if force else ''}"
     )
-    return {"deleted": user_id, "email": email}
+    return {"deleted": user_id, "email": email, "removed": counts}
 
 
 # ============================================================

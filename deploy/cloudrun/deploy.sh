@@ -87,6 +87,10 @@ FILE_STORAGE_PATH: "/tmp/raw_files"
 # outside a request, which Cloud Run throttles away.
 ASYNC_PARSE_ENABLED: "false"
 RATE_LIMIT_DB_BACKED: "true"
+# Durable daily ceiling on outbound LLM calls (llm_call_budget table). 0 would
+# mean unlimited; the demo sets a real cap so a runaway loop cannot drain the
+# provider account.
+LLM_MAX_CALLS_PER_DAY: "800"
 # Litestream: restore on boot, stream WAL segments continuously. Without this
 # every cold start would reset the demo to the baked snapshot.
 LITESTREAM_REPLICA_URL: "gcs://careersync-demo-uploads/sqlite"

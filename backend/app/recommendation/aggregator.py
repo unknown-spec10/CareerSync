@@ -101,7 +101,9 @@ def aggregate_scores(
     # 2. Base weighted scoring (Weights sum to 1.0)
     interview_taken = interview_score is not None
     interview_val = float(interview_score) if interview_taken and interview_score is not None else 0.0
-    interview_boost = interview_val * 0.15  # Interview overall_score is normalized to 0.0-1.0
+    # overall_score is already 0.0-1.0. The 10% weight below applies to this value:
+    # a 0.9 interview contributes ~0.09, not ~0.009.
+    interview_boost = interview_val
 
     if interview_taken:
         base_score = (

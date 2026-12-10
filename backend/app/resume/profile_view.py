@@ -26,6 +26,8 @@ import datetime
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..core.role_taxonomy import DEFAULT_ROLE, resolve_role
+
 # A resume with no dated experience is "junior"; the bands match what the interview and
 # learning-path prompts already assumed before this module existed.
 _JUNIOR_MAX_YEARS = 2.0
@@ -153,32 +155,45 @@ def work_history(record: Any, limit: int = 4) -> List[str]:
 
 
 def target_role(record: Any) -> str:
-    """The role the candidate is aiming at.
+    """The canonical role the candidate is aiming at.
 
-    Precedence: an explicit target/dream role if the record carries one, then the title of
-    the most recent experience entry, then empty string — callers own their own default.
+    Precedence is unchanged: explicit target role, objective target role, the most recent
+    experience title, then the personal headline. Every candidate is classified through
+    :func:`app.core.role_taxonomy.resolve_role`, and the first *recognised* (non-default)
+    result wins; if none match, :data:`~app.core.role_taxonomy.DEFAULT_ROLE` is returned.
+
+    Raw resume text is never returned: a title such as "Backend Developer Intern — ibArts
+    (Aug 2026 — Present)" yields "Backend Developer", so employer names and dates cannot be
+    interpolated into a prompt by any consumer of this accessor.
     """
     normalized = normalized_of(record)
+    candidates: List[str] = []
+
     explicit = normalized.get("target_role")
     if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip()
+        candidates.append(explicit.strip())
 
     objective = normalized.get("objective")
     if isinstance(objective, dict):
         nested = objective.get("target_role")
         if isinstance(nested, str) and nested.strip():
-            return nested.strip()
+            candidates.append(nested.strip())
 
     for entry in experience(record):
         title = entry.get("title")
         if isinstance(title, str) and title.strip():
-            return title.strip()
+            candidates.append(title.strip())
 
     personal_info = personal(record)
     headline = personal_info.get("headline") or personal_info.get("role")
     if isinstance(headline, str) and headline.strip():
-        return headline.strip()
-    return ""
+        candidates.append(headline.strip())
+
+    for candidate in candidates:
+        resolved = resolve_role(candidate)
+        if resolved != DEFAULT_ROLE:
+            return resolved
+    return DEFAULT_ROLE
 
 
 def _parse_year_month(text: Any) -> Optional[Tuple[int, Optional[int]]]:
@@ -251,8 +266,32 @@ def years_experience(record: Any, now: Optional[datetime.date] = None) -> float:
     return round(total_months / 12.0, 1)
 
 
+def effective_experience_years(record: Any, now: Optional[datetime.date] = None) -> float:
+    """Years to gate and score with: dated duration, else one year per role.
+
+    ``years_experience`` is the honest number and is preferred whenever at least one
+    entry carries a parseable start date. Resumes whose experience entries have no
+    dates at all (common in older parses and in the golden fixtures) would otherwise
+    read as zero years and lose every mid-level role, so they fall back to the legacy
+    "one entry ≈ one year" estimate.
+
+    Mixed resumes use the dated total; undated extra roles are ignored rather than
+    guessed at, matching ``years_experience``'s documented limitation.
+    """
+    dated = years_experience(record, now=now)
+    if dated > 0:
+        return dated
+    return float(len(experience(record)))
+
+
 def experience_level(record: Any, now: Optional[datetime.date] = None) -> str:
-    """``"junior"`` (<2y), ``"mid-level"`` (<5y) or ``"senior"``, from dated experience."""
+    """``"junior"`` (<2y), ``"mid-level"`` (<5y) or ``"senior"``, from dated experience.
+
+    Deliberately keeps ``years_experience`` (dated only) rather than the scoring
+    fallback in :func:`effective_experience_years`: this level drives interview
+    difficulty and study-plan depth, where counting undated roles as years would
+    over-level a fresher with several internships.
+    """
     years = years_experience(record, now=now)
     if years < _JUNIOR_MAX_YEARS:
         return "junior"
@@ -268,6 +307,7 @@ def summary_fields(record: Any) -> Dict[str, Any]:
         "name": str(parsed_personal.get("name") or ""),
         "target_role": target_role(record),
         "experience_years": years_experience(record),
+        "effective_experience_years": effective_experience_years(record),
         "experience_level": experience_level(record),
         "location": location(record),
         "skills": skills(record),

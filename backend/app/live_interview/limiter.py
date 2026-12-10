@@ -1,0 +1,112 @@
+"""Live-interview pacing: DB-counted start caps and per-turn pacing.
+
+Start pace/cap reuse ``INTERVIEW_LIMITS`` (counted over live_sessions).
+Turn/copilot pacing counts durable rows (live_turns / COPILOT events), so it
+survives restarts on the single demo instance like the old limiter.
+Ownership/state checks always run BEFORE these in the routes: a rejected
+request must not spend the applicant's allowance.
+"""
+import datetime
+from typing import Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session as DBSession
+
+from ..config import INTERVIEW_LIMITS, LIVE_INTERVIEW_CONFIG
+from ..core.time import utcnow
+from ..db import LiveSession, LiveSessionEvent, LiveTurn
+
+
+def check_live_start_limits(applicant_id: int, db: DBSession) -> None:
+    """Max 1 session per SESSION_START_WINDOW_SECONDS; max
+    SESSION_START_MAX_DAILY sessions per 24h (live sessions only)."""
+    now = utcnow()
+    window = datetime.timedelta(seconds=INTERVIEW_LIMITS["SESSION_START_WINDOW_SECONDS"])
+    recent = (
+        db.query(LiveSession)
+        .filter(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.created_at >= now - window,
+        )
+        .order_by(LiveSession.created_at.desc())
+        .first()
+    )
+    if recent is not None:
+        wait = int((recent.created_at + window - now).total_seconds())
+        if wait > 0:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {wait} seconds before starting another live interview.",
+            )
+
+    daily_count = (
+        db.query(LiveSession)
+        .filter(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.created_at >= now - datetime.timedelta(hours=24),
+        )
+        .count()
+    )
+    if daily_count >= INTERVIEW_LIMITS["SESSION_START_MAX_DAILY"]:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"You have reached your daily limit of {INTERVIEW_LIMITS['SESSION_START_MAX_DAILY']} "
+                "live interviews. Please try again tomorrow."
+            ),
+        )
+
+
+def _seconds_since(ts) -> float:
+    return (utcnow() - ts).total_seconds()
+
+
+def check_live_turn_limits(db: DBSession, session_id: str) -> None:
+    """Pacing + volume guard for POST /turn, checked before streaming.
+
+    2s min interval since the last transcript turn (barge-in friendly: a
+    quick follow-up after an interrupted turn is human, a machine-gun of
+    turns is not) and a hard per-session turn cap.
+    """
+    count = db.query(LiveTurn).filter(LiveTurn.session_id == session_id).count()
+    if count >= int(LIVE_INTERVIEW_CONFIG["MAX_TURNS_PER_SESSION"]):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="This live session has reached its turn limit.",
+        )
+    last = (
+        db.query(LiveTurn)
+        .filter(LiveTurn.session_id == session_id)
+        .order_by(LiveTurn.ts.desc(), LiveTurn.id.desc())
+        .first()
+    )
+    if last is not None:
+        gap = _seconds_since(last.ts)
+        minimum = float(LIVE_INTERVIEW_CONFIG["TURN_MIN_INTERVAL_SECONDS"])
+        if gap < minimum:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {int(minimum - gap) + 1}s between interviewer turns.",
+            )
+
+
+def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
+    """Min-interval guard for POST /copilot, counted from durable COPILOT
+    completion events (logged by the route on a successful stream)."""
+    last: Optional[LiveSessionEvent] = (
+        db.query(LiveSessionEvent)
+        .filter(
+            LiveSessionEvent.session_id == session_id,
+            LiveSessionEvent.type == "COPILOT",
+        )
+        .order_by(LiveSessionEvent.created_at.desc(), LiveSessionEvent.id.desc())
+        .first()
+    )
+    if last is not None:
+        gap = _seconds_since(last.created_at)
+        minimum = float(LIVE_INTERVIEW_CONFIG["COPILOT_MIN_INTERVAL_SECONDS"])
+        if gap < minimum:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {int(minimum - gap) + 1}s between copilot messages.",
+            )

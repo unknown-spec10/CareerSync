@@ -103,6 +103,15 @@ class Settings(BaseSettings):
     # a runaway loop or a long dev session can no longer drain the account.
     LLM_MAX_CALLS_PER_DAY: int = 0
 
+    # Live-interview code runner (Phase 2 seam; empty = execution disabled,
+    # POST /execute answers 503 and the UI hides Run). Read by
+    # app/live_interview/runner_client.py and the execute route's
+    # execution_enabled flag. The token is the local/docker shared secret;
+    # the Cloud Run phase replaces it with an OIDC ID token.
+    RUNNER_URL: str = ""
+    RUNNER_TOKEN: str = ""
+    RUNNER_TIMEOUT_SECONDS: float = 30.0
+
     # ============================================================================
     # OPENCODE PROVIDER (OpenAI-compatible, e.g. OpenCode Zen)
     # Registered in core/llm_router.py as the `opencode` adapter. Selectable via
@@ -114,11 +123,12 @@ class Settings(BaseSettings):
     OPENCODE_CHAT_MODEL: str = "deepseek-v4.1-flash"
     # The OpenCode Go gateway models are reasoning models: with long prompts
     # they can spend the whole max_tokens budget on reasoning_content and
-    # return empty content (the adapter rejects that empty response). When
-    # true, the adapter sends "reasoning_effort": "none" so the gateway skips
-    # reasoning entirely. Defaults to False, which leaves the request body
-    # byte-identical to the historical payload.
-    OPENCODE_DISABLE_REASONING: bool = False
+    # return empty content (the adapter now rejects that explicitly). The
+    # adapter sends "reasoning_effort": "none" whenever this is true. It
+    # defaults to True so local dev, tests and the Cloud Run deploy behave
+    # identically; setting it to false is the explicit opt-in that re-enables
+    # reasoning on the gateway.
+    OPENCODE_DISABLE_REASONING: bool = True
 
     # Removed (Oct 2026 cutover): GEMINI_* keys, legacy Groq chat-model keys,
     # GROQ_TTS_*, NVIDIA_NIM_*, OPENROUTER_*, GOOGLE_EMBEDDING_ENABLED,
@@ -194,6 +204,16 @@ class Settings(BaseSettings):
 
     # YouTube Data API v3 (for Learning Path resource discovery) — single key.
     YOUTUBE_DATA_API_KEY: str = ""
+
+    # LeetCode catalog refresh (OFFLINE script only — the learning-path request path
+    # only reads app/learning/leetcode_catalog.json and never calls the network).
+    # The public problemsetQuestionListV2 field needs no key, so none of these is a
+    # secret. The endpoint is read by app/core/leetcode_client.py; TTL is advisory
+    # (the refresh script warns about a stale file) and is not enforced at runtime.
+    LEETCODE_GRAPHQL_URL: str = "https://leetcode.com/graphql"
+    LEETCODE_REQUEST_TIMEOUT: float = 30.0
+    LEETCODE_USER_AGENT: str = "CareerSync-demo catalog refresh (offline script)"
+    LEETCODE_CATALOG_TTL_DAYS: int = 7
 
     # CORS Origins - configurable for cloud deployments
     # In development: localhost:3000 and localhost:5173
@@ -329,7 +349,26 @@ INTERVIEW_CONFIG_V2 = {
     'EVAL_BACKOFF_MAX_SECONDS': 8.0,  # Cap for a single backoff sleep (inside 3-retry budget)
     'SSE_STREAM_TIMEOUT_SECONDS': 120,  # Max lifetime of one hint/feedback/skill-gap stream
     'SSE_HEARTBEAT_INTERVAL_SECONDS': 15,  # Idle interval after which a `: ping` comment is sent
+    'SSE_PRODUCER_STOP_SECONDS': 1.0,  # Max wait for a stream producer thread to stop on disconnect
     'YOUTUBE_CACHE_TTL_DAYS': 7,      # TTL for cached search_youtube results
+    # A quota-exhausted key must not be retried on every request. The negative
+    # entry is short-lived: YouTube quota resets at midnight Pacific, but an
+    # hour is enough to stop a request storm without hiding a recovered key.
+    'YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES': 60,
+}
+
+# Live (Cadence-engine) interview tuning. Session/turn pacing lives here;
+# the per-day start cap reuses INTERVIEW_LIMITS below (SESSION_START_*).
+LIVE_INTERVIEW_CONFIG = {
+    'DEFAULT_DURATION_SEC': 2700,       # 45-minute live session
+    'TURN_MIN_INTERVAL_SECONDS': 2,     # min gap between interviewer turns (barge-in safe)
+    'COPILOT_MIN_INTERVAL_SECONDS': 2,  # min gap between copilot calls
+    'MAX_TURNS_PER_SESSION': 200,       # hard cap on transcript turns per session
+    'DEBRIEF_MAX_TOKENS': 4000,         # reasoning headroom + full rubric JSON
+    'DEBRIEF_TIMEOUT_SECONDS': 120,     # one grading call inside a GET /debrief poll
+    'SSE_STREAM_TIMEOUT_SECONDS': 120,  # max lifetime of one turn/copilot stream
+    'SSE_HEARTBEAT_INTERVAL_SECONDS': 15,
+    'SSE_PRODUCER_STOP_SECONDS': 1.0,   # bounded wait for the stream producer after abort
 }
 
 # Rate limiting & cost safeguards for mock interview system
@@ -346,6 +385,7 @@ CREDIT_CONFIG = {
     # mock interview (charged as the requested question count, with this as the
     # default), learning-path generation, and the recommendation refresh bypass.
     'FULL_MOCK_INTERVIEW_COST': 10,  # 1 full interview = 10 credits
+    'LIVE_INTERVIEW_COST': 10,  # 1 live (Cadence-engine) session = 10 credits, flat
     'LEARNING_PATH_GENERATION_COST': 10,  # 1 learning path generation = 10 credits
     'RECOMMENDATION_REFRESH_COST': 5,  # Refreshing recommendations within cooldown = 5 credits
     'RECOMMENDATION_REFRESH_COOLDOWN_HOURS': 24,  # Cooldown between free refreshes
@@ -360,34 +400,6 @@ CREDIT_CONFIG = {
 
     # Token budgets (for optimization)
     'FULL_MOCK_TOKEN_BUDGET': 5000,  # Target 5k tokens per full interview
-}
-
-# ── Interview question types / categories / difficulty ──────────────────────
-QUESTION_TYPES = ['mcq', 'short_answer', 'coding', 'theory', 'behavioral']
-
-INTERVIEW_CATEGORIES = [
-    'DSA', 'Python', 'Java', 'JavaScript', 'C++',
-    'DBMS', 'SQL', 'OS', 'OOP', 'System Design',
-    'Machine Learning', 'Data Structures', 'Algorithms',
-    'Networking', 'Cloud Computing', 'DevOps'
-]
-
-DIFFICULTY_LEVELS = ['easy', 'medium', 'hard']
-
-# Proficiency mapping (based on assessment scores)
-PROFICIENCY_MAPPING = {
-    (0, 40): 'beginner',
-    (40, 60): 'intermediate',
-    (60, 80): 'advanced',
-    (80, 100): 'expert'
-}
-
-# Interview score multipliers for recommendations
-INTERVIEW_SCORE_MULTIPLIERS = {
-    'excellent': 1.0,  # >= 80: Full 15 points
-    'good': 0.67,  # 60-79: 10 points
-    'average': 0.33,  # 40-59: 5 points
-    'poor': 0.0,  # < 40: 0 points
 }
 
 # ── File upload limits ──────────────────────────────────────────────────────

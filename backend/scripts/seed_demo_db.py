@@ -21,6 +21,7 @@ from sqlalchemy.engine import URL
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db import Base, engine as target_engine  # noqa: E402
+from app.db.alembic_bootstrap import bootstrap  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.core.time import utcnow
 
@@ -78,7 +79,10 @@ def main() -> int:
     src = source_engine()
     dst = target_engine
     metadata: MetaData = Base.metadata
-    metadata.create_all(dst)
+    # Create the target through the same versioned chain the container uses, so
+    # the seeded file already carries alembic_version=head. bootstrap() also
+    # converges a target left behind by an older create_all build.
+    bootstrap()
 
     # table -> (limit, filter builder receiving already-seeded ids)
     ids: Dict[str, List[int]] = {}
@@ -238,6 +242,14 @@ def main() -> int:
 
     normalize_demo_data(dst)
     print("normalized demo timestamps (jobs approved + future expiry)")
+
+    # The live-interview problem bank is code-sourced (production has no
+    # live tables to copy from); seed it straight from problems.py.
+    from app.db import SessionLocal
+    from app.live_interview.seed import seed_live_problems
+
+    with SessionLocal() as db:
+        print(f"seeded {seed_live_problems(db)} live problem(s)")
 
     # Verify the slice actually answers the dashboard queries.
     from sqlalchemy import func, text

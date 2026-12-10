@@ -1,0 +1,117 @@
+"""Live-interview route helpers: ownership, per-session locks, lock registry.
+
+Mirrors the old interview package's helper contracts (404 before ownership,
+403 for someone else's row) for LiveSession. All registries are in-process:
+correct for the demo's single instance, swapped for Postgres row locks on
+the production port.
+"""
+import threading
+import weakref
+from typing import Optional
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session as DBSession
+
+from ..db import Applicant, LiveSession
+
+
+def get_owned_live_session(
+    session_id: str,
+    applicant: Applicant,
+    db: DBSession,
+    *,
+    required: bool = True,
+) -> Optional[LiveSession]:
+    """Fetch a live session the applicant owns (404 missing, 403 not theirs).
+
+    Same ordering contract as the old ``get_owned_session``: a missing
+    session is 404 before ownership is considered, so the error does not
+    reveal whether an id exists. ``required=False`` ⇒ missing is None;
+    someone else's session still 403s.
+    """
+    session = db.query(LiveSession).filter_by(id=session_id).first()
+    if not session:
+        if not required:
+            return None
+        # Wording deliberately matches the legacy helper/generator messages:
+        # the learning-path trigger (a preserved legacy path) pins this detail.
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    if session.applicant_id != applicant.id:
+        raise HTTPException(status_code=403, detail="Not your session.")
+    return session
+
+
+def require_live_session(
+    session_id: str,
+    applicant: Applicant,
+    db: DBSession,
+    *,
+    statuses: tuple[str, ...] = ("active",),
+) -> LiveSession:
+    """Owned session that must currently be in one of ``statuses`` (409 else)."""
+    session = get_owned_live_session(session_id, applicant, db)
+    assert session is not None  # required=True never returns None
+    if session.status not in statuses:
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not {'/'.join(statuses)}."
+        )
+    return session
+
+
+# --- lock registries ---------------------------------------------------------
+# A paid start is not idempotent, and a turn stream holds its lock for the
+# whole SSE response. Both serialize per id in-process (single instance).
+
+_START_LOCKS: dict[int, threading.Lock] = {}
+_START_LOCKS_GUARD = threading.Lock()
+
+
+def start_lock(applicant_id: int) -> threading.Lock:
+    """Per-applicant lock serialising (re)starts so a duplicate create can
+    never double-charge: the second caller reuses the first caller's paid
+    CREATED/ACTIVE session inside the lock."""
+    with _START_LOCKS_GUARD:
+        return _START_LOCKS.setdefault(applicant_id, threading.Lock())
+
+
+class _LockHandle:
+    """Weak-referenceable holder for a threading.Lock (locks are not)."""
+
+    __slots__ = ("lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+
+
+class _LockRegistry:
+    """Weak-value registry of per-key locks (idle keys retain nothing)."""
+
+    def __init__(self) -> None:
+        self._handles: weakref.WeakValueDictionary[str, _LockHandle] = weakref.WeakValueDictionary()
+        self._guard = threading.Lock()
+
+    def handle(self, key: str) -> _LockHandle:
+        with self._guard:
+            handle = self._handles.get(key)
+            if handle is None:
+                handle = _LockHandle()
+                self._handles[key] = handle
+            return handle
+
+    def lock(self, key: str) -> threading.Lock:
+        return self.handle(key).lock
+
+    def acquire_handle(self, key: str) -> tuple[_LockHandle, threading.Lock]:
+        """Return (handle, lock); the CALLER must keep the handle alive for
+        as long as it holds/wait on the lock. Returning the bare lock loses
+        the handle to refcounting (the weak registry alone cannot keep it),
+        so the next caller would mint a different lock for the same key —
+        found by a duplicate-debrief-insert race in the real run."""
+        handle = self.handle(key)
+        return handle, handle.lock
+
+
+# One turn per session at a time (held across the whole SSE stream); one
+# debrief grading attempt per session at a time (non-blocking acquire).
+turn_locks = _LockRegistry()
+eval_locks = _LockRegistry()

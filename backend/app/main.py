@@ -24,7 +24,7 @@ from .routers.deps import (
     _record_failed_code_attempt,
     _clear_code_attempts,
 )
-from .interview.router import router as interview_router_v2
+from .live_interview.router import router as live_interview_router
 from .learning.router import interview_learning_router, router as learning_path_router
 from .routers.auth import router as auth_router
 from .routers.profile import router as profile_router
@@ -165,8 +165,11 @@ async def add_cache_control_header(request: Request, call_next):
         response.headers["Expires"] = "0"
     return response
 
-# Register interview system v2 router (/api/interview/*)
-app.include_router(interview_router_v2)
+# Live (Cadence-engine) interview: /api/live-interview/* plus the legacy
+# /api/interview/{ai-guru,transcribe} aliases. The written-flow router was
+# retired at the Phase 5 cutover; the learning-path trigger still mounts
+# on /api/interview via app.learning.router below.
+app.include_router(live_interview_router)
 app.include_router(interview_learning_router)
 app.include_router(learning_path_router)
 app.include_router(auth_router)

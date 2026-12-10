@@ -1,11 +1,9 @@
 import json
 import logging
 import re
-import threading
 import time
 import uuid
-from datetime import date
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
@@ -15,46 +13,24 @@ except ImportError:  # groq is an optional dependency (STT only)
     Groq = None  # type: ignore
 
 from ..config import settings
-from .rate_limiter import opencode_limiter
+from .llm_budget import LLMCallBudgetExceeded, consume_llm_call
+from .rate_limiter import groq_limiter, opencode_limiter
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
 # Daily call budget — a hard ceiling so a bug (or a long dev session) can never
-# drain the provider account without anyone noticing.
-# ---------------------------------------------------------------------------
-
-_budget_lock = threading.Lock()
-_budget_day = None
-_budget_calls = 0
-
-
-class LLMCallBudgetExceeded(RuntimeError):
-    """Raised when LLM_MAX_CALLS_PER_DAY is exhausted."""
+# drain the provider account without anyone noticing. The counter is in
+# ``llm_call_budget``; this module only resolves the configured limit.
 
 
 def _consume_call_budget() -> None:
-    """Count one outbound LLM call against the daily ceiling (0 = unlimited)."""
-    global _budget_day, _budget_calls
+    """Count one outbound LLM call against the durable daily ceiling."""
     limit = int(getattr(settings, "LLM_MAX_CALLS_PER_DAY", 0) or 0)
     if limit <= 0:
         return
-    today = date.today()
-    with _budget_lock:
-        if _budget_day != today:
-            _budget_day, _budget_calls = today, 0
-        if _budget_calls >= limit:
-            logger.error(
-                "LLMRouter: daily LLM call budget exhausted (%s/%s) — refusing call.",
-                _budget_calls,
-                limit,
-            )
-            raise LLMCallBudgetExceeded(
-                f"LLM_MAX_CALLS_PER_DAY={limit} reached; refusing further LLM calls today."
-            )
-        _budget_calls += 1
-        if _budget_calls % 50 == 0:
-            logger.info("LLMRouter: %s/%s daily LLM calls used.", _budget_calls, limit)
+    used = consume_llm_call(limit)
+    if used % 50 == 0:
+        logger.info("LLMRouter: %s/%s daily LLM calls used.", used, limit)
 
 # Stable per-process session identifier for the OpenCode Go gateway, which
 # requires ``x-opencode-session`` on every request (used for routing/caching).
@@ -67,6 +43,35 @@ _USER_AGENT = "career-guidance-backend/1.0"
 
 class AdapterClientError(Exception):
     """Single-attempt client error (4xx): do NOT trip the circuit breaker."""
+
+
+def _empty_content_guard(
+    model: str,
+    finish_reason: Optional[str],
+    usage: Optional[Dict[str, Any]],
+    max_tokens: int,
+) -> None:
+    """Fail loudly when a 200 response was truncated before any content.
+
+    A reasoning model can spend the whole ``max_tokens`` budget on
+    ``reasoning_content`` and answer with an empty ``content``. The gateway
+    reports HTTP 200, so without this guard the empty string silently reaches
+    JSON parsers/SSE consumers or reads as a vague adapter failure. Logging the
+    reasoning-token count makes a regression (new model, ignored
+    ``reasoning_effort``) obvious in the request log.
+    """
+    if not finish_reason == "length":
+        return
+    details = (usage or {}).get("completion_tokens_details") or {}
+    reasoning_tokens = details.get("reasoning_tokens")
+    completion_tokens = (usage or {}).get("completion_tokens")
+    message = (
+        f"OpenCode returned empty content with finish_reason=length "
+        f"(model={model}, max_tokens={max_tokens}, reasoning_tokens={reasoning_tokens}, "
+        f"completion_tokens={completion_tokens})"
+    )
+    logger.error("LLM empty-content guard: %s", message)
+    raise RuntimeError(message)
 
 
 def _mock_completion(messages: List[Dict[str, str]]) -> str:
@@ -148,13 +153,21 @@ class OpenCodeAdapter:
     def _url(self) -> str:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
 
-    def _headers(self) -> Dict[str, str]:
-        return {
+    def _headers(
+        self, extra_headers: Optional[Dict[str, str]] = None
+    ) -> Dict[str, str]:
+        headers = {
             "Authorization": f"Bearer {settings.OPENCODE_API_KEY}",
             "Content-Type": "application/json",
             "x-opencode-session": _SESSION_ID,
             "User-Agent": _USER_AGENT,
         }
+        # Per-call overrides (e.g. a sticky x-opencode-session for one
+        # conversation's prompt cache) win over the process defaults above;
+        # callers cannot remove the auth/content-type fields by omission.
+        if extra_headers:
+            headers.update(extra_headers)
+        return headers
 
     def _body(
         self,
@@ -163,6 +176,7 @@ class OpenCodeAdapter:
         temperature: float,
         max_tokens: int,
         response_format: Optional[Dict[str, Any]],
+        reasoning_effort: Optional[str] = None,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
             "model": model,
@@ -173,9 +187,14 @@ class OpenCodeAdapter:
         if response_format:
             body["response_format"] = response_format
         # Reasoning models on the Go gateway can burn the whole max_tokens
-        # budget on reasoning_content and return empty content. Opt-in only:
-        # when the flag is false the body stays exactly as before.
-        if settings.OPENCODE_DISABLE_REASONING:
+        # budget on reasoning_content and return empty content. Precedence:
+        # an explicit per-call effort wins (one caller may opt a single call
+        # back into reasoning); otherwise the global disable flag applies;
+        # with the flag off and no explicit effort the body stays exactly as
+        # before (provider default).
+        if reasoning_effort:
+            body["reasoning_effort"] = reasoning_effort
+        elif settings.OPENCODE_DISABLE_REASONING:
             body["reasoning_effort"] = "none"
         return body
 
@@ -190,15 +209,20 @@ class OpenCodeAdapter:
         max_tokens: int,
         response_format: Optional[Dict[str, Any]],
         timeout: int,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> str:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         try:
             r = requests.post(
                 self._url(),
-                headers=self._headers(),
-                json=self._body(messages, model, temperature, max_tokens, response_format),
-                timeout=timeout,
+                headers=self._headers(extra_headers),
+                json=self._body(
+                    messages, model, temperature, max_tokens, response_format,
+                    reasoning_effort,
+                ),
+                timeout=(5, timeout),
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
@@ -208,10 +232,15 @@ class OpenCodeAdapter:
         if r.status_code != 200:
             raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
         try:
-            content = r.json()["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as e:
+            payload = r.json()
+            choice = (payload.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise RuntimeError(f"Empty response candidates returned from OpenCode: {e}")
-        if not content:
+        if not (content or "").strip():
+            _empty_content_guard(
+                model, choice.get("finish_reason"), payload.get("usage"), max_tokens
+            )
             raise RuntimeError("Empty response candidates returned from OpenCode.")
         return content
 
@@ -222,15 +251,21 @@ class OpenCodeAdapter:
         temperature: float,
         max_tokens: int,
         timeout: int,
+        response_format: Optional[Dict[str, Any]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> Iterator[str]:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
-        body = self._body(messages, model, temperature, max_tokens, None)
+        body = self._body(
+            messages, model, temperature, max_tokens, response_format,
+            reasoning_effort,
+        )
         body["stream"] = True
         try:
             r = requests.post(
-                self._url(), headers=self._headers(), json=body,
-                timeout=timeout, stream=True,
+                self._url(), headers=self._headers(extra_headers), json=body,
+                timeout=(5, timeout), stream=True,
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
@@ -238,6 +273,9 @@ class OpenCodeAdapter:
             raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
         if r.status_code != 200:
             raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
+        saw_content = False
+        finish_reason: Optional[str] = None
+        usage: Optional[Dict[str, Any]] = None
         for line in r.iter_lines():
             if not line:
                 continue
@@ -252,12 +290,31 @@ class OpenCodeAdapter:
                 chunk = json.loads(payload)
             except ValueError:
                 continue
+            if not isinstance(chunk, dict):
+                continue
+            choices = chunk.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                finish_reason = choices[0].get("finish_reason") or finish_reason
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
             try:
-                delta = chunk["choices"][0]["delta"].get("content")
+                delta = choices[0]["delta"].get("content") if choices else None
             except (KeyError, IndexError, TypeError, AttributeError):
                 continue
             if delta:
+                saw_content = True
                 yield delta
+
+        # A stream that ends on the length cap without emitting a single delta
+        # is the same failure as an empty non-streaming body: the reasoning
+        # tokens ate the whole budget. A truncated stream that did emit text is
+        # left to the caller (it may still be useful).
+        if not saw_content:
+            _empty_content_guard(model, finish_reason, usage, max_tokens)
+            # A reasoning model can also end an empty stream with "stop" (or no
+            # finish_reason at all). Never hand an empty 200 stream to an SSE
+            # consumer — chat already raises on an empty body, streams must too.
+            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
 
 
 class LLMRouter:
@@ -335,14 +392,22 @@ class LLMRouter:
         return settings.MODEL_STT_NAME or settings.GROQ_STT_MODEL
 
     def transcribe_audio(self, audio_bytes: bytes, filename: str) -> str:
-        """Speech-to-text via the configured MODEL_STT_PROVIDER adapter."""
+        """Speech-to-text via the configured MODEL_STT_PROVIDER adapter.
+
+        STT is an outbound provider call like chat/SSE/explanations, so it goes
+        through the same seam: breaker, pacing, and one unit of the daily budget.
+        """
         provider = (settings.MODEL_STT_PROVIDER or "groq").lower()
         adapter = self._adapters.get(provider)
         if adapter is None or not hasattr(adapter, "transcribe"):
             raise ValueError(f"Unknown STT provider: {settings.MODEL_STT_PROVIDER}")
-        return adapter.transcribe(
-            audio_bytes=audio_bytes, filename=filename, model=self.stt_model()
+        text, _latency = self._call_adapter(
+            provider,
+            lambda: adapter.transcribe(
+                audio_bytes=audio_bytes, filename=filename, model=self.stt_model()
+            ),
         )
+        return text
 
     # -------------------------------------------------------------------------
     # Utilities
@@ -382,7 +447,41 @@ class LLMRouter:
         raise ValueError(f"Unknown provider: {provider}")
 
     def _limiter_for(self, adapter_name: str):
-        return opencode_limiter
+        """Breaker/pacing state for one adapter (Groq STT has its own breaker)."""
+        return groq_limiter if adapter_name == "groq" else opencode_limiter
+
+    def _begin_outbound_call(self, pname: str):
+        """Breaker check → pacing → budget, in that order, for every adapter call.
+
+        Consumption happens immediately before the transport call so a refusal
+        from an OPEN breaker never spends the day's allowance (H8).
+        """
+        limiter = self._limiter_for(pname)
+        if not limiter.allow_call():
+            logger.warning(f"LLMRouter: {pname} circuit breaker is OPEN.")
+            raise RuntimeError(f"{pname} circuit breaker is OPEN.")
+        limiter.acquire_sync()
+        _consume_call_budget()
+        return limiter
+
+    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> Tuple[Any, float]:
+        """The single shared outbound seam for chat, explanations and STT.
+
+        ``operation`` performs exactly one adapter transport call. Returns the
+        result and latency; client errors pass through without tripping the
+        breaker, any other failure is reported before it is re-raised.
+        """
+        limiter = self._begin_outbound_call(pname)
+        start_time = time.monotonic()
+        try:
+            result = operation()
+        except AdapterClientError:
+            raise
+        except Exception as e:
+            logger.warning(f"LLMRouter: {pname} call failed: {e}.")
+            limiter.report_failure()
+            raise
+        return result, time.monotonic() - start_time
 
     def generate_chat_completion(
         self,
@@ -394,6 +493,8 @@ class LLMRouter:
         response_format: Optional[Dict[str, Any]] = None,
         timeout: int = 60,
         capability: str = "chat",
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Generate chat completion via the single configured adapter.
@@ -410,33 +511,20 @@ class LLMRouter:
         pname = names[0]
         adapter = self._adapters[pname]
         model = model_name or self.model_for(pname, slot_cap)
-        _consume_call_budget()
         logger.info(f"LLMRouter: Sending request to {pname} (model={model})")
-        limiter = self._limiter_for(pname)
-        if not limiter.allow_call():
-            logger.warning(f"LLMRouter: {pname} circuit breaker is OPEN.")
-            raise RuntimeError(f"{pname} circuit breaker is OPEN.")
-        limiter.acquire_sync()
-        start_time = time.monotonic()
-        try:
-            content = adapter.chat(
+        content, latency = self._call_adapter(
+            pname,
+            lambda: adapter.chat(
                 messages=messages,
                 model=model,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 response_format=response_format,
                 timeout=timeout,
-            )
-        except AdapterClientError as e:
-            # Client errors - do NOT trip the breaker.
-            logger.warning(f"LLMRouter: {pname} client error: {e}.")
-            raise
-        except Exception as e:
-            logger.warning(f"LLMRouter: {pname} call failed: {e}.")
-            limiter.report_failure()
-            raise
-        latency = time.monotonic() - start_time
-        limiter.report_success()
+                extra_headers=extra_headers,
+                reasoning_effort=reasoning_effort,
+            ),
+        )
         provenance: Dict[str, Any] = {
             "provider": pname,
             "model": model,
@@ -463,6 +551,9 @@ class LLMRouter:
         max_tokens: int = 1024,
         timeout: int = 60,
         capability: str = "chat",
+        response_format: Optional[Dict[str, Any]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
     ):
         """
         Stream chat completion via the single configured adapter.
@@ -476,13 +567,11 @@ class LLMRouter:
         pname = names[0]
         adapter = self._adapters[pname]
         model = model_name or self.model_for(pname, slot_cap)
-        _consume_call_budget()
         logger.info(f"LLMRouter: Starting stream from {pname} (model={model})")
-        limiter = self._limiter_for(pname)
-        if not limiter.allow_call():
-            logger.warning(f"LLMRouter: {pname} circuit breaker is OPEN.")
-            raise RuntimeError(f"{pname} circuit breaker is OPEN.")
-        limiter.acquire_sync()
+        # Same pre-flight as every other outbound call: breaker, pacing, then one
+        # budget unit. Streaming iterates lazily, so the seam's pre-flight is used
+        # here and the success/failure reporting stays around the iteration.
+        limiter = self._begin_outbound_call(pname)
         try:
             for chunk in adapter.stream(
                 messages=messages,
@@ -490,6 +579,9 @@ class LLMRouter:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=timeout,
+                response_format=response_format,
+                extra_headers=extra_headers,
+                reasoning_effort=reasoning_effort,
             ):
                 if chunk:
                     yield chunk

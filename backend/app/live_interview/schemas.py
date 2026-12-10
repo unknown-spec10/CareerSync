@@ -1,0 +1,132 @@
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field
+
+
+# --- Session lifecycle -----------------------------------------------------
+
+
+class CreateSession(BaseModel):
+    problem_slug: str = Field(default="rate-limiter", max_length=128)
+    language: str = Field(default="python", max_length=64)
+
+
+class ProblemOut(BaseModel):
+    id: str
+    title: str
+    statement: str
+    difficulty: str
+
+
+class SessionCreated(BaseModel):
+    session_id: str
+    status: str
+    duration_sec: int
+    language: str
+    problem: ProblemOut
+    initial_code: dict[str, str]
+    # False while no runner is configured (Phase 1): the UI hides Run.
+    execution_enabled: bool = False
+
+
+# --- Telemetry events (POST /events, batched) ------------------------------
+
+
+class CodeSnapshotEvent(BaseModel):
+    type: Literal["CODE_SNAPSHOT"]
+    code: str = Field(default="", max_length=100_000)
+    language: str = Field(default="", max_length=64)
+    # Real clients send things like "+3 -1 lines"; cap keeps a hostile or
+    # buggy client from parking megabytes in every event/notepad row.
+    diff_summary: str = Field(default="", max_length=1_000)
+
+
+class AiAssistUsedEvent(BaseModel):
+    type: Literal["AI_ASSIST_USED"]
+    prompt: str = Field(default="", max_length=8_000)
+    response_summary: str = Field(default="", max_length=1_000)
+    pasted: bool = False
+    ts: str = Field(default="", max_length=64)
+
+
+class CodeRunEvent(BaseModel):
+    type: Literal["CODE_RUN"]
+    passed: int = Field(ge=0, le=100_000)
+    failed: int = Field(ge=0, le=100_000)
+    exec_time_ms: int | None = Field(default=None, ge=0)
+    error_summary: str = Field(default="", max_length=1_000)
+    stdout: str = Field(default="", max_length=4_000)
+
+
+SessionEventPayload = Annotated[
+    Union[CodeSnapshotEvent, AiAssistUsedEvent, CodeRunEvent],
+    Field(discriminator="type"),
+]
+
+
+class EventBatch(BaseModel):
+    # Each event becomes a DB insert — cap the batch so one request can't fan
+    # out into an unbounded write.
+    events: list[SessionEventPayload] = Field(max_length=200)
+
+
+# --- Interviewer / copilot turns --------------------------------------------
+
+
+class BargeIn(BaseModel):
+    """Candidate cut the interviewer off mid-speech. interrupted_turn_id is
+    the DB id (as str) emitted on that turn's turn_complete event."""
+
+    interrupted_turn_id: str = Field(max_length=64)
+    heard_text: str = Field(max_length=8_000)
+
+
+class TurnRequest(BaseModel):
+    trigger: Literal["USER_MESSAGE", "IDLE_TRIGGER", "FAILURE_TRIGGER"] = "USER_MESSAGE"
+    text: str = Field(default="", max_length=8_000)
+    current_code: str | None = Field(default=None, max_length=100_000)
+    client_ts: str = Field(default="", max_length=64)
+    barge_in: BargeIn | None = None
+
+
+class CopilotRequest(BaseModel):
+    prompt: str = Field(max_length=8_000)
+    current_code: str | None = Field(default=None, max_length=100_000)
+
+
+class ExecuteRequest(BaseModel):
+    code: str = Field(max_length=100_000)
+    language: str = Field(default="", max_length=64)  # falls back to the session's current language
+
+
+class EndRequest(BaseModel):
+    final_code: str | None = Field(default=None, max_length=100_000)
+
+
+# --- Debrief payload (Plan §5.2) -------------------------------------------
+
+
+class RubricItem(BaseModel):
+    score: float
+    max: int = 5
+    summary: str = ""
+
+
+class KeyMoment(BaseModel):
+    id: str
+    timestamp: str
+    headline: str
+    code_diff: str = ""
+    note: str = ""
+
+
+class StudyPlanItem(BaseModel):
+    title: str
+    detail: str
+
+
+class DebriefPayload(BaseModel):
+    executive_summary: str
+    rubric: dict[str, RubricItem]
+    key_moments: list[KeyMoment]
+    study_plan: list[StudyPlanItem]
