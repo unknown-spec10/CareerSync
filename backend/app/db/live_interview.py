@@ -1,0 +1,125 @@
+"""Live (Cadence-style) interview models: problems, sessions, turns, events, debriefs.
+
+Ported shapes (see docs/architecture/interview.md): one coding problem per
+session, the interviewer's Notepad as a JSON column on the session row, a
+durable telemetry/event log, and one debrief payload per session.
+
+Portability guards for the future Postgres port:
+- ``status`` is a plain ``String``, never a native Enum, so Alembic creates
+  no Postgres enum type.
+- JSON columns use the callable ``default=dict``, never a shared ``{}``.
+- No SQLite-only types or SQL anywhere in this module.
+"""
+import datetime
+import uuid
+from typing import Any, List, Optional
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .base import Base
+from ..core.time import utcnow
+
+DEFAULT_DURATION_SEC = 2700  # 45 minutes; the phase machine scales from this
+
+
+class LiveProblem(Base):
+    """One coding problem in the bank (slug PK, seeded from code)."""
+
+    __tablename__ = "live_problems"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # slug
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    difficulty: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    duration_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_DURATION_SEC)
+    # {"python": "...", "javascript": "...", "cpp": "..."}
+    starter_code: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    # Per-language harness sources plus "case_ids" (see live_interview.problems).
+    test_harness: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class LiveSession(Base):
+    """One live interview. ``notepad`` is the Interviewer's Notepad JSON:
+    phase, probe depth, code/execution state, copilot log, rubric signals."""
+
+    __tablename__ = "live_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    applicant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("applicants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    problem_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("live_problems.id"), nullable=False, index=True
+    )
+    # Plain String by design (see module docstring): created | active |
+    # evaluating | ready | abandoned.
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="created", index=True)
+    duration_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_DURATION_SEC)
+    notepad: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    # Mean rubric score / 5 once READY (0.0-1.0); null until then. This is the
+    # column the recommendation pipeline reads as the interview signal.
+    overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
+
+    applicant: Mapped["Applicant"] = relationship("Applicant", back_populates="live_sessions")
+    problem: Mapped["LiveProblem"] = relationship("LiveProblem")
+    turns: Mapped[List["LiveTurn"]] = relationship(
+        "LiveTurn", back_populates="session", cascade="all, delete-orphan"
+    )
+    events: Mapped[List["LiveSessionEvent"]] = relationship(
+        "LiveSessionEvent", back_populates="session", cascade="all, delete-orphan"
+    )
+    debrief: Mapped[Optional["LiveDebrief"]] = relationship(
+        "LiveDebrief", back_populates="session", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class LiveTurn(Base):
+    """One transcript turn (candidate or interviewer)."""
+
+    __tablename__ = "live_turns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("live_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)  # candidate | interviewer
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    ts: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="turns")
+
+
+class LiveSessionEvent(Base):
+    """Durable telemetry history — evaluation material for the debrief."""
+
+    __tablename__ = "live_session_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("live_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    type: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="events")
+
+
+class LiveDebrief(Base):
+    """The single debrief payload for a session (or an ``{"error": ...}`` row
+    while evaluation is retryable)."""
+
+    __tablename__ = "live_debriefs"
+
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("live_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    payload: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="debrief")

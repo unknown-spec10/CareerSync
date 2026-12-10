@@ -1,10 +1,12 @@
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import sessionmaker
+from typing import Optional
 from ..config import settings, IS_SUPABASE
 from .base import Base
 from .core import Applicant
 from .jobs import Job
+from .schema_version import SCHEMA_HEAD
 import logging
 import os
 
@@ -173,6 +175,42 @@ def ensure_schema_shims(target_engine=None) -> None:
         # Columns added after the baked demo snapshot was produced.
         "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
         "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
+def current_schema_revision() -> Optional[str]:
+    """The ``alembic_version`` row, or ``None`` when the database predates it."""
+    from sqlalchemy import inspect, text
+
+    with engine.connect() as connection:
+        if not inspect(connection).has_table("alembic_version"):
+            return None
+        return connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar()
+
+
+def verify_schema_at_head() -> str:
+    """Raise unless the database is stamped at the revision this code expects.
+
+    The container entrypoint runs the migration (or the one-time bootstrap for a
+    baked/replicated database); startup must not run DDL itself. A missing or
+    stale revision is a failed boot, not a warning: serving against a schema the
+    models do not understand produces confusing query errors later.
+    """
+    current = current_schema_revision()
+    if current is None:
+        raise RuntimeError(
+            "alembic_version is missing: this database was not migrated. Run "
+            "'python -m app.db.alembic_bootstrap' from backend/ (the container "
+            "entrypoint does this automatically)."
+        )
+    if current != SCHEMA_HEAD:
+        raise RuntimeError(
+            f"database schema is at revision {current!r}, expected {SCHEMA_HEAD!r}. "
+            "Run 'python -m app.db.alembic_bootstrap' from backend/ before starting "
+            "the app."
+        )
+    return current
+
+
         # Google login filters on login_subject. The model declares index=True, but
         # create_all cannot add an index to a table that already exists and an old
         # snapshot never got one, so every Google login scanned the users table.

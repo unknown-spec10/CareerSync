@@ -179,6 +179,60 @@ def cleanup_expired_jobs_async():
         now = utcnow()
         result = db.execute(
             update(Job)
+
+
+def normalize_learning_path_bookkeeping() -> int:
+    """Move JSON-era soft-delete bookkeeping onto the ``learning_paths`` columns.
+
+    ``is_deleted``/``deleted_at`` used to live inside ``skill_gaps``; the model and the
+    API now read the columns. The rewrite is idempotent and runs before the retention
+    purge, which can only compute a trash window from ``deleted_at``. Best effort: a
+    failure is logged and returns 0 rather than failing startup.
+    """
+    from .learning.paths import normalize_legacy_bookkeeping
+
+    BackgroundTaskRunner.log_task_start("normalize_learning_path_bookkeeping")
+
+    db = SessionLocal()
+    try:
+        normalized_count = normalize_legacy_bookkeeping(db)
+        BackgroundTaskRunner.log_task_complete(
+            "normalize_learning_path_bookkeeping", {"normalized_count": normalized_count}
+        )
+        return normalized_count
+
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error("normalize_learning_path_bookkeeping", e)
+        db.rollback()
+        return 0
+    finally:
+        db.close()
+
+
+def purge_expired_learning_paths_async() -> int:
+    """Hard-delete learning paths whose 30-day soft-delete window has elapsed.
+
+    Reads no longer perform this write, so the startup lifespan owns it. Best effort:
+    a failure is logged and returns 0 rather than failing startup.
+    """
+    from .learning.paths import purge_expired
+
+    BackgroundTaskRunner.log_task_start("purge_expired_learning_paths")
+
+    db = SessionLocal()
+    try:
+        purged_count = purge_expired(db)
+        BackgroundTaskRunner.log_task_complete(
+            "purge_expired_learning_paths", {"purged_count": purged_count}
+        )
+        return purged_count
+
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error("purge_expired_learning_paths", e)
+        db.rollback()
+        return 0
+    finally:
+        db.close()
             .where(
                 Job.status == 'approved',
                 Job.expires_at.isnot(None),

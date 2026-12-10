@@ -4,7 +4,7 @@ import uuid
 
 from sqlalchemy import (
     Integer, String, Text, DateTime, Float, JSON, Boolean, Enum,
-    ForeignKey, Index, UniqueConstraint,
+    ForeignKey, Index, UniqueConstraint, false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -128,8 +128,15 @@ class LearningPath(Base):
     # Source of learning path
     generated_from: Mapped[Optional[str]] = mapped_column(Enum('interview', 'assessment', 'manual', 'job', name='path_source'), default='interview')
     # UUID string id of the interview session this path was generated from.
-    # (v2 sessions use UUIDs; widened from Integer via migration 0005.)
+    # v2 sessions use UUIDs, so the column is a string (String(36)).
     source_session_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    # Provenance of the paid payload: the LLM reply, a live YouTube-backed path,
+    # or the offline template fallback. Kept on the row so a fallback stays
+    # auditable after the response (and its in-memory ``source``) is gone.
+    generation_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default='llm_generated', server_default='llm_generated',
+    )
 
     # Path details
     skill_gaps: Mapped[Any] = mapped_column(JSON, nullable=False)  # {"python": "weak", "dsa": "moderate", "dbms": "weak"}
@@ -140,6 +147,16 @@ class LearningPath(Base):
 
     # Priority areas
     priority_skills: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # ["DSA", "DBMS"] - top 3 skills to focus on
+
+    # Soft-delete bookkeeping. It used to live inside ``skill_gaps`` JSON, which is the
+    # skill -> level map the API and the UI render; every reader had to strip the keys and
+    # ``restore`` had to rewrite the JSON and flag it modified. The columns are the one
+    # owner: ``app.learning.paths`` reads them, and the startup normaliser
+    # (``normalize_legacy_bookkeeping``) moves rows written by older code.
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(), index=True,
+    )
+    deleted_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
 
     # Status tracking
     status: Mapped[Optional[str]] = mapped_column(Enum('active', 'in_progress', 'completed', name='path_status'), default='active')

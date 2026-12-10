@@ -95,6 +95,7 @@ class Applicant(Base):
     interview_sessions: Mapped[List['InterviewSession']] = relationship('InterviewSession', back_populates='applicant', cascade='all, delete-orphan')
     learning_paths: Mapped[List['LearningPath']] = relationship('LearningPath', back_populates='applicant', cascade='all, delete-orphan')
     credit_account: Mapped[Optional['CreditAccount']] = relationship('CreditAccount', uselist=False, cascade='all, delete-orphan')
+    live_sessions: Mapped[List['LiveSession']] = relationship('LiveSession', back_populates='applicant', cascade='all, delete-orphan')
 
 
 class Upload(Base):

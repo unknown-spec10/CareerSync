@@ -41,28 +41,30 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _ci_skip_db_validation() -> bool:
+    """True when the test stub is active; the in-memory schema has no Alembic row."""
+    return os.environ.get("CI_SKIP_DB_VALIDATION", "").lower() in ("1", "true", "yes")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Bring the database up and seed the small, idempotent startup state."""
+    """Verify the schema and seed the small, idempotent startup state."""
     try:
         # Validate environment variables first
         validate_env()
         logger.info("Database backend: %s (%s)", settings.DB_BACKEND, settings.SQLITE_PATH)
 
-        # Demo profile: one SQLite file, restored by docker-entrypoint.py at boot.
-        # There is no database server to provision and no migration chain, so the
-        # schema comes straight from the models. Postgres dialects are still
-        # supported by the model layer, but nothing in this profile opens one.
-        from .db import init_db
+        # The container entrypoint restores the demo file and runs the Alembic
+        # bootstrap before uvicorn starts. Startup only verifies the head: DDL here
+        # would race a second revision on Postgres and is unnecessary on a
+        # per-instance SQLite file. Tests use a private in-memory schema instead.
+        if _ci_skip_db_validation():
+            logger.info("CI_SKIP_DB_VALIDATION set: skipping schema-head verification")
+        else:
+            from .db.helpers import verify_schema_at_head
 
-        init_db()
-        logger.info("SQLite demo database ready at %s", settings.SQLITE_PATH)
-
-        # Additive schema repairs that create_all() cannot perform: columns added after the
-        # demo snapshot was baked, and the uploads index that used to be globally unique.
-        from .db.helpers import ensure_schema_shims
-
-        ensure_schema_shims()
+            revision = verify_schema_at_head()
+            logger.info("Database schema at Alembic head %s", revision)
 
         # Admin seeding from env (idempotent; no-op unless both set; never logs values).
         try:
@@ -81,6 +83,41 @@ async def lifespan(_app: FastAPI):
                 logger.info(f"✓ Startup job-expiry sweep marked {expired_count} job(s) as expired")
         except Exception as e:
             logger.warning(f"Startup job-expiry sweep failed: {e}")
+
+        # Learning-path retention sweep: hard-delete soft-deleted paths once
+        # their 30-day trash window has elapsed. Reads no longer do this.
+        # The normaliser runs first: rows written before soft delete moved onto
+        # columns still carry the bookkeeping inside skill_gaps, and the purge needs
+        # a `deleted_at` column value to compute the window.
+        try:
+            from .background_tasks import (
+                normalize_learning_path_bookkeeping,
+                purge_expired_learning_paths_async,
+            )
+            normalized_count = normalize_learning_path_bookkeeping()
+            if normalized_count:
+                logger.info(
+                    "✓ Startup learning-path sweep normalised %d path(s)",
+                    normalized_count,
+                )
+            purged_count = purge_expired_learning_paths_async()
+            if purged_count:
+                logger.info(f"✓ Startup learning-path sweep purged {purged_count} path(s)")
+        except Exception as e:
+            logger.warning(f"Startup learning-path sweep failed: {e}")
+
+        # LLM budget retention: keep a week of daily rows for diagnosis; the
+        # current day is the only one the limiter reads.
+        try:
+            from .core.llm_budget import prune_llm_budget
+            pruned_budget_rows = prune_llm_budget()
+            if pruned_budget_rows:
+                logger.info(
+                    "✓ Startup LLM-budget sweep pruned %d row(s)",
+                    pruned_budget_rows,
+                )
+        except Exception as e:
+            logger.warning(f"Startup LLM-budget sweep failed: {e}")
 
     except Exception as e:
         logger.error(f"Database initialization failed: {e}")

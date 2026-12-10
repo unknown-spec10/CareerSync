@@ -55,6 +55,13 @@ from .interview import (
     InterviewAnswer,
     LearningPath,
 )
+from .live_interview import (
+    LiveDebrief,
+    LiveProblem,
+    LiveSession,
+    LiveSessionEvent,
+    LiveTurn,
+)
 from .credits import (
     CreditAccount,
     CreditTransaction,
@@ -66,7 +73,7 @@ from .helpers import (
     init_db,
     active_job_criteria,
 )
-from .rate_limit import RateLimitState
+from .rate_limit import LlmCallBudget, RateLimitState
 
 __all__ = [
     # base
@@ -101,12 +108,19 @@ __all__ = [
     "InterviewQuestion",
     "InterviewAnswer",
     "LearningPath",
+    # live interview (Cadence engine)
+    "LiveProblem",
+    "LiveSession",
+    "LiveTurn",
+    "LiveSessionEvent",
+    "LiveDebrief",
     # credits
     "CreditAccount",
     "CreditTransaction",
     "CreditUsageStats",
     # rate limit
     "RateLimitState",
+    "LlmCallBudget",
     # helpers
     "engine",
     "SessionLocal",

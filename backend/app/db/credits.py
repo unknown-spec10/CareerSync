@@ -3,7 +3,7 @@ import datetime
 
 from sqlalchemy import (
     Integer, String, DateTime, JSON, Boolean, Enum,
-    ForeignKey, Index,
+    ForeignKey, Index, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -52,7 +52,11 @@ class CreditTransaction(Base):
     __tablename__ = 'credit_transactions'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    account_id: Mapped[int] = mapped_column(Integer, ForeignKey('credit_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
+    # No index=True: ix_credit_transactions_account_created below starts with
+    # account_id and serves every account-scoped read (including the covering
+    # COUNT), so a single-column copy only added write amplification. Databases
+    # built before the retirement are repaired by ensure_schema_shims().
+    account_id: Mapped[int] = mapped_column(Integer, ForeignKey('credit_accounts.id', ondelete='CASCADE'), nullable=False)
 
     # Transaction details
     transaction_type: Mapped[str] = mapped_column(Enum('spend', 'refill', 'bonus', 'refund', name='transaction_type'), nullable=False, index=True)
@@ -71,6 +75,12 @@ class CreditTransaction(Base):
     reference_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # Links to session/assessment ID
     reference_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # 'interview_session', 'skill_assessment'
 
+    # Client-supplied (or server-derived) idempotency key. The partial unique
+    # index below is scoped to the account, so a retried paid request returns the
+    # original spend instead of debiting twice. NULL rows (refills, refunds,
+    # admin adjustments, and older callers) are not constrained.
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
     description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     transaction_metadata: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Additional context (renamed from metadata to avoid SQLAlchemy conflict)
 
@@ -81,6 +91,21 @@ class CreditTransaction(Base):
 
     __table_args__ = (
         Index('idx_account_type_date', 'account_id', 'activity_type', 'created_at'),
+        # /api/credits/transactions filters account_id and orders by created_at. The
+        # three-column index above cannot serve that order unless activity_type is
+        # constrained, so SQLite sorted the account's history into a temp B-tree;
+        # this composite serves both (0.66 ms -> 0.12 ms at 5,000 rows). The shim
+        # below creates the same name in databases that predate it.
+        Index('ix_credit_transactions_account_created', 'account_id', 'created_at'),
+        # One spend per (account, idempotency key). Partial so the ordinary NULL
+        # rows — refills, refunds, admin adjustments — are unconstrained.
+        Index(
+            'uq_credit_transactions_account_idempotency',
+            'account_id', 'idempotency_key',
+            unique=True,
+            sqlite_where=text('idempotency_key IS NOT NULL'),
+            postgresql_where=text('idempotency_key IS NOT NULL'),
+        ),
     )
 
 
