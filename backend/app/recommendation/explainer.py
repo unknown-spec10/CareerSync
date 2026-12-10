@@ -17,7 +17,6 @@ from typing import Optional, Tuple
 import numpy as np
 
 from ..core.llm_router import AdapterClientError, llm_router
-from ..core.rate_limiter import opencode_limiter
 from ..resume import profile_view
 
 logger = logging.getLogger(__name__)
@@ -70,32 +69,36 @@ Speak directly to the candidate using "your" and "you". Write exactly 1 or 2 con
 # ---------------------------------------------------------------------------
 
 def _try_opencode_once(prompt: str) -> Optional[str]:
-    """Call the opencode adapter exactly once with a tight timeout. Returns text or None."""
+    """One explanation attempt through the router's shared adapter-call seam.
+
+    Going through the router (rather than calling ``adapter.chat`` directly) is
+    what makes the daily call budget and pacing apply here too: a run may ask for
+    up to five explanations, and the old direct calls consumed neither. The
+    router owns breaker/pacing/reporting; an OPEN breaker raises and is handled
+    here as "no explanation from the provider", exactly like before.
+    """
     if not llm_router.get_adapter("opencode").has_credentials():
-        return None
-    if not opencode_limiter.allow_call():
-        logger.warning("OpenCode explanation call skipped: circuit breaker is OPEN")
         return None
     model = llm_router.model_for("opencode", "explanation")
     try:
-        text = llm_router.get_adapter("opencode").chat(
+        result = llm_router.generate_chat_completion(
             messages=[{"role": "user", "content": prompt}],
-            model=model,
+            provider="opencode",
+            capability="explanation",
+            model_name=model,
             temperature=0.7,
             max_tokens=150,
-            response_format=None,
             timeout=_LLM_TIMEOUT_S,
         )
-        opencode_limiter.report_success()
-        return text.strip().strip('"') if text else None
     except AdapterClientError as e:
         # Client errors - do NOT trip the breaker.
         logger.warning(f"OpenCode explanation call returned client error: {e}")
         return None
     except Exception as e:
-        opencode_limiter.report_failure()
-        logger.warning(f"OpenCode explanation failed (timeout or error): {e}")
-    return None
+        logger.warning(f"OpenCode explanation failed (breaker, timeout or error): {e}")
+        return None
+    text = result.get("content") or ""
+    return text.strip().strip('"') if text else None
 
 
 # ---------------------------------------------------------------------------

@@ -22,6 +22,37 @@ from .resume import profile_view
 logger = logging.getLogger(__name__)
 
 
+def _mark_parse_failed(db, applicant_id: str, applicant: Optional[Applicant]) -> None:
+    """Record a parse failure on the existing record, in a fresh transaction.
+
+    ``parse_resume_task`` commits the ``processing`` state before it does any work, so a
+    failure that *returns* instead of raising would leave that placeholder saying "still
+    running" forever. Best effort by design: the caller's answer is already decided, so a
+    failure to write the failed state is logged rather than raised.
+    """
+    from .config import PARSE_STATUS_FAILED
+
+    applicant_db_id = getattr(applicant, "id", None)
+    if applicant_db_id is None:
+        # An unknown applicant has no row to mark: `llm_parsed_records.applicant_id` is a
+        # foreign key to `applicants.id`.
+        return
+    try:
+        db.rollback()
+        record = (
+            db.query(LLMParsedRecord)
+            .filter(LLMParsedRecord.applicant_id == applicant_db_id)
+            .first()
+        )
+        if record is None:
+            return
+        record.parse_status = PARSE_STATUS_FAILED
+        record.needs_review = True
+        db.commit()
+    except Exception:
+        logger.exception("Could not mark the parse as failed for %s", applicant_id)
+
+
 def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
     """Parse resume, persist normalized output, and chain embedding→recommendation tasks.
     
@@ -32,7 +63,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
     from .resume.parse_service import ResumeParserService
     from .config import (
         PARSE_STATUS_ACCEPTED,
-        PARSE_STATUS_FAILED,
+        PARSE_STATUS_PROCESSING,
     )
 
     from .core.storage import get_local_directory
@@ -47,6 +78,8 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
     try:
         applicant = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
         if not applicant:
+            # Reported, not raised; there is no record to mark failed because an unknown
+            # applicant never had a `processing` placeholder written for it.
             return {"ok": False, "reason": "applicant_not_found", "applicant_id": applicant_id}
 
         # Mark parse as in-progress — ensure frontend polling returns 'processing' not 'not_started'
@@ -54,7 +87,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             LLMParsedRecord.applicant_id == applicant.id
         ).first()
         if llm_record_existing:
-            llm_record_existing.parse_status = "processing"
+            llm_record_existing.parse_status = PARSE_STATUS_PROCESSING
             db.commit()
         else:
             # Create a minimal placeholder so polling endpoint shows 'processing'
@@ -63,7 +96,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
                 applicant_id=applicant.id,
                 raw_llm_output={},
                 normalized={},
-                parse_status="processing",
+                parse_status=PARSE_STATUS_PROCESSING,
                 needs_review=False,
             )
             db.add(placeholder)
@@ -75,6 +108,10 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
         with get_local_directory(applicant_id) as local_dir:
             p = Path(local_dir)
             if not p.exists():
+                # The `processing` row was committed above. Returning without marking it
+                # failed used to bypass the exception handler below and leave the record
+                # saying "still running" forever.
+                _mark_parse_failed(db, applicant_id, applicant)
                 return {"ok": False, "reason": "applicant_dir_not_found", "applicant_id": applicant_id}
 
             # Run the new async pipeline in a fresh event loop (we're in a sync background thread)
@@ -103,13 +140,26 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             )
             # Embed-once: persist applicant vectors at parse time so the
             # recommendation request path reads stored vectors (cache hits).
+            # `generate_resume_embedding_task` is NOT called as well: it delegates to
+            # `ensure_applicant_embeddings` (see its docstring), so calling both wrote
+            # the same two variants twice.
             try:
                 from .recommendation.precompute import ensure_applicant_embeddings
                 ensure_applicant_embeddings(applicant, db)
             except Exception as e:
                 logger.warning(f"Applicant embedding precompute failed: {e}")
-            embedding_res = generate_resume_embedding_task(applicant.id)
-            generate_recommendations_task(embedding_res, applicant.id)
+            try:
+                generate_recommendations_task(None, applicant.id)
+            except Exception as e:
+                # The parse is committed as accepted and the index chain is optional:
+                # `persist_recommendations` re-raises a rejected write, and letting that
+                # reach the handler below rewrote a successful parse as failed.
+                logger.warning(
+                    "Post-parse chain failed for applicant (db_id=%s); keeping the "
+                    "accepted parse: %s",
+                    applicant.id,
+                    e,
+                )
         else:
             logger.info(
                 "parse_status=%s for applicant (db_id=%s) — skipping recommendations",
@@ -137,19 +187,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
         # frontend polls indefinitely and there is no recovery path. Record the failure in
         # a fresh transaction, then re-raise so the traceback reaches the logs.
         logger.exception("Parse task failed for applicant %s", applicant_id)
-        try:
-            db.rollback()
-            failed_record = (
-                db.query(LLMParsedRecord)
-                .filter(LLMParsedRecord.applicant_id == getattr(applicant, "id", None))
-                .first()
-            )
-            if failed_record is not None:
-                failed_record.parse_status = PARSE_STATUS_FAILED
-                failed_record.needs_review = True
-                db.commit()
-        except Exception:
-            logger.exception("Could not mark the parse as failed for %s", applicant_id)
+        _mark_parse_failed(db, applicant_id, applicant)
         raise
     finally:
         db.close()

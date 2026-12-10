@@ -180,12 +180,11 @@ class Settings(BaseSettings):
     # P1-17 deleted SEMANTIC_MATCHING_ENABLED (the matcher enables itself from
     # ONNX runtime + model availability in core/semantic_matching.py, so the
     # toggle never changed a run) and SKILL_SEMANTIC_THRESHOLD (no reader).
-    # SEMANTIC_SIMILARITY_THRESHOLD is KEPT because it does have a reader: it is
-    # the --threshold default in the manual probe
-    # tests/probe_semantic_indexing_strategy.py.
+    # SEMANTIC_SIMILARITY_THRESHOLD was the last of them: its only reader was the
+    # --threshold default of the manual probe tests/probe_semantic_indexing_strategy.py,
+    # which now carries its own module constant. Nothing here is a semantic knob.
     # ============================================================================
     EMBEDDING_CACHE_MAX_ITEMS: int = 2000               # In-memory embedding cache cap
-    SEMANTIC_SIMILARITY_THRESHOLD: float = 0.70         # Default for the semantic probe
     
     # Google Search API for skill taxonomy builder
     GOOGLE_API_KEY: str | None = None
@@ -291,6 +290,12 @@ AI_INPUT_CONFIG = {
 #   SEMANTIC_MATCHING_CONFIG / JOB_RECOMMENDATION_WEIGHTS /
 #   RECOMMENDATION_WEIGHTS (zero readers; live scoring in
 #   recommendation/aggregator.py uses inline literals).
+# Also deleted with zero readers (H12; `scripts/code_health.py` now reports these):
+#   SECTION_RETRY_THRESHOLD / MAX_RESUME_TEXT_WORDS / DEFAULT_PAGE_SIZE /
+#   MAX_PAGE_SIZE / QUESTION_TYPES / INTERVIEW_CATEGORIES / DIFFICULTY_LEVELS /
+#   PROFICIENCY_MAPPING / INTERVIEW_SCORE_MULTIPLIERS / ALLOWED_MIME_TYPES /
+#   DEFAULT_BATCH_SIZE. The upload gate is ALLOWED_EXTENSIONS below, checked in
+#   routers/resume.py; live interview tuning is INTERVIEW_CONFIG_V2.
 # ============================================================================
 
 # ── Parse pipeline: confidence weights (redesign v2.0) ──────────────────────
@@ -309,24 +314,18 @@ CONFIDENCE_WEIGHTS = {
 # The live acceptance bars are RULE_AUTO_ACCEPT_THRESHOLD / RULE_REVIEW_THRESHOLD in
 # resume/rule_parser.py (0.75 / 0.50). The PARSE_*_THRESHOLD copies that used to live here
 # had no readers and were deleted, so nobody tunes a value that changes nothing.
+# These four values are the whole status vocabulary: rule_parser writes three of them, and
+# embedding_tasks writes PARSE_STATUS_PROCESSING before it starts.
 PARSE_STATUS_PROCESSING    = 'processing'     # Background task running
 PARSE_STATUS_ACCEPTED      = 'accepted'       # rule_parser auto-accept (≥ 0.75)
 PARSE_STATUS_PENDING_REVIEW = 'pending_review' # Needs review (0.50–0.74)
 PARSE_STATUS_FAILED        = 'failed'         # Extraction failed
-
-SECTION_RETRY_THRESHOLD     = 0.70   # Retry individual section if below this
 
 # ── File type router: detection heuristics ──────────────────────────────────
 ROUTER_THRESHOLDS = {
     'min_chars_per_page': 200,      # Below this → Type C (scanned)
     'whitespace_ratio_limit': 0.40,  # Above this → Type B (designed/columnar)
 }
-
-# ── Validation / pagination ─────────────────────────────────────────────────
-MAX_RESUME_TEXT_WORDS = 2000  # Maximum words before summarization
-
-DEFAULT_PAGE_SIZE = 50
-MAX_PAGE_SIZE = 100
 
 # ── Interview configuration ─────────────────────────────────────────────────
 # The v1 assessment config block (MCQ counts, passing score, micro-session length)
