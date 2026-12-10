@@ -21,6 +21,7 @@ export const ENDPOINTS = {
   liveCopilot: { method: 'POST', path: '/api/live-interview/:sessionId/copilot' },
   googleLogin: { method: 'GET', path: '/api/auth/google/login' },
   resumePreview: { method: 'GET', path: '/api/student/resume/preview' },
+  resumeDownload: { method: 'GET', path: '/api/student/resume/preview?download=1' },
 }
 
 const fillPath = (template, params = {}) =>
