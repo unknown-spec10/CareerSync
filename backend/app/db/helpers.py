@@ -140,41 +140,6 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
-def _shim_failure_is_expected(exc: Exception) -> bool:
-    """True when the error just means the repair was already applied.
-
-    The shim re-runs on every boot, so the two normal outcomes are "this column
-    is already there" (``duplicate column``) and "this object already exists".
-    Everything else is a real problem worth a warning, and is still tolerated so
-    one broken repair cannot abort startup.
-    """
-    message = str(exc).lower()
-    return "already exists" in message or "duplicate column" in message
-
-
-def ensure_schema_shims(target_engine=None) -> None:
-    """Apply the additive schema repairs that ``create_all`` cannot do.
-
-    ``Base.metadata.create_all`` never alters an existing table, so a column added to a
-    model is absent from a database that was created before it, and an index declared with
-    ``unique=True`` keeps its old shape forever. Both cases are fixed here, idempotently,
-    and every statement is individually tolerant so one failure cannot abort startup.
-
-    Failures are not silent: an expected "already applied" outcome is logged at DEBUG,
-    anything else at WARNING with the statement text, and the run ends with one INFO
-    summary. A shim that has been silently failing for months is how the missing
-    ``ix_users_login_subject`` survived.
-
-    Called from ``main.startup_event``; exposed as a function so a test can prove the
-    behaviour against a scratch database.
-    """
-    from sqlalchemy import text
-
-    schema_engine = target_engine or engine
-    statements = (
-        # Columns added after the baked demo snapshot was produced.
-        "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
-        "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
 def current_schema_revision() -> Optional[str]:
     """The ``alembic_version`` row, or ``None`` when the database predates it."""
     from sqlalchemy import inspect, text
@@ -211,6 +176,41 @@ def verify_schema_at_head() -> str:
     return current
 
 
+def _shim_failure_is_expected(exc: Exception) -> bool:
+    """True when the error just means the repair was already applied.
+
+    The shim re-runs on every boot, so the two normal outcomes are "this column
+    is already there" (``duplicate column``) and "this object already exists".
+    Everything else is a real problem worth a warning, and is still tolerated so
+    one broken repair cannot abort startup.
+    """
+    message = str(exc).lower()
+    return "already exists" in message or "duplicate column" in message
+
+
+def ensure_schema_shims(target_engine=None) -> None:
+    """Apply the additive schema repairs that ``create_all`` cannot do.
+
+    ``Base.metadata.create_all`` never alters an existing table, so a column added to a
+    model is absent from a database that was created before it, and an index declared with
+    ``unique=True`` keeps its old shape forever. Both cases are fixed here, idempotently,
+    and every statement is individually tolerant so one failure cannot abort startup.
+
+    Failures are not silent: an expected "already applied" outcome is logged at DEBUG,
+    anything else at WARNING with the statement text, and the run ends with one INFO
+    summary. A shim that has been silently failing for months is how the missing
+    ``ix_users_login_subject`` survived.
+
+    Called from ``main.startup_event``; exposed as a function so a test can prove the
+    behaviour against a scratch database.
+    """
+    from sqlalchemy import text
+
+    schema_engine = target_engine or engine
+    statements = (
+        # Columns added after the baked demo snapshot was produced.
+        "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
+        "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
         # Google login filters on login_subject. The model declares index=True, but
         # create_all cannot add an index to a table that already exists and an old
         # snapshot never got one, so every Google login scanned the users table.

@@ -179,6 +179,25 @@ def cleanup_expired_jobs_async():
         now = utcnow()
         result = db.execute(
             update(Job)
+            .where(
+                Job.status == 'approved',
+                Job.expires_at.isnot(None),
+                Job.expires_at <= now,
+            )
+            .values(status='expired')
+        )
+        db.commit()
+        expired_count = result.rowcount or 0
+
+        BackgroundTaskRunner.log_task_complete("cleanup_expired_jobs", {"expired_count": expired_count})
+        return expired_count
+
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error("cleanup_expired_jobs", e)
+        db.rollback()
+        return 0
+    finally:
+        db.close()
 
 
 def normalize_learning_path_bookkeeping() -> int:
@@ -229,25 +248,6 @@ def purge_expired_learning_paths_async() -> int:
 
     except Exception as e:
         BackgroundTaskRunner.log_task_error("purge_expired_learning_paths", e)
-        db.rollback()
-        return 0
-    finally:
-        db.close()
-            .where(
-                Job.status == 'approved',
-                Job.expires_at.isnot(None),
-                Job.expires_at <= now,
-            )
-            .values(status='expired')
-        )
-        db.commit()
-        expired_count = result.rowcount or 0
-
-        BackgroundTaskRunner.log_task_complete("cleanup_expired_jobs", {"expired_count": expired_count})
-        return expired_count
-
-    except Exception as e:
-        BackgroundTaskRunner.log_task_error("cleanup_expired_jobs", e)
         db.rollback()
         return 0
     finally:
