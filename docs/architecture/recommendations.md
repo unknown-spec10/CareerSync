@@ -2,7 +2,7 @@
 
 > Scope: how one applicant's job recommendations are retrieved, scored, reranked, explained and
 > persisted in the demo profile, plus the 24-hour refresh cooldown and its 5-credit bypass.
-> Source of truth: `backend/app/recommendation/service.py`, `backend/app/routers/recommendations.py`.
+> Source of truth: `backend/app/recommendation/service.py`, `backend/app/recommendation/presentation.py`, `backend/app/routers/recommendations.py`.
 
 ## Responsibilities
 
@@ -35,7 +35,7 @@
 | `backend/app/recommendation/scorers/document_scorer.py` | Tier 5: resume-summary vs job-text cosine similarity |
 | `backend/app/recommendation/scorers/personalization_scorer.py` | Tier 3: multiplier from `user_feedback` tag/title preferences |
 | `backend/app/recommendation/scorers/temporal_scorer.py` | Tier 4: freshness decay + demand modifier → opportunity multiplier |
-| `backend/app/recommendation/persistence.py` | Explanation repair (bounded retries) and the interview-score read — the writes and cross-domain read that used to sit inside `ranking.py` |
+| `backend/app/recommendation/persistence.py` | The cross-domain interview-score read (the only helper left at that boundary) |
 | `backend/app/routers/recommendations.py` | `GET /api/recommendations/{applicant_id}`, `POST /api/applicant/{applicant_id}/generate-recommendations` |
 | `backend/app/core/minilm_onnx.py` | The only embedding implementation: ONNX MiniLM, 384-dim, L2-normalized |
 | `backend/app/core/semantic_matching.py` | Skill-taxonomy matching (parse-side); shares the same encoder |
@@ -64,9 +64,10 @@
    If fewer than 100 jobs survive, the best filtered-out jobs top the list back up.
 5. **Ranking** (`backend/app/recommendation/ranking.py`, `compute_ranked_for_applicant`): load the
    applicant with `joinedload(Applicant.parsed_record)`, build one `RankingContext` (embedder,
-   semantic, personalization with preloaded preferences, temporal, document scorers), fetch the
-   latest completed interview score, then `rank_candidates` scores each of the ≤100 candidates
-   with `score_pair`.
+   semantic, personalization with preloaded preferences, temporal, document scorers), take the
+   latest completed interview score **once** for the whole run (the `_UNSET` sentinel distinguishes
+   "fetch" from "checked, none"), then `rank_candidates` scores each of the ≤100 candidates with
+   `score_pair`.
 6. Each scorer contributes one signal: TF-IDF (from retrieval, never recomputed), semantic
    skills cosine (applicant `_skills` vector vs job required-skills vector), document cosine
    (resume summary text vs job title/description/skills), personalization multiplier

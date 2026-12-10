@@ -51,10 +51,10 @@ Two more properties drive the rest of the documentation:
 | Layer | Path | Responsibility |
 |---|---|---|
 | Composition root | `backend/app/main.py` | Creates the app, CORS, cache headers, startup/shutdown, health probes, registers routers. No business logic. |
-| HTTP routers | `backend/app/routers/`, `backend/app/interview/`, `backend/app/learning/` | Parse and validate the request, enforce auth and ownership, call a service, shape the response. |
-| Domain packages | `backend/app/resume/`, `recommendation/`, `interview/`, `learning/` | The actual behaviour: parsing, scoring, generation, evaluation. |
+| HTTP routers | `backend/app/routers/`, `backend/app/live_interview/`, `backend/app/learning/` | Parse and validate the request, enforce auth and ownership, call a service, shape the response. |
+| Domain packages | `backend/app/resume/`, `recommendation/`, `live_interview/`, `learning/` | The actual behaviour: parsing, scoring, generation, evaluation. |
 | Shared services | `backend/app/core/` | Cross-cutting machinery: LLM routing, credits, rate limiting, storage, embeddings. |
-| Persistence | `backend/app/db/` | SQLAlchemy models and session; dialect differences live in `base.py`. |
+| Persistence | `backend/app/db/`, `backend/alembic/` | SQLAlchemy models and session; dialect differences live in `base.py`; Alembic owns schema changes. |
 | Dispatch | `backend/app/tasks/` | Schedules the parse as an in-process `BackgroundTask`; the demo instead parses inline. |
 
 `backend/app/main.py` is only a composition root on purpose: a route added there is a route
@@ -91,16 +91,18 @@ for parsing:
 
 **Run one interview turn**:
 
-1. `POST /api/interview/start` (`backend/app/interview/sessions.py`) creates the session and
-   then charges the requested question count — 5 to 15, default 10 — as the credit spend.
-   Starting is the only interview action that costs credits.
-2. `POST /api/interview/answer` stores the answer and passes the request-rate limiter in
-   `interview/limiter.py`. It does not touch the ledger.
-3. `interview/evaluator.py` calls `core/llm_router.py`. If the provider fails, the answer is
-   marked `evaluation_failed`; `GET /api/interview/results/{session_id}` retries a bounded
-   number of times and then returns honest partial results. The fallback question bank covers
-   question *generation*, not evaluation.
-4. Hint and feedback are streamed by `interview/streaming.py` over SSE.
+1. `POST /api/live-interview/sessions` (`backend/app/live_interview/sessions.py`) creates the
+   session and then charges the flat live cost (10 credits). Reuse of an existing
+   CREATED/ACTIVE session never charges twice. Starting is the only interview action that costs credits.
+2. Turns carry no ledger touch: `POST /api/live-interview/{id}/turn` streams the deterministic
+   machine's directive through `core/llm_router.py` (paced by
+   `backend/app/live_interview/limiter.py`); `POST /{id}/copilot` answers coach-mode questions.
+3. Debrief grading (`backend/app/live_interview/debrief.py`) runs inline inside
+   `GET /api/live-interview/{id}/debrief`, never in a task that outlives the response. If the
+   provider fails, the debrief stays retryable (`ERROR` with an attempt budget) and
+   `overall_score` remains null — never a fabricated score.
+4. Interviewer and copilot streams are named-event SSE from
+   `backend/app/live_interview/turns.py`, with sentence frames for TTS.
 
 ## Cross-cutting rules
 
@@ -110,7 +112,7 @@ These apply everywhere; violating one is a bug even if the feature works.
 |---|---|---|
 | Authentication | `backend/app/auth.py` | JWT bearer, revoked after a password change or reset via the `iat` claim. |
 | Authorisation | `backend/app/routers/deps.py` (`authorize_applicant_access`) | Every applicant-scoped endpoint checks ownership; a student only ever sees their own data. |
-| Credits | `backend/app/core/credit_service.py` | `check_eligibility()` before the work, `spend_credits()` only after success, refund on failure. |
+| Credits | `backend/app/core/credit_service.py` | `check_eligibility()` before the work, then `charge_for_success()` (persist first) or `charge_for_attempt()` (charge first, refund on failure); never call `spend_credits()` directly. |
 | AI calls | `backend/app/core/llm_router.py` | One provider per call, exactly one attempt, raises on failure; callers own their fallback. Paced by `core/rate_limiter.py`. |
 | Rate limiting | `backend/app/routers/deps.py`, `backend/app/core/rate_limiter.py` | Two different limits: an in-process HTTP throttle (single instance only) and a DB-backed AI pacer plus circuit breaker shared across instances. |
 | File storage | `backend/app/core/storage.py` | `STORAGE_BACKEND` selects local disk or Cloud Storage behind one interface. |
@@ -123,10 +125,11 @@ Stated here once so no future document implies otherwise:
 
 - **No CI.** The pytest and Vitest commands in [testing.md](../operations/testing.md) are
   the release check, run by a person.
-- **No migration chain.** The schema is created by `Base.metadata.create_all` at boot; the
-  demo file is rebuilt with `backend/scripts/seed_demo_db.py` rather than migrated.
 - **No Postgres in this profile** — and no vector column. Embeddings are stored as JSON.
-- **No RAG layer**, no employer portal, no mentor network, and no live/WebSocket interview.
+  Schema changes are versioned with Alembic (SQLite batch mode); the demo file is seeded through
+  the same migration chain by `backend/scripts/seed_demo_db.py`.
+- **No RAG layer**, no employer portal, no mentor network, and no WebSocket transport (the
+  live interview streams over SSE instead).
   The admin surface is real but narrow: three pages (`/admin/dashboard`, `/admin/users`,
   `/admin/jobs`) over the `/api/admin/*` routes. Per-feature truth is in
   [status.md](../reference/status.md).

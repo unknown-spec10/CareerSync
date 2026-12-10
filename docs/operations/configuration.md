@@ -145,7 +145,7 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | `OPENCODE_API_KEY` | `(empty)` | `[degrades]` Credential for every chat/explanation call. Empty → startup logs a warning, and each call raises `ValueError: OpenCode API key is not configured.` Those features degrade or fail (see below). |
 | `OPENCODE_API_BASE_URL` | `https://opencode.ai/zen/v1` | Base URL; the chat endpoint is `{base without trailing slash}/chat/completions`. Point it at a gateway or a mock server. |
 | `OPENCODE_CHAT_MODEL` | `deepseek-v4.1-flash` | Used only when `MODEL_CHAT_*_NAME`/`MODEL_EXPLAIN_*_NAME` is empty while the provider is `opencode`; with the shipped defaults the slot name wins. |
-| `OPENCODE_DISABLE_REASONING` | `False` | When true, adds `"reasoning_effort": "none"` to the request body. The demo deploy sets `true`: reasoning models on the gateway can spend the whole `max_tokens` budget on `reasoning_content` and return empty content, which the adapter treats as a failed call. |
+| `OPENCODE_DISABLE_REASONING` | `True` | Adds `"reasoning_effort": "none"` to the request body. Default is `True` so local dev, tests and the Cloud Run deploy agree; setting it to `false` is the explicit opt-in that re-enables reasoning. Reasoning models on the gateway can spend the whole `max_tokens` budget on `reasoning_content` and return empty content; the router now logs the reasoning-token count and raises an explicit error when that happens. |
 | `MODEL_CHAT_PRIMARY_PROVIDER` | `opencode` | Adapter for `capability="chat"`. Must be a registered adapter (`groq` or `opencode`), otherwise the router raises `Unknown provider`. |
 | `MODEL_CHAT_PRIMARY_NAME` | `deepseek-v4.1-flash` | Model string sent with chat requests. |
 | `MODEL_EXPLAIN_PRIMARY_PROVIDER` | `opencode` | Adapter for `capability="explanation"` (recommendation explanations). |
@@ -154,7 +154,21 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | `MODEL_STT_NAME` | `(empty)` | Empty → `GROQ_STT_MODEL` is used. |
 | `GROQ_API_KEY` | unset | `[degrades]` Speech-to-text only (there are no Groq chat keys in this build). Missing → transcription raises `Groq API key is not configured.` |
 | `GROQ_STT_MODEL` | `whisper-large-v3` | Default Whisper model when `MODEL_STT_NAME` is empty. |
-| `LLM_MAX_CALLS_PER_DAY` | `0` | Process-wide ceiling on outbound LLM calls per calendar day; `0` = unlimited. Exceeding it raises `LLMCallBudgetExceeded` instead of spending. The counter is in memory, so it resets on restart. |
+| `LLM_MAX_CALLS_PER_DAY` | `0` | Durable ceiling on outbound LLM calls per UTC day; `0` = unlimited. The counter lives in the `llm_call_budget` table and is consumed with a conditional UPDATE, so it survives cold starts and is shared by every instance. Exceeding it (or losing the database) raises `LLMCallBudgetExceeded` instead of spending. The Cloud Run deploy sets `800` (one live interview session uses ~30–35 calls); rows older than 7 days are pruned at startup. |
+| `RUNNER_URL` | `(empty)` | `[degrades]` Base URL of the cadence-runner code-execution service. Empty (the Phase 1 default) disables execution: `POST /api/live-interview/{id}/execute` answers 503, the UI hides Run, and debrief grading skips execution grounding. Set only when a runner service is deployed. |
+| `RUNNER_TOKEN` | `(empty)` | Shared secret sent as `X-Runner-Token` to the runner when set. The Cloud Run phase replaces this with an OIDC ID token. |
+| `RUNNER_TIMEOUT_SECONDS` | `30.0` | Wall-clock ceiling for one runner call (connect timeout is 5s). |
+
+---
+
+## LLM input truncation
+
+`AI_INPUT_CONFIG` in `backend/app/config.py` is a code block, not an environment setting.
+`truncate_for_llm()` in `backend/app/utils.py` applies it before chat calls.
+
+| Key | Default | Effect |
+|---|---|---|
+| `interview_answer_max_chars` | `1000` | Legacy written-flow prompt truncation (retired with that flow at the Phase 5 cutover; the live engine caps injected code at 2000 chars in `backend/app/live_interview/prompts.py` instead). Kept in `AI_INPUT_CONFIG` for any remaining `truncate_for_llm` callers. |
 
 ---
 
@@ -212,7 +226,8 @@ Cloud Run edit cannot alter pricing.
 
 | Key | Value | Meaning |
 |---|---|---|
-| `FULL_MOCK_INTERVIEW_COST` | 10 | Credits per full mock interview (the default; a session is charged as its requested question count) |
+| `FULL_MOCK_INTERVIEW_COST` | 10 | Eligibility-map cost for the `full_interview` activity when no custom cost is passed (`credit_service.check_eligibility`); the live engine charges `LIVE_INTERVIEW_COST` instead |
+| `LIVE_INTERVIEW_COST` | 10 | Flat credits charged once at live-session create (`backend/app/live_interview/sessions.py`); CREATED/ACTIVE reuse never re-charges, and turns/copilot are unmetered |
 | `LEARNING_PATH_GENERATION_COST` | 10 | Credits per learning path |
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
@@ -222,11 +237,18 @@ Cloud Run edit cannot alter pricing.
 | `MAX_FULL_INTERVIEWS_PER_WEEK` | 4 | Session cap |
 | `FULL_MOCK_TOKEN_BUDGET` | 5000 | Target tokens per full interview |
 
-`INTERVIEW_CONFIG_V2` and `INTERVIEW_LIMITS` in the same module are likewise constants:
-3 session starts per day, 30 answer evaluations per day, SSE stream timeout 120 s, reserve
-pool 3, and the adaptive-difficulty thresholds. None of them are environment-driven. The v1
-`INTERVIEW_CONFIG` block (MCQ counts, passing score, micro-session length) was deleted along
-with the other configuration for flows this build does not have.
+`INTERVIEW_LIMITS` (same module) is likewise a constant block; only its `SESSION_START_*`
+keys are read today (3 starts/day over a 300 s window, in `live_interview/limiter.py`).
+The remaining `ANSWER_SUBMIT_*` keys are retired written-flow leftovers with no readers.
+`INTERVIEW_CONFIG_V2` keeps only its YouTube cache keys (`YOUTUBE_CACHE_TTL_DAYS`,
+`YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES`, read by `app/learning/discovery.py`) in active use;
+its reserve-pool/adaptive/eval-backoff keys likewise have no readers.
+`LIVE_INTERVIEW_CONFIG` carries the live engine's tuning: 2700 s default duration, 2 s
+turn/copilot pacing, 200 turns per session, debrief 4000 tokens / 120 s, SSE 120 s with a
+15 s heartbeat (see [interview.md](../architecture/interview.md)). None of these blocks are
+environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
+micro-session length) was deleted along with the other configuration for flows this build
+does not have.
 
 ---
 
@@ -311,7 +333,7 @@ Notes:
 | `DB_BACKEND=sqlite` | Import fails: `Missing PostgreSQL configuration: PG_HOST, PG_USER, PG_DB` (no fields) or `ModuleNotFoundError: psycopg2` (fields set) | `backend/app/config.py`, `backend/app/db/helpers.py` |
 | `SECRET_KEY` under 32 chars, production | Startup aborts with `Critical environment variables missing or invalid`; revision never becomes ready | `backend/app/routers/deps.py`, `backend/app/auth.py` |
 | `SECRET_KEY` under 32 chars, development | Boots with a per-boot key; every restart invalidates all sessions; one warning line | `backend/app/auth.py` |
-| `OPENCODE_API_KEY` | Chat/explanation raise; interview questions come from the static fallback bank; explanations become `offline_fallback`; endpoints without a fallback return 5xx | `backend/app/core/llm_router.py`, `backend/app/interview/generator.py`, `backend/app/recommendation/explainer.py` |
+| `OPENCODE_API_KEY` | Chat/explanation raise; live interviewer/copilot/debrief calls fail cleanly (SSE error frame / retryable debrief); explanations become `offline_fallback`; endpoints without a fallback return 5xx | `backend/app/core/llm_router.py`, `backend/app/live_interview/turns.py`, `backend/app/live_interview/debrief.py`, `backend/app/recommendation/explainer.py` |
 | `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No verification or reset mail; codes are generated and stored but never delivered; API still answers success | `backend/app/email_verification.py` |
 | Web origin missing from `CORS_ORIGINS` | Browser blocks every `/api` call (preflight rejected); `curl` and server-side calls still work | `backend/app/main.py` |
 | `BACKEND_URL` wrong or with a trailing slash | Google returns `redirect_uri_mismatch` (`//api/auth/google/callback`) | `backend/app/routers/auth/oauth.py` |

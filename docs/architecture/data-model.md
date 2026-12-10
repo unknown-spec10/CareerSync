@@ -1,12 +1,12 @@
 # Data model
 
-> Scope: the 29 SQLAlchemy tables, how they are grouped and linked, the identifier and visibility rules that actually bite, and how the demo SQLite store differs from the Postgres profile. Source of truth: `backend/app/db/core.py`, `backend/app/db/jobs.py`, `backend/app/db/resume_models.py`, `backend/app/db/helpers.py`, `backend/app/config.py`.
+> Scope: the 33 SQLAlchemy tables, how they are grouped and linked, the identifier and visibility rules that actually bite, and how the demo SQLite store differs from the Postgres profile. Source of truth: `backend/app/db/core.py`, `backend/app/db/jobs.py`, `backend/app/db/resume_models.py`, `backend/app/db/live_interview.py`, `backend/app/db/helpers.py`, `backend/alembic/`, `backend/app/config.py`.
 
 ## Responsibilities
 
 - Define every table once, in domain modules that share one `Base` (`backend/app/db/base.py`), so no table is declared twice.
 - Build the engine and session factory from settings, for either a single SQLite file or a Postgres DSN.
-- Create the schema at boot from the models — this checkout has no migration tool, so the models are the schema.
+- Define the schema through the models plus Alembic revisions; the container entrypoint migrates, and startup only verifies the stamped head.
 - Expose one helper for "publicly visible job" filters so listings and recommendations cannot drift apart.
 
 ## File map
@@ -17,9 +17,10 @@
 | `backend/app/db/core.py` | `User`, `Applicant`, `Upload`, `Employer`, `AuditLog`, `SecurityAttempt`, `SystemConfiguration` |
 | `backend/app/db/jobs.py` | `Job`, `JobMetadata`, `JobRecommendation`, `JobApplication`, `JobEmbedding`, `JobEmbeddingsCache`, `UserFeedback`, `HumanReview` |
 | `backend/app/db/resume_models.py` | `LLMParsedRecord`, `ApplicantEmbedding`, `CanonicalSkill` |
-| `backend/app/db/interview.py` | Sessions/questions/answers, schedules, feedback, `SkillAssessment`, `LearningPath` |
+| `backend/app/db/interview.py` | Retired written-flow sessions/questions/answers (kept, no new rows), and `LearningPath` |
+| `backend/app/db/live_interview.py` | `LiveProblem`, `LiveSession`, `LiveTurn`, `LiveSessionEvent`, `LiveDebrief` (plain `String` status, callable `default=dict` JSON — see [interview.md](interview.md)) |
 | `backend/app/db/credits.py` | `CreditAccount`, `CreditTransaction`, `CreditUsageStats` |
-| `backend/app/db/rate_limit.py` | `RateLimitState` — shared AI limiter / circuit-breaker state |
+| `backend/app/db/rate_limit.py` | `RateLimitState` (shared AI limiter / circuit-breaker state) and `LlmCallBudget` (durable daily LLM-call counter) |
 | `backend/app/db/helpers.py` | `engine`, `SessionLocal`, `init_db()`, `active_job_criteria()` |
 | `backend/app/db/__init__.py` | Re-exports every model and helper; import from the package, never from submodules |
 | `backend/app/config.py` | DSN construction (`DB_BACKEND`, `SQLITE_PATH`, `PG_*`, `DATABASE_URL`) |
@@ -30,10 +31,10 @@
 
 1. **Vector type selection** — `backend/app/db/base.py` reads the raw `DB_BACKEND` environment variable at import time. With `DB_BACKEND=sqlite` it refuses pgvector and returns `Column(JSON)` from `_vector_column()`; otherwise it tries `pgvector.sqlalchemy.Vector` and falls back to `JSON` with a warning if the binding is missing. Embeddings are 384-dimensional (`LOCAL_EMBEDDING_DIM`, the local ONNX MiniLM model).
 2. **DSN construction** — after `Settings()` loads, `backend/app/config.py` normalizes `DATABASE_URL` onto `PG_DSN`, rewrites `postgres://` and `postgresql://` to `postgresql+psycopg2://`, and detects `IS_SUPABASE` from the host. Then `DB_BACKEND=sqlite` replaces the DSN with `sqlite:///{SQLITE_PATH}`; the Postgres branch requires `PG_DSN` or `PG_HOST` + `PG_USER` + `PG_DB` and raises at import otherwise.
-3. **Engine** — `backend/app/db/helpers.py` creates the engine once. The SQLite branch adds `check_same_thread=False` and an event listener that sets `PRAGMA journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON` — without the last one, `ondelete='CASCADE'` would be inert. The Postgres branch sets `pool_size`/`max_overflow`/`pool_timeout`/`pool_recycle` from settings and `pool_pre_ping=True`.
-4. **Schema at boot** — `main.startup_event()` calls `init_db()` (`Base.metadata.create_all`), so on SQLite the whole schema comes from the models. It then calls `ensure_schema_shims()` in `backend/app/db/helpers.py`, which applies eleven repair statements, each in its own transaction and each failure swallowed: `ALTER TABLE users ADD COLUMN login_method` / `login_subject` for the columns added after the baked snapshot; `DROP INDEX IF EXISTS ix_uploads_file_hash` and `CREATE UNIQUE INDEX IF NOT EXISTS uq_uploads_applicant_file_hash ON uploads (applicant_id, file_hash)` to re-scope upload uniqueness; and `DROP TABLE IF EXISTS resume_parsed` / `embeddings_index` for the two tables the models no longer define. `create_all()` never alters an existing table or index, and never removes an obsolete one, so this shim is the only repair path for a database that predates a model change — there is no migration chain.
-5. **Demo seed** — `backend/scripts/seed_demo_db.py` reads Postgres through `PG_*`, creates the SQLite schema, and copies parent-first so the slice stays referentially coherent: `users` → `applicants` → `employers` → `canonical_skills` → `jobs` → `job_metadata` → `credit_accounts` → `credit_transactions` → `uploads` → `llm_parsed_records` → `job_applications` → `job_recommendations` → `interview_sessions` → `interview_questions` → `interview_answers` → `audit_logs` → `system_configurations` (17 tables, `SEED_ROWS` per table, default 20). Embedding tables are skipped because they would need pgvector on both sides. Finally `normalize_demo_data()` forces every job to `status='approved'` with a future `expires_at` and staggered `created_at`, otherwise every copied job would already be expired and the listing empty.
-6. **Container start** — `backend/docker-entrypoint.py` copies `/app/demo.db` (read-only in the image) to `SQLITE_PATH` (`/tmp/careersync.db`) before the app starts, so writes land on the instance's ephemeral disk.
+3. **Engine** — `backend/app/db/helpers.py` creates the engine once. The SQLite branch adds `check_same_thread=False`, a 10 + 20 connection pool with a 5 s checkout timeout (sized for Starlette's 40-thread sync-handler pool so a burst fails fast instead of freezing the event loop), and an event listener that sets `PRAGMA journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON` — without the last one, `ondelete='CASCADE'` would be inert — plus `busy_timeout=10000` and `temp_store=MEMORY`. `wal_autocheckpoint=0` is set only when `LITESTREAM_REPLICA_URL` is configured: Litestream owns checkpointing, but without a replicator the WAL would grow unbounded. The Postgres branch sets `pool_size`/`max_overflow`/`pool_timeout`/`pool_recycle` from settings and `pool_pre_ping=True`.
+4. **Schema** — Alembic owns it. `backend/alembic/versions/0001_initial_schema.py` is the baseline snapshot; `0002` adds the credit idempotency column/index, `0003` the unrecognized-skills queue, `0004` the durable LLM-call budget, `0005` the learning-path `generation_source`, and `0006` the five live-interview tables. `backend/alembic/env.py` reads the same `settings.PG_DSN` the app uses and enables `render_as_batch=True` for SQLite. The container entrypoint runs `app.db.alembic_bootstrap`: a blank file upgrades, a stamped file upgrades from its revision, and a pre-Alembic baked/replicated file is converged once, stamped at `0001`, then upgraded. `main.lifespan` only calls `verify_schema_at_head()`; `ensure_schema_shims()` survives as the one-time legacy convergence and is not called on every boot.
+5. **Demo seed** — `backend/scripts/seed_demo_db.py` reads Postgres through `PG_*`, brings the SQLite target to the Alembic head, and copies parent-first so the slice stays referentially coherent: `users` → `applicants` → `employers` → `canonical_skills` → `jobs` → `job_metadata` → `credit_accounts` → `credit_transactions` → `uploads` → `llm_parsed_records` → `job_applications` → `job_recommendations` → `interview_sessions` → `interview_questions` → `interview_answers` → `audit_logs` → `system_configurations` (17 tables, `SEED_ROWS` per table, default 20). Embedding tables are skipped because they would need pgvector on both sides. The live-interview problem bank is code-sourced rather than copied, so the seeder finishes by calling `seed_live_problems()` (`backend/scripts/seed_demo_db.py`) to upsert `live_problems` from `backend/app/live_interview/problems.py`. Finally `normalize_demo_data()` forces every job to `status='approved'` with a future `expires_at` and staggered `created_at`, otherwise every copied job would already be expired and the listing empty.
+6. **Container start** — `backend/docker-entrypoint.py` copies `/app/demo.db` (read-only in the image) to `SQLITE_PATH` (`/tmp/careersync.db`), then runs the Alembic bootstrap before uvicorn, so writes land on the instance's ephemeral disk against the current schema.
 7. **Request time** — `routers/deps.get_db()` yields a `SessionLocal()`; background workers open their own session and close it in `finally`. Every model is reachable from the `backend/app/db/__init__.py` re-exports.
 
 ## Configuration
@@ -49,7 +50,7 @@
 
 ## Contracts & invariants
 
-**The 26 tables, by domain.** Accounts (6): `users`, `applicants`, `employers`, `audit_logs`, `security_attempts`, `system_configurations`. Resume/parsing (3): `uploads`, `llm_parsed_records`, `canonical_skills`. Jobs (6): `jobs`, `job_metadata`, `job_recommendations`, `job_applications`, `user_feedback`, `human_reviews`. Credits (3): `credit_accounts`, `credit_transactions`, `credit_usage_stats`. Interview (6): `interview_sessions`, `interview_questions`, `interview_answers`, `interview_schedules`, `interview_feedbacks`, `skill_assessments`. Learning (1): `learning_paths`. Embeddings (3): `applicant_embeddings`, `job_embeddings`, `job_embeddings_cache`. Rate limiting (1): `rate_limit_state`.
+**The 33 tables, by domain.** Accounts (6): `users`, `applicants`, `employers`, `audit_logs`, `security_attempts`, `system_configurations`. Resume/parsing (4): `uploads`, `llm_parsed_records`, `canonical_skills`, `unrecognized_skills_queue`. Jobs (6): `jobs`, `job_metadata`, `job_recommendations`, `job_applications`, `user_feedback`, `human_reviews`. Credits (3): `credit_accounts`, `credit_transactions`, `credit_usage_stats`. Interview, retired written flow (3): `interview_sessions`, `interview_questions`, `interview_answers`. Live interview (5): `live_problems`, `live_sessions`, `live_turns`, `live_session_events`, `live_debriefs`. Learning (1): `learning_paths`. Embeddings (3): `applicant_embeddings`, `job_embeddings`, `job_embeddings_cache`. Rate limiting / budgets (2): `rate_limit_state`, `llm_call_budget`.
 
 | Table | Key columns and foreign keys |
 |---|---|
@@ -71,12 +72,18 @@
 | `interview_sessions` | `String(36)` UUID PK; `applicant_id` FK; `status` enum `active/completed/abandoned` |
 | `interview_questions` | UUID PK; `session_id` FK; `order_index`, `is_reserve` |
 | `interview_answers` | UUID PK; `session_id` and `question_id` FKs; unique `(session_id, question_id)`; `status` enum |
-| `learning_paths` | int PK; `applicant_id` FK; `job_id` FK (SET NULL); `skill_gaps` JSON; `status` enum `active/in_progress/completed` |
-| `applicant_embeddings` | int PK; `applicant_id` FK; unique `(applicant_id, embedding_model)`; 384-dim vector |
+| `live_problems` | `id` is the slug PK (string); `statement`/`difficulty`/`duration_sec`; `starter_code` and `test_harness` JSON (`default=dict`), seeded from code |
+| `live_sessions` | UUID PK; `applicant_id` FK (CASCADE); `problem_id` FK; plain-`String` `status` (`created/active/evaluating/ready/abandoned`); `notepad` JSON mutated only via `edit_notepad`; nullable `overall_score` (0.0–1.0 once READY) |
+| `live_turns` | int PK; `session_id` FK (CASCADE); `role` plain string (`candidate/interviewer`); `text`; `ts` |
+| `live_session_events` | int PK; `session_id` FK (CASCADE); `type` (e.g. `CODE_SNAPSHOT`, `AI_ASSIST_USED`, `CODE_RUN`); `payload` JSON |
+| `live_debriefs` | `session_id` PK and FK (CASCADE, one per session); `payload` JSON — rubric payload, or an `{"error", "_eval_attempts"}` retry row while grading is retryable |
+| `learning_paths` | int PK; `applicant_id` FK; `job_id` FK (SET NULL); `source_session_id` (unique index); `skill_gaps` JSON (pure skill → level map); `is_deleted` / `deleted_at` soft-delete columns; `status` enum `active/in_progress/completed` |
+| `applicant_embeddings` | int PK; `applicant_id` FK; unique `(applicant_id, embedding_model)` is variant uniqueness — `embedding_model` is the cache variant (`document` / `_skills`), not a model name; 384-dim vector |
 | `job_embeddings` | int PK; `job_id` unique FK; 384-dim vector |
 | `job_embeddings_cache` | composite PK `(job_id, source_hash)`; 384-dim vector |
 | `rate_limit_state` | `name` string PK; timestamps as float; circuit state string |
-| `security_attempts` | int PK; `attempt_key` (`verify:<email>`, `reset:<ip>`, `forgot:<email>`) + `created_at` index |
+| `llm_call_budget` | `day` `String(10)` PK (UTC date); `calls`; `updated_at`; the durable `LLM_MAX_CALLS_PER_DAY` counter |
+| `security_attempts` | int PK; `attempt_key` (`verify:<email>`, `reset:<ip>`, `reset:account-email:<email>`, `forgot:<email>`, `resend:<email>`, `login:<email>`, `change-password:<id>`) + `created_at` index |
 
 **One row per owner, not per attempt.** `llm_parsed_records.applicant_id` is the primary key, `credit_accounts.applicant_id` and `credit_usage_stats.account_id` are `unique`, and `credit_accounts -> credit_usage_stats` is one-to-one. A re-parse overwrites; a second credit account for the same applicant fails.
 
@@ -96,21 +103,21 @@
 | Concern | SQLite demo | Postgres profile |
 |---|---|---|
 | Embedding columns | `JSON` lists (no ANN index, similarity computed in Python) | `VECTOR(384)` via `_TolerantVector` |
-| Enums | `Enum(...)` is stored as plain `VARCHAR` (SQLAlchemy 2.x emits no native type and no constraint by default) | 15 native enum types (`user_role`, `file_type`, `work_type`, `job_status`, `job_rec_status`, `job_app_status`, `transaction_type`, `activity_type`, `interview_session_status_v2`, `answer_eval_status`, `assessment_type`, `proficiency`, `path_source`, `path_status`, `hiring_decision`) |
-| Schema changes | Rebuild the file, or the startup `ALTER TABLE` shim | Same — `create_all` plus the shim |
+| Enums | `Enum(...)` is stored as plain `VARCHAR` (SQLAlchemy 2.x emits no native type and no constraint) | **No native enum types in this profile.** The demo schema is SQLite and compiling `users` yields `role VARCHAR(8)`; the models declare `Enum(..., name=...)`, which only a Postgres deployment would materialise as database types |
+| Schema changes | Alembic revision (SQLite batch mode); entrypoint migrates | Same Alembic chain against the Postgres DSN |
 | Durability | `/tmp` copy, reset when the instance recycles | Managed database |
 
-**Schema creation, not migration.** `init_db()` is the only schema-creating step: `Base.metadata.create_all(bind=engine)`. Adding a column to a model changes nothing in an existing database, which is why `backend/data/demo.db` is rebuilt by the seed script and why new columns and re-scoped indexes need a statement in `ensure_schema_shims()` or a fresh file.
+**Schema creation is a migration.** A model change lands with an Alembic revision; `create_all` is now only test/script scaffolding. The baked `backend/data/demo.db` and any Litestream replica carry no `alembic_version`, so the first boot after the upgrade converges them once and stamps `0001` before applying the later revisions (`0002`–`0006`).
 
 ## Known gaps
 
 - ~~`resume_parsed` and `embeddings_index` were inert~~ — **removed.** The models are deleted,
-  and `ensure_schema_shims()` drops both tables at startup, so the baked file and any restored
-  replica converge on the 29-table schema.
-- ~~`interview_schedules`, `interview_feedbacks`, `skill_assessments` have no route that reads or writes them~~ — **removed**: no reader or writer existed anywhere, so the models, their exports and the `Applicant.skill_assessments` relationship are deleted, and `ensure_schema_shims` drops the tables (child first) so an existing `/tmp` database and its Litestream replica converge. The schema is now 26 tables; they exist as models, re-exports, and Pydantic shapes only.
+  and the one-time legacy convergence drops both tables, so the baked file and any restored
+  replica converge on the 33-table schema.
+- ~~`interview_schedules`, `interview_feedbacks`, `skill_assessments` have no route that reads or writes them~~ — **removed**: no reader or writer existed anywhere, so the models, their exports and the `Applicant.skill_assessments` relationship are deleted, and the one-time legacy convergence drops the tables (child first) so an existing `/tmp` database and its Litestream replica converge. The schema is now 33 tables (28 + the five live-interview tables); the only leftovers are two unreferenced Pydantic classes in `backend/app/schemas.py` (`SkillAssessmentCreate`, `SkillAssessmentResponse`).
 - `applicants.user_id` is nullable, so an applicant row can exist with no owning account (and no one can pass ownership checks on it). A **partial unique index** (`uq_applicants_user_id`, `WHERE user_id IS NOT NULL`) now prevents two profiles for one user: it is declared on the model, so `create_all` creates it on a fresh database, and `ensure_schema_shims()` creates it on an existing one. `latest_applicant_for_user()` in `backend/app/db/helpers.py` is the single resolver for "this user's applicant" — before it existed, fourteen call sites disagreed about which row to take.
-- Deleting a user that has an employer profile is refused while the employer owns jobs (`409`, `backend/app/routers/admin.py`). `Employer.jobs` no longer cascades at the ORM level, because deleting a job cascades on to every applicant's `job_applications` and `job_recommendations` rows — other users' data.
-- There is no migration tool. A column added to a model is absent from an existing SQLite file until it is rebuilt or `ensure_schema_shims()` covers it.
+- Deleting a user is refused while it still owns data. An employer is refused while it owns job listings (`409`, `backend/app/routers/admin.py`), and `Employer.jobs` no longer cascades at the ORM level, because deleting a job cascades on to every applicant's `job_applications` and `job_recommendations` rows — other users' data. An applicant is refused while it owns applications, recommendations, uploads, interviews, learning paths, a credit account/transactions or audit entries; the error names the counts, and only the explicit `force=true` query flag performs that cascade. See [test_admin_delete_cascade.py](../../backend/tests/test_admin_delete_cascade.py).
+- A column added to a model is absent from an existing SQLite file until the Alembic revision is applied; the entrypoint does that on boot. The legacy shim exists only for a file that predates `alembic_version`.
 - The demo store is ephemeral: `backend/docker-entrypoint.py` copies the baked SQLite file to `/tmp`, and writes are lost when the instance recycles.
 - `uploads.file_hash` is unique per applicant, not globally: identical bytes are a legitimate upload by a different applicant, while a duplicate for the same applicant is rejected by the `uq_uploads_applicant_file_hash` index. The index is created by `ensure_schema_shims()` at startup because there is no migration chain to repair an existing database.
 
@@ -118,8 +125,8 @@
 
 | Task | File |
 |---|---|
-| Add or change a table or column | the matching module in `backend/app/db/`, then re-export it from `backend/app/db/__init__.py` |
-| Change an index, constraint, or FK cascade | the model's `__table_args__` in the same module; an index on a table that already exists also needs a statement in `ensure_schema_shims()` (`backend/app/db/helpers.py`) |
+| Add or change a table or column | the matching module in `backend/app/db/`, re-export it from `backend/app/db/__init__.py`, and add an Alembic revision under `backend/alembic/versions/` |
+| Change an index, constraint, or FK cascade | the model's `__table_args__` in the same module plus an Alembic revision; `render_as_batch=True` handles SQLite's `ALTER TABLE` limits |
 | Change how the DSN is built | `backend/app/config.py` (below the `Settings` class) |
 | Change pool or pragma behaviour | `backend/app/db/helpers.py` |
 | Change what the demo database contains | `backend/scripts/seed_demo_db.py` |

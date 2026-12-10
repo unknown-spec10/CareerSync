@@ -110,7 +110,8 @@ The last three are overridable at compose time through `LOCAL_API_URL`, `LOCAL_C
 and `LOCAL_FRONTEND_URL`.
 
 The backend image bakes `backend/data/demo.db` in as `/app/demo.db`; on first boot
-`backend/docker-entrypoint.py` copies it to `/tmp/careersync.db`. So you log in with whatever
+`backend/docker-entrypoint.py` copies it to `/tmp/careersync.db` and runs the Alembic bootstrap.
+So you log in with whatever
 password that file carries. To set one, do it before building — `scripts/` is excluded from the
 image (`backend/.dockerignore`), so the script cannot run inside the container:
 
@@ -146,6 +147,7 @@ On Cloud Run the deployed service sets it to `False` and parses inline.
 
 | Task | Command |
 |---|---|
+| Prepare/migrate the database | `python -m app.db.alembic_bootstrap` (from `backend/`; first run or after a pull that adds a revision) |
 | Start the API | `uvicorn app.main:app --reload --port 8000` (from `backend/`) |
 | Start the web dev server | `npm run dev` (from `frontend/`, port 3000) |
 | Start both containers | `docker compose -f docker-compose.local.yml up` |
@@ -157,8 +159,9 @@ On Cloud Run the deployed service sets it to `False` and parses inline.
 | Run the test suites | see [testing.md](testing.md) |
 
 `/health` and `/api/health` return `{"status":"ok"}` without touching the database.
-`/health/deep` and `/api/health/deep` run one `SELECT 1` plus a storage probe, answer `503`
-with `"status":"degraded"` when either fails, and cache the answer for 30 seconds.
+`/health/deep` and `/api/health/deep` run one `SELECT 1`, a storage probe, an
+`alembic_version`/head check, and (on SQLite) a WAL/free-space probe, answer `503` with
+`"status":"degraded"` when any fails, and cache the answer for 30 seconds.
 
 ## What runs where
 
@@ -166,8 +169,10 @@ with `"status":"degraded"` when either fails, and cache the answer for 30 second
   worker; the venv path adds `--reload`.
 - **Web.** Vite's dev server on 3000, proxying to the API; or nginx on 8080 serving the built
   bundle that compose publishes on 8090.
-- **Database.** The single SQLite file named by `SQLITE_PATH`. The schema is created from the
-  models at startup (`backend/app/db/helpers.py`); this profile has no migrations.
+- **Database.** The single SQLite file named by `SQLITE_PATH`. The schema is versioned with
+  Alembic (`backend/alembic/`); run `python -m app.db.alembic_bootstrap` once before the first
+  `uvicorn`, and again after a pull that adds a revision. The container entrypoint does this
+  automatically.
 - **Uploads.** `FILE_STORAGE_PATH`. The venv defaults to `data/raw_files` in the repository;
   compose writes to the `careersync_uploads` volume.
 - **Not started locally.** Postgres and Litestream. There is no task queue either: dispatch

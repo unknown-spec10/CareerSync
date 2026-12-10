@@ -6,31 +6,12 @@ Every HTTP route this service exposes, extracted from the router decorators in
 `backend/app/`. Paths are the full mounted paths; handlers live in the file recorded in
 [architecture/backend.md](../architecture/backend.md).
 
-`Auth` is read from the handler's dependency: `user` requires a valid bearer token,
-`admin` requires an admin role, `-` is public.
+`Auth` is read from the handler's dependency: `user` requires a valid bearer token and,
+where the handler declares `require_role("student")`, the student role; `admin` requires an
+admin role; `-` is public (the interview abandon beacon is authorised by an HMAC query token).
 
 Routes are verified against the code by `pytest tests/test_docs.py`, so this file cannot
 silently drift.
-
-## Interview
-
-| Method | Path | Handler | Auth |
-|---|---|---|---|
-| `POST` | `/api/interview/abandon-beacon/{session_id}` | `abandon_session_beacon` | - |
-| `POST` | `/api/interview/abandon/{session_id}` | `abandon_session` | user |
-| `GET` | `/api/interview/active-session` | `check_active_session` | user |
-| `POST` | `/api/interview/answer` | `submit_answer` | user |
-| `GET` | `/api/interview/candidate-intelligence` | `get_student_candidate_intelligence` | user |
-| `GET` | `/api/interview/feedback/{question_id}` | `stream_feedback_endpoint` | user |
-| `POST` | `/api/interview/finish/{session_id}` | `finish_interview` | user |
-| `GET` | `/api/interview/hint/{answer_id}` | `stream_hint_endpoint` | user |
-| `GET` | `/api/interview/history` | `get_interview_history` | user |
-| `GET` | `/api/interview/results/{session_id}` | `get_results` | user |
-| `GET` | `/api/interview/session/{session_id}` | `get_session_state` | user |
-| `GET` | `/api/interview/session/{session_id}/questions` | `get_session_questions` | user |
-| `GET` | `/api/interview/skill-gap-analysis/{session_id}` | `skill_gap_analysis_endpoint` | user |
-| `POST` | `/api/interview/start` | `start_interview` | user |
-| `POST` | `/api/interview/transcribe` | `transcribe_audio` | user |
 
 ## Learning paths
 
@@ -106,7 +87,7 @@ silently drift.
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
-| `GET` | `/api/media/avatar/{user_id}` | `get_avatar` | user |
+| `GET` | `/api/media/avatar/{user_id}` | `get_avatar` | - |
 
 ## Static files
 
@@ -152,6 +133,27 @@ silently drift.
 | `GET` | `/health` | `health_check` | - |
 | `GET` | `/health/deep` | `health_deep` | - |
 
+## Other
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/interview/ai-guru` | `get_ai_guru_legacy` | user |
+| `POST` | `/api/interview/transcribe` | `transcribe_audio` | user |
+| `GET` | `/api/live-interview/active` | `get_active_session` | user |
+| `GET` | `/api/live-interview/ai-guru` | `get_ai_guru` | user |
+| `GET` | `/api/live-interview/history` | `get_live_history` | user |
+| `GET` | `/api/live-interview/problems` | `list_problems` | user |
+| `POST` | `/api/live-interview/sessions` | `create_session` | user |
+| `POST` | `/api/live-interview/{session_id}/abandon` | `abandon_session` | user |
+| `POST` | `/api/live-interview/{session_id}/copilot` | `copilot` | user |
+| `GET` | `/api/live-interview/{session_id}/debrief` | `get_debrief` | user |
+| `POST` | `/api/live-interview/{session_id}/end` | `end_session` | user |
+| `POST` | `/api/live-interview/{session_id}/events` | `post_events` | user |
+| `POST` | `/api/live-interview/{session_id}/execute` | `execute_code` | user |
+| `POST` | `/api/live-interview/{session_id}/retry-eval` | `retry_evaluation` | user |
+| `POST` | `/api/live-interview/{session_id}/start` | `start_session` | user |
+| `POST` | `/api/live-interview/{session_id}/turn` | `interviewer_turn` | user |
+
 ---
 
-**75 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**76 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

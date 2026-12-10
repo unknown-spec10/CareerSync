@@ -19,7 +19,7 @@ git history; porting a change between them is a file copy.
 |---|---|
 | Resume parsing | Fully offline rule-based pipeline. No LLM, no network, no provider key needed. |
 | Job matching | Staged retrieval → ranking → reranking over approved, unexpired jobs, with a 24-hour refresh cooldown. |
-| Mock interviews | Question generation, answer evaluation, streamed hints and feedback, with a question-bank fallback when the provider is down. |
+| Live mock interviews | Voice-first live coding sessions: a deterministic interviewer streamed over SSE (coach-mode copilot, silent code/telemetry snapshots), with a poll-graded debrief; code execution stays disabled until a runner service is configured. |
 | Learning paths | Skill gaps from an interview become a roadmap; videos come from the YouTube Data API when a key is present. |
 | Credits | Premium features are metered; spends are atomic and refunded on failure. |
 
@@ -48,6 +48,7 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python -m app.db.alembic_bootstrap   # once per database; the container entrypoint does it
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -82,7 +83,7 @@ tables, so it is a no-op on an already-populated file. Dev-only either way.
 | Endpoint | Meaning |
 |---|---|
 | `GET /health` | Static OK. Platform probes use this so they never flap. |
-| `GET /health/deep` | Database round trip plus storage probe; **503** when either is broken. |
+| `GET /health/deep` | Database round trip, storage probe, schema head and (on SQLite) WAL/free-space check; **503** when any fails. |
 
 ## Repository layout
 
@@ -91,7 +92,7 @@ backend/            FastAPI package `app` (entry point app.main:app)
   app/routers/      HTTP surface, one module per domain
   app/core/         LLM routing, credits, rate limiting, storage, embeddings
   app/resume/       offline parser        app/recommendation/  matching pipeline
-  app/interview/    sessions + SSE        app/learning/        roadmaps
+  app/live_interview/  live sessions + SSE  app/learning/        roadmaps
   app/db/           SQLAlchemy models     scripts/             seed, migrate, prove
   tests/            pytest suites         data/demo.db         baked demo snapshot
 frontend/           React 18 + Vite 5, feature-first under src/

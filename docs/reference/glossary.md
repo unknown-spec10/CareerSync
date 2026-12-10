@@ -72,8 +72,8 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **Refill** | A periodic reset (`CREDITS_REFILL_DAYS`, default 7) up to the weekly allowance. |
 | **Transaction type** | `spend`, `refill`, `bonus`, `refund`. Spends are conditional updates, so concurrent requests cannot double-spend. |
 | **Eligibility check** | `CreditService.check_eligibility()` — called *before* the work. |
-| **Interview charge** | A started interview costs the requested question count (5–15, default 10), not a flat fee. |
-| **Refund** | Compensation written when the work fails after the spend. |
+| **Interview charge** | A live interview costs a flat 10 credits at session create (`LIVE_INTERVIEW_COST`); turns and copilot calls are not metered. Reusing a CREATED/ACTIVE session never charges again. |
+| **Refund** | Compensation written when the work fails after the spend. It restores the balance and releases the usage counters that spend consumed (daily/weekly credits, plus the weekly interview slot for a refunded full interview). |
 
 Current prices live in `CREDIT_CONFIG` in `backend/app/config.py`; the authoritative
 documentation of each price is [configuration.md](../operations/configuration.md).
@@ -82,15 +82,14 @@ documentation of each price is [configuration.md](../operations/configuration.md
 
 | Term | Meaning |
 |---|---|
-| **Session** | One mock interview (`interview_sessions`), status `active`, `completed` or `abandoned`. |
-| **Question** | A generated or bank-sourced prompt tied to a session (`interview_questions`). |
-| **Answer** | A submitted answer (`interview_answers`) whose evaluation status is `pending_evaluation`, `evaluated` or `evaluation_failed`. |
-| **Hint** | Streaming help for one answer (`GET /api/interview/hint/{answer_id}`). |
-| **Feedback** | Streamed evaluation narrative for a question (`GET /api/interview/feedback/{question_id}`). |
-| **Skill-gap analysis** | SSE that diffs the session's skill scores against the `target_role` taken from the parsed resume. It does not read a job's `required_skills`. |
-| **Fallback bank** | `backend/app/interview/fallback_questions.py` — used when the LLM is unavailable. |
-| **Abandon beacon** | An HMAC-signed token that lets the browser mark a session abandoned on unload, without a bearer token. |
-| **Evaluation recovery** | Bounded retry on poll (3 attempts), then honest partial results. |
+| **Session** | One live interview (`live_sessions`), status `created`, `active`, `evaluating`, `ready` or `abandoned`. |
+| **Notepad** | The interviewer's live context as a JSON column on the session row (`backend/app/live_interview/state.py`): phase, probe depth, code/execution state, copilot log, rubric signals. Mutated only through `edit_notepad`. |
+| **Directive** | The deterministic machine's per-turn instruction (`backend/app/live_interview/machine.py`); the LLM only phrases it. |
+| **Copilot** | The visible coach-mode AI assistant tab: hints and tiny snippets only, never the full solution; usage is audited by the interviewer. |
+| **Debrief** | The post-interview rubric payload (0–5 × 4 categories, key moments, study plan), graded inline inside `GET /debrief` polls. |
+| **Runner** | The private code-execution service (`cadence-runner`) behind `RUNNER_URL`; unset in Phase 1, so execution answers 503 and grading skips execution grounding. |
+| **Skill-gap analysis** | In the live engine, weak areas derived from the debrief rubric/key moments (`backend/app/live_interview/adapters.py`) against **canonical roles** classified from the parsed resume by `profile_view.target_role()` via `core/role_taxonomy.py` — raw resume titles (which may contain an employer or dates) never enter a prompt. |
+| **Evaluation recovery** | Bounded debrief retry on poll (2 attempts, then `retry-eval`); an unscored debrief stays unscored (`overall_score` null), never fabricated. |
 
 ## Learning paths
 
@@ -98,7 +97,7 @@ documentation of each price is [configuration.md](../operations/configuration.md
 |---|---|
 | **Learning path** | A generated roadmap (`learning_paths`) with status `active`, `in_progress` or `completed`. |
 | **Source** | How the path was produced: `interview`, `assessment`, `manual` or `job`. |
-| **Video discovery** | YouTube Data API lookup per step; without a key the generator falls back to templates. |
+| **Video discovery** | YouTube Data API candidate retrieval for the learning-path pipeline; without a key (or on quota exhaustion) stages simply ship with no video — there is no template fallback. |
 
 ## Infrastructure
 
@@ -107,7 +106,8 @@ documentation of each price is [configuration.md](../operations/configuration.md
 | **`IS_SUPABASE`** | Derived flag: the host or DSN looks like Supabase. Startup never provisions a database, so it no longer gates `CREATE DATABASE`; it now only selects the Supabase DSN options, the engine path and the environment label. |
 | **`DB_BACKEND`** | `sqlite` (demo) or `postgres`. Swaps the derived SQLAlchemy URL. |
 | **Litestream** | Replicates the SQLite WAL to Cloud Storage and restores it at boot. |
-| **Deep health** | `/health/deep` — database round trip plus storage probe, cached 30 s, 503 when either fails. |
-| **`security_attempts`** | DB-backed lockout counters for verification and reset codes. |
+| **Deep health** | `/health/deep` - database round trip, storage probe, Alembic head and (on SQLite) WAL/free-space check, cached 30 s, 503 when any fails. |
+| **`security_attempts`** | DB-backed lockout counters for verification/reset codes, login and change-password failures, and the per-address email-send cap. |
 | **`rate_limit_state`** | Shared AI pacing state and circuit-breaker state, so N instances share one budget. |
+| **`llm_call_budget`** | Durable per-UTC-day counter for outbound LLM calls; the conditional update enforces `LLM_MAX_CALLS_PER_DAY` across restarts. |
 | **Mock mode** | Does not exist. `GEMINI_MOCK_MODE` is not read by any application code, so setting it changes nothing; tests must mock the HTTP boundary instead. |

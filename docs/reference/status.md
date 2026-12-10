@@ -12,15 +12,19 @@ Every claim here was checked against the code or a command run in this working t
 change behaviour, change the affected row in the same commit. If a row cannot be verified
 cheaply, it belongs under [Unverified](#unverified) rather than in a green column.
 
-**Measured on this checkout (2026-11-18):**
+**Measured on this checkout (2026-12-10):**
 
 | Command | Result |
 |---|---|
-| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **569 passed, 1 skipped**, exit 0 |
-| `npm test` (frontend, Vitest) | **332 passed across 47 files**, exit 0 |
-| `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 75 routes, no broken references |
-| Route surface | **75 routes** across 13 routers (`docs/reference/api.md`) |
-| Schema | **29 tables**, 15 native Postgres enum types |
+| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1125 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (140 s) |
+| `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | Last measured run: **470 passed across 64 files**, exit 0; counts and wall clock vary with coverage and load |
+| `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 76 routes, no broken references (the point-in-time engineering-audit page was removed; history holds it) |
+| Route surface | **76 routes** across 13 routers (`docs/reference/api.md`) |
+| Schema | **33 tables**, no native enum types (enum values are stored as `VARCHAR`) |
+
+The counts include the browser-QA fix wave: upload/parse cap, out-of-order completion,
+preview hardening, signed ledger amounts, profile text round-trip, and the StrictMode dialog
+guard all have regression suites in the gate. Re-measure before quoting a number.
 
 The interpreter matters. Run the suite in a venv built from `backend/requirements-dev.txt`,
 which pins `bcrypt==3.2.2` and installs `onnxruntime` and `google-cloud-storage` from
@@ -29,9 +33,25 @@ two dozen failures that are environment artefacts, not regressions.
 
 ## Test reality
 
-The backend suite is **green** as of this pass: 569 passed, 1 skipped, 0 warnings, exit 0. The single skip
-is `tests/test_google_search.py::test_google_search_credentials`, an opt-in live Google Custom
-Search call that runs only when `RUN_LIVE_SEARCH=1` is set.
+The backend suite is **green**: see the measured count in the table above (1125 passed, 1 skipped,
+exit 0 on the full run measured for this revision). Re-run the full gate before quoting the count again. Order-dependent failures in
+`test_interview_charge_gate.py` and `test_interview_inline_grading.py` were test-harness races —
+two threads closing sessions that shared one StaticPool connection. Both suites now use
+file-backed SQLite engines with separate physical connections, capture ids as plain strings
+before starting threads, and assert no worker crashed; ten standalone runs per file and a
+30-repetition amplified harness were also clean. The single
+skip is `tests/test_google_search.py::test_google_search_credentials`, an opt-in live Google
+Custom Search call that runs only when `RUN_LIVE_SEARCH=1` is set.
+
+**Browser QA findings fixed.** The same pass that found the stuck results poll also found and
+fixed: a 4 MB `.txt` resume wedging the single instance (now capped at 30,000 decoded characters
+at the upload gate, on explicit re-parse and in the engine); the Job Details dialog dismissing
+itself under StrictMode (stale close-event guard in `frontend/src/shared/hooks/useDialog.js`);
+credit copy quoting a flat price and negative bonus rows painted as green credits; profile text
+double-escaped, location lost on save, a resume download that accepted a URL grant, and a
+scorecard that showed the previous job's score; racing learning-path deletes and videos attached
+to stages by discovery position (since replaced by grounded `V*`-ref hydration). Each has a regression suite listed in
+[testing.md](../operations/testing.md). Re-measure both gates before quoting counts.
 
 Getting here required two kinds of repair, and both are worth knowing about:
 
@@ -59,19 +79,24 @@ than quoting them, and say which interpreter you used.
 | Parse state machine + confidence scoring | `backend/app/resume/rule_parser.py` | `accepted` ≥ 0.75, `pending_review` ≥ 0.50, else `failed`. |
 | ATS scorecard | `backend/app/resume/ats_scorer.py` | Weighted 0–100 with suggestions; parser-produced experience and project keys both score. |
 | Market-baseline ATS keyword target | `backend/app/resume/ats_scorer.py` | Without `job_id`, `_market_top_skills()` ranks the `required_skills` of publicly visible jobs (top 20, cached per engine for 600 s); no visible job falls back to a static nine-skill list. |
-| Job listing and detail | `backend/app/routers/jobs.py` | Public, filtered by `active_job_criteria`. |
-| Apply to a job, application board | `backend/app/routers/applications.py`, `routers/profile.py` | Status transitions enforced. |
-| Recommendations + 24 h cooldown + credit bypass | `backend/app/recommendation/`, `routers/recommendations.py` | Staged retrieval → ranking → reranking. Details: [recommendations.md](../architecture/recommendations.md). |
-| Credit ledger, refill, atomic spend, refunds | `backend/app/core/credit_service.py` | Conditional updates, not read-modify-write. |
-| Interview v2 lifecycle | `backend/app/interview/sessions.py` | Start, answer, hint, feedback, finish, results, abandon. |
-| SSE streaming for hints, feedback, skill gaps | `backend/app/interview/streaming.py` | Server-sent events; the frontend consumes them. |
-| Speech-to-text | `backend/app/interview/streaming.py` via `core/llm_router` | Groq Whisper; needs `GROQ_API_KEY`. |
-| Learning paths (generate, read, complete, delete, restore) | `backend/app/learning/` | Credit-gated at generation. Details: [learning-paths.md](../architecture/learning-paths.md). |
-| Admin API (users, job moderation, credits, audit log, overview) | `backend/app/routers/admin.py` | 11 routes, all `require_role("admin")`. |
-| Admin UI (dashboard, users, jobs) | `frontend/src/features/admin/`, routed in `frontend/src/app/App.jsx` | Three pages behind `ProtectedRoute allowedRoles={['admin']}` at `/admin/dashboard`, `/admin/users`, `/admin/jobs`; a catch-all sends admins to the dashboard. |
-| Avatar upload/serving | `backend/app/routers/auth/session.py`, `routers/media.py` | `/api/media/` sets its own `Cache-Control`. |
-| Health and deep health | `backend/app/main.py` | `/health/deep` is 503 when DB or storage is broken. |
-| SQLite demo mode | `backend/app/db/helpers.py`, `backend/docker-entrypoint.py` | WAL, foreign keys on, JSON embeddings. |
+| Job listing and detail | `backend/app/routers/jobs.py` | Public, filtered by `active_job_criteria`; plain `def` handlers so the sync SQL runs in Starlette's threadpool; `limit` 1–100 (default 20) and `skip` ≥ 0; count and first page served by `ix_jobs_status_created_at`. The public board, its detail modal and `/job/:id` render descriptions with `frontend/src/features/jobs/components/JobDescription.jsx` — `###`/`##` headings, `**bold**`, `- ` lists and paragraphs only; any other markdown (links, images, code fences, tables, raw HTML) is shown as literal text. |
+| Apply to a job, application board | `backend/app/routers/applications.py`, `routers/profile.py` | Status transitions enforced. A duplicate application answers **409**, including when two concurrent requests race the `uq_applicant_job_application` index: the losing insert rolls back instead of surfacing a 500. |
+| Recommendations + 24 h cooldown + credit bypass | `backend/app/recommendation/`, `routers/recommendations.py` | Staged retrieval → ranking → reranking. Only the `jobs` run persists; `digest`/`skill_gaps` are served in memory, and `browse` never rewrites rows or starts a cooldown. Rows are replaced only after a successful generation, so a failed or empty refresh keeps the previous list. The cooldown is captured before the per-applicant lock, so two concurrent bypass requests charge once (`credits_spent: 0` on the loser). GET applies `active_job_criteria`, so expired/rejected jobs never appear; an employer caller sees application status only for jobs their own company owns. The interview signal uses the raw 0–1 score at the documented 10% weight (unscored sessions are skipped), and explanation prompts read the keys the aggregator actually emits. Scores use a fixed calibrated 0–100 curve, every row carries an explanation, and the apply-time precompute cannot reset the cooldown. The response serves `recommended` + paged `more_matches`, at most `MAX_PERSISTED_RECOMMENDATIONS` (100) rows. Details: [recommendations.md](../architecture/recommendations.md). |
+| Bypass reservation recovery | `backend/app/core/credit_service.py`, `backend/scripts/reconcile_credit_reservations.py` | A bypass spend is stamped `reserved` before the work and settled to `committed`/`released`; a worker that dies mid-run leaves a recoverable row, and the offline script refunds it idempotently (`--apply`; dry run by default). |
+| Credit ledger, refill, atomic spend, refunds | `backend/app/core/credit_service.py` | Conditional updates, not read-modify-write. The daily and weekly caps are enforced inside `spend_credits` under a savepoint, so two concurrent requests cannot both pass the advisory eligibility check. A refund also releases the usage counters the spend consumed (daily/weekly credits, plus the weekly interview slot for a refunded `full_interview`) and decrements `total_spent`, preserving `current == earned - spent`. Admin credit adjustments enforce the no-negative floor in SQL, not in a stale ORM read. The SQLite profile uses the in-process pacing lock because `FOR UPDATE` is a no-op on SQLite. The ledger has a partial-unique `idempotency_key`; the learning-path charge uses a server-derived key. There is no generic response-replay cache, so paid routes do not accept a client key that would skip the charge while still doing the work. `GET /api/credits/transactions` serves the signed `amount`, so a negative bonus row keeps its sign instead of being shown as a credit. |
+| Live interview lifecycle | `backend/app/live_interview/sessions.py`, `turns.py` | Cadence-engine live coding interview (replaced the written Q&A flow at the Phase 5 cutover): create (flat 10 credits, charge-failure deletes the session, CREATED/ACTIVE reuse never double-charges), start, telemetry events, interviewer/copilot SSE turns driven by the deterministic machine, end, and poll-driven debrief grading inline in `GET /debrief` (bounded attempts, retry-eval; unscored stays `overall_score` null). Turns on a non-active session answer 409. Code execution answers 503 until a runner is configured (`RUNNER_URL`), and debrief grounding then skips execution claims. Details: [interview.md](../architecture/interview.md). |
+| SSE streaming for turns and copilot | `backend/app/live_interview/turns.py`, `sse.py` | Named-event SSE (state_sync/token/sentence/turn_complete/complete/error) with heartbeat + hard cut; the producer thread stops promptly on disconnect (barge-in safe). |
+| Speech-to-text | `backend/app/live_interview/transcribe.py` via `core/llm_router` | Groq Whisper fallback for browsers without SpeechRecognition; needs `GROQ_API_KEY` (503 when missing). Primary STT is browser-native. |
+| Learning paths (generate, read, complete, delete, restore) | `backend/app/learning/` | Credit-gated at generation, in four stages: **diagnose** (a digest of the whole debrief → 3–4 concrete objectives with YouTube queries and LeetCode hints; provider failure falls back to objectives built deterministically from the digest), **retrieve** (concurrent primary YouTube searches under a 6-second deadline, backup query only below 3 floor survivors, one batched stats call per round, floor ≥1k views/3–75 min plus sweet-spot/engagement/trust scoring; offline LeetCode candidate pool P1..P8 by exact tags within the experience band, attempted and paid-only problems excluded), **assemble** (the model builds week-by-week stages picking `V*`/`P*` refs — `video_ref: null` allowed — plus 1–2 URL-free projects), **hydrate & validate** (refs resolve only from the retrieval maps, objective coverage/no-duplicates/`practice_focus`/project-URL/grounding checks; one bounded repair retry with the exact error, then abort). `skill_gaps` is computed in Python from the rubric scores (weak <0.6 / moderate <0.85 / strong) — never model output. An unparseable assembly reply raises `ProviderOutputUnavailable` → **502** with no artefact and no charge; a twice-invalid one answers **422** the same way. Both LLM calls request `response_format=json_object` with JSON repair (1200/3000-token budgets). `learning_paths.generation_source` is persisted and served by GET; legacy template rows are labelled honestly in the UI. Session idempotency is checked **before** eligibility and the daily cap, so a student with 0 credits gets back (or restores) the path they already paid for; if the paid row was purged, regeneration answers **409** rather than doing free work. Generation is serialized per applicant so the 2/day limit cannot be raced. Unknown applicant ids answer 404 before ownership. Soft delete is two columns on the row (`is_deleted`, `deleted_at`), not keys inside `skill_gaps`; a startup normaliser moves legacy JSON rows. Practice problems come from a local catalog refreshed offline from LeetCode's **public GraphQL endpoint** (`problemsetQuestionListV2`, no key or sign-in); the request path stays offline. Rapid delete confirms are de-duplicated in-flight on the client so a second POST is not sent. Details: [learning-paths.md](../architecture/learning-paths.md). |
+| Admin API (users, job moderation, credits, audit log, overview) | `backend/app/routers/admin.py` | 11 routes, all `require_role("admin")`. `DELETE /api/admin/users/{user_id}` refuses with 409 while the account owns jobs or any applicant-owned row — applications, recommendations, uploads, interviews, learning paths, parsed records, embeddings, feedback, human reviews, credit rows and audit entries — and a schema walk over `Base.metadata` fails when a new FK is not accounted for. `force=true` is the explicit cascade; it removes the two tables with no ORM cascade as well. Privileged writes stage their audit row and commit it with the write, so an audit failure rolls the write back. Negative credit adjustments are guarded by a conditional SQL `UPDATE` (rowcount 0 → **400**), not by the stale ORM read, and an adjustment creates the credit account when the applicant has none yet. A no-op status update (`is_active` unchanged) writes no audit row. User search escapes SQL `LIKE` wildcards, so `%` is a literal character. Approving or rejecting a job that is no longer pending answers **409**. |
+| Admin UI (dashboard, users, jobs) | `frontend/src/features/admin/`, routed in `frontend/src/app/App.jsx` | Three pages behind `ProtectedRoute allowedRoles={['admin']}` at `/admin/dashboard`, `/admin/users`, `/admin/jobs`; the dashboard carries read-only Audit log and Configuration tabs; a catch-all sends admins to the dashboard. |
+| Avatar upload/serving | `backend/app/routers/auth/session.py`, `routers/media.py` | Upload and delete are authenticated; `GET /api/media/avatar/{user_id}` is **public** because the SPA renders it in a bare `<img>` (public profile image), resolves only `avatars/<user_id>/…` keys, and sets its own `Cache-Control`. An unknown id receives the same neutral placeholder as a known user without an avatar, so the route is not an existence oracle. Replacement uploads the new object first and only deletes the old one after success. |
+| Health and deep health | `backend/app/main.py` | `/health/deep` is 503 when the database, storage, schema head, or SQLite WAL/free-space probe fails. |
+| SQLite demo mode | `backend/app/db/helpers.py`, `backend/docker-entrypoint.py` | WAL, foreign keys on, JSON embeddings. `busy_timeout=10s`; `wal_autocheckpoint=0` only while Litestream is replicating. |
+| Schema migrations | `backend/alembic/`, `backend/app/db/alembic_bootstrap.py`, `backend/docker-entrypoint.py` | Alembic revisions `0001`–`0006` capture the current models (including the learning-path soft-delete columns, credit idempotency key, unrecognized-skills queue, LLM budget table, learning-path `generation_source` and the five live-interview tables). The entrypoint restores the replica, then migrates; startup only verifies `alembic_version` at `SCHEMA_HEAD` and never runs DDL. A pre-Alembic file is converged once and stamped at `0001` before the later revisions run. `create_all` remains test/script scaffolding. |
+| Durable LLM daily budget | `backend/app/core/llm_budget.py`, `llm_call_budget` table | Conditional `UPDATE` enforces `LLM_MAX_CALLS_PER_DAY` across threads and restarts; `0` = unlimited; the Cloud Run deploy sets `800`; rows older than 7 days are pruned at startup; a database failure fails closed. One shared outbound-call seam (breaker → pacing → budget → adapter) covers chat, SSE, explanation and speech-to-text, so no call path bypasses the ceiling; breaker refusals consume nothing. |
+| LLM provider hardening | `backend/app/core/llm_router.py` | `OPENCODE_DISABLE_REASONING` defaults to `True` so local, tests and Cloud Run agree (explicit `false` opts back into reasoning). An empty 200 logs `reasoning_tokens` and raises explicitly in both chat and SSE paths (SSE now raises for any empty stream, not just `finish_reason=length`); existing `max_tokens` caps are unchanged. |
+| JSON request logs | `backend/app/core/logging_config.py`, `backend/app/main.py` | One JSON line per request (`request_id`, `user_id`, method, path, status, duration_ms), Cloud Logging severity, exception text; headers/bodies/query strings are never serialized. |
 
 ## Partial
 
@@ -80,7 +105,7 @@ than quoting them, and say which interpreter you used.
 | Semantic matching | ONNX MiniLM path exists and is the only encoder | It is unavailable when `onnxruntime` is not installed; callers then fall back to TF-IDF. Coverage depends on embeddings having been computed. |
 | Premium tier | `is_premium` flag with real quota differences | No payment provider. Upgrade/downgrade are free toggles. |
 | Recommendation explanations | Generated via `core/llm_router` | Degrade to template text without a chat provider key. |
-| YouTube video discovery in learning paths | Real API lookup when a key exists | Without `YOUTUBE_DATA_API_KEY`, steps carry no videos. |
+| YouTube video discovery in learning paths | Real API lookup when a key exists; primary searches run 4-at-a-time under a 6-second deadline (backup only below 3 survivors), one batched stats call per round, and an exhausted key is negatively cached for an hour | Without `YOUTUBE_DATA_API_KEY`, stages carry `video_ref: null` and no videos are attached. |
 | Email delivery | STARTTLS on 587 through `email_verification.py` | Needs `GMAIL_USER` + `GMAIL_APP_PASSWORD`; without them codes never arrive and registration cannot complete. |
 | Notifications | Client-side synthesised banners | No backend model, no delivery, no persistence. |
 | AI call pacing / circuit breaker | DB-backed shared state in `core/rate_limiter.py` | HTTP throttling in `routers/deps.py` is in-process only, so it does not survive a second instance. |
@@ -90,10 +115,11 @@ than quoting them, and say which interpreter you used.
 
 Stated plainly so no document implies otherwise:
 
-- **Live / WebSocket interviews.** There is no realtime interview transport. Everything is
-  request/response plus SSE.
-- **Coding-question endpoints.** The feature is not implemented; no route serves one, and a
-  coding question is no longer priced in `CREDIT_CONFIG`.
+- **WebSocket interviews.** There is no WebSocket transport. The live interview (above) is
+  request/response plus named-event SSE.
+- **Standalone coding-question endpoints (written flow).** The retired written Q&A's
+  per-question endpoints are gone; coding practice is served as the live problem bank
+  (`GET /api/live-interview/problems`), priced by the flat `LIVE_INTERVIEW_COST`.
 - **Project-idea generation.** The feature is not implemented; no route generates an idea, and
   project-idea pricing and limits were removed from `CREDIT_CONFIG`.
 - **Micro-practice sessions.** The feature is not implemented; no route starts one, and its
@@ -104,7 +130,6 @@ Stated plainly so no document implies otherwise:
 - **Audit-log UI.** The route exists and returns data; no page consumes it.
 - **RAG / document Q&A assistant.** Removed for the demo; there is no `/api/rag` route.
 - **CI.** No workflow runs the tests. The commands in [testing.md](../operations/testing.md) are the gate.
-- **Migrations.** No migration tool; the schema is created from the models at boot.
 
 ## Known defects
 
@@ -114,7 +139,7 @@ as working.
 | Defect | Where | Impact |
 |---|---|---|
 | Image uploads are rejected by the extension gate | `backend/app/routers/resume.py`, `backend/app/config.py` | **Deliberate.** `ALLOWED_EXTENSIONS` is `.pdf .docx .txt`; the OCR path (`preprocess_ocr.py`, `rule_parser._needs_ocr()`) can read images, but image formats are not offered until the OCR stack ships whole with the image, so an upload cannot be accepted and then silently produce nothing. |
-| A started interview is priced per question | `backend/app/interview/sessions.py` | **Intended behaviour, not a defect.** `POST /api/interview/start` charges `num_questions` (5–15, default 10); `CREDIT_CONFIG['FULL_MOCK_INTERVIEW_COST']` is the default question count, not a flat price. |
+| A started live interview is priced flat | `backend/app/live_interview/sessions.py` | **Intended behaviour, not a defect.** `POST /api/live-interview/sessions` charges `CREDIT_CONFIG['LIVE_INTERVIEW_COST']` (10) once at create, regardless of turns. (The retired written flow priced per question, 5–15.) |
 | `POST /api/auth/verify-email` always answers 410 | `backend/app/routers/auth/verification.py` | **Intentional**, but the route still appears in the API reference; do not "fix" it by enabling it. Use `/api/auth/verify-code`. No frontend route consumes it any more — the page was deleted. |
 
 ## Verified in this pass
@@ -138,8 +163,8 @@ The application's own boot work, measured on this workstation against the demo d
 | … of which `app.recommendation` imports | ~2.2 s (`onnxruntime` / `tokenizers` / `huggingface_hub`) |
 | … of which `app.routers.admin` | ~0.6 s |
 | SQLite connect + `SELECT 1` | 0.9 ms |
-| `init_db()` (create_all) | 1.9 ms |
-| `ensure_schema_shims()` | 8.3 ms |
+| `init_db()` (create_all) | 1.9 ms — test/script scaffolding only; no longer in app startup |
+| `ensure_schema_shims()` | 8.3 ms — legacy bootstrap only; no longer every boot |
 | Job-expiry sweep | 1.3 ms warm, 95 ms first call |
 | Demo database size | 568 KiB |
 

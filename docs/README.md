@@ -40,10 +40,10 @@ How the system is built and why.
 | [architecture/overview.md](architecture/overview.md) | Deployment topology, layers, one-request trace, cross-cutting concerns |
 | [architecture/serverless-decisions.md](architecture/serverless-decisions.md) | The runtime's constraints and the decisions taken because of them — read before adding anything asynchronous |
 | [architecture/backend.md](architecture/backend.md) | Package map, composition root, routers, `core/` services, conventions |
-| [architecture/data-model.md](architecture/data-model.md) | The 29 tables, how they group, key relationships, ID rules |
+| [architecture/data-model.md](architecture/data-model.md) | The 33 tables, how they group, key relationships, ID rules |
 | [architecture/resume-pipeline.md](architecture/resume-pipeline.md) | The offline rule-based parser: ingest → OCR → segment → extract → parse |
 | [architecture/recommendations.md](architecture/recommendations.md) | Retrieval → ranking → reranking → persistence, weights, purposes |
-| [architecture/interview.md](architecture/interview.md) | Session lifecycle, SSE streaming, generation/evaluation, fallbacks |
+| [architecture/interview.md](architecture/interview.md) | Live session lifecycle, deterministic machine, SSE turns/copilot, poll-driven debrief |
 | [architecture/learning-paths.md](architecture/learning-paths.md) | Skill-gap → roadmap generation, video lookup, credit gating |
 | [architecture/frontend.md](architecture/frontend.md) | Feature-first layout, routing, API client, state and error handling |
 
@@ -65,7 +65,6 @@ How to run, configure, test and fix it.
 |---|---|
 | [reference/api.md](reference/api.md) | Every HTTP route, generated from the routers |
 | [reference/status.md](reference/status.md) | Per-feature truth: implemented, partial, missing, deferred |
-| [reference/engineering-audit.md](reference/engineering-audit.md) | Measured engineering health: complexity, duplication, dead code, defects, and the remediation plan |
 | [reference/glossary.md](reference/glossary.md) | Domain terms and the identifier rules that trip people up |
 
 ---

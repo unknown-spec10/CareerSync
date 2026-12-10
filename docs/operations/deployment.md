@@ -102,6 +102,7 @@ The demo overrides written into the env file on every deploy:
 | `FILE_STORAGE_PATH` | `/tmp/raw_files` | Local scratch inside the container. |
 | `ASYNC_PARSE_ENABLED` | `false` | Cloud Run throttles CPU outside a request, so parsing runs inside the upload or `POST /parse/{applicant_id}` request. There is no queue to fall back to. |
 | `RATE_LIMIT_DB_BACKED` | `true` | AI pacing state shared through the database. |
+| `LLM_MAX_CALLS_PER_DAY` | `800` | Durable daily ceiling on outbound LLM calls in `llm_call_budget`; `0` would mean unlimited. Sized for the live interview (~30–35 calls per session). |
 | `LITESTREAM_REPLICA_URL` | `gcs://careersync-demo-uploads/sqlite` | Restore on boot, stream WAL continuously. |
 | `OPENCODE_DISABLE_REASONING` | `true` | The gateway spends the budget on reasoning and returns empty content otherwise, which reads as "no LLM" and silently triggers fallbacks. |
 
@@ -121,13 +122,15 @@ SQLite file in `/tmp`:
   one durable user artifact.
 
 Reseeding resets the demo to a known state: `backend/scripts/seed_demo_db.py` rebuilds
-`backend/data/demo.db`, which becomes the new baked snapshot on the next image build.
+`backend/data/demo.db` through the Alembic chain, which becomes the new baked snapshot on the
+next image build.
 
 ## Constraints
 
 | Constraint | Why |
 |---|---|
 | `--max-instances=1` on the API | Two instances would each hold a private copy of the database. |
+| `alembic_version` must equal `SCHEMA_HEAD` | The entrypoint migrates; startup refuses to serve a schema the models do not understand. |
 | Port 8080; never set `PORT` | Reserved and injected by Cloud Run. |
 | Build context `backend/` for the API, `frontend/` for the web | Both Dockerfiles `COPY` paths relative to those directories. |
 | `backend/data/demo.db` is optional at build time | The Dockerfile stages `backend/data/`, copies `backend/data/demo.db` to `/app/demo.db` only when it exists, and otherwise logs `no baked demo seed — the service will start with an empty database`. A fresh clone builds and boots with an empty database; run `backend/scripts/seed_demo_db.py` (needs source-Postgres `PG_*` credentials) and rebuild to ship rows. |

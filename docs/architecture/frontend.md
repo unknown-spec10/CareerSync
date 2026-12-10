@@ -12,8 +12,8 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 - Render two role-gated experiences (student, admin) behind one `react-router-dom` tree.
 - Keep every HTTP call behind a single axios instance so auth headers, 401 handling and retries are
   implemented once.
-- Consume backend SSE streams with `fetch` + `ReadableStream`, and abandon an interview with a
-  beacon when a tab closes.
+- Consume backend SSE streams with `fetch` + one `shared/api/readSseLines.js` reader; abandoning an
+  interview is explicit (Quit), never inferred from an unload that may be a reload.
 - Present loading, error and empty states, and report errors through toasts.
 - Run a jsdom Vitest suite that mocks the HTTP boundary instead of component internals.
 
@@ -27,6 +27,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/app/index.css` | Tailwind entry and component classes used by pages |
 | `frontend/index.html`, `frontend/public/theme-init.js` | Shell HTML: `color-scheme` meta, fonts, and the blocking pre-paint theme script (a file, not inline, because the deployed CSP is `script-src 'self'`) |
 | `frontend/src/shared/api/api.js` | axios instance, base-URL resolution, `apiUrl`, interceptors, retry wiring |
+| `frontend/src/shared/api/readSseLines.js` | The one SSE line reader. `readSseLines(response, { signal, onReader })` owns the `TextDecoder` (each chunk is decoded with `{ stream: true }`), keeps the partial trailing line across reads, yields only complete `\n`-separated lines (`\r\n` normalised), flushes the decoder and yields the tail at end of stream, and cancels the reader when the caller's `signal` aborts. All three SSE call sites use it |
 | `frontend/src/shared/utils/apiRetry.js` | `retryRequest` / `makeRetryable` exponential backoff |
 | `frontend/src/shared/utils/apiError.js` | `getApiError(err, fallback)` → backend `detail` |
 | `frontend/src/shared/utils/authToken.js` | In-memory JWT holder, sessionStorage as restore mirror |
@@ -44,11 +45,12 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/components/ErrorBoundary.jsx` | The only class component; catches render errors |
 | `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region) |
 | `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx` | The two status/empty primitives: `StatusBadge` (`variant` admin/lane/compact × five tones) and `EmptyState` (icon/title/description/action). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
-| `frontend/src/shared/api/endpoints.js` | The registry for the six non-axios endpoints (three SSE streams, `sendBeacon`, the OAuth redirect, the preview-token URL). A drift analyzer cannot see a `fetch`/`sendBeacon` call written inline; it can see this file |
-| `frontend/src/shared/components/Modal.jsx`, `ConfirmDialog.jsx`, `SafeMarkdown.jsx` | Native `<dialog>` primitives and sanitized markdown |
-| `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `utils/` |
-| `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. |
-| `frontend/src/features/applications/` | `MyApplicationsPage.jsx` owns fetching and the status write; `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
+| `frontend/src/shared/api/endpoints.js` | The registry for the five non-axios endpoints (two live-interview SSE streams, the OAuth redirect, the resume preview and download URLs). A drift analyzer cannot see a `fetch` call written inline; it can see this file |
+| `frontend/src/shared/components/Modal.jsx`, `ConfirmDialog.jsx` | Native `<dialog>` primitives |
+| `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `audio/` (TTS adapter) |
+| `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
+| `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read and owns the status write (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
+| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `###`/`##` headings, `**bold**`, `- ` list items and blank-line paragraphs into React elements, and every other construct — links, images, code fences, tables, raw HTML — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
 | `frontend/src/test/setup.js` | Vitest setup: jest-dom, framer-motion passthrough, browser API stubs |
 | `frontend/vite.config.mjs` | Dev server, API base resolution, env injection |
 | `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias |
@@ -80,7 +82,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    carried in the query string, so it survives a refresh and can be linked from the login
    "email not verified" error. An unknown URL renders an inline not-found screen.
 4. **Student routes** — each is wrapped in `<ProtectedRoute allowedRoles={['student']}>`:
-   `/student/dashboard`, `/student/intelligence`, `/student/profile`, `/student/applications`,
+   `/student/dashboard`, `/student/ai-guru`, `/student/profile`, `/student/applications`,
    `/results/:applicantId`, `/dashboard/interview`, `/dashboard/interview/:sessionId`,
    `/dashboard/interview/results/:sessionId`, `/dashboard/learning-path/:pathId`,
    `/dashboard/learning-paths`, `/dashboard/credits/transactions`, `/dashboard/upgrade`.
@@ -116,30 +118,40 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
 13. **Errors in components** — `getApiError(err, fallback)` returns `err.response?.data?.detail` or the
     fallback. Hooks return `{success: false, error}` (or `{error}`) rather than throwing, and pages
     show the message as a toast or an inline state.
-14. **SSE consumption** — three call sites use `fetch(apiUrl(...), {headers: {Authorization: ...}})`,
-    then `response.body.getReader()` and `TextDecoder`. Each chunk is split on `\n`; only lines
-    starting `data: ` are parsed, `[DONE]` is skipped, `{token}` is appended to the buffer and
-    `{error}` becomes the error state. Heartbeat `: ping` comments are ignored by construction.
-15. **SSE call sites** — hint: `frontend/src/features/interview/hooks/useInterviewSession.js`
-    (`streamHint`); per-question feedback: the `QuestionAccordion` inside
-    `frontend/src/features/interview/pages/InterviewResultsPage.jsx`, which aborts an in-flight stream
-    with an `AbortController` on close; skill-gap analysis:
-    `frontend/src/features/interview/components/SkillGapModal.jsx`, which strips markdown fences and
-    `JSON.parse`s the accumulated buffer.
-16. **Beacon** — `useInterviewSession.abandonSession()` calls
-    `navigator.sendBeacon(apiUrl('/api/interview/abandon-beacon/<id>?abandon_token=<token>'))` on the
-    `pagehide` event, because a beacon cannot send an `Authorization` header. `beforeunload` only
-    prompts when an `interview_draft_*` localStorage key exists. The explicit Quit button instead uses
-    axios `POST /api/interview/abandon/<id>` and does not navigate away if that call fails.
+14. **SSE consumption** — the live interview's two streams (interviewer turn, copilot) go
+    through `shared/api/streamNamedSse.js`: POST via the `shared/api/endpoints.js` registry
+    (`liveTurn`/`liveCopilot`) with the bearer header, `fetch` + ReadableStream split on blank
+    lines, `event:`/`data:` JSON frames, heartbeat `: ping` comments ignored. On a 401 the
+    helper tries the refresh seam once and retries once; with no refresh endpoint in this
+    codebase it falls back to the interceptor behaviour above (preserve the interview URL,
+    end the session). The older line-based `shared/api/readSseLines.js` reader remains for
+    any legacy line streams.
+15. **SSE call sites** — interviewer turn and copilot in
+    `frontend/src/features/interview/hooks/useLiveInterview.js`, each behind its own
+    `AbortController` (barge-in aborts the turn stream and stops TTS together; queued replies
+    flush after the stream closes).
+16. **Abandon is explicit, never on unload** — Discard in the lobby uses axios
+    `POST /api/live-interview/<id>/abandon`; a reload leaves the session
+    CREATED/ACTIVE server-side and the lobby/workspace resume it via
+    `GET /api/live-interview/active` (a CREATED session is auto-started on resume). No
+    beacon exists any more: the retired HMAC abandon beacon was deleted with the written
+    flow at cutover.
 17. **Voice** — `frontend/src/features/interview/hooks/useAudioRecorder.js` caps a recording at
     `MAX_RECORD_SECONDS = 55` (under the 60 s axios timeout) and posts the blob to
     `/api/interview/transcribe`; a browser without `SpeechRecognition` loses live captions only, and
     the page says so instead of failing silently.
 18. **Loading, empty, error** — `SkeletonLoader` for first paint of data-heavy pages, `Spinner` or an
     inline ring for in-flight submits, and card-style empty states (no sessions, no answers, no
-    notifications). `useResultsPolling` bounds its own waiting: 2 s base interval growing to a 10 s
-    cap, at most 60 attempts or 5 minutes, and a `processing` payload never overwrites rendered
-    results.
+    notifications). `useResultsPolling` bounds its own waiting: a doubling interval (2 s, 4 s, 8 s)
+    held at the 10 s cap, at most 60 attempts or 5 minutes, a `processing` payload that never
+    overwrites rendered results, and a chain held while the tab is hidden that resumes with one read.
+    `JobDetailsPage` keeps its two reads independent: the job paints the page as soon as it
+    resolves, a **404 renders the not-found card** (a missing record is not a transient failure),
+    and only a network/5xx failure renders the Retry card, while the student-profile read feeds the
+    skill-match annotations in its own effect — its failure renders a separate `role="alert"` notice
+    with a Retry, clears the match data rather than claiming a count, and never replaces the job.
+    Both reads carry an `AbortController` plus a generation guard keyed on the job id, so a late
+    response for a job the user has already left cannot overwrite the current one.
 19. **Toasts** — `useToast` returns the queue plus `success/error/warning/info`; the page that owns the
     hook must render `<ToastContainer toasts={...} removeToast={...} />`, which is why
     `SkillGapModal` renders its own. Toasts default to 3 s and dismiss on a timer or the close button;
@@ -167,9 +179,25 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
 22. **Imports** — application code uses relative paths (`../../../shared/api/api`). The `@` → `src`
     alias is declared only in `frontend/vitest.config.mjs`, so application code must never import it.
 23. **Server state** — a read that more than one surface needs goes through
-    `shared/hooks/useCachedQuery.js`; the writing surface calls `invalidate(key)` after a successful
-    mutation, and **every session-end path** calls `endSession()` (`shared/utils/session.js`) — `logout()`, the 401 interceptor, and each `ProtectedRoute` expiry branch — which clears both caches along with the token. Cache keys are identity-scoped (`epoch:identity:key`), so a missed clear cannot serve one account's entry to another. Do not add a second fetch of an owned key
-    (`credits`, `user`) — that is how the header wallet and the upgrade page used to disagree.
+    `shared/hooks/useCachedQuery.js`; the request (and its failure policy) lives in
+    `shared/api/queries.js`; the writing surface calls `invalidate(key)` after a successful
+    mutation, including both interview credit charges (`POST /api/live-interview/sessions` and
+    `POST /api/interview/generate-learning-path/{session_id}`), so the shell wallet re-reads
+    instead of serving the pre-charge balance. **Every session-end path** calls `endSession()`
+    (`shared/utils/session.js`) — `logout()`, the 401 interceptor (except the change-password
+    credential check above), and each `ProtectedRoute`
+    expiry branch — which clears both caches along with the token. Cache keys are identity-scoped
+    (`epoch:identity:key`), so a missed clear cannot serve one account's entry to another. Do not
+    add a second fetch of an owned key
+    (`credits`, `user`, `applications`) — that is how the header wallet and the upgrade page used to
+    disagree, and how a status write used to leave the layout bell and the job board's Applied badges
+    stale. The applications list has one owner: `loadApplications` in `shared/api/queries.js`, pinned
+    by `src/test/applicationReadOwner.test.js`; every consumer (layout bell, job board, job details,
+    dashboard, My Applications) reads it through the cache and the apply/status writes invalidate it.
+    An apply invalidates it on every outcome, not only on success: a duplicate answers **409**, so the
+    rejected apply re-reads the shared list, and if that re-read also fails the job stays marked
+    applied from page state (cleared by the next successful read) instead of leaving a button whose
+    only possible answer is another 409.
 24. **Overlays** — every blocking overlay is `Modal`/`ConfirmDialog` (native `<dialog>`, focus trap,
     Esc, focus return). No hand-rolled `fixed inset-0` dialogs: the two that existed in the interview
     flow are gone, and they were the only dialogs a keyboard user could not operate. `closedby`
@@ -231,7 +259,7 @@ Runtime constants that behave like configuration:
 | retry delay | 1 s doubling to a 10 s cap | `frontend/src/shared/utils/apiRetry.js` |
 | session window | 8 h from `login_time` | `frontend/src/shared/utils/secureStorage.js` |
 | recording cap | 55 s | `frontend/src/features/interview/hooks/useAudioRecorder.js` |
-| results polling | 2 s → 10 s, 60 attempts / 5 min | `frontend/src/features/interview/hooks/useResultsPolling.js` |
+| debrief polling | sequential 1.5 s ticks after each response settles, 130 s timeout | `frontend/src/features/interview/components/Evaluating.jsx` |
 
 ## Failure UX invariants
 
@@ -297,7 +325,8 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - **Retries never duplicate a write.** `shared/utils/apiRetry.js` retries GET/HEAD/OPTIONS and 429
   (the server did not process the request). A POST/PATCH/PUT/DELETE is not retried unless it opts in
   with `{ retryable: true }` and the server treats it idempotently — a timed-out
-  `POST /api/interview/start` may already have charged, so a retry would create a second session.
+  paid `POST` (e.g. live-session create) may already have charged, so a retry must rely on
+  the server's reuse/idempotency rather than blindly re-posting.
 - **One read per screen.** `shared/api/api.js` wraps the adapter to coalesce identical concurrent
   GETs and to serve a repeated GET from a 2 s read-through cache. Cache-busting `?t=`/`?_=` params
   are ignored in the key; **any write clears the cache**, so a read after a mutation is fresh.
@@ -309,7 +338,59 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - Routes are code-split: `frontend/src/app/App.jsx` imports pages with `React.lazy()` inside a
   single `<Suspense fallback={<LoadingTransition isLoading />}>`; the landing page, `Navbar`,
   `Footer`, `DashboardLayout`, `ProtectedRoute` and `DashboardRouter` stay eager. The build emits
-  one chunk per page (22 chunks) with an ~400 kB entry instead of a single ~880 kB bundle.
+  one chunk per lazily imported page (23 `React.lazy` entries) instead of a single bundle.
+- **The landing page has one entry point:** the hero banner's **Get Started Free** button. The
+  shared `Navbar` and `Footer` suppress their Log In / Sign Up / Create Account controls on `/`,
+  and the hero no longer renders an email capture form or pricing CTAs. Those controls remain on
+  every other public page. `View Demo` and `Start Practice` use the same handler as the hero CTA.
+- **The framer-motion runtime left the entry chunk.** The four shell components (`App`, `Hero`,
+  `Navbar`, `LoadingTransition`) used to import `motion`/`AnimatePresence` for a mount fade and a
+  menu, although no `layout`/`layoutId` exists anywhere in `src/`. The shell now animates in CSS —
+  `.app-reveal`, `.app-collapse`, `.app-loading-overlay` and `.app-loading-label` in
+  `frontend/src/app/index.css` — and the `motion.*` runtime is a shared chunk (**110.49 kB raw /
+  36.36 kB gzip**) loaded only by the lazily opened pages that still use it. The entry keeps just
+  the config-only `MotionConfig` export so `reducedMotion="user"` stays global; it costs
+  **+1.44 kB raw / +0.59 kB gzip** over the CSS-only entry (293.66 → 295.10 kB raw, 91.90 → 92.49 kB
+  gzip), against 114 kB raw for the runtime. Entry chunk before → after: **408.93 kB raw / 129.61 kB
+  gzip → 295.10 kB raw / 92.49 kB gzip** (−27.8% raw). The mobile menu stays mounted and closes by
+  collapsing its grid row, so both directions animate; `inert` keeps the closed panel out of the tab
+  order. `frontend/src/test/shellChunk.test.js` walks the static import graph from `App.jsx` and
+  fails if any framer-motion export other than `MotionConfig` becomes reachable from the entry.
+- **Vendor code sits in long-lived chunks.** `frontend/vendorChunks.mjs` (wired into
+  `vite.config.mjs` as `build.rollupOptions.output.manualChunks`) splits `react` + `react-dom` +
+  `scheduler` into `vendor-react` (**142.22 kB raw / 45.57 kB gzip**), `react-router` +
+  `react-router-dom` + `@remix-run` into `vendor-router` (**21.57 / 8.03**) and `axios` into
+  `vendor-axios` (**36.28 / 14.69**). Before → after for the app-owned entry: **295.10 kB raw /
+  92.49 kB gzip → 95.27 kB raw / 25.41 kB gzip**. A deploy that only changes app code now re-hashes
+  the entry alone; the vendor URLs stay in the browser cache. `framer-motion` is deliberately not a
+  manual chunk — the entry imports `MotionConfig`, so chunking the package would make the whole
+  ~110 kB runtime an eager dependency — and Lucide is left to Rollup's per-icon shared chunks, which
+  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins both exclusions.
+- **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
+  used as the favicon and in eight inline brand marks drawn at 28–40 px.
+  `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
+  brand mark, `frontend/public/logo-128.png` (**6,618 B**) is the apple-touch-icon, and the 1024 px
+  file is gone. Every inline `<img>` also carries `width`/`height`, so the box is reserved before
+  the image decodes. Per-page icon bytes: **56,168 → 3,401** (−52,767 B, −94%).
+- **Below-the-fold media is deferred.** Course and stage thumbnails and the shell avatars carry
+  `loading="lazy" decoding="async"` plus intrinsic dimensions; the above-the-fold brand logo stays
+  eager. There were zero `loading="lazy"` attributes in `src/` before this.
+- **`/assets/` keeps the immutable cache for imported media too.** `frontend/nginx.conf` uses
+  `location ^~ /assets/`; without the `^~` modifier the image/font regex location below it wins for
+  hashed `.png`/`.svg`/`.woff2` files and serves them with the 30-day media TTL instead of the
+  one-year `immutable` one.
+- **Job descriptions do not load a markdown engine.** The seeded descriptions use only `###`/`##`
+  headings, `**bold**`, `- ` list items and blank-line paragraphs, so
+  `frontend/src/features/jobs/components/JobDescription.jsx` renders exactly that as React elements
+  (no HTML string anywhere, so no `dangerouslySetInnerHTML` and no sanitizer to get wrong).
+  `react-markdown` + `rehype-sanitize` + `hast-util-sanitize` used to be a dedicated
+  `skillMatch` chunk of **124.09 kB raw / 38.50 kB gzip**, static-imported by `/jobs` and
+  `/job/:id` only; both the chunk and the now-unused `SafeMarkdown` wrapper were deleted, and the
+  three packages are no longer dependencies. Route
+  closure before → after (each imported chunk gzipped separately): `/jobs` 567.74 kB raw /
+  179.70 kB gzip → 446.91 kB raw / 142.65 kB gzip, `/job/:id` 542.31 / 172.13 → 421.48 / 135.10;
+  the interview route is unchanged at ~430 kB raw / 137.8 kB gzip. That change left the entry chunk
+  alone; see the framer-motion and vendor-chunk bullets above.
 - Route titles come from `useDocumentTitle` (`frontend/src/shared/hooks/useDocumentTitle.js`) driven
   by a pathname map in `App.jsx`, so tabs, history and screen readers get a real title.
 - Images in the shell carry explicit dimensions; a missing logo/avatar falls back to local initials

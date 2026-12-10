@@ -36,8 +36,15 @@ npm test
 | `SECRET_KEY` (32+ chars) | JWT signing key | yes for stable tokens; without it `backend/app/auth.py` signs with a per-process ephemeral key |
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
-Measured 2026-11-18, Python 3.12, venv from `backend/requirements-dev.txt`: **569 passed,
-1 skipped**, exit 0, in about 1m50s. The skip is
+Last full measurement in the pinned venv on 2026-12-10 (Python 3.12.4,
+`backend/requirements-dev.txt`) was **1122 passed, 1 skipped**, exit 0 — one full run,
+158 s (wall clock moves with the ONNX model cache and machine load). Re-measure before
+quoting a number. Order-dependent failures used to appear in the threaded
+interview tests: two worker sessions shared one StaticPool connection, and one closing could
+roll back the other's `User`/`Applicant` lookup. Both suites now use file-backed SQLite
+engines with separate physical connections; the tests capture ids as plain strings before
+starting threads and assert that no worker crashed. Ten standalone runs per file, a 30-rep
+amplified harness, and the three full gates above were all clean. The skip is
 `tests/test_google_search.py::test_google_search_credentials`, a live Google Custom Search
 call that only runs when `RUN_LIVE_SEARCH=1` is set — it is an integration probe, not part of
 the gate.
@@ -67,9 +74,20 @@ collects and passes.
 |---|---|
 | `test_circuit_breaker.py` | Limiter state machine: CLOSED → OPEN → HALF_OPEN and recovery |
 | `test_confidence_scorer.py` | Per-section confidence weights that decide the parse verdict |
-| `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production |
+| `test_config_constants.py` | `code_health.unused_constants()` and `unused_settings()` both report zero, so a module constant or a `Settings` field with no reader fails the gate instead of waiting for the next audit; and `embedding_tasks` writes the shared `PARSE_STATUS_PROCESSING` value rather than the literal |
+| `test_alembic_migrations.py` | Baseline/head consistency, blank-DB upgrade, schema parity with `create_all`, legacy convergence and stamping, a baseline-only file upgraded through later revisions, idempotent bootstrap, and refusal of a partial/foreign database |
+| `test_sqlite_pragmas.py` | WAL, NORMAL sync, foreign keys, 10 s busy timeout and MEMORY temp store; `wal_autocheckpoint=0` only when `LITESTREAM_REPLICA_URL` is configured |
+| `test_credit_caps_idempotency.py` | Daily/weekly caps enforced by the spend itself (including two concurrent threads), a refused cap leaves balance/counters untouched, and the same idempotency key spends once — sequentially and under a race |
+| `test_resume_docx_bounds.py` | DOCX ingestion refuses a declared zip bomb before expanding `word/document.xml` |
+| `test_parse_engine_cap.py` | In-engine text cap: a direct `run_parse` on an oversized `.txt` returns `failed` with a `text_resume_too_large:N>30000` flag and empty `normalized`, never reaching extraction; `read_text_resume_capped()` raises `ResumeTextTooLarge` one over the cap and accepts exactly at it; direct `ingest_resume` and the `ResumeParserService` facade inherit the guard |
+| `test_llm_budget.py` | Durable daily LLM ceiling: exact cap under concurrent threads, new-day rollover, `0` = unlimited with no row, fail-closed on a broken session, and 7-day pruning |
+| `test_logging.py` | JSON formatter fields, request/user context binding and reset, status 500 on a downstream exception without `UnboundLocalError`, and no authorization header in the output |
+| `test_proxy_ip.py` | Rightmost untrusted `X-Forwarded-For` hop, spoofed leftmost entries ignored, configurable trusted hops, socket fallback |
+| `test_env_template.py` | `.env.example` boots the SQLite demo profile with no Postgres, signs a token, and never blanks a key that has a non-empty default |
+| `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production; the entrypoint's required secrets match the nine the Cloud Run deploy mounts |
 | `test_file_type_router.py` | Text / columnar / scanned PDF detection, with pdfplumber mocked |
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
+| `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |
 | `test_local_embedder.py` | MiniLM ONNX encoder: 384 dimensions, determinism, cache, stale-dimension invalidation, parity vectors |
 | `test_model_agnostic_swap.py` | Changing the `MODEL_*` slots changes provider and model with no code edit |
@@ -79,7 +97,9 @@ collects and passes.
 | `test_parsing.py` | Text and numeric extraction, CGPA normalization, skill mapping, golden parser bars |
 | `test_present_cut.py` | `recommended` versus `more_matches` response split, and its pagination |
 | `test_rate_limiter_db.py` | Limiter public API, behaviour with the database unavailable, module singletons |
-| `test_reco_calib.py` | Recompute replaces stale recommendation rows; display scores are normalized |
+| `test_reco_calib.py` | Recompute replaces stale recommendation rows; the fixed display-score curve is monotonic, cross-run stable, and never forces the top entry to 100 |
+| `test_credit_attempt_charge.py` | Charge-before-work: spend on entry, refund on `Exception` and `BaseException`, `reserved`/`committed`/`released` settlement, the offline reconciler, and the route's own worker session |
+| `test_recommendation_real_db.py` | The whole pipeline against real SQL: seeded in-memory database, no mocked session, so a wrong column, join or visibility filter fails; the apply-time per-job writer leaves the cooldown clock alone and uses the display scale |
 | `test_recommendation_fallback.py` | Offline explanation and employer analysis when the LLM fails; fallback flags persisted |
 | `test_recommendation_system.py` | Scorer math (TF-IDF, semantic, document, personalization, temporal) and aggregation |
 | `test_retrieval_rerank.py` | Retrieval filters, top-k bound, diversity cap, gap signals, the `purpose` contract |
@@ -89,14 +109,19 @@ collects and passes.
 
 | Suite | Protects |
 |---|---|
-| `test_admin.py` | Student-only registration, idempotent admin seeding, admin guard matrix, deactivate, job approve/reject, credit adjustment |
-| `test_code_hardening.py` | Verification and reset lockout after five failures, uniform responses (no account enumeration), email throttle |
-| `test_credit_durability.py` | Atomic spend, insufficient-balance refusal, double-spend prevention, refunds |
-| `test_evaluation_recovery.py` | Results polling answers "processing" while retries remain and partial results once exhausted |
-| `test_interview_abandon.py` | HMAC abandon token: beacon 204 / 401 / 403 and the explicit abandon path |
-| `test_interview_refactor_proof.py` | Router-split behaviour on recorded responses: transitions, scoring, abandon |
-| `test_interview_scale.py` | Bounded evaluation concurrency, backoff, SSE heartbeat and timeout, cached replay |
-| `test_interview_ux.py` | Answer sequencing (`answer_id`, `next_question`), SSE error events, completion on the last answer |
+| `test_admin.py` | Student-only registration, idempotent admin seeding, admin guard matrix, audit-log filters/ordering/total, deactivate, job approve/reject, credit adjustment, and the downgrade burn in lifetime/admin spend |
+| `test_admin_atomicity.py` | Privileged writes (deactivate, job transition, forced delete) roll back when their audit row cannot be inserted; a stale ORM balance cannot overdraw an admin credit adjustment because the floor is a SQL predicate |
+| `test_admin_delete_cascade.py` | User delete guards: employer-with-jobs 409, applicant-with-dependent-rows 409 with counts and no partial delete, `force=true` cascade that spares the employer's job and other applicants; a `Base.metadata` FK walk keeps every users/applicants-owned table accounted for, including parsed records, embeddings, feedback and human reviews |
+| `test_auth_request_session.py` | `get_current_user` runs on the request's `Depends(get_db)` session: one request session and exactly one `SELECT users` for an authenticated GET (the app's `SessionLocal` is wrapped, so a second session fails the test), the lookup leaves no open transaction so an SSE route cannot pin the pooled connection, and invalid/unknown/deactivated/revoked tokens keep their 401/403 answers |
+| `test_auth_hardening.py` | OAuth exchange code bound to a second HttpOnly cookie — a code seen only in a URL cannot sign a victim in — plus no reset-code, password-hash or provider exception text in auth logs, preview-purpose tokens rejected on Bearer routes, and per-account reset codes that never collide on the unique column |
+| `test_preview_hardening.py` | A signed but malformed preview grant (non-integer `sub`) answers **401** instead of a `NameError`/500; a valid grant still serves, a session JWT in the URL is rejected, and the route binds the preview-specific dependency rather than the generic optional one. A `?download=1` request is **Bearer-only** (a URL preview grant is refused) and served as an `attachment`, while the iframe preview stays `inline` |
+| `test_ai_guru_route.py` | `GET /api/interview/ai-guru`: `no_sessions` while the profile is empty, the stored profile with its dimensions, caller ownership, student-only guard |
+| `test_code_hardening.py` | Verification and reset lockout after five failures, uniform responses for unknown addresses (no account enumeration), and the 3-per-hour per-address email cap |
+| `test_credential_hardening.py` | Login and change-password lockout (5 failures / 15 min), reset email binding and code invalidation, mixed-case forgot/resend/verify, the 8-character change-password minimum, the verified-account verify-code 400, and the 1-hour email-cap window |
+| `test_credit_transactions_payload.py` | Credit ledger read: bounded `skip`/`limit` (422 out of range), 5,000 rows never serialised whole, the unchanged newest-first page/shape, and the `(account_id, created_at)` plan that orders without a temp B-tree |
+| `test_credit_history_negative_amounts.py` | Credit ledger serves the **signed** amount: a `bonus` row of `-1` / `-100` keeps its sign (the API half of the UI fix that used to paint negative adjustments as green credits), while positive bonus and spend rows are unchanged |
+| `test_credit_durability.py` | Atomic spend, insufficient-balance refusal, double-spend prevention, refunds, and usage-counter reversal (daily/weekly credits and the weekly interview slot) |
+| `test_media_avatar.py` | `GET /api/media/avatar/{user_id}` without a token: stored bytes or placeholder with a public cache policy, unknown user 404, a row pointing at a resume or another user's key never streamed, the signed redirect's own cache header, and the authenticated request still working |
 | `test_profile_picture.py` | Avatar upload size and extension rules, and deletion |
 | `test_profile_update.py` | `PATCH /api/auth/profile` persists name, phone and location |
 | `test_secfix_regression.py` | Static-file traversal, HMAC fail-closed, executable rejected as an avatar |
@@ -107,14 +132,57 @@ collects and passes.
 
 | Suite | Protects |
 |---|---|
-| `test_interview.py` | Session lifecycle: context building, fallback bank, abandon, history, persona, cooldown, per-day limits |
-| `test_learning_path.py` | Duration parsing, video filtering, daily caps, credit policy, end-to-end generation |
-| `test_docs.py` | Documentation guard: dead paths, dead links, the generated API reference, wiki index coverage, retired terms (4 tests, collected in the normal run) |
-| `test_admin_perimeter.py` | Enumerates the admin router and asserts every route rejects anonymous (401) and student (403) callers |
+| `test_live_machine.py` | Deterministic phase machine: clock-driven phases, directive priority, hint ladder, anti-loop pivot |
+| `test_live_evaluation.py` | Debrief grounding facts (execution guard when the runner is disabled), rubric-to-overall mapping, defensive JSON parsing |
+| `test_live_state.py` | Notepad doorway: persist, rollback on exception, 404 unknown session, sequential edits lose nothing |
+| `test_live_seed.py` | Problem-bank seeding parity (starter + harness + case IDs per language), plain-String status and callable JSON default guards |
+| `test_ai_guru_transaction.py` | AI Guru profile generation calls the provider with no open transaction and persists the same payload, and the evaluator enters it without re-opening the transaction its completion commit closed |
+| `test_learning_path.py` | Duration parsing, video candidate scoring, daily caps, credit policy, end-to-end diagnose→retrieve→assemble→hydrate generation, and no DB transaction held across provider/network calls |
+| `test_learning_path_idempotency.py` | Session idempotency runs before eligibility and the daily cap: a 0-credit student gets an existing path back (or a trashed one restored) with no charge, while a 0-credit student with no path still gets 402 |
+| `test_learning_path_purge.py` | Soft-delete lifecycle on the columns: `soft_delete`/`restore` write only the row, the startup normaliser moves legacy `skill_gaps` bookkeeping (and keeps an unreadable `deleted_at` row), reads never delete, the 30-day purge keeps recent/undated rows, detail 404s a deleted path |
+| `test_learning_path_regenerate.py` | A trashed path is never handed out as live: regenerating restores it in place (POST 200 `already_exists`, detail GET 200, one row, no second charge) |
+| `test_learning_discovery.py` | Bundled LeetCode candidate pool (no network, per-band difficulties gating hints, paid-only and attempted problems excluded, deterministic, exact-tag match), the video sanity floor + scoring over already-fetched metadata, and the positive/negative YouTube cache with its 60-minute expiry |
+| `test_learning_hardening.py` | Assembly reply hydrated/validated before persistence and debit (422 after one repair, no artefact and no charge; unparseable → 502), only retrieved `V*`/`P*` refs resolve, diagnose validation + deterministic fallback, the daily cap is re-checked inside the per-applicant lock, and a hard-purged path's stale spend cannot make regeneration free (409) |
+| `test_resume_ocr_bounds.py` | OCR bounds for a 2 GiB container: five pages per document, one rendered frame at a time (`first_page`/`last_page`, closed before the next), and a two-scan semaphore under concurrent uploads |
+| `test_parse_embedding_chain.py` | An accepted parse embeds exactly once (the duplicate `generate_resume_embedding_task` is not called) and a failing recommendation chain leaves the parse committed and accepted |
+| `test_docs.py` | Documentation guard: dead paths, dead links, the generated API reference, wiki index coverage, retired terms — plus four tests that prove the guard itself fails on fabricated drift, validates paths inside fenced code blocks and deliberately does not resolve anchor-only links (7 tests, collected in the normal run) |
+| `test_admin_perimeter.py` | Enumerates the admin router and asserts every route rejects anonymous (401), student (403) and employer (403) callers, while an admin gets past the guard |
 | `test_recommendation_concurrency.py` | Per-applicant generation lock and the `(applicant_id, job_id)` uniqueness that backs it |
 | `test_uploads_dedup.py` | Per-applicant resume de-duplication and the schema shim that enforces it |
-| `test_ats_scorer_keys.py` | ATS scorer input keys (`responsibilities`/`description`, `url`/`link`) and the market baseline |
-| `test_learning_path_response.py` | Learning-path response contract (UUID `source_session_id`) |
+| `test_ats_scorer_keys.py` | ATS scorer input keys (`responsibilities`/`description`, `url`/`link`), text-shape coercion (`_as_text` joins list-valued descriptions instead of crashing), and the market baseline |
+| `test_learning_path_response.py` | Learning-path response contract (UUID `source_session_id`; the list answers `LearningPathSummary` while the four document routes keep `LearningPathResponse`) |
+| `test_learning_path_list_payload.py` | List projection and paging: `skip`/`limit` bounds (422 out of range), only the fields the list page renders, payload under 10% of the detail documents, full document still served by id |
+| `test_jobs_read_path.py` | Jobs read path: sync handlers (threadpool), 20-way concurrency without a pool deadlock, bounded `limit`/`skip` (422), and the `(status, created_at)` index with an unordered count |
+| `test_schema_shim_convergence.py` | Schema convergence, each test on its own private engine: a fresh `create_all` database already carries the four uniqueness constraints, `ix_users_login_subject` and `ix_credit_transactions_account_created`; the retired single-column indexes (and the two composites' redundant twins) are absent and the shim drops them from an older database only where a covering index survives; the three deleted tables are gone and dropped by the shim; `ensure_schema_shims()` is idempotent and a no-op on a fresh database; and the eleven deleted settings stay deleted |
+
+### Additional regression suites
+
+| Suite | Protects |
+|---|---|
+| `test_applicant_resolution.py` | One owner for "the current user's applicant profile" |
+| `test_applicant_uniqueness.py` | One applicant profile per user, and one definition of "which row is mine" |
+| `test_credit_charge_landing.py` | Charges land, and the ledger records what actually happened |
+| `test_credit_transaction_boundary.py` | The credit service stages; the caller owns the transaction boundary |
+| `test_http_journey.py` | End-to-end HTTP coverage of the product's main journey |
+| `test_import_graph.py` | Import-graph regressions for the recommendation and resume cycles |
+| `test_job_visibility.py` | One predicate decides what the public may see and apply to |
+| `test_jobs_sort.py` | The public job list's sort contract |
+| `test_learning_module_split.py` | Behavioural guard for the learning-module split |
+| `test_leetcode_client.py` | Offline GraphQL catalog client: pagination, dedupe, malformed payloads, transport errors and page cap (all HTTP mocked) |
+| `test_learning_path_concurrency.py` | Idempotency uses the indexed column, and a lost insert race is free |
+| `test_normalized_shape_guard.py` | Only `profile_view` may name a parsed record's section keys |
+| `test_p1_dedup_owners.py` | Owners for the five duplicated behaviours de-duplicated in the remediation wave |
+| `test_parse_dispatch.py` | The async parse branch: dispatch, persistence, and the upload gate |
+| `test_parse_failure_state.py` | A failed parse is recorded as failed, not left in `processing` |
+| `test_parse_path_parity.py` | The two parse entry points persist the same thing |
+| `test_profile_view.py` | `normalized` is a contract; `profile_view` is its only reader |
+| `test_remaining_routes.py` | HTTP coverage of the last eight previously unexercised routes |
+| `test_role_taxonomy.py` | Roles are classified into a closed five-value whitelist; word-boundary aliases, documented precedence, `General` default, and no employer/PII text in any prompt |
+| `test_session_ownership.py` | One owner for "this user's interview session" |
+| `test_skills_owner.py` | `normalized["skills"]` and `personal` have one owner: `app.resume.profile_view` |
+| `test_status_contract.py` | The HTTP status vocabulary, pinned route by route |
+| `test_upload_failure.py` | An upload whose database write fails does not report success |
+| `test_upload_storage_layout.py` | The applicant storage layout has one owner, and the profile serves live confidences |
 
 ### Excluded and non-suite files
 
@@ -172,15 +240,33 @@ change what the page claims.
 sit next to the code they cover. The `@` alias to `src/` exists in this config only —
 application code uses relative imports.
 
-Measured: **47 files, 332 tests, about 80 seconds** (re-run `npm test` to confirm; the counts move as
-coverage is added). Coverage is shared utilities (`api.test.js` pins the axios instance: bearer
+Last measured 2026-12-10: **64 files, 470 tests**, exit 0, on this 4-core/8 GB dev host with
+`npm test` running solo. The count includes the browser-QA fix wave's regression suites;
+re-measure before quoting a number. Wall-clock time varied with machine load (the run is parallelised with
+`maxWorkers: 2`), so no fixed duration is promised; run the backend and frontend gates
+sequentially on this host. The 30-second `testTimeout`/`hookTimeout` in
+`frontend/vitest.config.mjs` is deliberate headroom for a loaded run. Counts and timing both
+move as coverage is added and as the machine is loaded — re-run `npm test` to confirm rather
+than quoting the last number. Coverage is shared utilities (`api.test.js` pins the axios instance: bearer
 header, FormData content type, 401 redirect; `apiError.test.js` pins the one-string error contract;
 `logout.test.js` pins that logout clears memory, session mirror and header) and every routed
 surface — login, register, forgot/reset password, email verification, dashboard, jobs + job details,
 applications, credits + transactions + upgrade, resume results, learning paths, learning path,
-profile, admin users/jobs/dashboard, interview pages, candidate intelligence — plus the components
-and hooks that drive them (`Modal`/`ConfirmDialog`, toast, skill-gap modal, `useInterviewSession`,
-`useResultsPolling`, `useRecommendations`).
+profile, admin users/jobs/dashboard, interview pages, AI Guru — plus the components
+and hooks that drive them (`Modal`/`ConfirmDialog`, toast, the live interview
+workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
+`useRecommendations`). `src/shared/hooks/useDialog.test.jsx` reproduces the
+StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
+and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
+guard that keeps `GET /api/student/applications/jobs` to its one owner,
+`src/shared/api/readSseLines.test.js` pins the one SSE reader (a frame or a multi-byte character split
+across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
+the controls a screen reader could not reach — the auth outcome banners, the password-visibility
+toggle names, the interview controls and the learning-path actions — and
+`src/test/shellChunk.test.js` is the static guard that keeps framer-motion out of the entry chunk:
+it follows the static imports from `src/app/App.jsx` and allows only the `MotionConfig` config
+export, so a new eager importer of the animation runtime fails the suite instead of quietly growing
+the first download.
 
 `npm run lint` is part of the same gate and runs with `--max-warnings 0`. It enforces
 `no-unused-vars`, `no-undef`, `react/jsx-no-undef` and `react-hooks/exhaustive-deps` as errors (plus
@@ -215,7 +301,7 @@ fixtures. The database the suites use comes from the application package:
   `test_model_agnostic_swap.py` tests fail with "circuit breaker is OPEN". If a suite genuinely
   needs startup, it must restore that state afterwards.
 - LLM calls are patched at the provider function with `unittest.mock`, or replaced by recorded
-  payloads (`backend/tests/test_interview_refactor_proof.py`). Only the live suites reach a
+  payloads (`backend/tests/test_live_interview_flow.py`). Only the live suites reach a
   network service.
 
 **Frontend.** `frontend/src/test/setup.js` loads the jest-dom matchers, unmounts React trees

@@ -1,206 +1,219 @@
-# Interview practice
+# Interview practice (live engine)
 
-> Scope: the mock-interview feature under `/api/interview` — session lifecycle, question
-> generation, background evaluation, the three SSE streams, and abandonment.
-> Source of truth: `backend/app/interview/sessions.py`, `backend/app/interview/evaluator.py`,
+> Scope: the live coding interview under `/api/live-interview` — the
+> deterministic interviewer state machine, the Interviewer's Notepad,
+> coach-mode copilot, sandbox execution seam, and poll-driven debrief.
+> Source of truth: `backend/app/live_interview/sessions.py`,
+> `backend/app/live_interview/turns.py`, `backend/app/live_interview/machine.py`,
 > `backend/app/core/llm_router.py`.
 
 The route table lives in [reference/api.md](../reference/api.md); this page explains the sequence.
+At the Phase 5 cutover this engine replaced the retired written-Q&A flow
+(pre-generated questions, per-answer grading, fallback bank, personas) entirely.
+Two legacy paths survive on purpose: `GET /api/interview/ai-guru` and
+`POST /api/interview/transcribe` (Groq STT fallback), plus the learning-path
+trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/router.py`.
 
 ## Responsibilities
 
-- Run one state machine per session: `active` → `completed` or `abandoned`.
-- Generate a question set plus reserve pool in one chat-provider call, degrading to a hard-coded bank
-  when that call fails.
-- Accept answers without making the candidate wait: grading runs as a FastAPI `BackgroundTask`.
-- Stream hints, per-question feedback, and skill-gap analysis as Server-Sent Events.
-- Enforce pace, daily caps, and credit cost, then aggregate results and refresh the candidate profile.
+- Run one live, voice-first coding session per applicant: `created → active →
+  evaluating → ready`, or `active → abandoned` (discard, no evaluation burned).
+- Drive the interview with a **deterministic** phase machine
+  (INTRO → CALIBRATION → CORE_TASK → STRESS_TEST → WRAP_UP); the LLM only
+  phrases the machine's per-turn directive. No scores or praise mid-interview.
+- Stream interviewer turns and coach-mode copilot replies as named-event SSE.
+- Record silent telemetry (code snapshots, runs, AI-assist use) into the
+  session Notepad + durable event log; a pasted copilot snippet queues an
+  `AUDIT_AI_CODE` directive so the interviewer audits understanding.
+- Execute code through a private runner service when one is configured
+  (`RUNNER_URL`); until then execute answers 503 and grading never penalises
+  the absence of runs.
+- Grade the debrief **inside** `GET /debrief` polls (no post-response tasks),
+  map the rubric onto the downstream signals (recommendations, learning
+  paths, AI Guru profile).
 
 ## File map
 
 | Path | Role |
 |---|---|
-| `backend/app/interview/router.py` | Includes both sub-routers; re-exports helpers for `backend/app/main.py` |
-| `backend/app/interview/sessions.py` | Lifecycle routes: start, answer, state, results, abandon, history, finish |
-| `backend/app/interview/streaming.py` | SSE routes (hint, feedback, skill-gap), `transcribe`, question listing |
-| `backend/app/interview/service.py` | `create_session`, `get_next_question`, `build_full_results`, `sse_response` |
-| `backend/app/interview/generator.py` | Subtopics, coordinate planning, the generation call, fallback trigger |
-| `backend/app/interview/subtopic_taxonomy_builder.py` | Subtopics from JSON, DB config, or discovery |
-| `backend/app/interview/evaluator.py` | `run_evaluation`, eval semaphore/backoff, `stream_hint`, `stream_feedback` |
-| `backend/app/interview/fallback_questions.py` | Offline bank used on failure or a short response |
-| `backend/app/interview/limiter.py` | DB-counted start/answer pace and daily caps (429) |
-| `backend/app/interview/common.py` | `MAX_EVAL_RETRIES`, HMAC token helpers, `get_db`, SSE heartbeat wrapper |
-| `backend/app/interview/prompts.py` | Persona, generation, evaluation, hint, skill-gap, intelligence prompts |
-| `backend/app/interview/candidate_intelligence.py` | Cumulative profile in `applicants.candidate_profile` |
-| `backend/app/core/llm_router.py` | Provider call, circuit breaker, daily call budget, STT |
-| `backend/app/db/interview.py` | ORM models for sessions, questions, answers |
+| `backend/app/live_interview/router.py` | Aggregator: sessions + turns routers, legacy AI-Guru alias, transcribe |
+| `backend/app/live_interview/sessions.py` | Lifecycle routes: problems, create/start, events, execute, end/debrief/retry, abandon, active, history, AI Guru |
+| `backend/app/live_interview/turns.py` | SSE routes: interviewer turn (barge-in, turn lock) and copilot (outside the turn lock) |
+| `backend/app/live_interview/machine.py` | Deterministic phase machine + directive selection (pure) |
+| `backend/app/live_interview/state.py` | Notepad shapes + `edit_notepad` sync doorway (per-session lock, JSON column) |
+| `backend/app/live_interview/prompts.py` | Interviewer/directive/coach-copilot/debrief prompts; cache-ordered assembly |
+| `backend/app/live_interview/evaluation.py` | `check_hard_facts` grounding, defensive JSON parsing, rubric→overall mapping (pure) |
+| `backend/app/live_interview/debrief.py` | Poll-driven grading service (llm_router call + corrective retry) |
+| `backend/app/live_interview/problems.py` + `harnesses/` | Problem bank: statements/starters and per-language test harnesses |
+| `backend/app/live_interview/seed.py` | Idempotent bank upsert into `live_problems` |
+| `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
+| `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
+| `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
+| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs |
+| `backend/app/live_interview/adapters.py` | Downstream reads: live interview score; debrief weak skills/concepts, the objective digest and the deterministic rubric→level `skill_gaps` map for learning paths |
+| `backend/app/live_interview/common.py` | Shared ownership resolution (`get_owned_live_session`: unknown id 404 before ownership 403) and session helpers used here and by `learning/router.py` |
+| `backend/app/live_interview/sse.py` | Named-event SSE bridge + heartbeat/hard-cut wrapper |
+| `backend/app/live_interview/schemas.py` | Request/response models for the live surface |
+| `backend/app/db/live_interview.py` | ORM models: problems, sessions, turns, events, debriefs |
+| `frontend/src/features/interview/hooks/useLiveInterview.js` | Session state machine client: turns, idle/snapshot triggers, barge-in, resume |
+| `frontend/src/features/interview/components/Interview.jsx` | Workspace (statement/editor/drawer/sidebar, end dialog) |
+| `frontend/src/features/interview/components/EditorPane.jsx` | Self-hosted Monaco pane (bundled instance + worker, no CDN) |
+| `frontend/src/features/interview/audio/ttsAdapter.js` | Phase 1 TTS seam: `speechSynthesis` sentence playback (Kokoro later) |
 
 ## How it works
 
-1. **Start** — `POST /api/interview/start` in `backend/app/interview/sessions.py`, gated by
-   `require_role("student")` and resolving the `Applicant` from the JWT subject (inactive account 403,
-   no profile 404). Three guards follow: `check_session_start_limits` raises 429 within 300 s of the
-   previous session or at 3 sessions per 24 h; 3 or more `abandoned` sessions in 24 h raise 403;
-   `CreditService.check_eligibility` raises 402.
-2. **Credits** — the charge is `custom_cost=data.num_questions` with `activity_type="full_interview"`:
-   the number of questions requested (`5`–`15`, default `10`), not a flat fee. The weekly cap
-   (`MAX_FULL_INTERVIEWS_PER_WEEK = 4`) and the 20-credit daily cap are evaluated there too.
-3. **Resume gate** — without an `LLMParsedRecord` row the request is a 400: there is nothing to
-   personalise questions from. `build_session_context` then reduces `normalized` to skills, years,
-   target role, education, projects, and work experience.
-4. **History signals** — earlier sessions contribute `past_weak_skills` via
-   `get_weak_skills_for_sessions()` in `backend/app/interview/service.py`, the single
-   implementation bound to `INTERVIEW_CONFIG_V2["WEAK_SKILL_THRESHOLD"]` (max 5), plus
-   `past_missing_concepts` (max 10) and the last 20 question texts to avoid duplicates. The
-   start, streaming and results paths used to each carry their own loop with a hardcoded `0.60`.
-5. **Planning** — `generate_questions` asks for `num_questions + 3` targets. Weak skills take up to
-   40% of the set, `topic_focus` up to 50%, the rest round-robin over resume skills. Each coordinate
-   carries `skill_tag`, `sub_topic`, `depth_level`, `context_type`, and past questions to avoid.
-6. **Call and degrade** — one `llm_router.generate_chat_completion(..., capability="chat",
-   temperature=0.4, max_tokens=4096, response_format={"type": "json_object"})` with the persona as
-   system message. `llm_router` makes exactly one adapter attempt (opencode; model from
-   `MODEL_CHAT_PRIMARY_NAME`, default `deepseek-v4.1-flash`) and raises on failure. A short response
-   is padded from `get_fallback_questions`; any exception returns the fallback bank for that role.
-7. **Fallback coverage** — `backend/app/interview/fallback_questions.py` holds Software Engineer,
-   Frontend Developer, Backend Developer, Data Scientist, and General behavioural pools per
-   easy/medium/hard level, resolved through role aliases; reserves are one level higher, and pools
-   cycle when a requested count exceeds the pool size.
-8. **Persist and charge** — `create_session` writes one `interview_sessions` row and one
-   `interview_questions` row per question (`order_index`, `is_reserve`, `skill_tag`,
-   `difficulty_level`, `expected_keywords`, `question_type`). `CreditService.charge_for_success()` runs after that write; if the charge
-   fails, the session is marked `abandoned` and the request answers **402** — an uncharged session is free work, so it is not delivered. The response is
-   `{session_id, first_question, abandon_token}`.
-9. **Answer** — `POST /api/interview/answer`. `check_answer_submit_limits` raises 429 when the last
-   answer is under 10 s old or the applicant already has 30 answers in 24 h; the handler then checks
-   ownership (403), `status == "active"` (400), and question/session membership (404).
-10. **Resubmission** — an existing `interview_answers` row for that question has its text replaced,
-    grading columns reset to `pending_evaluation`, evaluation re-queued, and the response keeps
-    `next_question = null` so the client stays put.
-11. **Queue** — a new answer is inserted as `pending_evaluation` and `run_evaluation` is scheduled via
-    `BackgroundTasks` with a fresh `SessionLocal()`; the request never blocks on grading.
-12. **Advance** — `get_next_question` returns the next unanswered non-reserve question, except that
-    every 3 answered questions with a running average `>= 0.80` swaps in an unused reserve instead.
-    `None` means `status: "interview_complete"`.
-13. **Grade** — `run_evaluation` takes a global semaphore (`MAX_CONCURRENT_EVALS = 8`, non-blocking);
-    at the cap the answer stays `pending_evaluation` for the poll recovery below instead of piling up
-    workers. Rate-limit/timeout-shaped exceptions sleep `min(8 s, 1 s * 2^n) + jitter` and retry inside
-    the shared `MAX_EVAL_RETRIES = 3` budget; any other exception marks the answer `evaluation_failed`.
-14. **Persist a grade** — `score` (clamped 0–1), `feedback`, `strength`, `missing_concepts`,
-    `status="evaluated"`, `evaluated_at`. `hint_for_next` is stored only below
-    `ADAPTIVE_LOW_THRESHOLD / 100` (0.40) because that column is the hint cache.
-15. **Finalise** — when no answer is still `pending_evaluation`, the grader writes `overall_score`,
-    `status="completed"`, `completed_at`, then calls `generate_longitudinal_profile` (one chat call,
-    skipped when chat credentials are absent).
-16. **Hint stream** — `GET /api/interview/hint/{answer_id}`. 404 for an unknown answer, 403 when the
-    session is not the caller's. The Tough FAANG persona emits one `error` frame plus `[DONE]` by
-    design. A cached `hint_for_next` is replayed in 120-character chunks; otherwise `stream_hint`
-    streams a nudge (`temperature=0.6`, `max_tokens=150`).
-17. **Feedback stream** — `GET /api/interview/feedback/{question_id}` replays `answer.feedback`
-    (the usual case, since the grader always writes it), else streams a narrative (`max_tokens=400`).
-18. **Skill-gap stream** — `GET /api/interview/skill-gap-analysis/{session_id}` replays
-    `session.study_plan` when it starts with `{`, else computes the breakdown, missing concepts,
-    target role and experience band, streams JSON (`max_tokens=1500`), and saves the text back.
-19. **SSE framing** — `wrap_sse_with_heartbeat` emits `data: {"token": "..."}`, `data: {"error": ...}`,
-    `data: [DONE]`, a `: ping` comment after 15 s idle, and a hard cut at 120 s.
-20. **Results** — `GET /api/interview/results/{session_id}`. Answers still `pending_evaluation` or
-    `evaluation_failed` with fewer than 3 `evaluation_attempts` are re-queued while the counter is
-    incremented, and the response stays `{"status": "processing", "completed", "total"}`. Once every
-    answer is graded or out of budget, `build_full_results` returns `overall_score`, `skill_breakdown`
-    (weakest first), `questions_review` (failures included), `weak_skills`, `study_plan`, and any
-    linked `learning_path_id`. This route **is** the completion point: it calls
-    `finalize_session`. Read-only views (skill-gap analysis) use `compute_results` instead — see the
-    invariant below.
-21. **Finish and quit** — `POST /api/interview/finish/{session_id}` turns `active` into `completed`
-    with `completed_at` and grades nothing by itself; `POST /api/interview/abandon/{session_id}` (204)
-    uses normal Bearer auth, so it is the explicit Quit button path and only acts on the caller's own
-    session.
-22. **Beacon** — `POST /api/interview/abandon-beacon/{session_id}?abandon_token=...` exists because
-    `navigator.sendBeacon` cannot send headers. The token is
-    `HMAC-SHA256(SECRET_KEY, "abandon:{session_id}:{applicant_id}")`, minted at start and at session
-    recovery, single-purpose, compared with `hmac.compare_digest`; missing token 401, wrong token 403,
-    and mint/verify fail closed (500) without `SECRET_KEY`. The handler re-checks that the owning
-    account is still active, since Bearer auth is bypassed.
-23. **What abandonment means** — `mark_session_abandoned` flips `active` → `abandoned` only; answers
-    and scores already written survive, which is why the client says submitted answers were kept.
+1. **Problems** — `GET /api/live-interview/problems` returns the bank plus
+   `execution_enabled` and a non-blocking `suggested_slug` soft hint derived
+   from the parsed resume when one exists. There is no resume gate.
+2. **Create** — `POST /sessions` (student role) validates problem/language,
+   then under a per-applicant lock **reuses** the caller's CREATED or ACTIVE
+   session when one exists (a still-CREATED session adopts a changed
+   problem/language in place, notepad reset). Otherwise it enforces start
+   limits, checks credit eligibility for the flat live cost
+   (`CREDIT_CONFIG["LIVE_INTERVIEW_COST"]`, 10), persists a CREATED session,
+   then `charge_for_success("full_interview", 10)`. A failed charge deletes
+   the session and answers 402 — an unpaid session is never delivered.
+3. **Start** — `POST /{id}/start` moves CREATED → ACTIVE and stamps
+   `started_at`. Idempotent on ACTIVE; 409 from any later state.
+4. **Events** — `POST /{id}/events` (ACTIVE only) appends durable
+   `LiveSessionEvent` rows and applies them to the Notepad through
+   `edit_notepad`: `CODE_SNAPSHOT` (code/language/diff summary),
+   `AI_ASSIST_USED` (paste queues `AUDIT_AI_CODE`), `CODE_RUN` (run streak).
+5. **Turn** — `POST /{id}/turn` (SSE) holds a per-session turn lock for the
+   whole stream. Preparation applies any barge-in annotation, advances the
+   phase clock, selects exactly one directive via `machine.py`, commits the
+   candidate turn, and assembles prompts (system → static problem block →
+   transcript tail of 6 → volatile notepad summary + directive). The stream
+   emits `state_sync`, `token`, `sentence` (TTS frames), then persists the
+   interviewer turn + turn-owned Notepad fields in one commit and emits
+   `turn_complete`. An aborted/errored stream drops the in-memory Notepad
+   changes. The lock is released in a `finally`; the SSE bridge stops the
+   provider-producer thread promptly on disconnect, so a barge-in follow-up
+   never stalls behind an abandoned stream.
+6. **Copilot** — `POST /{id}/copilot` (SSE) runs outside the turn lock under
+   the coach-mode system prompt: at most one directional hint, no full
+   solutions or core algorithms. A completed stream auto-logs the prompt to
+   the Notepad `copilot_log` (what the debrief audits) and a pacing event.
+7. **Execute** — `POST /{id}/execute` answers **503** while `RUNNER_URL` is
+   unset (the UI hides Run off the same `execution_enabled` flag). When a
+   runner exists it forwards code + the problem's harness to
+   `POST /internal/run`, records the run, and reports
+   `should_trigger_interviewer` after ≥3 consecutive failures. The runner
+   validates case IDs host-side and recomputes pass/fail; sandbox totals are
+   never trusted. Implementing the Cloud Run sandbox executor is a later
+   phase behind this seam.
+8. **End** — `POST /{id}/end` locks the session into EVALUATING and records
+   the final code. Nothing is scheduled after the response.
+9. **Debrief** — `GET /{id}/debrief` is the worker: while EVALUATING with
+   attempts left it grades **inline in the poll request** (per-session eval
+   lock; concurrent polls read PENDING). Grading calls `llm_router` with
+   `json_object`, `max_tokens=4000`, sticky per-session
+   `x-opencode-session`, and explicit `reasoning_effort="low"` (the one
+   call-site opt-in that overrides the deploy's reasoning-off default), then
+   defensively parses JSON and runs `check_hard_facts` — with execution
+   grounding skipped while execution is disabled — allowing one silent
+   corrective retry. Success stores the payload, sets
+   `overall_score = mean(rubric)/5`, status READY, `completed_at`, and
+   regenerates the AI Guru profile (best-effort). Failure stores a retryable
+   `{error, _eval_attempts}` row; `POST /{id}/retry-eval` resets it (409
+   unless an error row exists). Poll sequentially client-side: the frontend
+   schedules each 1.5s tick after the prior response settles, with a 130s
+   timeout override so inline grading is never aborted mid-flight.
+10. **Abandon/resume** — `POST /{id}/abandon` discards CREATED/ACTIVE without
+    evaluation. `GET /active` returns the caller's latest CREATED/ACTIVE
+    session with full UI state (transcript, phase, remaining clock,
+    active-language code); the workspace auto-starts a CREATED session on
+    resume so a refresh never 409s the first turn. Only the active
+    language's last code snapshot survives a resume.
+11. **Voice** — STT is browser `SpeechRecognition` (click-to-talk; final
+    transcript auto-sends on stop) with the Groq `POST /api/interview/transcribe`
+    route as fallback. TTS speaks backend `sentence` frames through a
+    `speechSynthesis` adapter seam; barge-in stops playback + the SSE stream
+    and annotates the interrupted turn with the heard prefix. Kokoro is a
+    later drop-in behind the same seam.
 
 | Table | Written by this package |
 |---|---|
-| `interview_sessions` | config, persona, `voice_mode`, `status`, `overall_score`, `study_plan` |
-| `interview_questions` | every question, reserves included (`is_reserve`, `order_index`) |
-| `interview_answers` | text, score, feedback, strength, missing concepts, hint cache, status, attempts |
-| `credit_accounts`, `credit_transactions`, `credit_usage_stats` | balance, spend row, counters |
-| `applicants.candidate_profile` | cumulative intelligence JSON |
-| `learning_paths` | written by `backend/app/learning/router.py`, read for `learning_path_id` |
-| `system_configurations` | `dynamic_subtopic_taxonomy` from the taxonomy builder |
-| `rate_limit_state` | shared pacing and breaker state (`backend/app/core/rate_limiter.py`) |
+| `live_problems` | Seeded bank (statements, starters, harnesses) |
+| `live_sessions` | Status, duration, Notepad JSON, `overall_score`, timestamps |
+| `live_turns` | Candidate/interviewer transcript turns |
+| `live_session_events` | Telemetry (`CODE_SNAPSHOT`, `AI_ASSIST_USED`, `CODE_RUN`, `COPILOT`) |
+| `live_debriefs` | Debrief payload or retryable error row |
+| `credit_accounts`, `credit_transactions`, `credit_usage_stats` | Flat-cost spend + counters at create |
+| `applicants.candidate_profile` | Cumulative AI Guru profile JSON |
 
-This checkout is the demo profile: SQLite is copied to `/tmp`, so sessions vanish on recycle.
+The retired written-flow tables (`interview_sessions`, `interview_questions`,
+`interview_answers`) are **not dropped** by this change and receive no new
+rows; `learning_paths` (created by `backend/app/learning/generator.py` from
+the debrief via the adapters) is unchanged in shape.
+
+## Downstream adapters
+
+- **Recommendations:** `fetch_interview_score` reads the latest READY live
+  session's 0.0–1.0 `overall_score` (null unscored rows skipped), still at
+  the documented 10% weight. Sessions scored under the retired flow no
+  longer count.
+- **Learning paths:** the trigger stays at
+  `POST /api/interview/generate-learning-path/{id}`; ownership uses
+  `get_owned_live_session`, ready is the completed-equivalent, and generation
+  consumes a digest of the whole debrief (all rubric scores/summaries, key
+  moments, study plan, attempted problem) plus a deterministic Python
+  rubric→level `skill_gaps` map (`backend/app/live_interview/adapters.py`).
+  Charge and idempotency semantics are unchanged.
+- **AI Guru:** `GET /api/interview/ai-guru` (and `/api/live-interview/ai-guru`)
+  serve the stored profile; generation happens at debrief finalize.
 
 ## Configuration
 
-Code constants, not environment variables — edit `backend/app/config.py`:
-
-| Setting | Default | Effect |
-|---|---|---|
-| `INTERVIEW_CONFIG_V2["RESERVE_POOL_SIZE"]` | `3` | Extra questions for the adaptive pool |
-| `INTERVIEW_CONFIG_V2["ADAPTIVE_HIGH_THRESHOLD"]` / `ADAPTIVE_LOW_THRESHOLD` | `80` / `40` | Reserve trigger / hint threshold (%) |
-| `INTERVIEW_CONFIG_V2["WEAK_SKILL_THRESHOLD"]` | `0.60` | Skill average that counts as weak |
-| `INTERVIEW_CONFIG_V2["MAX_CONCURRENT_EVALS"]` | `8` | Grader semaphore |
-| `INTERVIEW_CONFIG_V2["EVAL_BACKOFF_BASE_SECONDS"]` / `EVAL_BACKOFF_MAX_SECONDS` | `1.0` / `8.0` | Retry sleep bounds |
-| `INTERVIEW_CONFIG_V2["SSE_STREAM_TIMEOUT_SECONDS"]` / `SSE_HEARTBEAT_INTERVAL_SECONDS` | `120` / `15` | Stream lifetime / ping |
-| `INTERVIEW_LIMITS["SESSION_START_WINDOW_SECONDS"]` / `SESSION_START_MAX_DAILY` | `300` / `3` | Start pace and daily cap |
-| `INTERVIEW_LIMITS["ANSWER_SUBMIT_WINDOW_SECONDS"]` / `ANSWER_SUBMIT_MAX_DAILY` | `10` / `30` | Answer pace and daily cap |
-| `CREDIT_CONFIG["FULL_MOCK_INTERVIEW_COST"]` | `10` | Documented default; start charges `num_questions` |
-| `CREDIT_CONFIG["MAX_FULL_INTERVIEWS_PER_WEEK"]` / `MAX_DAILY_CREDITS_USAGE` | `4` / `20` | Weekly cap / daily credit ceiling |
-
-| Variable | Default | Effect |
-|---|---|---|
-| `SECRET_KEY` | `""` | Abandon-token HMAC key; unset means tokens cannot be minted |
-| `OPENCODE_API_KEY` | `""` | Without it chat calls raise, so generation always falls back |
-| `MODEL_CHAT_PRIMARY_PROVIDER` / `MODEL_CHAT_PRIMARY_NAME` | `opencode` / `deepseek-v4.1-flash` | Capability slot for every chat call here |
-| `OPENCODE_DISABLE_REASONING` | `False` | Sends `reasoning_effort: "none"` so reasoning cannot eat `max_tokens` |
-| `LLM_MAX_CALLS_PER_DAY` | `0` | Hard daily LLM ceiling (`0` = unlimited) |
-| `RATE_LIMIT_DB_BACKED` | `True` | Shares pacing and breaker state through `rate_limit_state` |
-| `GROQ_API_KEY` / `MODEL_STT_NAME` | unset / `""` | Voice transcription; a missing key is 503, never a mock transcript |
+Tunables live in `backend/app/config.py` (code constants) and the Settings
+class (env). `LIVE_INTERVIEW_CONFIG`: duration 2700s, turn/copilot pacing
+2s, max 200 turns/session, debrief 4000 tokens / 120s, SSE 120s with 15s
+heartbeat. Start caps reuse `INTERVIEW_LIMITS` (`SESSION_START_*`) counted
+over live sessions. `CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10` (flat,
+activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
+(empty = execution disabled), `RUNNER_TOKEN`, `RUNNER_TIMEOUT_SECONDS=30`,
+`LLM_MAX_CALLS_PER_DAY` (demo deploy sets 800; one live session uses
+~30–35 calls). See [configuration.md](../operations/configuration.md).
 
 ## Contracts & invariants
 
-- Every lifecycle route except the beacon requires a student token and re-checks ownership:
-  cross-user access is 403, unknown ids are 404.
-- Request shape is enforced in `backend/app/interview/schemas.py`: `num_questions` in `5..15`, answer
-  text `1..5000` characters, persona one of the four `PERSONA_PROMPTS` keys.
-- Question numbering and totals count non-reserve questions only; reserves are bookkeeping.
-- `llm_router` never retries internally and has no mock mode: one attempt, raise on failure. Recovery
-  is the caller's job (fallback bank, `evaluation_failed`, SSE error frame).
-- Grading is asynchronous (`POST /answer` returns before scoring) and one answer row exists per
-  (session, question); re-answering mutates it instead of adding a second.
-- The abandon token authorises exactly one session; treat it as a bearer secret.
+- Every live route requires a student token and re-checks ownership:
+  unknown id 404 before ownership 403. `problems`/`active`/`history`/`ai-guru`
+  take no id and read the caller's own applicant.
+- The phase machine is deterministic code; prompts never decide pacing,
+  probe depth, or hint level.
+- Copilot is coach mode: it must never emit the full solution or core
+  algorithm. No scores or praise mid-interview; evaluation is deferred to
+  the debrief.
+- Nothing runs after the response: debrief grading happens inside
+  `GET /debrief` polls, never in a background task.
+- Session ids are dashed UUIDs; `applicant_id` on the row is the integer FK.
+  The Notepad is one JSON column mutated only through `edit_notepad`
+  (reassign, never in-place).
+- In-process locks (start/turn/eval/notepad) assume the demo's single
+  instance; the production port swaps them for Postgres row locks.
 
 ## Known gaps
 
-- Live/WebSocket interviews are not implemented.
-- Micro-practice sessions and coding-question / project-idea flows are not implemented. They are
-  no longer priced in `CREDIT_CONFIG`, and no route in `backend/app/` passes their activity
-  types to `CreditService`.
-- `GET /api/interview/results/{session_id}` still has no status guard: `build_full_results` sets
-  `status="completed"` plus `completed_at` on every call, so polling an abandoned session relabels
-  it completed. Only this route transitions — `GET /api/interview/skill-gap-analysis/{session_id}`
-  used to share `build_full_results` and silently ended the interview it was analysing; it now uses
-  the read-only `compute_results`.
-- The duplicated `run_generator_in_thread` — one copy in `common.py`, one in `evaluator.py` — has been
-  removed; only the `evaluator.py` definition survives, and it is the one the streaming endpoints use.
+- Code execution is disabled until a runner is deployed (`RUNNER_URL`
+  unset → 503, Run button hidden, execution grounding skipped in grading).
+- Kokoro TTS is deferred; Phase 1 voice is browser-native only
+  (`speechSynthesis` + `SpeechRecognition`, Chrome/Edge STT).
+- The problem bank is the three seeded coding problems; adding one is data
+  plus its three harness files, no schema change.
+- Live sessions are demo-profile ephemeral like everything else (SQLite in
+  `/tmp` on the single Cloud Run instance).
 
 ## Where to change it
 
 | Task | File |
 |---|---|
-| Change reserve count, thresholds, stream budgets, pace/daily caps | `backend/app/config.py` |
-| Change cap error text | `backend/app/interview/limiter.py` |
-| Change what the model is asked for | `backend/app/interview/prompts.py` |
-| Change skill allocation, cooldowns, or depth/context selection | `backend/app/interview/generator.py` |
-| Add or edit fallback questions | `backend/app/interview/fallback_questions.py` |
-| Change what a grade stores or how a session finalises | `backend/app/interview/evaluator.py` |
-| Change sequencing or the results payload | `backend/app/interview/service.py` |
-| Add or change a route or its auth | `backend/app/interview/sessions.py`, `backend/app/interview/streaming.py` |
-| Change request/response fields | `backend/app/interview/schemas.py` |
-| Change the client's session flow, SSE parsing, or beacon | `frontend/src/features/interview/hooks/useInterviewSession.js` |
+| Change phases, directives, probe/hint rules | `backend/app/live_interview/machine.py` |
+| Change Notepad shape or mutation doorway | `backend/app/live_interview/state.py` |
+| Change interviewer/copilot/debrief wording | `backend/app/live_interview/prompts.py` |
+| Change debrief grounding or score mapping | `backend/app/live_interview/evaluation.py`, `backend/app/live_interview/debrief.py` |
+| Add or edit a problem/harness | `backend/app/live_interview/problems.py`, `backend/app/live_interview/harnesses/` |
+| Change pacing or caps | `backend/app/config.py` (`LIVE_INTERVIEW_CONFIG`, `INTERVIEW_LIMITS`) |
+| Change a route or its auth | `backend/app/live_interview/sessions.py`, `backend/app/live_interview/turns.py` |
+| Change the workspace client | `frontend/src/features/interview/hooks/useLiveInterview.js`, `frontend/src/features/interview/components/Interview.jsx` |
+| Change TTS/STT behaviour | `frontend/src/features/interview/audio/ttsAdapter.js`, `frontend/src/features/interview/hooks/useBrowserSpeech.js` |

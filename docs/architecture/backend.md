@@ -19,14 +19,14 @@ of its own.
 | `backend/app/main.py` | Composition root: app, CORS, cache headers, startup/shutdown, `/health` and `/health/deep`. Registers 13 routers. |
 | `backend/app/config.py` | `Settings` (pydantic-settings), DB URL building, `IS_SUPABASE`, `CREDIT_CONFIG`, `INTERVIEW_CONFIG_V2`, `AI_INPUT_CONFIG`. Every tunable lives here. |
 | `backend/app/auth.py` | Password hashing, JWT creation/decoding, `get_current_user`, `require_role`, token revocation on password change. |
-| `backend/app/api_deps.py` | The shared HTTP plumbing every feature imports: `get_db` and `_get_applicant` (both re-exported from `interview/common.py` for compatibility). Owning them here is what stopped `learning/` importing `interview/` internals. |
+| `backend/app/api_deps.py` | The only `get_db` (session factory) and `_get_applicant`. Both feature packages import these from here; session ownership helpers live with their feature (`live_interview/common.py::get_owned_live_session`, used by `learning/router.py`). |
 | `backend/app/schemas.py` | Shared Pydantic request/response models and `UserRole`. |
 | `backend/app/routers/` | One module per domain, plus `deps.py` for shared helpers and `auth/` as a package with one router per flow. |
 | `backend/app/core/` | `llm_router`, `credit_service`, `rate_limiter`, `storage`, `minilm_onnx`, `semantic_matching`, `interfaces`. |
 | `backend/app/db/` | Models split by domain (`core`, `jobs`, `credits`, `interview`, `resume_models`, `rate_limit`), `base.py` for dialect differences, `helpers.py` for engine/session. |
 | `backend/app/resume/` | The offline parser, `profile_view.py` (the single accessor for the parsed record), `uploads.py` (the shared parse-persistence path) and `signals.py` (shared detection constants). See [resume-pipeline.md](resume-pipeline.md). |
 | `backend/app/recommendation/` | Retrieval, scorers, aggregation, reranking, and `persistence.py` (the explanation-repair and interview-score reads). See [recommendations.md](recommendations.md). |
-| `backend/app/interview/` | Session lifecycle, SSE streaming, generation and evaluation. See [interview.md](interview.md). |
+| `backend/app/live_interview/` | Live interview engine: deterministic machine, Notepad state, turn/copilot SSE, poll-driven debrief. See [interview.md](interview.md). |
 | `backend/app/learning/` | Learning-path orchestration and CRUD, with discovery (`discovery.py`) and prompts (`prompts.py`) split out. See [learning-paths.md](learning-paths.md). |
 | `backend/app/tasks/` | `dispatch.py` schedules the parse as an in-process FastAPI `BackgroundTask`. There is no external queue. |
 | `backend/app/background_tasks.py` | In-process jobs: the job-expiry sweep, plus the synchronous `expand_unrecognized_skills()` that the offline curation script calls. |
@@ -37,13 +37,18 @@ of its own.
 
 ## How a request flows
 
-1. **Middleware.** CORS from `CORS_ORIGINS`, then a cache-header middleware that stamps
-   `no-cache` on `/api/*`, `/upload*` and `/parse*` (avatar responses opt out).
-2. **Router.** The path decides the module. `main.py` wires them in one block; nothing else
-   in the codebase registers routes.
-3. **Dependencies.** `get_db` yields a session. Auth comes from `get_current_user` (bearer)
-   or `require_role("student" | "admin")`. Handlers that touch applicant data then call
-   `authorize_applicant_access` — authentication alone is not authorisation.
+1. **Middleware.** Registration order is CORS from `CORS_ORIGINS`, then the cache-header
+   layer; Starlette adds the newest outermost, so the cache header executes **first** on the
+   request path. It stamps `no-cache` on `/api/*`, `/upload*` and `/parse/` (avatar responses
+   opt out; `/static/` is not stamped).
+2. **Router.** The path decides the module. `main.py` is the only place routers attach to the
+   app; `routers/auth/`, `live_interview/router.py` and `learning/router.py`
+   aggregate their own before being included.
+3. **Dependencies.** `get_db` yields a session. Auth comes from `get_current_user` (bearer) or
+   `require_role("student" | "admin")`. Handlers that touch applicant data then call
+   `authorize_applicant_access` — admin reaches any applicant, a student only their own row, an
+   employer only applicants who applied to one of their jobs (while `employer_scoped=True`).
+   Authentication alone is not authorisation.
 4. **Handler.** Validate, load with `joinedload` where relations are read, delegate to the
    domain package, write once, return a Pydantic model.
 5. **Failure.** Raise `HTTPException` with an explicit status: 401 auth, 403 ownership,
@@ -55,7 +60,10 @@ of its own.
 ## Routers
 
 Route tables are generated, not maintained by hand: see [api.md](../reference/api.md).
-The mapping from module to URL prefix:
+`main.py` attaches 13 routers; the table has 14 rows because `routers/auth/` is one package of
+four routers and `live_interview/router.py` is an aggregator with no prefix of its own. Health and
+static routes are registered on `app` directly rather than in a router: `/`, `/health`,
+`/health/deep`, `/api/health`, `/api/health/deep` and `/static`.
 
 | Module | Prefix | Notes |
 |---|---|---|
@@ -69,23 +77,33 @@ The mapping from module to URL prefix:
 | `routers/admin.py` | `/api/admin` | Users, jobs moderation, credits, audit log, overview. |
 | `routers/media.py` | `/api/media` | Avatar proxy with its own `Cache-Control`. |
 | `routers/misc.py` | `/static` | Static file serving for stored assets. |
-| `interview/sessions.py` | `/api/interview` | Lifecycle endpoints. |
-| `interview/streaming.py` | `/api/interview` | SSE: hints, feedback, skill gaps, transcription. |
-| `interview/router.py` | — | Aggregator; includes both routers above. |
+| `live_interview/sessions.py` | `/api/live-interview` | Lifecycle endpoints (problems, create/start, events, execute, poll-driven debrief). |
+| `live_interview/turns.py` | `/api/live-interview/{session_id}` | SSE: interviewer turn and copilot. |
+| `live_interview/transcribe.py` | `/api/interview` | Groq STT fallback (`POST /transcribe`, legacy path kept at cutover). |
+| `live_interview/router.py` | - | Aggregator; includes the routers above plus the legacy `/api/interview/ai-guru` alias. |
 | `learning/router.py` | `/api/learning-paths`, `/api/interview` | CRUD, plus the generation trigger that keeps its original interview path. |
 
 ## Startup
 
-`startup_event` fails the boot loudly rather than serving a broken app:
+Boot has two halves. The container entrypoint (`docker-entrypoint.py`) restores the SQLite
+replica, prepares storage, loads secrets, and runs `app.db.alembic_bootstrap` before uvicorn;
+the FastAPI `lifespan` (`main.py`) then verifies the schema and seeds/sweeps. The application
+never runs DDL.
 
-1. `validate_env()` — refuses production with a short or missing `SECRET_KEY`, and requires
-   the discrete `PG_*` fields only when `DB_BACKEND` is not `sqlite`.
-2. `init_db()` — the schema comes from `Base.metadata.create_all`. Nothing is provisioned:
-   this profile has no database server to create and no migration chain.
-3. Two additive `ALTER TABLE users` statements add `login_method` and `login_subject`, because
-   `create_all` never alters an existing table and demo snapshots predate the columns. Each
-   statement is individually exception-tolerant.
-4. `admin_seed.seed_admin_from_env()`, then the job-expiry sweep.
+1. `validate_env()` (`routers/deps.py`) — refuses production with a short or missing
+   `SECRET_KEY`, a wildcard `CORS_ORIGINS`, local storage on Cloud Run, or async parse on Cloud
+   Run. It requires the discrete `PG_*` fields only when `DB_BACKEND` is not `sqlite`.
+2. `alembic_bootstrap.bootstrap()` — a blank database runs `upgrade head`; an already-stamped
+   database is upgraded from its revision; a pre-Alembic baked/replicated file is converged
+   once, stamped at `0001`, and upgraded through the later revisions. A partial or foreign
+   database is refused. `ensure_schema_shims()` survives only as that one-time convergence
+   pass; it is not called from the lifespan.
+3. `verify_schema_at_head()` (`db/helpers.py`) — reads `alembic_version` and compares it with
+   `SCHEMA_HEAD`. It raises, so the revision never becomes ready, when the entrypoint was
+   skipped or the migration failed. `CI_SKIP_DB_VALIDATION` bypasses only the test stub.
+4. `admin_seed.seed_admin_from_env()`, then the job-expiry sweep, the learning-path
+   normaliser/purge, and the LLM-budget prune. These are best-effort: a failure logs a warning.
+   Seeding is a no-op unless `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set.
 
 ## Conventions
 
@@ -95,35 +113,54 @@ The mapping from module to URL prefix:
 - **Relations** are preloaded with `joinedload`; an N+1 in a list endpoint is a regression.
 - **One write per request** where possible; credit spends are conditional updates, not
   read-modify-write.
-- **New models** go in `backend/app/db/`, new shapes in `backend/app/schemas.py`.
+- **New models** go in `backend/app/db/` and must be imported in `db/__init__.py`, or
+  `create_all` never creates them; new shapes go in `backend/app/schemas.py`.
+
+## Configuration
+
+Two tiers, and they are not interchangeable:
+
+- **Environment-facing** — `Settings` fields in `backend/app/config.py`. A misspelled variable
+  is silently ignored (`extra="ignore"`), and the shell overrides `.env` (`override=False`;
+  `.env` only fills keys the shell has not set).
+- **Behaviour** — module constants beside the code that reads them: scoring weights in
+  `recommendation/aggregator.py` and `reranking.py`, acceptance bars in
+  `resume/rule_parser.py`, retrieval bounds in `recommendation/retrieval.py`.
+
+`CREDIT_CONFIG`, `INTERVIEW_CONFIG_V2` and `AI_INPUT_CONFIG` are code blocks in `config.py`,
+not `Settings` fields — no environment variable changes them. The full setting list lives in
+[configuration.md](../operations/configuration.md).
 
 ## Contracts and invariants
 
 | Invariant | Why it matters |
 |---|---|
-| `applicants.applicant_id` (`app_<uuid>`) is not `applicants.id` (integer) | Mixing them is the most common bug in this codebase. See [glossary.md](../reference/glossary.md). |
-| A job is public only when `status='approved'` and `expires_at IS NULL OR expires_at > now` | Use `active_job_criteria` in `backend/app/db/helpers.py`; re-writing the predicate is how the NULL branch gets forgotten. |
-| Credits: eligibility before, spend after success, refund on failure | An early spend leaks credits on a failed AI call. |
-| Parsing never calls an LLM or the network | It is the one feature that must work without a provider key. |
-| Admin routes require `require_role("admin")` | The demo ships an admin account; it is not a soft role. |
+| `applicants.applicant_id` is `"app_" + uuid4().hex` — 32 hex characters, no dashes — and is not `applicants.id` (integer) | An integer in a string slot resolves to a different applicant or raises a foreign-key error; a dashed UUID is 36 characters and is rejected. `GET /api/applicant/{applicant_id}` and the recommendations endpoint resolve either form through `resolve_applicant()`. See [glossary.md](../reference/glossary.md). |
+| A job is public only when `status='approved'` and `expires_at IS NULL OR expires_at > now` | Use `active_job_criteria` in `backend/app/db/helpers.py`; a hand-written predicate has to repeat the `expires_at IS NULL` branch. |
+| Credits: check eligibility, then either `charge_for_success()` (work persisted first) or `charge_for_attempt()` (charge first, refund on exception) | The two helpers exist because "never deliver unpaid work" and "never charge for failed work" pull in opposite orders. Calling `spend_credits()` directly is how an early spend leaks credits, and a failing refund is logged and the charge stands. |
+| Parsing never calls an LLM or the network | It is the one feature that must work without a provider key. Nothing enforces this today, so it stays a review rule. |
+| Admin routes require `require_role("admin")` | All 11 admin routes gate on it. The account exists only when `ADMIN_EMAIL` and `ADMIN_PASSWORD` seed it. |
+| One instance only | SQLite lives in `/tmp` and `--max-instances=1` is a correctness constraint: the HTTP limiter, the LLM daily counter and the TF-IDF corpus are per-process, so a second instance is wrong rather than slow. |
+| Nothing runs after the response | Cloud Run throttles CPU once the response is sent. Work happens inside the request or in an offline script: the demo parses inline, and live-interview debrief grading runs inline inside the `GET /api/live-interview/{id}/debrief` poll that drives it. |
 
 ## Known gaps
 
 - The HTTP rate limiter in `routers/deps.py` is an in-process `defaultdict`. Correct for the
   single-instance demo, wrong the moment a second instance exists. The AI limiter in
   `core/rate_limiter.py` is the DB-backed one.
-- Startup carries additive DDL for demo snapshots. There is no migration chain, so schema
-  changes mean editing `db/` and reseeding.
-- `POST /api/auth/verify-email` is registered but its handler name ends in `_disabled` and it
-  always answers **410**; email verification happens through `/api/auth/verify-code`. It is
-  deliberate — do not "fix" it by enabling it.
+- Schema changes mean editing `db/` **and** adding an Alembic revision; the entrypoint applies
+  it and startup verifies the head. `ensure_schema_shims()` remains only for the one-time
+  pre-Alembic convergence and can be deleted once every known replica carries
+  `alembic_version`; see [data-model.md](data-model.md).
 
 ## Where to change it
 
 | Task | File |
 |---|---|
-| Add an endpoint | the domain module in `backend/app/routers/`, then `python scripts/docs_guard.py --write` |
-| Add a setting | `backend/app/config.py` (`Settings`), document it in [configuration.md](../operations/configuration.md) |
-| Add a table | `backend/app/db/`, then reseed with `backend/scripts/seed_demo_db.py` |
-| Change auth behaviour | `backend/app/auth.py` for token rules, `routers/deps.py` for ownership |
+| Add an endpoint | the domain module in `backend/app/routers/`; a new module also needs an import and an `include_router` call in `main.py` |
+| Add a setting | `backend/app/config.py` (`Settings`), documented in [configuration.md](../operations/configuration.md) and `.env.example` |
+| Add a table | a module in `backend/app/db/`, imported and added to `__all__` in `db/__init__.py`, plus an Alembic revision; then reseed with `backend/scripts/seed_demo_db.py` |
+| Add a column or index to an existing table | the model in `backend/app/db/` plus an Alembic revision (SQLite batch mode); do not add a startup shim |
+| Change auth behaviour | `backend/app/auth.py` for token rules, `backend/app/routers/deps.py` for ownership |
+| Change credits | `backend/app/core/credit_service.py`; see the credits invariant |
 | Change a shared service | `backend/app/core/` |

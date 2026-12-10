@@ -33,6 +33,7 @@ Backend, from `backend/`:
 ```powershell
 python -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python -m app.db.alembic_bootstrap       # once per database; the container entrypoint does it
 uvicorn app.main:app --reload --port 8000
 
 $env:DB_BACKEND="sqlite"; $env:SQLITE_PATH="data/demo.db"; python scripts/seed_demo_db.py
@@ -75,18 +76,37 @@ Violating one of these is a bug even if the feature appears to work.
 2. **Job visibility** requires `status='approved'` and an unexpired listing — the predicate is
    `expires_at IS NULL OR expires_at > now`, and it lives in `active_job_criteria` in
    `backend/app/db/helpers.py`. Use that helper rather than re-writing the filter.
-3. **Credits**: `check_eligibility()` before the work, `spend_credits()` only after success,
-   and a refund when the work fails afterwards.
+3. **Credits**: `check_eligibility()` before the work, then charge through
+   `charge_for_success()` (the work is persisted first) or `charge_for_attempt()`
+   (charge first, with a compensating refund on failure) — never by calling `spend_credits()`
+   directly. The daily/weekly caps are enforced inside `spend_credits()` with conditional
+   updates, not only by the advisory eligibility check; a retried paid operation passes an
+   `idempotency_key` so it cannot debit twice. Live interviews charge the flat
+   `LIVE_INTERVIEW_COST` (10) once at session create: reusing a CREATED/ACTIVE session
+   never charges again, and turns/copilot carry no per-turn charge.
 4. **Parsing is offline.** `backend/app/resume/` must not call an LLM or the network. It is
    the one feature that has to work with no provider key.
 5. **Authorisation is not authentication.** Applicant-scoped endpoints call
    `authorize_applicant_access`; a student only ever reaches their own rows.
+   (Live-interview and learning-path generation routes resolve ownership through
+   `get_owned_live_session` in `backend/app/live_interview/common.py` instead —
+   unknown id 404 before ownership 403.)
 6. **One instance only.** SQLite lives in `/tmp`; `--max-instances=1` is a correctness
    constraint, and writes are disposable.
 7. **Nothing runs after the response.** Cloud Run throttles CPU to ~0 once a response is sent,
    so a thread or `BackgroundTask` started in a request will not finish. Do the work inside the
-   request or make it an offline script — never a fire-and-forget thread. Details and the
-   decisions behind this: [`docs/architecture/serverless-decisions.md`](docs/architecture/serverless-decisions.md).
+   request or make it an offline script — never a fire-and-forget thread. Live-interview
+   debrief grading therefore runs inside `GET /debrief` polls, never in a background task.
+   Details and the decisions behind this: [`docs/architecture/serverless-decisions.md`](docs/architecture/serverless-decisions.md).
+8. **Schema changes are migrations.** Add a revision under `backend/alembic/versions/` and the
+   matching model change; the container entrypoint migrates, and startup only verifies that
+   `alembic_version` is at `SCHEMA_HEAD`. Never run DDL from the application lifespan.
+9. **The live interviewer is deterministic code.** The phase machine
+   (`backend/app/live_interview/machine.py`) decides pacing, probes and hints; the LLM only
+   phrases the directive, no scores or praise are emitted mid-interview, and the copilot is
+   coach-mode (hints only, never the full solution). Code execution stays disabled (503, Run
+   hidden) until `RUNNER_URL` is set, and debrief grading must not penalise the absence of
+   runs while it is disabled.
 
 ## Code style
 
@@ -116,10 +136,10 @@ named-export hooks and utilities. Errors surface through `useToast`, never `aler
 
 | Adding… | Put it in |
 |---|---|
-| An endpoint | the domain module under `backend/app/routers/`, then regenerate the API reference |
+| An endpoint | the domain module under `backend/app/routers/`, then regenerate the API reference (live-interview endpoints live in `backend/app/live_interview/` instead; the learning-path trigger keeps its legacy `/api/interview/generate-learning-path/{id}` path in `backend/app/learning/router.py`) |
 | A setting | `backend/app/config.py`, and document it in `docs/operations/configuration.md` |
-| A table | `backend/app/db/`, then reseed the demo database |
-| A shape | `backend/app/schemas.py` |
+| A table or column | `backend/app/db/` plus an Alembic revision under `backend/alembic/versions/`, then reseed the demo database |
+| A shape | `backend/app/schemas.py` (live-interview request/response models: `backend/app/live_interview/schemas.py`) |
 | A scoring change | `backend/app/recommendation/` and the golden scripts |
 | A feature page | `frontend/src/features/<feature>/` |
 
