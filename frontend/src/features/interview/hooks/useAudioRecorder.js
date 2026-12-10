@@ -3,6 +3,21 @@ import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 
 export const MAX_RECORD_SECONDS = 55 // cap stays under the 60s axios timeout
+// A permission prompt can stay open indefinitely (user away from the browser).
+// Without a deadline the page is stuck with 'starting' and disabled controls.
+export const MIC_PERMISSION_TIMEOUT_MS = 10000
+
+// A declined or unanswered permission prompt is the user's answer, not an
+// incident: the page renders `error` inline. Only unexpected start failures
+// (a broken device API, a thrown constructor error) belong at error level.
+const HANDLED_MIC_START_ERRORS = new Set([
+  'NotAllowedError',
+  'PermissionDeniedError',
+  'NotFoundError',
+  'AbortError',
+])
+const isHandledMicStartError = (err) =>
+  err?.message === 'MIC_PERMISSION_TIMEOUT' || HANDLED_MIC_START_ERRORS.has(err?.name)
 
 export default function useAudioRecorder() {
   // 'idle' | 'starting' | 'recording' | 'transcribing'
@@ -11,7 +26,9 @@ export default function useAudioRecorder() {
   // second MediaRecorder replaces the first without ever releasing it.
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
-  const [recordTime, setRecordTime] = useState(0)
+  // The start timestamp, not a per-second counter: the recording clock is a
+  // leaf that owns its own interval (C25).
+  const [recordStartedAt, setRecordStartedAt] = useState(null)
   const [micStream, setMicStream] = useState(null)
   const [isSpeechSupported, setIsSpeechSupported] = useState(false)
   const [recordLimitHit, setRecordLimitHit] = useState(false)
@@ -47,7 +64,7 @@ export default function useAudioRecorder() {
       timerRef.current = null
     }
     recordTimeRef.current = 0
-    setRecordTime(0)
+    setRecordStartedAt(null)
   }, [])
 
   // Stop active microphone streams
@@ -127,8 +144,22 @@ export default function useAudioRecorder() {
 
     let started = false
     try {
-      // 1. Setup MediaRecorder for background Groq Whisper capture
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // 1. Setup MediaRecorder for background Groq Whisper capture. Bound the
+      // permission window: an unanswered browser prompt must not leave the
+      // answer controls disabled forever.
+      let permissionTimer = null
+      const permissionTimeout = new Promise((_, reject) => {
+        permissionTimer = setTimeout(
+          () => reject(new Error('MIC_PERMISSION_TIMEOUT')),
+          MIC_PERMISSION_TIMEOUT_MS
+        )
+      })
+      const stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({ audio: true }),
+        permissionTimeout,
+      ]).finally(() => {
+        if (permissionTimer) clearTimeout(permissionTimer)
+      })
 
       // clearRecorder()/unmount may have run while the permission prompt was
       // open: release the stream we just obtained instead of recording into a
@@ -163,6 +194,7 @@ export default function useAudioRecorder() {
       mediaRecorder.onstart = () => {
         if (!isCurrent()) return
         setStatus('recording')
+        setRecordStartedAt(Date.now())
         timerRef.current = setInterval(() => {
           if (!isCurrent()) {
             clearInterval(timerRef.current)
@@ -170,7 +202,6 @@ export default function useAudioRecorder() {
             return
           }
           recordTimeRef.current += 1
-          setRecordTime(recordTimeRef.current)
           if (recordTimeRef.current >= MAX_RECORD_SECONDS && !limitFiredRef.current) {
             // Auto-stop at the cap so a long answer never hits the 60s axios
             // timeout mid-upload with only a generic error.
@@ -218,8 +249,22 @@ export default function useAudioRecorder() {
       mediaRecorder.start(250) // collect audio chunks in intervals
       started = true
     } catch (err) {
-      console.error('Error starting audio recording:', err)
-      if (isCurrent()) {
+      if (isHandledMicStartError(err)) {
+        // silent-ok: the recorder card owns this message; warning keeps a trace
+        // without reporting a handled permission answer as a failure.
+        console.warn('Microphone start was declined or timed out:', err)
+      } else {
+        console.error('Error starting audio recording:', err)
+      }
+      if (err?.message === 'MIC_PERMISSION_TIMEOUT') {
+        // Invalidate a late permission grant so it cannot start a recorder
+        // after the UI has already recovered.
+        captureIdRef.current += 1
+        startingRef.current = false
+        setStatus('idle')
+        setError('Microphone permission timed out. Check your browser permissions and try again.')
+        stopStream()
+      } else if (isCurrent()) {
         // Inline surface: the page renders `error` inside the recorder card.
         setError('Microphone access denied or unavailable.')
         stopStream()
@@ -354,7 +399,7 @@ export default function useAudioRecorder() {
   return {
     status,
     error,
-    recordTime,
+    recordStartedAt,
     recordLimit: MAX_RECORD_SECONDS,
     recordLimitHit,
     micStream,

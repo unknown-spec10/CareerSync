@@ -30,7 +30,7 @@ const ForgotPasswordPage = lazy(() => import('../features/auth/pages/ForgotPassw
 const ResetPasswordPage = lazy(() => import('../features/auth/pages/ResetPasswordPage'))
 const StudentDashboard = lazy(() => import('../features/dashboard/pages/StudentDashboard'))
 const StudentProfile = lazy(() => import('../features/profile/pages/StudentProfile'))
-const CandidateIntelligencePage = lazy(() => import('../features/interview/pages/CandidateIntelligencePage'))
+const AiGuruPage = lazy(() => import('../features/interview/pages/AiGuruPage'))
 const InterviewPage = lazy(() => import('../features/interview/pages/InterviewPage'))
 const InterviewSessionPage = lazy(() => import('../features/interview/pages/InterviewSessionPage'))
 const InterviewResultsPage = lazy(() => import('../features/interview/pages/InterviewResultsPage'))
@@ -121,13 +121,15 @@ function AppContent() {
             }
           />
           <Route
-            path="/student/intelligence"
+            path="/student/ai-guru"
             element={
               <ProtectedRoute allowedRoles={['student']}>
-                <CandidateIntelligencePage />
+                <AiGuruPage />
               </ProtectedRoute>
             }
           />
+          {/* Old bookmarks and in-app links still land on the renamed page. */}
+          <Route path="/student/intelligence" element={<Navigate to="/student/ai-guru" replace />} />
           <Route
             path="/student/profile"
             element={

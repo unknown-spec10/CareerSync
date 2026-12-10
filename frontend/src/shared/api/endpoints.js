@@ -17,10 +17,8 @@ import { getAuthToken } from '../utils/authToken'
  * the backend contract only needs the shape.
  */
 export const ENDPOINTS = {
-  interviewHint: { method: 'GET', path: '/api/interview/hint/:answerId' },
-  interviewSkillGap: { method: 'GET', path: '/api/interview/skill-gap-analysis/:sessionId' },
-  interviewFeedback: { method: 'GET', path: '/api/interview/feedback/:questionId' },
-  interviewAbandonBeacon: { method: 'POST', path: '/api/interview/abandon-beacon/:sessionId' },
+  liveTurn: { method: 'POST', path: '/api/live-interview/:sessionId/turn' },
+  liveCopilot: { method: 'POST', path: '/api/live-interview/:sessionId/copilot' },
   googleLogin: { method: 'GET', path: '/api/auth/google/login' },
   resumePreview: { method: 'GET', path: '/api/student/resume/preview' },
 }
@@ -51,10 +49,6 @@ export const authHeaders = () => {
 /** Raw streaming `fetch` for an SSE registry endpoint, authenticated like axios. */
 export const fetchEndpoint = (name, params = {}, { signal } = {}) =>
   fetch(endpointUrl(name, params), { headers: authHeaders(), signal })
-
-/** Single-use HMAC URL for the tab-close abandon beacon. */
-export const abandonBeaconUrl = (sessionId, token) =>
-  `${endpointUrl('interviewAbandonBeacon', { sessionId })}?abandon_token=${encodeURIComponent(token)}`
 
 /** Google OAuth entry point. Same absolute/relative rules as the old call site. */
 export const oauthRedirectUrl = (provider) => {

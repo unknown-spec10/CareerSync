@@ -1,0 +1,77 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { renderHook, act } from '@testing-library/react'
+
+vi.mock('../../../shared/api/api', () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+  apiUrl: (p) => p,
+}))
+vi.mock('../../../shared/api/streamNamedSse', () => ({ streamNamedSse: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('./useAudioRecorder', () => ({
+  default: () => ({
+    status: 'idle', error: null, recordStartedAt: null, recordLimit: 55,
+    recordLimitHit: false, micStream: null, isSpeechSupported: false,
+    startRecording: vi.fn(), stopRecording: vi.fn(), clearRecorder: vi.fn(),
+  }),
+}))
+
+import api from '../../../shared/api/api'
+import useLiveInterview from './useLiveInterview'
+
+const activeState = (status) => ({
+  status,
+  session_id: 'sess-9',
+  problem: { id: 'lru-cache', title: 'Design an LRU Cache', statement: 's', difficulty: 'medium' },
+  initial_code: { python: 'py', javascript: 'js', cpp: 'cpp' },
+  language: 'python',
+  code: 'x = 1',
+  phase: 'INTRO',
+  remaining_sec: 2700,
+  duration_sec: 2700,
+  transcript: [],
+  execution_enabled: false,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('useLiveInterview resume/join', () => {
+  it('resumeFrom auto-starts a CREATED session before any turn can 409', async () => {
+    api.post.mockResolvedValue({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('created'))
+    })
+
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/start')
+    expect(result.current.session.session_id).toBe('sess-9')
+    expect(result.current.codeByLang.python).toBe('x = 1')
+  })
+
+  it('resumeFrom does not re-start an already ACTIVE session', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+    expect(api.post).not.toHaveBeenCalled()
+    expect(result.current.session.session_id).toBe('sess-9')
+  })
+
+  it('join creates then starts, returning the created session id', async () => {
+    api.post
+      .mockResolvedValueOnce({ data: { session_id: 'sess-42', status: 'created', execution_enabled: false } })
+      .mockResolvedValueOnce({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    let created
+    await act(async () => {
+      created = await result.current.join('cpp', 'merge-intervals')
+    })
+
+    expect(created.session_id).toBe('sess-42')
+    expect(api.post.mock.calls[0][0]).toBe('/api/live-interview/sessions')
+    expect(api.post.mock.calls[0][1]).toEqual({ problem_slug: 'merge-intervals', language: 'cpp' })
+    expect(api.post.mock.calls[1][0]).toBe('/api/live-interview/sess-42/start')
+  })
+})

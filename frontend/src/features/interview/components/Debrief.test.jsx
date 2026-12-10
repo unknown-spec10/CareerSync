@@ -1,0 +1,40 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import Debrief from './Debrief'
+
+const debrief = {
+  session_id: 'sess-1',
+  status: 'READY',
+  executive_summary: 'Solid sliding-window formulation.',
+  rubric: {
+    problem_solving: { score: 4, max: 5, summary: 'Sound approach.' },
+    code_quality: { score: 3.5, max: 5, summary: 'Clean structure.' },
+    communication: { score: 5, max: 5, summary: 'Clear explanations.' },
+    ai_collaboration: { score: 2, max: 5, summary: 'Pasted without verifying.' },
+  },
+  key_moments: [
+    { id: 'm1', timestamp: '03:12', headline: 'Pasted the eviction helper', code_diff: '- old\n+ new', note: 'Could not explain worst case.' },
+  ],
+  study_plan: [{ title: 'Verify AI snippets', detail: 'State complexity first.' }],
+}
+
+describe('Debrief', () => {
+  it('renders rubric cards, key moments and study plan', () => {
+    render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+    expect(screen.getByText('Rate Limiter')).toBeInTheDocument()
+    expect(screen.getByText('Solid sliding-window formulation.')).toBeInTheDocument()
+    expect(screen.getByText('Problem Solving')).toBeInTheDocument()
+    expect(screen.getByText('4.0 / 5')).toBeInTheDocument()
+    expect(screen.getByText('AI Collaboration')).toBeInTheDocument()
+    expect(screen.getByText('Pasted the eviction helper')).toBeInTheDocument()
+    expect(screen.getByText(/Verify AI snippets/)).toBeInTheDocument()
+  })
+
+  it('renders footer actions when provided (learning path / AI Guru)', () => {
+    render(
+      <Debrief title="T" debrief={debrief} onNewMock={vi.fn()} footerActions={<button type="button">Create Learning Path</button>} />
+    )
+    expect(screen.getByRole('button', { name: 'Create Learning Path' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start New Mock' })).toBeInTheDocument()
+  })
+})

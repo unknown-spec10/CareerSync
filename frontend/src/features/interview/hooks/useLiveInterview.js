@@ -1,0 +1,717 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import api from '../../../shared/api/api'
+import { streamNamedSse } from '../../../shared/api/streamNamedSse'
+import { getApiError } from '../../../shared/utils/apiError'
+import { SpeechSynthesisTTS } from '../audio/ttsAdapter'
+import { BrowserSTT } from './useBrowserSpeech'
+import useAudioRecorder from './useAudioRecorder'
+
+const IDLE_MS = 90_000
+const SNAPSHOT_MS = 20_000
+const IDLE_DISABLED_PHASES = ['INTRO', 'WRAP_UP']
+const LIVE_BASE = '/api/live-interview'
+
+function elapsedClock(durationSec, remainingSec) {
+  const s = Math.max(0, durationSec - remainingSec)
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+function diffSummary(oldCode, newCode) {
+  const oldLines = new Set(oldCode ? oldCode.split('\n') : [])
+  const newLines = newCode.split('\n')
+  let added = 0
+  for (const l of newLines) if (!oldLines.has(l)) added++
+  const newSet = new Set(newLines)
+  let removed = 0
+  for (const l of oldLines) if (!newSet.has(l)) removed++
+  return added || removed ? `+${added} -${removed} lines` : 'edited'
+}
+
+/**
+ * Live-interview session hook (port of Cadence useInterview, Phase 1 voice).
+ * Differs from Cadence: shared axios for REST, streamNamedSse for SSE,
+ * speechSynthesis TTS behind an adapter seam (no Kokoro), browser STT primary
+ * with the legacy Groq recorder as fallback, and page-local instances — the
+ * lobby creates+starts via join(), the workspace page rehydrates from
+ * GET /active (auto-starting a CREATED session) so a reload never 409s.
+ */
+export default function useLiveInterview() {
+  const [session, setSession] = useState(null)
+  const [phase, setPhase] = useState('INTRO')
+  const [remainingSec, setRemainingSec] = useState(2700)
+  const [presence, setPresence] = useState('listening')
+  const [transcript, setTranscript] = useState([])
+  const [copilot, setCopilot] = useState([])
+  const [codeByLang, setCodeByLang] = useState({ python: '', javascript: '', cpp: '' })
+  const [language, setLanguage] = useState('python')
+  const [runResult, setRunResult] = useState(null)
+  const [running, setRunning] = useState(false)
+  const [copilotBusy, setCopilotBusy] = useState(false)
+  const [micOn, setMicOn] = useState(false)
+  const [speakerOn, setSpeakerOn] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [announcement, setAnnouncement] = useState('')
+  const [ended, setEnded] = useState(false)
+  const [queuedCount, setQueuedCount] = useState(0)
+  const [listening, setListening] = useState(false)
+  const [interim, setInterim] = useState('')
+  const [sttSupported] = useState(() => BrowserSTT.isSupported())
+  const [draft, setDraft] = useState('')
+  const [problems, setProblems] = useState([])
+  const [suggestedSlug, setSuggestedSlug] = useState(null)
+  const [executionEnabled, setExecutionEnabled] = useState(false)
+  const [history, setHistory] = useState([])
+
+  const groqRecorder = useAudioRecorder()
+  const groqRecorderRef = useRef(groqRecorder)
+  groqRecorderRef.current = groqRecorder
+
+  const sttRef = useRef(null)
+  const ttsRef = useRef(null)
+  const idRef = useRef(0)
+  const sessionRef = useRef(null)
+  const durationRef = useRef(2700)
+  const remainingRef = useRef(2700)
+  const phaseRef = useRef('INTRO')
+  const languageRef = useRef('python')
+  const codeRef = useRef('')
+  const streamingRef = useRef(false)
+  const copilotBusyRef = useRef(false)
+  const runningRef = useRef(false)
+  const endedRef = useRef(false)
+  const queuedRef = useRef([])
+  const turnAbortRef = useRef(null)
+  const copilotAbortRef = useRef(null)
+  const dirtyRef = useRef(false)
+  const lastSnapshotRef = useRef('')
+  const lastActivityRef = useRef(Date.now())
+  const speakerOnRef = useRef(true)
+  const lastCompletedTurnIdRef = useRef(null)
+  const playingTurnIdRef = useRef(null)
+  const pendingBargeInRef = useRef(null)
+  const startListeningRef = useRef(null)
+  const greetedRef = useRef(false)
+
+  const notify = useCallback((text) => {
+    setNotice(text)
+    setAnnouncement(text)
+  }, [])
+
+  const activity = useCallback(() => {
+    lastActivityRef.current = Date.now()
+  }, [])
+
+  const clock = useCallback(
+    () => elapsedClock(durationRef.current, remainingRef.current),
+    []
+  )
+
+  const ensureTTS = useCallback(() => {
+    if (!ttsRef.current) {
+      ttsRef.current = new SpeechSynthesisTTS()
+      ttsRef.current.onSpeakingChange = (speaking) => {
+        if (!streamingRef.current) setPresence(speaking ? 'speaking' : 'listening')
+      }
+      ttsRef.current.setMuted(!speakerOnRef.current)
+    }
+    return ttsRef.current
+  }, [])
+
+  const isSpeaking = useCallback(() => ttsRef.current?.isSpeaking() ?? false, [])
+
+  const bargeIn = useCallback(() => {
+    const wasSpeaking = isSpeaking()
+    const wasStreaming = streamingRef.current
+    if (!wasSpeaking && !wasStreaming) return false
+    const tts = ensureTTS()
+    const heard = tts.heardText()
+    tts.stop()
+    turnAbortRef.current?.abort()
+    turnAbortRef.current = null
+    streamingRef.current = false
+    // Only annotate when cutting off a *completed* turn's playback — a
+    // mid-stream cut has no stored interviewer row to annotate yet.
+    if (wasSpeaking && lastCompletedTurnIdRef.current && playingTurnIdRef.current === lastCompletedTurnIdRef.current) {
+      pendingBargeInRef.current = { interrupted_turn_id: lastCompletedTurnIdRef.current, heard_text: heard }
+    }
+    playingTurnIdRef.current = null
+    return true
+  }, [ensureTTS, isSpeaking])
+
+  const runTurn = useCallback(
+    async (trigger, text) => {
+      const sid = sessionRef.current
+      if (!sid || streamingRef.current || endedRef.current) return
+      if (isSpeaking()) bargeIn()
+      streamingRef.current = true
+      setPresence('thinking')
+      notify('')
+      const tts = ensureTTS()
+      tts.resetTurn()
+      playingTurnIdRef.current = null
+      const ac = new AbortController()
+      turnAbortRef.current = ac
+      if (text) setTranscript((t) => [...t, { id: ++idRef.current, role: 'candidate', text, ts: clock() }])
+      let iviewId = 0
+      let acc = ''
+
+      const bargeInPayload = trigger === 'USER_MESSAGE' ? pendingBargeInRef.current : null
+      if (bargeInPayload) pendingBargeInRef.current = null
+
+      try {
+        await streamNamedSse(
+          'liveTurn',
+          { sessionId: sid },
+          {
+            trigger,
+            text,
+            current_code: codeRef.current,
+            client_ts: clock(),
+            ...(bargeInPayload ? { barge_in: bargeInPayload } : {}),
+          },
+          {
+            signal: ac.signal,
+            onEvent: (event, data) => {
+              if (event === 'state_sync') {
+                phaseRef.current = data.phase
+                setPhase(data.phase)
+                remainingRef.current = data.remaining_sec
+                setRemainingSec(data.remaining_sec)
+              } else if (event === 'token') {
+                const delta = data.delta || ''
+                acc += delta
+                if (iviewId === 0) {
+                  iviewId = ++idRef.current
+                  const id = iviewId
+                  setTranscript((t) => [...t, { id, role: 'interviewer', text: acc, ts: clock() }])
+                } else {
+                  const id = iviewId
+                  const text2 = acc
+                  setTranscript((t) => t.map((x) => (x.id === id ? { ...x, text: text2 } : x)))
+                }
+              } else if (event === 'sentence') {
+                tts.speakSentence(data.text || '')
+              } else if (event === 'turn_complete') {
+                lastCompletedTurnIdRef.current = String(data.turn_id ?? '') || null
+                playingTurnIdRef.current = lastCompletedTurnIdRef.current
+                if (!speakerOnRef.current) setAnnouncement(acc)
+              } else if (event === 'error') {
+                notify(String(data.message ?? 'Connection hiccup — try saying that again.'))
+                setPresence('listening')
+              }
+            },
+          }
+        )
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          notify('Connection hiccup — try saying that again.')
+          setPresence('listening')
+        }
+      } finally {
+        streamingRef.current = false
+        if (!isSpeaking()) setPresence('listening')
+        turnAbortRef.current = null
+        lastActivityRef.current = Date.now()
+        const next = queuedRef.current.shift()
+        if (next !== undefined && !endedRef.current) {
+          setQueuedCount(queuedRef.current.length)
+          queueMicrotask(() => {
+            void runTurnRef.current('USER_MESSAGE', next)
+          })
+        }
+      }
+    },
+    [bargeIn, clock, ensureTTS, isSpeaking, notify]
+  )
+
+  const runTurnRef = useRef(runTurn)
+  runTurnRef.current = runTurn
+
+  const sendGreeting = useCallback(() => {
+    if (greetedRef.current || endedRef.current) return
+    greetedRef.current = true
+    void runTurnRef.current('USER_MESSAGE', '')
+  }, [])
+
+  const loadProblems = useCallback(async () => {
+    try {
+      const { data } = await api.get(`${LIVE_BASE}/problems`)
+      setProblems(data.problems || [])
+      setExecutionEnabled(!!data.execution_enabled)
+      setSuggestedSlug(data.suggested_slug || null)
+      return data
+    } catch {
+      return null
+    }
+  }, [])
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      const { data } = await api.get(`${LIVE_BASE}/history`)
+      setHistory(Array.isArray(data) ? data : [])
+      return data
+    } catch {
+      return []
+    }
+  }, [])
+
+  const refreshActive = useCallback(async () => {
+    const { data } = await api.get(`${LIVE_BASE}/active`)
+    return data
+  }, [])
+
+  /** Lobby join: create (flat-credit charge server-side) + start, then the
+   *  workspace page resumes from /active. Errors propagate with a readable
+   *  message (402 insufficient credits etc.) for the lobby to render. */
+  const join = useCallback(
+    async (lang, problemSlug = 'rate-limiter') => {
+      languageRef.current = lang
+      const { data: created } = await api.post(`${LIVE_BASE}/sessions`, {
+        problem_slug: problemSlug,
+        language: lang,
+      })
+      setExecutionEnabled(!!created.execution_enabled)
+      sessionRef.current = created.session_id
+      await api.post(`${LIVE_BASE}/${created.session_id}/start`)
+      return created
+    },
+    []
+  )
+
+  const resumeFrom = useCallback(
+    async (state) => {
+      // CREATED-session resume guard: an unstarted paid session returned by
+      // GET /active must be started before any turn, or the first turn 409s.
+      if (state.status === 'created') {
+        await api.post(`${LIVE_BASE}/${state.session_id}/start`)
+      }
+      greetedRef.current = false
+      sessionRef.current = state.session_id
+      durationRef.current = state.duration_sec
+      remainingRef.current = state.remaining_sec
+      languageRef.current = state.language
+      // The Notepad's current_code is '' until the first snapshot lands;
+      // falling back to '' would blank the starter code on every fresh
+      // join/resume (found by real run). Only a non-empty snapshot wins.
+      const resumedCode = state.code || (state.initial_code || {})[state.language] || ''
+      codeRef.current = resumedCode
+      lastSnapshotRef.current = resumedCode
+      dirtyRef.current = false
+      phaseRef.current = state.phase
+      lastActivityRef.current = Date.now()
+      setSession({
+        session_id: state.session_id,
+        status: 'active',
+        duration_sec: state.duration_sec,
+        language: state.language,
+        problem: state.problem,
+        initial_code: state.initial_code,
+      })
+      setExecutionEnabled(!!state.execution_enabled)
+      setLanguage(state.language)
+      setCodeByLang({ ...(state.initial_code || {}), [state.language]: resumedCode })
+      setRemainingSec(state.remaining_sec)
+      setPhase(state.phase)
+      setPresence('listening')
+      setNotice('')
+      setAnnouncement('')
+      setTranscript(
+        (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
+      )
+    },
+    []
+  )
+
+  const send = useCallback(
+    (text) => {
+      const trimmed = (text || '').trim()
+      if (!trimmed || endedRef.current) return
+      activity()
+      if (streamingRef.current) {
+        queuedRef.current.push(trimmed)
+        setQueuedCount(queuedRef.current.length)
+        notify('Queued — your reply will send when the interviewer finishes.')
+        return
+      }
+      void runTurn('USER_MESSAGE', trimmed)
+    },
+    [activity, notify, runTurn]
+  )
+
+  const autoSendFinal = useCallback(
+    (text) => {
+      const trimmed = (text || '').trim()
+      if (!trimmed || endedRef.current) return
+      activity()
+      if (streamingRef.current) {
+        queuedRef.current.push(trimmed)
+        setQueuedCount(queuedRef.current.length)
+        return
+      }
+      void runTurnRef.current('USER_MESSAGE', trimmed)
+    },
+    [activity]
+  )
+
+  const startListening = useCallback(() => {
+    if (!sttRef.current) sttRef.current = new BrowserSTT()
+    sttRef.current.start({
+      onInterim: setInterim,
+      onFinal: autoSendFinal,
+      onError: notify,
+      onListeningChange: (listeningNow) => {
+        setListening(listeningNow)
+        setMicOn(listeningNow)
+        if (!listeningNow) setInterim('')
+      },
+    })
+    activity()
+  }, [activity, autoSendFinal, notify])
+  startListeningRef.current = startListening
+
+  const stopListening = useCallback(() => {
+    sttRef.current?.stop()
+  }, [])
+
+  const startGroqListening = useCallback(async () => {
+    const recorder = groqRecorderRef.current
+    await recorder.startRecording(() => {}, () => {})
+    setListening(true)
+    setMicOn(true)
+  }, [])
+
+  const stopGroqListening = useCallback(async () => {
+    const recorder = groqRecorderRef.current
+    setListening(false)
+    setMicOn(false)
+    const result = await recorder.stopRecording()
+    if (result?.success && result.text) autoSendFinal(result.text)
+    else if (result?.error) notify(result.error)
+  }, [autoSendFinal, notify])
+
+  const interrupt = useCallback(() => {
+    const had = bargeIn()
+    setPresence('listening')
+    lastActivityRef.current = Date.now()
+    const next = queuedRef.current.shift()
+    if (next !== undefined && !endedRef.current) {
+      setQueuedCount(queuedRef.current.length)
+      queueMicrotask(() => {
+        void runTurnRef.current('USER_MESSAGE', next)
+      })
+    } else if (had) {
+      startListeningRef.current?.()
+    }
+  }, [bargeIn])
+
+  const toggleMic = useCallback(() => {
+    if (streamingRef.current || isSpeaking()) {
+      interrupt()
+      return
+    }
+    const browserListening = sttRef.current?.isListening
+    const groqListening = groqRecorderRef.current?.status === 'recording'
+    if (browserListening) {
+      stopListening()
+      return
+    }
+    if (groqListening) {
+      void stopGroqListening()
+      return
+    }
+    if (sttSupported) {
+      startListening()
+    } else {
+      void startGroqListening()
+    }
+  }, [interrupt, isSpeaking, startGroqListening, startListening, stopGroqListening, stopListening, sttSupported])
+
+  const toggleSpeaker = useCallback(() => {
+    setSpeakerOn((s) => {
+      const next = !s
+      speakerOnRef.current = next
+      ensureTTS().setMuted(!next)
+      return next
+    })
+  }, [ensureTTS])
+
+  const testVoice = useCallback(() => {
+    const tts = ensureTTS()
+    tts.resetTurn()
+    tts.speakSentence('Hello — this is how I will sound during your interview.')
+  }, [ensureTTS])
+
+  const runCode = useCallback(async () => {
+    const sid = sessionRef.current
+    if (!sid || runningRef.current) return
+    runningRef.current = true
+    setRunning(true)
+    activity()
+    try {
+      const { data } = await api.post(`${LIVE_BASE}/${sid}/execute`, {
+        language: languageRef.current,
+        code: codeRef.current,
+      })
+      setRunResult(data)
+      if (data.should_trigger_interviewer && !streamingRef.current) {
+        void runTurnRef.current('FAILURE_TRIGGER', '')
+      }
+    } catch (err) {
+      setRunResult({
+        passed: 0,
+        failed: 1,
+        exec_time_ms: 0,
+        cases: [{ name: 'execution', passed: false, error: 'Code runner unavailable.' }],
+        console_output: getApiError(err, String(err)),
+        should_trigger_interviewer: false,
+      })
+    } finally {
+      runningRef.current = false
+      setRunning(false)
+    }
+  }, [activity])
+
+  const askCopilot = useCallback(async (prompt) => {
+    const sid = sessionRef.current
+    const trimmed = (prompt || '').trim()
+    if (!sid || !trimmed || copilotBusyRef.current) return
+    copilotBusyRef.current = true
+    setCopilotBusy(true)
+    setCopilot((t) => [...t, { id: ++idRef.current, role: 'user', text: trimmed }])
+    const ac = new AbortController()
+    copilotAbortRef.current = ac
+    let acc = ''
+    let msgId = 0
+    try {
+      await streamNamedSse(
+        'liveCopilot',
+        { sessionId: sid },
+        { prompt: trimmed, current_code: codeRef.current },
+        {
+          signal: ac.signal,
+          onEvent: (event, data) => {
+            if (event === 'token') {
+              acc += data.delta || ''
+              if (msgId === 0) {
+                msgId = ++idRef.current
+                const id = msgId
+                const text = acc
+                setCopilot((t) => [...t, { id, role: 'assistant', text, prompt: trimmed }])
+              } else {
+                const id = msgId
+                const text = acc
+                setCopilot((t) => t.map((m) => (m.id === id ? { ...m, text } : m)))
+              }
+            } else if (event === 'error') {
+              setNotice(String(data.message ?? 'The AI assistant is unreachable right now.'))
+            }
+          },
+        }
+      )
+    } catch (err) {
+      if (err?.name !== 'AbortError') setNotice('The AI assistant is unreachable right now.')
+    } finally {
+      copilotBusyRef.current = false
+      copilotAbortRef.current = null
+      setCopilotBusy(false)
+      lastActivityRef.current = Date.now()
+    }
+  }, [])
+
+  const copySnippet = useCallback(
+    async (prompt, text) => {
+      try {
+        await navigator.clipboard.writeText(text)
+      } catch {
+        /* clipboard may be blocked; still log the intent */
+      }
+      const sid = sessionRef.current
+      if (sid) {
+        void api
+          .post(`${LIVE_BASE}/${sid}/events`, {
+            events: [
+              {
+                type: 'AI_ASSIST_USED',
+                prompt,
+                response_summary: text.slice(0, 120),
+                pasted: true,
+                ts: clock(),
+              },
+            ],
+          })
+          .catch(() => {})
+      }
+    },
+    [clock]
+  )
+
+  const onCodeChange = useCallback(
+    (code) => {
+      codeRef.current = code
+      setCodeByLang((m) => ({ ...m, [languageRef.current]: code }))
+      dirtyRef.current = true
+      activity()
+    },
+    [activity]
+  )
+
+  const selectLanguage = useCallback(
+    (lang) => {
+      languageRef.current = lang
+      setLanguage(lang)
+      setCodeByLang((m) => {
+        codeRef.current = m[lang] || ''
+        return m
+      })
+      activity()
+    },
+    [activity]
+  )
+
+  const endInterview = useCallback(async () => {
+    if (endedRef.current) return
+    endedRef.current = true
+    setEnded(true)
+    turnAbortRef.current?.abort()
+    copilotAbortRef.current?.abort()
+    streamingRef.current = false
+    queuedRef.current = []
+    setQueuedCount(0)
+    copilotBusyRef.current = false
+    sttRef.current?.abort()
+    ensureTTS().stop()
+    setPresence('listening')
+    const sid = sessionRef.current
+    if (sid) {
+      try {
+        await api.post(`${LIVE_BASE}/${sid}/end`, { final_code: codeRef.current })
+      } catch {
+        /* debrief polling surfaces failures */
+      }
+    }
+    return sid
+  }, [ensureTTS])
+
+  const reset = useCallback(() => {
+    sessionRef.current = null
+    endedRef.current = false
+    greetedRef.current = false
+    dirtyRef.current = false
+    lastSnapshotRef.current = ''
+    phaseRef.current = 'INTRO'
+    sttRef.current?.abort()
+    ensureTTS().stop()
+    setSession(null)
+    setEnded(false)
+    setTranscript([])
+    setCopilot([])
+    setRunResult(null)
+    setNotice('')
+    setMicOn(false)
+    setListening(false)
+    setInterim('')
+    setPhase('INTRO')
+    setPresence('listening')
+    setRemainingSec(2700)
+    queuedRef.current = []
+    setQueuedCount(0)
+  }, [ensureTTS])
+
+  // Clock tick + 20s dirty-only CODE_SNAPSHOT + 90s IDLE_TRIGGER (paused
+  // while any stream is active, disabled in INTRO/WRAP_UP).
+  useEffect(() => {
+    if (!session) return
+    const tick = setInterval(() => {
+      setRemainingSec((s) => {
+        const n = Math.max(0, s - 1)
+        remainingRef.current = n
+        return n
+      })
+    }, 1000)
+    const snapshot = setInterval(() => {
+      const sid = sessionRef.current
+      if (!sid || endedRef.current || !dirtyRef.current) return
+      const code = codeRef.current
+      const lang = languageRef.current
+      const summary = diffSummary(lastSnapshotRef.current, code)
+      lastSnapshotRef.current = code
+      dirtyRef.current = false
+      void api
+        .post(`${LIVE_BASE}/${sid}/events`, {
+          events: [{ type: 'CODE_SNAPSHOT', code, language: lang, diff_summary: summary }],
+        })
+        .catch(() => {})
+    }, SNAPSHOT_MS)
+    const idle = setInterval(() => {
+      const sid = sessionRef.current
+      if (!sid || endedRef.current || streamingRef.current || copilotBusyRef.current) return
+      if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
+      if (Date.now() - lastActivityRef.current < IDLE_MS) return
+      void runTurnRef.current('IDLE_TRIGGER', '')
+    }, 5000)
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      const sid = sessionRef.current
+      if (!sid || endedRef.current || streamingRef.current) return
+      if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
+      if (Date.now() - lastActivityRef.current < IDLE_MS) return
+      void runTurnRef.current('IDLE_TRIGGER', '')
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(tick)
+      clearInterval(snapshot)
+      clearInterval(idle)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [session])
+
+  return {
+    session,
+    phase,
+    remainingSec,
+    presence,
+    transcript,
+    copilot,
+    copilotBusy,
+    codeByLang,
+    language,
+    runResult,
+    running,
+    micOn,
+    speakerOn,
+    notice,
+    announcement,
+    ended,
+    queuedCount,
+    listening,
+    interim,
+    sttSupported,
+    draft,
+    setDraft,
+    executionEnabled,
+    problems,
+    suggestedSlug,
+    history,
+    activity,
+    notify,
+    clock,
+    join,
+    resumeFrom,
+    refreshActive,
+    loadProblems,
+    refreshHistory,
+    sendGreeting,
+    send,
+    toggleMic,
+    toggleSpeaker,
+    testVoice,
+    runCode,
+    askCopilot,
+    copySnippet,
+    onCodeChange,
+    selectLanguage,
+    endInterview,
+    reset,
+  }
+}

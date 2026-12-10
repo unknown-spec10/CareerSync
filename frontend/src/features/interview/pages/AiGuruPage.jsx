@@ -11,7 +11,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 
-export default function CandidateIntelligencePage() {
+export default function AiGuruPage() {
   const navigate = useNavigate()
   const toast = useToast()
   
@@ -20,14 +20,14 @@ export default function CandidateIntelligencePage() {
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    fetchIntelligence()
+    fetchAiGuru()
   }, [])
 
-  const fetchIntelligence = async () => {
+  const fetchAiGuru = async () => {
     try {
       setLoading(true)
       setError(null)
-      const res = await api.get('/api/interview/candidate-intelligence')
+      const res = await api.get('/api/interview/ai-guru')
       if (res.data && res.data.status !== 'no_sessions') {
         setProfile(res.data)
       } else {
@@ -35,7 +35,7 @@ export default function CandidateIntelligencePage() {
       }
     } catch (err) {
       // A failed read is not "no sessions": keep it visible and retryable.
-      setError(getApiError(err, 'Failed to fetch candidate AI insights.'))
+      setError(getApiError(err, 'Failed to fetch AI Guru insights.'))
     } finally {
       setLoading(false)
     }
@@ -74,7 +74,7 @@ export default function CandidateIntelligencePage() {
             <div>
               <div className="inline-flex items-center gap-2 rounded-pill border border-indigo-100 bg-indigo-50 px-3 py-1 text-overline font-semibold uppercase tracking-wider text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 mb-3 animate-pulse">
                 <BrainCircuit className="w-3.5 h-3.5" />
-                Longitudinal AI Insights
+                AI Guru
               </div>
               <h1 className="app-page-title mb-2">
                 AI Living Candidate Model
@@ -108,11 +108,11 @@ export default function CandidateIntelligencePage() {
             <span className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                <span className="block font-semibold">Candidate insights could not be loaded</span>
+                <span className="block font-semibold">AI Guru insights could not be loaded</span>
                 <span className="mt-1 block">{error}</span>
               </span>
             </span>
-            <button type="button" onClick={fetchIntelligence} className="app-btn-secondary app-btn-sm shrink-0">
+            <button type="button" onClick={fetchAiGuru} className="app-btn-secondary app-btn-sm shrink-0">
               Retry
             </button>
           </div>
@@ -126,7 +126,7 @@ export default function CandidateIntelligencePage() {
             <BrainCircuit className="w-16 h-16 text-indigo-400 mx-auto mb-4 group-hover:scale-110 transition-transform duration-300" />
             <h3 className="font-display text-title text-ink mb-3">Unlock Your AI Living Model</h3>
             <p className="text-body text-ink-muted mb-8 max-w-md mx-auto leading-relaxed">
-              Complete mock interview sessions to initiate candidate pattern intelligence. The system will automatically build a deep, multidimensional analysis of your technical vocabulary, context habits, and pressure responses.
+              Complete mock interview sessions to initiate AI Guru. The system will automatically build a deep, multidimensional analysis of your technical vocabulary, context habits, and pressure responses.
             </p>
             <button type="button"
               onClick={() => navigate('/dashboard/interview')}

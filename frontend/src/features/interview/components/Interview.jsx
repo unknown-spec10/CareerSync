@@ -1,0 +1,419 @@
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, Code, FileText, Mic, MicOff, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import CopilotPanel from './CopilotPanel'
+import EditorPane from './EditorPane'
+import InterviewerPanel from './InterviewerPanel'
+import Statement from './Statement'
+
+const PHASE_LABEL = {
+  INTRO: 'Intro',
+  CALIBRATION: 'Calibration',
+  CORE_TASK: 'Coding',
+  STRESS_TEST: 'Follow-up',
+  WRAP_UP: 'Wrap-up',
+}
+
+const LANGS = [
+  { value: 'python', label: 'Python 3' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'cpp', label: 'C++' },
+]
+
+function mmss(sec) {
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
+}
+
+function PaneDivider({ label, value, min, max, onValue, className = '' }) {
+  const ref = useRef(null)
+  const onPointerDown = (clientX) => {
+    const rect = ref.current?.parentElement?.getBoundingClientRect()
+    if (!rect) return
+    const pct = ((clientX - rect.left) / rect.width) * 100
+    onValue(Math.min(max, Math.max(min, pct)))
+  }
+  return (
+    <div
+      ref={ref}
+      role="separator"
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={Math.round(value)}
+      tabIndex={0}
+      className={`pane-divider ${className}`}
+      onPointerDown={(e) => {
+        const move = (ev) => onPointerDown(ev.clientX)
+        const up = () => {
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', up)
+        e.preventDefault()
+      }}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 10 : 2
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          onValue(Math.max(min, value - step))
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          onValue(Math.min(max, value + step))
+        } else if (e.key === 'Home') {
+          e.preventDefault()
+          onValue(min)
+        } else if (e.key === 'End') {
+          e.preventDefault()
+          onValue(max)
+        }
+      }}
+    >
+      <span aria-hidden="true" className="pane-divider-grip" />
+    </div>
+  )
+}
+
+export default function Interview({ iv, onEnded }) {
+  const [leftTab, setLeftTab] = useState('editor')
+  const [split, setSplit] = useState(false)
+  const [splitPct, setSplitPct] = useState(38)
+  const [mainPct, setMainPct] = useState(65)
+  const [sidebarTab, setSidebarTab] = useState('interviewer')
+  const [drawerTab, setDrawerTab] = useState('cases')
+  const [drawerOpen, setDrawerOpen] = useState(true)
+  const [showEndModal, setShowEndModal] = useState(false)
+  const endDialogRef = useRef(null)
+
+  useEffect(() => {
+    if (showEndModal) endDialogRef.current?.showModal()
+  }, [showEndModal])
+
+  useEffect(() => {
+    const el = endDialogRef.current
+    if (!el) return
+    const onClose = () => setShowEndModal(false)
+    el.addEventListener('close', onClose)
+    return () => el.removeEventListener('close', onClose)
+  }, [])
+
+  if (!iv.session) {
+    return (
+      <div className="h-full flex items-center justify-center font-body text-body text-ink-muted bg-canvas">
+        No active session — join from the lobby.
+      </div>
+    )
+  }
+
+  const warn = iv.remainingSec <= 300
+  const showProblem = leftTab === 'problem' || split
+  const showEditor = leftTab === 'editor' || split
+  const cases = iv.runResult?.cases ?? []
+
+  return (
+    // h-full, not h-screen: this renders inside DashboardLayout's padded,
+    // scrollable <main> below its header — h-screen overflows and clips
+    // the workspace header (found by real run).
+    <div className="h-full overflow-hidden flex flex-col bg-canvas">
+      {/* Central polite live region (content changes, never inserted). */}
+      <div aria-live="polite" className="visually-hidden">
+        {iv.announcement}
+      </div>
+
+      <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-lg flex items-center justify-between gap-md">
+        <div className="flex items-center gap-md min-w-0">
+          <span className="font-display text-title text-ink truncate">{iv.session.problem.title}</span>
+          <span
+            role="status"
+            className="inline-flex items-center px-sm py-0.5 rounded-full bg-canvas border border-hairline text-ink-muted font-body text-caption shrink-0"
+          >
+            Phase: {PHASE_LABEL[iv.phase]}
+          </span>
+        </div>
+        <div className="flex items-center gap-xs">
+          <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
+            {mmss(iv.remainingSec)}
+          </span>
+        </div>
+        <div className="flex items-center gap-sm shrink-0">
+          <button
+            type="button"
+            aria-label="Toggle microphone"
+            aria-pressed={iv.micOn}
+            onClick={iv.toggleMic}
+            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
+          >
+            {iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            aria-label="Toggle speaker"
+            aria-pressed={iv.speakerOn}
+            onClick={iv.toggleSpeaker}
+            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
+          >
+            {iv.speakerOn ? <Volume2 size={18} aria-hidden="true" /> : <VolumeX size={18} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowEndModal(true)}
+            className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-error/10 border border-error/25 text-error font-body text-body hover:bg-error/20 transition-colors"
+          >
+            <span>End Interview</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 min-h-0 overflow-hidden flex">
+        <section
+          className="flex flex-col border-r border-hairline min-h-0 overflow-hidden bg-canvas"
+          style={{ flexBasis: `${mainPct}%` }}
+        >
+          <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-md flex items-center justify-between gap-md">
+            <div role="tablist" aria-label="Coding workspace tabs" className="flex items-center h-full gap-xs">
+              {['problem', 'editor'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={leftTab === tab && !split}
+                  onClick={() => {
+                    setLeftTab(tab)
+                    setSplit(false)
+                    iv.activity()
+                  }}
+                  className={`h-full px-md border-b-2 flex items-center gap-xs font-body text-body transition-colors ${
+                    leftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {tab === 'problem' ? <FileText size={16} aria-hidden="true" /> : <Code size={16} aria-hidden="true" />}
+                  <span>{tab === 'problem' ? 'Problem Statement' : 'Code Editor'}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-sm">
+              <button
+                type="button"
+                aria-pressed={split}
+                onClick={() => {
+                  setSplit((s) => !s)
+                  iv.activity()
+                }}
+                className={`inline-flex items-center gap-xs px-sm py-0.5 rounded border font-body text-caption transition-colors ${
+                  split
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-surface-raised border-hairline text-ink-muted hover:text-ink'
+                }`}
+              >
+                <span>Split</span>
+              </button>
+              <select
+                aria-label="Programming language"
+                value={iv.language}
+                onChange={(e) => iv.selectLanguage(e.target.value)}
+                className="rounded bg-surface-raised border border-hairline px-sm py-0.5 font-mono text-caption text-ink focus:border-primary focus:outline-none"
+              >
+                {LANGS.map((l) => (
+                  <option key={l.value} value={l.value}>{l.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {showProblem && (
+              <div
+                className={`${split ? '' : 'flex-1'} min-w-0 min-h-0 overflow-y-auto p-xl bg-canvas`}
+                style={split ? { flexBasis: `${splitPct}%` } : undefined}
+                onScroll={iv.activity}
+              >
+                <Statement text={iv.session.problem.statement} />
+              </div>
+            )}
+            {split && (
+              <PaneDivider
+                label="Resize problem and editor panes"
+                value={splitPct}
+                min={20}
+                max={80}
+                onValue={(v) => {
+                  setSplitPct(v)
+                  iv.activity()
+                }}
+              />
+            )}
+            {showEditor && (
+              <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas">
+                <EditorPane language={iv.language} code={iv.codeByLang[iv.language]} onChange={iv.onCodeChange} />
+              </div>
+            )}
+          </div>
+
+          {iv.executionEnabled && (
+            <div className="shrink-0 bg-surface-raised border-t border-hairline flex flex-col">
+              <div className="h-10 px-md border-b border-hairline bg-surface-raised flex items-center justify-between gap-md">
+                <div role="tablist" aria-label="Execution drawer tabs" className="flex items-center h-full gap-xs">
+                  {['cases', 'console'].map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerTab === tab}
+                      onClick={() => {
+                        setDrawerTab(tab)
+                        iv.activity()
+                      }}
+                      className={`h-full px-md border-b-2 font-body text-body transition-colors ${
+                        drawerTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <span>{tab === 'cases' ? 'Test Cases' : 'Console Output'}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-sm">
+                  {iv.runResult && (
+                    <span className="font-mono text-caption text-ink-muted tabular-nums">{iv.runResult.exec_time_ms}ms</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void iv.runCode()}
+                    disabled={iv.running}
+                    className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+                  >
+                    <Play size={16} aria-hidden="true" />
+                    <span>{iv.running ? 'Running…' : 'Run Code'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Collapse or expand output drawer"
+                    onClick={() => setDrawerOpen((d) => !d)}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded text-ink-muted hover:text-ink hover:bg-surface-overlay transition-colors"
+                  >
+                    <ChevronDown
+                      size={18}
+                      className="transition-transform"
+                      style={{ transform: drawerOpen ? '' : 'rotate(180deg)' }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {drawerOpen && (
+                <div className="p-md flex flex-col gap-md max-h-44 overflow-y-auto" onScroll={iv.activity}>
+                  {drawerTab === 'cases' ? (
+                    <div className="flex flex-col gap-md">
+                      <div className="flex flex-wrap items-center gap-sm">
+                        {cases.length === 0 && (
+                          <span className="font-mono text-caption text-ink-muted">Run your code to see test results.</span>
+                        )}
+                        {cases.map((c) => (
+                          <span
+                            key={c.name}
+                            className={`inline-flex items-center gap-xs px-sm py-xs rounded font-mono text-caption border ${
+                              c.passed
+                                ? 'bg-success/10 border-success/30 text-success'
+                                : 'bg-error/10 border-error/30 text-error'
+                            }`}
+                          >
+                            {c.name}: {c.passed ? 'Passed' : 'Failed'}
+                          </span>
+                        ))}
+                      </div>
+                      {cases.some((c) => !c.passed && c.error) && (
+                        <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto">
+                          {cases.filter((c) => !c.passed && c.error).map((c) => `${c.name}: ${c.error}`).join('\n')}
+                        </pre>
+                      )}
+                    </div>
+                  ) : (
+                    <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto leading-relaxed whitespace-pre-wrap">
+                      {iv.runResult?.console_output || 'Console output from your last run appears here.'}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <PaneDivider
+          label="Resize workspace and sidebar"
+          value={mainPct}
+          min={40}
+          max={85}
+          className="hidden lg:block"
+          onValue={(v) => {
+            setMainPct(v)
+            iv.activity()
+          }}
+        />
+
+        <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
+          <div role="tablist" aria-label="Sidebar mode" className="h-10 shrink-0 border-b border-hairline px-sm grid grid-cols-2">
+            {[
+              ['interviewer', 'Interviewer', User],
+              ['assistant', 'AI Assistant', Bot],
+            ].map(([tab, label, Icon]) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === tab}
+                onClick={() => {
+                  setSidebarTab(tab)
+                  iv.activity()
+                }}
+                className={`h-full border-b-2 flex items-center justify-center gap-xs font-body text-body transition-colors ${
+                  sidebarTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          {sidebarTab === 'interviewer' ? <InterviewerPanel iv={iv} /> : <CopilotPanel iv={iv} />}
+        </aside>
+      </div>
+
+      <dialog
+        ref={endDialogRef}
+        aria-labelledby="end-modal-title"
+        className="rounded-lg border border-hairline bg-surface-raised p-xl shadow-soft-lg w-[min(24rem,calc(100%-2rem))]"
+      >
+        <div className="flex flex-col gap-lg">
+          <div className="flex flex-col gap-xs">
+            <h2 id="end-modal-title" className="font-display text-title-lg text-ink">
+              End interview early?
+            </h2>
+            <p className="font-body text-body text-ink-muted text-pretty">
+              Your current code and transcript will be evaluated.
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-sm">
+            <button
+              type="button"
+              onClick={() => endDialogRef.current?.close()}
+              className="px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                endDialogRef.current?.close()
+                await iv.endInterview()
+                onEnded?.()
+              }}
+              className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity"
+            >
+              End &amp; Evaluate
+            </button>
+          </div>
+        </div>
+      </dialog>
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import useAudioRecorder from './useAudioRecorder'
+import useAudioRecorder, { MIC_PERMISSION_TIMEOUT_MS } from './useAudioRecorder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { post: vi.fn() },
@@ -177,5 +177,75 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
 
     // Restore the working stop so unmount cleanup tears down quietly.
     FakeMediaRecorder.instances[0].stop = FakeMediaRecorder.prototype.stop
+  })
+
+  it('recovers when the microphone permission prompt is never answered', async () => {
+    vi.useFakeTimers()
+    getUserMedia.mockImplementation(() => new Promise(() => {}))
+
+    const { result } = renderHook(() => useAudioRecorder())
+    let start
+    act(() => {
+      start = result.current.startRecording(vi.fn(), vi.fn())
+    })
+    expect(result.current.status).toBe('starting')
+
+    await act(async () => {
+      vi.advanceTimersByTime(MIC_PERMISSION_TIMEOUT_MS)
+      await start
+    })
+
+    expect(result.current.status).toBe('idle')
+    expect(result.current.error).toMatch(/permission timed out/i)
+    // The inline card is the surface for a handled permission timeout; the raw
+    // MIC_PERMISSION_TIMEOUT error must not be logged as an incident.
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalled()
+    // A retry must be possible: the re-entrancy guard was released.
+    let secondStart
+    act(() => {
+      secondStart = result.current.startRecording(vi.fn(), vi.fn())
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(MIC_PERMISSION_TIMEOUT_MS)
+      await secondStart
+    })
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+
+  it('logs an unexpected start failure at error level while keeping the inline message', async () => {
+    getUserMedia.mockRejectedValue(new Error('device API crashed'))
+
+    const { result } = renderHook(() => useAudioRecorder())
+    await act(async () => {
+      await result.current.startRecording(vi.fn(), vi.fn())
+    })
+
+    expect(result.current.error).toBe('Microphone access denied or unavailable.')
+    expect(console.error).toHaveBeenCalledWith(
+      'Error starting audio recording:',
+      expect.any(Error)
+    )
+  })
+
+  it('still logs a genuine 500 transcription failure at error level', async () => {
+    getUserMedia.mockResolvedValue({ getTracks: () => [new FakeTrack()] })
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'STT service is down' } },
+    })
+
+    const { result } = renderHook(() => useAudioRecorder())
+    await act(async () => {
+      await result.current.startRecording(vi.fn(), vi.fn())
+    })
+    let outcome
+    await act(async () => {
+      outcome = await result.current.stopRecording()
+    })
+
+    expect(outcome).toMatchObject({ success: false })
+    expect(result.current.error).toBe('STT service is down')
+    expect(console.error).toHaveBeenCalledWith('STT Transcription error:', expect.anything())
   })
 })

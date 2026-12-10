@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import CandidateIntelligencePage from './CandidateIntelligencePage'
+import AiGuruPage from './AiGuruPage'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn() },
@@ -27,14 +27,14 @@ const profilePayload = {
   },
 }
 
-const renderIntelligence = () =>
+const renderAiGuru = () =>
   render(
     <MemoryRouter>
-      <CandidateIntelligencePage />
+      <AiGuruPage />
     </MemoryRouter>
   )
 
-describe('CandidateIntelligencePage — sticky rail contract', () => {
+describe('AiGuruPage — sticky rail contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -46,7 +46,7 @@ describe('CandidateIntelligencePage — sticky rail contract', () => {
   })
 
   it('keeps the role-readiness rail sticky on desktop only', async () => {
-    renderIntelligence()
+    renderAiGuru()
 
     await screen.findByText('Role Tier Readiness')
     // The rail is the right-column div; .closest climbs to it first (no
