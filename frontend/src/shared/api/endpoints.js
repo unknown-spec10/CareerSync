@@ -60,4 +60,11 @@ export const oauthRedirectUrl = (provider) => {
 export const resumePreviewUrl = (token) =>
   token ? `${endpointUrl('resumePreview')}?token=${encodeURIComponent(token)}` : ''
 
+/**
+ * Download URL: Bearer-only, no token in the URL. The anchor's click handler
+ * supplies the Authorization header via the API client; the server replies with
+ * Content-Disposition: attachment so the browser saves the file.
+ */
+export const resumeDownloadUrl = () => endpointUrl('resumeDownload')
+
 export default ENDPOINTS
