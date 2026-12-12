@@ -48,13 +48,16 @@ export default function InterviewResultsPage() {
     return <Evaluating sid={sessionId} onReady={onReady} />
   }
 
+  // Closing actions per the Stitch debrief design: one filled primary
+  // (create/open the learning path), everything else quiet text.
+  const primaryActionClass =
+    'inline-flex items-center justify-center gap-xs px-lg py-md rounded-md bg-primary text-white font-article text-body font-medium hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas transition-opacity disabled:opacity-60'
+  const quietActionClass =
+    'inline-flex items-center justify-center gap-xs py-xs font-article text-body text-ink-muted hover:text-primary transition-colors rounded-sm'
   const footerActions = (
     <>
       {learningPathId ? (
-        <Link
-          to={`/dashboard/learning-path/${learningPathId}`}
-          className="inline-flex items-center justify-center gap-xs px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors"
-        >
+        <Link to={`/dashboard/learning-path/${learningPathId}`} className={primaryActionClass}>
           Open Learning Path
         </Link>
       ) : (
@@ -62,19 +65,16 @@ export default function InterviewResultsPage() {
           type="button"
           onClick={() => void createLearningPath()}
           disabled={learningBusy}
-          className="inline-flex items-center justify-center gap-xs px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60"
+          className={primaryActionClass}
         >
           {learningBusy ? 'Creating…' : 'Create Learning Path'}
         </button>
       )}
-      <Link
-        to="/student/ai-guru"
-        className="inline-flex items-center justify-center gap-xs px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors"
-      >
+      <Link to="/student/ai-guru" className={quietActionClass}>
         AI Guru Profile
       </Link>
       {learningError && (
-        <span role="alert" className="font-body text-body text-error">
+        <span role="alert" className="w-full font-article text-body text-error">
           {learningError}
         </span>
       )}
