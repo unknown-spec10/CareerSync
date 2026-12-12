@@ -85,6 +85,51 @@ describe('useRecommendations — presentation cut', () => {
     expect(Object.keys(result.current.recommendationDetailsByJobId).sort()).toEqual(['1', '11', '12', '2'])
   })
 
+  it('ignores a slow first-pass profile response landing after a fresher pass', async () => {
+    // The profile enrichment read is an unawaited .then writer: without a
+    // generation guard, pass 1 resolving after pass 2 overwrites the fresh
+    // skills/city badges with stale ones.
+    const profileResolvers = []
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: { recommended: [rec(1)], more_matches: [], total: 1, more_total: 0, more_offset: 0 },
+        })
+      }
+      if (url === '/api/student/profile') {
+        return new Promise((resolve) => profileResolvers.push(resolve))
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7 } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+    await waitFor(() => expect(profileResolvers).toHaveLength(1))
+    await act(async () => {
+      result.current.fetchRecommendations()
+    })
+    await waitFor(() => expect(profileResolvers).toHaveLength(2))
+
+    // The fresher (second) pass resolves first and lands.
+    await act(async () => {
+      profileResolvers[1]({ data: { skills: ['FreshSkill'], personal_info: { location: 'Pune, IN' } } })
+    })
+    await waitFor(() => expect(result.current.candidateSkills).toEqual(['freshskill']))
+    expect(result.current.candidateCity).toBe('pune')
+
+    // The stale first pass resolves late: it must not overwrite either badge.
+    await act(async () => {
+      profileResolvers[0]({ data: { skills: ['StaleSkill'], personal_info: { location: 'Delhi, IN' } } })
+    })
+    expect(result.current.candidateSkills).toEqual(['freshskill'])
+    expect(result.current.candidateCity).toBe('pune')
+  })
+
   it('ignores a legacy-only payload instead of consuming job_recommendations', async () => {
     // The server no longer repeats the list under the retired key. A payload that
     // still carried only that key must render nothing rather than be treated as

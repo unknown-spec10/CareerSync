@@ -71,7 +71,17 @@ export function useRecommendations({ enabled, toast }) {
   const applicantIdRef = useRef(null)
   applicantIdRef.current = applicantId
 
+  // Generation guard for a fetch pass: the profile/applicant enrichment reads
+  // are unawaited `.then` writers, and a second pass (effect re-run, or the
+  // fetch after a recompute) can start while the first is still in flight.
+  // Without this, a slow first-pass response landing after the second pass
+  // overwrites its skills/city (and recommendation payload) with stale data.
+  // Every setter after an await/.then checks it is still the latest pass.
+  const fetchGenerationRef = useRef(0)
+
   const fetchRecommendations = useCallback(async () => {
+    const generation = ++fetchGenerationRef.current
+    const isCurrent = () => fetchGenerationRef.current === generation
     const currentApplicantId = applicantIdRef.current
     const storedApplicantId = currentApplicantId || secureStorage.getItem('db_applicant_id')
 
@@ -90,6 +100,7 @@ export function useRecommendations({ enabled, toast }) {
       api
         .get('/api/student/profile')
         .then((profileResponse) => {
+          if (!isCurrent()) return
           const profile = profileResponse.data || {}
           const skillsData = Array.isArray(profile.skills) ? profile.skills : []
           setCandidateSkills(
@@ -119,6 +130,7 @@ export function useRecommendations({ enabled, toast }) {
         .get('/api/student/applicant')
         .then((applicantRes) => applicantRes.data || null)
         .catch((err) => {
+          if (!isCurrent()) return null
           console.error('Error fetching applicant details:', err)
           // Without a stored id this read is the only way to address the
           // recommendations request, so its failure is the page-level failure and
@@ -130,6 +142,7 @@ export function useRecommendations({ enabled, toast }) {
           return null
         })
         .then((applicantData) => {
+          if (!isCurrent()) return applicantData
           // The applicant's own city outranks the profile location, and applying
           // it here means it lands even when the profile read fails.
           if (applicantData?.location_city) {
@@ -142,6 +155,7 @@ export function useRecommendations({ enabled, toast }) {
       let appDbId = storedApplicantId
       if (!appDbId) {
         const applicantData = await applicantRead
+        if (!isCurrent()) return
         appDbId = applicantData?.id
         if (appDbId) {
           secureStorage.setItem('db_applicant_id', String(appDbId))
@@ -160,6 +174,7 @@ export function useRecommendations({ enabled, toast }) {
       }
 
       const recRes = await api.get(`/api/recommendations/${appDbId}?purpose=browse&t=${Date.now()}`)
+      if (!isCurrent()) return
       const data = recRes.data || {}
       // Presentation cut: `recommended` is the top slice, `more_matches` the
       // paged remainder. The server never repeats the list under a second key,
@@ -199,11 +214,12 @@ export function useRecommendations({ enabled, toast }) {
         setCooldownExpiresAt(null)
       }
     } catch (error) {
+      if (!isCurrent()) return
       console.error('Error fetching recommendations:', error)
       setFetchError(getApiError(error, 'Unable to fetch recommendations right now.'))
       setRawRecommendations([])
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [])
 
@@ -284,6 +300,9 @@ export function useRecommendations({ enabled, toast }) {
     const appDbId = applicantId || secureStorage.getItem('db_applicant_id')
     if (!appDbId || moreLoading) return
     if (moreMatches.length >= moreTotal) return
+    // A fresh fetch pass resets the remainder; a page resolving after that
+    // reset must not append itself onto the new pass's matches.
+    const generation = fetchGenerationRef.current
     try {
       setMoreLoading(true)
       // `more_offset` is relative to the start of the remainder (past the
@@ -291,6 +310,7 @@ export function useRecommendations({ enabled, toast }) {
       const recRes = await api.get(
         `/api/recommendations/${appDbId}?purpose=browse&more_offset=${moreMatches.length}&t=${Date.now()}`
       )
+      if (fetchGenerationRef.current !== generation) return
       const data = recRes.data || {}
       const page = Array.isArray(data.more_matches) ? data.more_matches : []
       setMoreMatches((prev) => [...prev, ...page])
@@ -308,10 +328,11 @@ export function useRecommendations({ enabled, toast }) {
         return next
       })
     } catch (error) {
+      if (fetchGenerationRef.current !== generation) return
       console.error('Error fetching more matches:', error)
       setFetchError(getApiError(error, 'Unable to fetch more matches right now.'))
     } finally {
-      setMoreLoading(false)
+      if (fetchGenerationRef.current === generation) setMoreLoading(false)
     }
   }, [applicantId, moreLoading, moreMatches.length, moreTotal])
 

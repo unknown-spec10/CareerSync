@@ -169,21 +169,21 @@ export default function ResumeSection({
           <p className="text-body text-ink-muted mb-6">
             {resumeData?.resume_filename
               ? 'Parsing can take a moment. Upload again if it never finishes, or refresh this page.'
-              : 'Upload a PDF resume to extract your skills, education and ATS scorecard.'}
+              : 'Upload your resume (PDF, DOCX or TXT) to extract your skills, education and ATS scorecard.'}
           </p>
           <label
             role="button"
             tabIndex={0}
-            aria-label="Upload PDF"
+            aria-label="Upload Resume"
             onKeyDown={activateFileInput}
             className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
-            Upload PDF
+            Upload Resume
             <input
               ref={uploadInputRef}
               type="file"
-              accept=".pdf"
+              accept=".pdf,.docx,.txt"
               onChange={onUpload}
               disabled={uploading || parsing}
               hidden

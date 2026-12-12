@@ -81,8 +81,8 @@ describe('profile upload controls are keyboard reachable', () => {
   it('gives the Resume section upload label the same keyboard affordance', () => {
     render(<ResumeSection {...sectionProps} />)
 
-    const upload = screen.getByRole('button', { name: 'Upload PDF' })
-    const input = document.querySelector('input[type=file][accept=".pdf"]')
+    const upload = screen.getByRole('button', { name: 'Upload Resume' })
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
     const click = vi.spyOn(input, 'click').mockImplementation(() => {})
     expect(upload).toHaveAttribute('tabindex', '0')
     fireEvent.keyDown(upload, { key: 'Enter' })

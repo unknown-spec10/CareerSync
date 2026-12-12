@@ -91,20 +91,52 @@ describe('JobDescription', () => {
     expect(container.textContent).toContain('<img src="https://evil.example/x.png" onerror="alert(1)">')
   })
 
-  it('treats links, code fences and tables as literal text', () => {
+  it('renders safe links and inline code, and keeps fences and tables literal', () => {
     const { container } = render(
       <JobDescription>
-        {'Apply at [our site](https://evil.example).\n\n```js\nconst x = 1\n```\n\n| a | b |'}
+        {'Apply at [our site](https://example.com/apply) or run `npm run dev`.\n\n```js\nconst x = 1\n```\n\n| a | b |'}
       </JobDescription>
     )
 
-    expect(container.querySelector('a')).toBeNull()
-    expect(container.querySelector('code')).toBeNull()
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('https://example.com/apply')
+    expect(link?.getAttribute('target')).toBe('_blank')
+    expect(link?.getAttribute('rel')).toContain('noopener')
+    expect(link?.textContent).toBe('our site')
+    expect(container.querySelector('code')?.textContent).toBe('npm run dev')
     expect(container.querySelector('pre')).toBeNull()
     expect(container.querySelector('table')).toBeNull()
-    expect(container.textContent).toContain('[our site](https://evil.example)')
     expect(container.textContent).toContain('const x = 1')
     expect(container.textContent).toContain('| a | b |')
+  })
+
+  it('does not linkify unsafe hrefs', () => {
+    const { container } = render(
+      <JobDescription>
+        {'[click](javascript:alert(1)) and [file](data:text/html;base64,PHNjcmlwdD4) and [ok](/careers) and [x](//evil.example)'}
+      </JobDescription>
+    )
+
+    const links = Array.from(container.querySelectorAll('a'))
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/careers'])
+    expect(container.textContent).toContain('[click](javascript:alert(1))')
+    expect(container.textContent).toContain('[x](//evil.example)')
+  })
+
+  it('renders ordered lists, blockquotes, star bullets and h1 headings', () => {
+    const { container } = render(
+      <JobDescription>
+        {'# Overview\n\n1. First step\n2. Second **step**\n\n> A quoted note\n\n* star item\n* another'}
+      </JobDescription>
+    )
+
+    expect(container.querySelector('h2')?.textContent).toBe('Overview')
+    const ordered = Array.from(container.querySelectorAll('ol > li')).map((li) => li.textContent)
+    expect(ordered).toEqual(['First step', 'Second step'])
+    expect(container.querySelector('ol li strong')?.textContent).toBe('step')
+    expect(container.querySelector('blockquote')?.textContent).toBe('A quoted note')
+    const unordered = Array.from(container.querySelectorAll('ul > li')).map((li) => li.textContent)
+    expect(unordered).toEqual(['star item', 'another'])
   })
 
   it('leaves an unbalanced ** as literal text', () => {
