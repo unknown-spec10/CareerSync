@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, renderHook } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import ProtectedRoute from './ProtectedRoute'
+import NoPortalPage from '../../features/auth/pages/NoPortalPage'
 import { __resetAuthTokenForTests } from '../utils/authToken'
 import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 
@@ -17,19 +19,25 @@ const admin = { id: 3, role: 'admin', email: 'a@example.com' }
 function renderAt(path, allowedRoles) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route
-          path="/test"
-          element={
-            <ProtectedRoute allowedRoles={allowedRoles}>
-              <div>PROTECTED_CONTENT</div>
-            </ProtectedRoute>
-          }
-        />
-        <Route path="/login" element={<div>LOGIN_PAGE</div>} />
-        <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
-        <Route path="/admin/dashboard" element={<div>ADMIN_DASH</div>} />
-      </Routes>
+      {/* The real shell always renders exactly one <main>; mirroring it here
+          lets the no-portal case assert the user sees content, not an empty
+          landmark. */}
+      <main data-testid="route-main">
+        <Routes>
+          <Route
+            path="/test"
+            element={
+              <ProtectedRoute allowedRoles={allowedRoles}>
+                <div>PROTECTED_CONTENT</div>
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<div>LOGIN_PAGE</div>} />
+          <Route path="/no-portal" element={<NoPortalPage />} />
+          <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
+          <Route path="/admin/dashboard" element={<div>ADMIN_DASH</div>} />
+        </Routes>
+      </main>
     </MemoryRouter>
   )
 }
@@ -78,12 +86,29 @@ describe('ProtectedRoute', () => {
     expect(screen.queryByText('PROTECTED_CONTENT')).not.toBeInTheDocument()
   })
 
-  it('routes unknown roles to the student dashboard fallback', async () => {
+  it('sends an employer to the no-portal screen, not the student dashboard', async () => {
+    // C23: the guard's old fallback was /student/dashboard, whose own guard
+    // rejects 'employer' — the user stayed inside the dashboard shell with an
+    // empty page. The no-portal screen must explain the gap and offer a way
+    // out inside a non-empty main landmark.
     sessionStorage.setItem('_secure_login_time', btoa(JSON.stringify(Date.now())))
     sessionStorage.setItem('_secure_token', btoa(JSON.stringify(validToken())))
     sessionStorage.setItem('_secure_user', btoa(JSON.stringify(employer)))
     renderAt('/test', ['student'])
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: /no portal for this role/i })
+      ).toBeInTheDocument()
+    )
+    expect(screen.getByTestId('route-main')).toHaveTextContent(/no employer portal/i)
+    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
+    expect(screen.queryByText('PROTECTED_CONTENT')).not.toBeInTheDocument()
+
+    // The screen is not a dead end: sign-out ends the session and goes to login.
+    await userEvent.click(screen.getByRole('button', { name: /sign out/i }))
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
   })
 
   it('renders children for an admin on an admin-only route', async () => {

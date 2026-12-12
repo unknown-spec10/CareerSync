@@ -394,6 +394,74 @@
       linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
   }
+
+  /* ---- Shell entrance motion ---------------------------------------------
+     The landing hero, the mobile navigation panel and the loading overlay are
+     in the entry chunk, so they animate in CSS: the shell must not pull a JS
+     animation runtime into the first download. `--reveal-delay` staggers the
+     hero cards without each one needing its own rule. Reduced motion shows the
+     end state immediately (override below); spatial movement already collapses
+     to colour/opacity through the base layer. */
+  .app-reveal {
+    animation: app-reveal-in 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--reveal-delay, 0ms);
+  }
+
+  /* Mobile menu: one grid row collapsing from 0fr to 1fr, so the panel gets
+     both an entry and an exit animation while it stays mounted. The closed
+     state is `inert` in the markup, so height 0 does not leave links
+     focusable. `grid` and `md:hidden` come from the element's utilities. */
+  .app-collapse {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition-property: grid-template-rows, opacity;
+    transition-duration: 200ms;
+    transition-timing-function: ease-out;
+  }
+
+  .app-collapse > * {
+    overflow: hidden;
+  }
+
+  .app-collapse.is-open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  /* Full-screen loading overlay (Suspense and the route guard): fade in the
+     scrim, then the label; the ring reuses Tailwind's `animate-spin`. */
+  .app-loading-overlay {
+    animation: app-fade-in 200ms ease-out both;
+  }
+
+  .app-loading-label {
+    animation: app-reveal-in 300ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+  }
+}
+
+@keyframes app-reveal-in {
+  from {
+    opacity: 0;
+    translate: 0 1.125rem;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes app-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-reveal,
+  .app-loading-overlay,
+  .app-loading-label {
+    animation: none;
+  }
 }
 
 /* Native dropdown lists stay white in dark — flag dark scheme. Colour on
@@ -554,4 +622,81 @@ dialog:modal {
     opacity: 0;
     translate: 0 -0.5rem;
   }
+}
+
+/* Live-interview chrome (Phase 4 port): chat markdown rhythm, presence
+   indicators, pane dividers, evaluator spinner. Token-mapped onto the app
+   palette; decorative motion only — meaning always rides in text/ARIA. */
+.chat-md > :first-child { margin-top: 0; }
+.chat-md > :last-child { margin-bottom: 0; }
+.chat-md p, .chat-md ul, .chat-md ol, .chat-md pre, .chat-md blockquote { margin-top: 8px; }
+.chat-md strong { font-weight: 600; color: var(--color-ink); }
+.chat-md em { font-style: italic; }
+.chat-md ul, .chat-md ol { padding-left: 18px; }
+.chat-md ul { list-style: disc; }
+.chat-md ol { list-style: decimal; }
+.chat-md li + li { margin-top: 4px; }
+.chat-md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  background: var(--color-surface-sunken);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.chat-md pre { margin-top: 8px; overflow-x: auto; }
+.chat-md pre code { background: transparent; padding: 0; }
+.chat-md a { color: var(--color-primary); text-decoration: underline; }
+
+@keyframes live-typing-dot {
+  0%, 60%, 100% { opacity: 0.25; }
+  30% { opacity: 1; }
+}
+.typing-dot { animation: live-typing-dot 1.2s ease-in-out infinite; }
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes live-wave-bar {
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1.2); }
+}
+.wave-bar { transform-origin: center; animation: live-wave-bar 0.9s ease-in-out infinite; }
+.wave-bar:nth-child(2) { animation-delay: 0.15s; }
+.wave-bar:nth-child(3) { animation-delay: 0.3s; }
+.wave-bar:nth-child(4) { animation-delay: 0.45s; }
+.wave-bar:nth-child(5) { animation-delay: 0.2s; }
+
+@keyframes live-spin-slow { to { transform: rotate(360deg); } }
+.eval-spinner { animation: live-spin-slow 1s linear infinite; }
+
+.pane-divider {
+  position: relative;
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-hairline);
+}
+.pane-divider:hover::after,
+.pane-divider:focus-visible::after { background: var(--color-primary); }
+.pane-divider-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: var(--color-ink-subtle);
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot,
+  .wave-bar,
+  .eval-spinner { animation-duration: 3s; }
 }

@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Camera, Edit2, Trash2, Upload, User } from 'lucide-react'
+import { AlertTriangle, Camera, Edit2, Trash2, Upload, User } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 import secureStorage from '../../../shared/utils/secureStorage'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Spinner from '../../../shared/components/Spinner'
@@ -24,6 +25,8 @@ export default function ProfileHeader({
   uploadingResume,
   parsingResume,
   onResumeUpload,
+  statusMessage = '',
+  statusType = 'info',
   completion,
   completionLoading,
   onProfilePictureChange,
@@ -32,6 +35,19 @@ export default function ProfileHeader({
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [avatarDeleteDialogOpen, setAvatarDeleteDialogOpen] = useState(false)
   const [deletingAvatar, setDeletingAvatar] = useState(false)
+
+  // Both upload controls are labels around a hidden file input. A `hidden`
+  // input is out of the tab order, so the label is the keyboard-facing control:
+  // it takes focus, has an accessible name, and forwards Enter/Space to the
+  // input. Without this, keyboard users cannot reach either upload at all.
+  const avatarInputRef = useRef(null)
+  const resumeInputRef = useRef(null)
+  const activateFileInput = (inputRef) => (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      inputRef.current?.click()
+    }
+  }
 
   const handleAvatarUpload = async (e) => {
     const file = e.target.files[0]
@@ -61,7 +77,7 @@ export default function ProfileHeader({
         toast.success('Profile picture updated successfully')
       }
     } catch (err) {
-      console.error('Error uploading profile picture:', err)
+      logApiFailure('Error uploading profile picture:', err)
       toast.error(getApiError(err, 'Failed to upload profile picture'))
     } finally {
       setUploadingAvatar(false)
@@ -85,7 +101,7 @@ export default function ProfileHeader({
       toast.success('Profile picture removed')
       setAvatarDeleteDialogOpen(false)
     } catch (err) {
-      console.error('Error deleting profile picture:', err)
+      logApiFailure('Error deleting profile picture:', err)
       toast.error(getApiError(err, 'Failed to remove profile picture'))
     } finally {
       setDeletingAvatar(false)
@@ -117,9 +133,17 @@ export default function ProfileHeader({
             </div>
 
             <div className="absolute inset-0 bg-black/60 rounded-pill opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2">
-              <label className="cursor-pointer p-1.5 bg-primary-600 text-white rounded-pill hover:bg-primary-700 transition" title="Upload Photo">
-                <Camera className="w-4 h-4" />
+              <label
+                role="button"
+                tabIndex={0}
+                aria-label="Upload Photo"
+                onKeyDown={activateFileInput(avatarInputRef)}
+                className="cursor-pointer p-1.5 bg-primary-600 text-white rounded-pill hover:bg-primary-700 transition focus:outline-none focus:ring-2 focus:ring-primary-500"
+                title="Upload Photo"
+              >
+                <Camera className="w-4 h-4" aria-hidden="true" />
                 <input
+                  ref={avatarInputRef}
                   type="file"
                   accept="image/*"
                   onChange={handleAvatarUpload}
@@ -158,12 +182,19 @@ export default function ProfileHeader({
             <Edit2 className="h-4 w-4 shrink-0" />
             {editing ? 'Cancel' : 'Edit Profile'}
           </motion.button>
-          <label className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap">
-            {uploadingResume || parsingResume ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" />}
+          <label
+            role="button"
+            tabIndex={0}
+            aria-label="Upload Resume"
+            onKeyDown={activateFileInput(resumeInputRef)}
+            className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
+          >
+            {uploadingResume || parsingResume ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
             <span>Upload Resume</span>
             <input
+              ref={resumeInputRef}
               type="file"
-              accept=".pdf"
+              accept=".pdf,.docx,.txt"
               onChange={onResumeUpload}
               disabled={uploadingResume || parsingResume}
               hidden
@@ -181,6 +212,22 @@ export default function ProfileHeader({
             </motion.button>
           )}
         </div>
+
+        {/* Result of the header upload. The hook owns the message; this is the
+            only surface rendering it for an attempt started here. */}
+        {statusMessage && (
+          <p
+            role={statusType === 'error' ? 'alert' : 'status'}
+            className={`mt-4 flex items-start gap-2 rounded-card border px-3 py-2 text-caption ${
+              statusType === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+                : 'border-hairline bg-surface-sunken text-ink-muted'
+            }`}
+          >
+            {statusType === 'error' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            <span>{statusMessage}</span>
+          </p>
+        )}
 
         {/* Profile Completeness */}
         <div className="mt-6 pt-6 border-t border-hairline">

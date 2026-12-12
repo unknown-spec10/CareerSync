@@ -190,7 +190,8 @@ export function useProfileOverview({ toast, editing = false }) {
     if (!applicantKey) return
     try {
       const recRes = await api.get(`/api/recommendations/${applicantKey}`)
-      setRecommendations(recRes.data.job_recommendations || [])
+      // `recommended` is the top slice; `more_matches` is paged on demand.
+      setRecommendations(recRes.data.recommended || [])
     } catch (err) {
       // silent-ok: optional scorecard job selector; General Scan still works
       console.error('Failed to load recommendations:', err)

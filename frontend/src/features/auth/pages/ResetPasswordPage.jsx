@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Lock, KeyRound, CheckCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react'
+import { Lock, KeyRound, CheckCircle, ArrowLeft, Eye, EyeOff, Mail } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import { getApiError } from '../../../shared/utils/apiError'
+import { sanitizeEmail } from '../../../shared/utils/sanitize'
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate()
@@ -14,7 +15,9 @@ export default function ResetPasswordPage() {
   const toast = useToast()
   const emailFromState = location.state?.email || ''
 
+  const [email, setEmail] = useState(emailFromState)
   const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -36,11 +39,36 @@ export default function ResetPasswordPage() {
     []
   )
 
+  // Keep exactly what the user typed. Silently stripping letters used to make
+  // a mistyped code look accepted until the server rejected it.
+  const codeProblem = (value) => {
+    if (/[^0-9]/.test(value)) {
+      return 'Use digits only — letters and symbols are not part of the reset code.'
+    }
+    if (value.length > 0 && value.length < 6) {
+      return `Enter all 6 digits (${value.length} entered).`
+    }
+    return ''
+  }
+
+  const handleCodeChange = (e) => {
+    const value = e.target.value
+    setCode(value)
+    setCodeError(codeProblem(value))
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    
+
     // Validation
-    if (code.length !== 6) {
+    const sanitizedEmail = sanitizeEmail(email)
+    if (!sanitizedEmail) {
+      toast.error('Please enter a valid email address')
+      return
+    }
+
+    if (!/^[0-9]{6}$/.test(code)) {
+      setCodeError(codeProblem(code) || 'Enter the 6-digit code from your email.')
       toast.error('Please enter a valid 6-digit code')
       return
     }
@@ -61,9 +89,8 @@ export default function ResetPasswordPage() {
       await api.post('/api/auth/reset-password', {
         code: code.trim(),
         new_password: newPassword,
-        // The backend accepts an optional email to bind guesses to one account;
-        // send it whenever we know it (it is lost on refresh, hence optional).
-        ...(emailFromState ? { email: emailFromState } : {})
+        // The backend requires the address: it binds the guess to one account.
+        email: sanitizedEmail
       })
 
       setSuccess(true)
@@ -83,16 +110,16 @@ export default function ResetPasswordPage() {
   const handleResendCode = async () => {
     if (resendingRef.current) return
 
-    if (!emailFromState) {
-      toast.error('Email not found. Please request a new reset code.')
-      navigate('/forgot-password')
+    const sanitizedEmail = sanitizeEmail(email)
+    if (!sanitizedEmail) {
+      toast.error('Please enter your email address')
       return
     }
 
     resendingRef.current = true
     setResending(true)
     try {
-      await api.post('/api/auth/forgot-password', { email: emailFromState })
+      await api.post('/api/auth/forgot-password', { email: sanitizedEmail })
       toast.success('New reset code sent! Check your email.')
     } catch (err) {
       toast.error('Failed to resend code')
@@ -140,6 +167,26 @@ export default function ResetPasswordPage() {
 
             {!success ? (
               <form onSubmit={handleSubmit} className="space-y-6">
+                {/* Email Input */}
+                <div>
+                  <label htmlFor="email" className="app-label mb-2 block">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
+                    <input
+                      id="email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      required
+                      autoComplete="email"
+                      className="app-input pl-10"
+                    />
+                  </div>
+                </div>
+
                 {/* Reset Code Input */}
                 <div>
                   <label htmlFor="code" className="app-label mb-2 block">
@@ -150,14 +197,23 @@ export default function ResetPasswordPage() {
                     <input
                       id="code"
                       type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                       value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={handleCodeChange}
                       placeholder="123456"
                       maxLength={6}
                       required
+                      aria-invalid={Boolean(codeError)}
+                      aria-describedby={codeError ? 'code-error' : undefined}
                       className="app-input pl-10 text-center text-2xl tracking-widest font-mono"
                     />
                   </div>
+                  {codeError && (
+                    <p id="code-error" role="alert" className="mt-1 text-caption text-red-600 dark:text-red-400">
+                      {codeError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={handleResendCode}
@@ -189,6 +245,8 @@ export default function ResetPasswordPage() {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
                       className="absolute right-3 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none"
                     >
                       {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -219,6 +277,10 @@ export default function ResetPasswordPage() {
                     <button
                       type="button"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label={
+                        showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'
+                      }
+                      aria-pressed={showConfirmPassword}
                       className="absolute right-3 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none"
                     >
                       {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}

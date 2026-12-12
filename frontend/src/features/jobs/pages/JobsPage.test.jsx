@@ -1,8 +1,33 @@
+import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within, act } from '@testing-library/react'
+import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import JobsPage from './JobsPage'
+
+// jsdom has no native dialog methods/events; emulate just enough of them to
+// reproduce the browser QA finding: StrictMode's teardown close() queues a
+// close event that is delivered after the open effect has re-run.
+function installBrowserDialog() {
+  const proto = window.HTMLDialogElement?.prototype
+  if (!proto) return () => {}
+  const originalShowModal = proto.showModal
+  const originalClose = proto.close
+  proto.showModal = function showModal() {
+    this.setAttribute('open', '')
+  }
+  proto.close = function close() {
+    if (!this.open) return
+    this.open = false
+    setTimeout(() => this.dispatchEvent(new Event('close')), 0)
+  }
+  return () => {
+    if (originalShowModal === undefined) delete proto.showModal
+    else proto.showModal = originalShowModal
+    if (originalClose === undefined) delete proto.close
+    else proto.close = originalClose
+  }
+}
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -10,6 +35,7 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
+import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
 const job = {
   id: 11,
@@ -28,6 +54,12 @@ const recommendation = {
 }
 
 const enc = (v) => btoa(JSON.stringify(v))
+
+const deferred = () => {
+  let resolve
+  const promise = new Promise((res) => { resolve = res })
+  return { promise, resolve }
+}
 
 function seedStudentSession() {
   sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
@@ -48,6 +80,9 @@ describe('JobsPage — job listing & application contract', () => {
     vi.clearAllMocks()
     __resetAuthTokenForTests()
     sessionStorage.clear()
+    // The Applied badges come from the shared applications entry; a warm entry
+    // from an earlier test would suppress this test's read.
+    clearQueryCache()
     seedStudentSession()
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -66,7 +101,7 @@ describe('JobsPage — job listing & application contract', () => {
       }
       if (url.startsWith('/api/recommendations/')) {
         // Students see jobs through the recommendation pipeline
-        return Promise.resolve({ data: { job_recommendations: [recommendation] } })
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
       }
       if (url.startsWith('/api/jobs')) {
         return Promise.resolve({ data: { jobs: [job], total: 1 } })
@@ -78,6 +113,7 @@ describe('JobsPage — job listing & application contract', () => {
   })
 
   afterEach(() => {
+    clearQueryCache()
     sessionStorage.clear()
     vi.restoreAllMocks()
   })
@@ -123,7 +159,6 @@ describe('JobsPage — job listing & application contract', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({
           data: {
-            job_recommendations: [...recommended, ...more],
             recommended,
             more_matches: more,
             total: 25,
@@ -149,6 +184,21 @@ describe('JobsPage — job listing & application contract', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
     expect(await screen.findByText('Batch Job 110')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^see more$/i })).not.toBeInTheDocument()
+  })
+
+  it('confirms a successful application honestly, without claiming a recruiter share', async () => {
+    api.post.mockResolvedValueOnce({ data: { status: 'ok' } })
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+
+    // There is no employer portal and no notification: the only true statement
+    // is that the application now exists and is trackable.
+    expect(
+      await screen.findByText('Application submitted. Track it in My Applications.')
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/recruiter|shared with/i)
   })
 
   it('fetches the next more_matches page via purpose=browse & more_offset when the client batch is exhausted', async () => {
@@ -187,7 +237,6 @@ describe('JobsPage — job listing & application contract', () => {
         }
         return Promise.resolve({
           data: {
-            job_recommendations: [recA, recB],
             recommended: [recA],
             more_matches: [recB],
             total: 3,
@@ -213,7 +262,22 @@ describe('JobsPage — job listing & application contract', () => {
   })
 
   it('applies to a job via POST /api/jobs/:id/apply with the correct body and marks it applied', async () => {
-    api.post.mockResolvedValueOnce({ data: { status: 'ok' } })
+    // The Applied badge is derived from the shared applications entry, not a
+    // local list, so the post-apply re-read must report the server's new state.
+    let applied = false
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: applied ? [{ id: 1, job_id: 11, status: 'applied' }] : [] },
+        })
+      }
+      return baseGet(url)
+    })
+    api.post.mockImplementation(() => {
+      applied = true
+      return Promise.resolve({ data: { status: 'ok' } })
+    })
     renderJobs()
 
     await screen.findByText('React Developer')
@@ -227,23 +291,137 @@ describe('JobsPage — job listing & application contract', () => {
     await waitFor(() => {
       expect(screen.getByText('Applied')).toBeInTheDocument()
     })
+    // The write invalidated the shared entry: one mount read, one re-read.
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')
+    ).toHaveLength(2)
   })
 
-  it('surfaces the backend detail when the application fails (e.g. already applied)', async () => {
+  it('sends one POST for two rapid clicks in the same tick', async () => {
+    // The disabled attribute lands a render late; the ref guard at
+    // JobsPage.jsx:203-207 must swallow a second click that arrives before it.
+    const apply = deferred()
+    api.post.mockReturnValue(apply.promise)
+    renderJobs()
+
+    const button = await screen.findByRole('button', { name: /easy apply/i })
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+
+    await act(async () => {
+      apply.resolve({ data: { status: 'ok' } })
+    })
+  })
+
+  it('re-reads applications and flips the badge when the backend answers 409 (already applied)', async () => {
+    // The backend answers 409 for a duplicate application, including when two
+    // requests race the unique index. That rejection means the application
+    // exists: the shared entry must be invalidated and re-read, not left
+    // claiming the job was never applied to.
+    let applicationsReads = 0
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        applicationsReads += 1
+        return Promise.resolve({
+          data: {
+            applications:
+              applicationsReads === 1
+                ? []
+                : [{ id: 1, job_id: 11, status: 'applied' }],
+          },
+        })
+      }
+      return baseGet(url)
+    })
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'You have already applied to this job.' } },
+      response: { status: 409, data: { detail: 'You have already applied to this job' } },
     })
     renderJobs()
 
     await screen.findByText('React Developer')
-    const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
-    await userEvent.click(applyBtn)
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
 
-    await waitFor(() => {
-      expect(screen.getByText('You have already applied to this job.')).toBeInTheDocument()
+    // The rejection is still reported honestly…
+    expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
+    // …and the shared list was re-read, so the badge flips.
+    await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
+    expect(applicationsReads).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    // No second POST for a request the server will only answer 409 again.
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+  })
+
+  it('keeps the badge applied when a successful apply is followed by a failed re-read', async () => {
+    // The POST succeeded, so the application exists. A failed applications
+    // re-read must not throw that confirmation away and leave Easy Apply as a
+    // button whose only possible answer is another 409.
+    let applicationsReads = 0
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        applicationsReads += 1
+        if (applicationsReads === 1) return Promise.resolve({ data: { applications: [] } })
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Applications service is down' } },
+        })
+      }
+      return baseGet(url)
     })
-    // Failed application must NOT mark the job as applied
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+
+    await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /^applied$/i })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    // The failed re-read is still reported on the page, not hidden behind the badge.
+    expect(await screen.findByText('Applications service is down')).toBeInTheDocument()
+    expect(applicationsReads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('reconciles the optimistic applied id once a later applications read succeeds', async () => {
+    // The optimistic id is a stopgap for a failed re-read, not a permanent
+    // override: a later successful read is authoritative and must be able to
+    // correct the badge.
+    let applicationsReads = 0
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        applicationsReads += 1
+        if (applicationsReads === 1) return Promise.resolve({ data: { applications: [] } })
+        if (applicationsReads === 2) {
+          return Promise.reject({ response: { status: 500, data: {} } })
+        }
+        // The server's successful read says there is no application after all.
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      return baseGet(url)
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 409, data: { detail: 'You have already applied to this job' } },
+    })
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+
+    // 409 + failed re-read: the badge flips optimistically.
+    await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
+    // The failed shared read owns the banner and its Retry.
+    await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+
+    // The successful read is the authority: it reconciles the optimistic state.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+    })
     expect(screen.queryByText('Applied')).not.toBeInTheDocument()
+    expect(applicationsReads).toBeGreaterThanOrEqual(3)
   })
 
   it('tracks application guards per job: a pending job A stays disabled while job B is applied', async () => {
@@ -367,6 +545,86 @@ describe('JobsPage — job listing & application contract', () => {
     })
   })
 
+  it('keeps the job Details dialog visible after 500 ms under StrictMode', async () => {
+    // Regression for the browser QA finding: clicking Details used to open
+    // the <dialog closedby="any"> and then lose it to a close event queued by
+    // useDialog's teardown during StrictMode's double-invoked effects.
+    const restoreDialog = installBrowserDialog()
+    try {
+      const baseGet = api.get.getMockImplementation()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/job/11') return Promise.resolve({ data: { job } })
+        return baseGet(url)
+      })
+
+      render(
+        <StrictMode>
+          <MemoryRouter>
+            <JobsPage />
+          </MemoryRouter>
+        </StrictMode>
+      )
+
+      await screen.findByText('React Developer')
+      await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+      // Hold past the 74–364 ms window in which the stale close event arrived.
+      await new Promise((resolve) => setTimeout(resolve, 500))
+
+      expect(screen.getByRole('dialog', { name: 'React Developer' })).toBe(dialog)
+      expect(dialog).toBeVisible()
+      expect(within(dialog).getByText('About This Role')).toBeInTheDocument()
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('keeps the bypass dialog open and shows the 402 detail inline', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: [recommendation],
+            more_matches: [],
+            cooldown_active: true,
+            cooldown_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            bypass_cost: 5,
+          },
+        })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 402, data: { detail: 'No credits left for a bypass' } },
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /refresh now/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: /spend 5 credits/i }))
+
+    // The failure is reported inside the dialog, not by a toast that expires
+    // unseen behind the top layer. A failed paid run never closes the dialog.
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('No credits left for a bypass')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/applicant/7/generate-recommendations?bypass_cooldown=true'
+    )
+  })
+
   it('shows an honest error banner when recommendation fetching fails', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/recommendations/')) {
@@ -394,6 +652,40 @@ describe('JobsPage — job listing & application contract', () => {
 
     expect(await screen.findByText('Only students can apply to jobs.')).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+  })
+
+  it('never calls the student-only applications read when an anonymous visitor retries a failed listing', async () => {
+    // C16: Retry used to refetch the shared applications read unconditionally.
+    // With no stored user that read is disabled, but refetch() ignored the
+    // flag, so a failing /api/jobs sent an unauthenticated GET to a
+    // student-only endpoint — whose 401 ended the session and hard-redirected
+    // the visitor to /login.
+    sessionStorage.clear()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.reject({ response: { status: 500, data: {} } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    renderJobs()
+
+    expect(await screen.findByText(/unable to fetch jobs right now/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+
+    // Retry re-issues the public listing…
+    await waitFor(() => {
+      const publicReads = api.get.mock.calls.filter(([url]) => url.startsWith('/api/jobs'))
+      expect(publicReads.length).toBeGreaterThanOrEqual(2)
+    })
+    // …and never the student-only applications read.
+    expect(api.get.mock.calls.map(([url]) => url)).not.toContain(
+      '/api/student/applications/jobs'
+    )
+    // No credential was created or torn down by the retry.
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
   })
 
   it('keeps the filter toolbar sticky below the header above the scrolling job grid (opaque curtain wrapper, inner card not sticky)', async () => {
@@ -499,7 +791,7 @@ describe('JobsPage — job listing & application contract', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({
           data: {
-            job_recommendations: [
+            recommended: [
               // Title-hit job: keyword "react" matches the title (old `q`).
               mkRec(1, 'React Developer', 'Acme Corp', 'Build UIs.', ['React']),
               // Skill-only job: keyword "kubernetes" appears ONLY in
@@ -507,6 +799,11 @@ describe('JobsPage — job listing & application contract', () => {
               // (old `skills` field match).
               mkRec(2, 'Backend Engineer', 'Beta Ltd', 'Systems work.', ['Kubernetes']),
             ],
+            more_matches: [],
+            total: 2,
+            recommended_count: 2,
+            more_total: 0,
+            more_offset: 0,
           },
         })
       }

@@ -1,7 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { useParams, useNavigate } from 'react-router-dom'
-import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
   Check, AlertCircle, Loader2, CheckCircle, Send
@@ -12,34 +11,9 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
-
-const jobMarkdownComponents = {
-  h1: ({ children }) => <h1 className="text-sm font-bold text-ink mb-2">{children}</h1>,
-  h2: ({ children }) => <h2 className="text-sm font-bold text-ink mb-2">{children}</h2>,
-  h3: ({ children }) => <h3 className="text-sm font-semibold text-ink mb-1.5">{children}</h3>,
-  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed text-inherit">{children}</p>,
-  ul: ({ children }) => <ul className="mb-2 ml-4 space-y-1 list-disc text-inherit">{children}</ul>,
-  ol: ({ children }) => <ol className="mb-2 ml-4 space-y-1 list-decimal text-inherit">{children}</ol>,
-  li: ({ children }) => <li className="leading-relaxed pl-1">{children}</li>,
-  strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
-  code: ({ inline, children }) => {
-    if (inline) {
-      return <code className="bg-surface-sunken text-primary-700 dark:text-primary-300 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
-    }
-
-    return (
-      <pre className="bg-slate-900 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
-        <code>{children}</code>
-      </pre>
-    )
-  },
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300 underline font-semibold">
-      {children}
-    </a>
-  ),
-  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 dark:border-primary-800 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
-}
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { loadApplications } from '../../../shared/api/queries'
+import JobDescription from '../components/JobDescription'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -49,21 +23,134 @@ export default function JobDetailsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [candidateSkills, setCandidateSkills] = useState([])
-  const [hasApplied, setHasApplied] = useState(false)
+  // The student profile only feeds the skill-match annotations. It is
+  // enrichment: it never gates the job, and its failure is reported in its own
+  // inline notice instead of on the job's failure screen.
+  const [skillsLoading, setSkillsLoading] = useState(true)
+  const [skillsError, setSkillsError] = useState('')
+  const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
+  // The job the server has confirmed as applied (a 2xx apply, or a 409) while
+  // the shared list read is failing. It lives in state so the button flips even
+  // when the re-read fails; a successful read clears it. Keying it by job id
+  // means moving to another job cannot inherit the previous one's badge.
+  const [optimisticAppliedJobId, setOptimisticAppliedJobId] = useState(null)
+  // The session user is read once per render; the shared applications read is
+  // gated on the student role rather than calling a student-only endpoint with
+  // a non-student credential.
+  const sessionUser = secureStorage.getItem('user')
+  const isStudentSession = sessionUser?.role === 'student'
+  // "Already applied" is derived from the shared applications entry — the job
+  // board, the applications page and the bell read the same one, and every
+  // apply invalidates it.
+  const {
+    data: applicationsData,
+    error: applicationsError,
+    refetch: refetchApplications,
+  } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
+    enabled: isStudentSession,
+  })
+  const hasApplied =
+    optimisticAppliedJobId === Number(jobId) ||
+    (applicationsData ?? []).some((app) => app.job_id === Number(jobId))
+  // Hold the page's skeleton until the auxiliary check settles, so an
+  // already-applied job never flashes an Apply button. A failed check does not
+  // block the page: Apply still works and reports its own errors.
+  const applicationsPending =
+    isStudentSession && applicationsData === undefined && applicationsError === null
 
-  // Stable per job: one loader for the mount read, the Retry button and the
-  // post-apply refresh, so it is an honest effect dependency.
-  const fetchData = useCallback(async () => {
+  // A successful shared read supersedes the optimistic id: the page now has
+  // the server's answer, including when that answer is "not applied".
+  useEffect(() => {
+    if (applicationsData === undefined) return
+    setOptimisticAppliedJobId(null)
+  }, [applicationsData])
+
+  // The job and the skills profile are two independent reads. The job is the
+  // page: it paints as soon as it resolves, and only its failure replaces the
+  // content with the failure card. Each read carries an abort controller plus a
+  // generation counter keyed on the job, so a response for a job the user has
+  // already left (or for a Retry that has since been superseded) is discarded
+  // instead of overwriting the current one.
+  const jobReadSeq = useRef(0)
+  const jobAbortRef = useRef(null)
+  const skillsReadSeq = useRef(0)
+  const skillsAbortRef = useRef(null)
+  // Synchronous double-submit guard: the `applying` state drives the disabled
+  // button, but a second click arriving before React re-renders would still
+  // reach this handler. The ref closes that gap (same pattern as JobsPage).
+  const applyingRef = useRef(false)
+
+  // One loader per job: the mount read and the failure card's Retry.
+  const fetchJob = useCallback(async () => {
+    const seq = (jobReadSeq.current += 1)
+    jobAbortRef.current?.abort()
+    const controller = new AbortController()
+    jobAbortRef.current = controller
+
     setLoading(true)
     setLoadError('')
     try {
-      const response = await api.get(`/api/job/${jobId}`)
+      const response = await api.get(`/api/job/${jobId}`, { signal: controller.signal })
+      if (seq !== jobReadSeq.current) return
       setData(response.data)
+      setLoading(false)
+    } catch (error) {
+      // An aborted read was superseded by a newer job or a Retry: it is not a
+      // failure of the read on screen.
+      if (seq !== jobReadSeq.current) return
+      // A 404 is the server's answer, not an incident: the listing is gone
+      // (expired, removed or never approved). It renders the not-found screen
+      // and offers no Retry — a retry of a 404 can only answer 404 again.
+      if (error?.response?.status === 404) {
+        setData(null)
+        setLoadError('')
+        setLoading(false)
+        return
+      }
+      // The page has nothing to render without the job: surface it, do not
+      // leave a blank page with a console message.
+      setLoadError(getApiError(error, 'Unable to load this job right now.'))
+      setLoading(false)
+    }
+  }, [jobId])
 
-      const user = secureStorage.getItem('user')
-      if (user?.role === 'student') {
-        const profileResponse = await api.get('/api/student/profile')
+  useEffect(() => {
+    fetchJob()
+    return () => {
+      jobReadSeq.current += 1
+      jobAbortRef.current?.abort()
+      jobAbortRef.current = null
+    }
+  }, [fetchJob])
+
+  // The skills read runs beside the job and is keyed on the same job id: the
+  // job the user is looking at changes, so the match annotations are evaluated
+  // against a read that belongs to that view. A failure here clears the match
+  // data (no judgement from missing data) and sets `skillsError` only — never
+  // the job's `loadError`.
+  useEffect(() => {
+    const seq = (skillsReadSeq.current += 1)
+    skillsAbortRef.current?.abort()
+    const controller = new AbortController()
+    skillsAbortRef.current = controller
+
+    const user = secureStorage.getItem('user')
+    if (user?.role !== 'student') {
+      setCandidateSkills([])
+      setSkillsError('')
+      setSkillsLoading(false)
+      return () => {
+        skillsReadSeq.current += 1
+        controller.abort()
+      }
+    }
+
+    setSkillsError('')
+    setSkillsLoading(true)
+    api.get('/api/student/profile', { signal: controller.signal }).then(
+      (profileResponse) => {
+        if (seq !== skillsReadSeq.current) return
         const skillsData = profileResponse.data?.skills || []
         const skillNames = skillsData.map(s => {
           if (typeof s === 'object' && s !== null) {
@@ -72,32 +159,21 @@ export default function JobDetailsPage() {
           return String(s).toLowerCase().trim()
         })
         setCandidateSkills(skillNames)
-
-        // Fetch applications to check if already applied
-        try {
-          const appResponse = await api.get('/api/student/applications/jobs')
-          const apps = appResponse.data?.applications || []
-          const alreadyApplied = apps.some(app => app.job_id === Number(jobId))
-          setHasApplied(alreadyApplied)
-        } catch (appErr) {
-          // silent-ok: auxiliary applied check; Apply still works and reports its own errors
-          // Auxiliary: the Apply button still works; a failed "already applied"
-          // check must not blank the page.
-          console.error('Error fetching applications for check:', appErr)
-        }
+        setSkillsLoading(false)
+      },
+      (error) => {
+        if (seq !== skillsReadSeq.current) return
+        setCandidateSkills([])
+        setSkillsError(getApiError(error, 'Skill match is unavailable right now.'))
+        setSkillsLoading(false)
       }
-    } catch (error) {
-      // The page has nothing to render without the job: surface it, do not
-      // leave a blank page with a console message.
-      setLoadError(getApiError(error, 'Unable to load this job right now.'))
-    } finally {
-      setLoading(false)
-    }
-  }, [jobId])
+    )
 
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    return () => {
+      skillsReadSeq.current += 1
+      controller.abort()
+    }
+  }, [jobId, skillsReload])
 
   const handleApply = async () => {
     const user = secureStorage.getItem('user')
@@ -110,22 +186,42 @@ export default function JobDetailsPage() {
       return
     }
 
+    const numericJobId = Number(jobId)
+    if (applyingRef.current) return
+    applyingRef.current = true
     setApplying(true)
     try {
       await api.post(`/api/jobs/${jobId}/apply`, { job_id: Number(jobId) })
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toast.success('Application submitted. Track it in My Applications.')
-      setHasApplied(true)
+      // The POST proved the application exists: hold the badge on through the
+      // shared re-read, and keep holding it if that re-read fails.
+      setOptimisticAppliedJobId(numericJobId)
     } catch (error) {
-      const errorMsg = getApiError(error, 'Failed to apply')
-      toast.error(errorMsg)
+      const status = error?.response?.status ?? null
+      toast.error(getApiError(error, 'Failed to apply'))
+      if (status === 409) {
+        // The server already holds this application. Flip the button now so a
+        // second click cannot send another POST that can only answer 409; the
+        // re-read below replaces the optimistic id with the server's list when
+        // it succeeds.
+        setOptimisticAppliedJobId(numericJobId)
+      }
     } finally {
+      applyingRef.current = false
       setApplying(false)
     }
+
+    // Every outcome re-reads the shared entry, so this page, the job board's
+    // badge, the bell and the dashboard follow the server rather than this
+    // request. The optimistic id above survives a failed re-read (state is
+    // what renders the button) and is cleared when a read succeeds.
+    invalidate(CACHE_KEYS.applications)
+    await refetchApplications()
   }
 
-  if (loading) {
+  if (loading || applicationsPending) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center">
         <div className="w-16 h-16 border-4 border-primary-500 border-t-transparent rounded-pill animate-spin"></div>
@@ -140,7 +236,7 @@ export default function JobDetailsPage() {
           <h1 className="font-display text-title text-ink">This job could not be loaded</h1>
           <p className="mt-2 text-caption">{loadError}</p>
           <div className="mt-5 flex flex-wrap gap-3">
-            <button type="button" onClick={fetchData} className="app-btn-primary app-btn-sm">
+            <button type="button" onClick={fetchJob} className="app-btn-primary app-btn-sm">
               Retry
             </button>
             <button type="button" onClick={() => navigate('/jobs')} className="app-btn-secondary app-btn-sm">
@@ -173,8 +269,11 @@ export default function JobDetailsPage() {
   const employer = data?.employer
   const metadata = data?.metadata
 
-  const user = secureStorage.getItem('user')
-  const isStudent = user?.role === 'student'
+  const isStudent = isStudentSession
+  // Match annotations exist only when a student's skills are actually known:
+  // while the read is in flight, and after it failed, no chip is marked
+  // matched or missing and no "n / m" count is claimed.
+  const skillsReady = isStudent && !skillsLoading && !skillsError
 
   const matchedCount = job?.required_skills?.filter(skill => {
     const reqName = (typeof skill === 'object' && skill !== null)
@@ -185,7 +284,7 @@ export default function JobDetailsPage() {
   
   const totalCount = job?.required_skills?.length || 0
 
-  const isAuthenticated = !!secureStorage.getItem('user')
+  const isAuthenticated = !!sessionUser
 
   return (
     <div className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}>
@@ -317,9 +416,7 @@ export default function JobDetailsPage() {
             >
               <h2 className="app-section-title mb-4">Job Description</h2>
               <div className="text-body text-ink-muted leading-relaxed bg-surface-sunken rounded-card p-5 border border-hairline">
-                <SafeMarkdown components={jobMarkdownComponents}>
-                  {job?.description || 'No description available.'}
-                </SafeMarkdown>
+                <JobDescription>{job?.description || 'No description available.'}</JobDescription>
               </div>
             </motion.div>
 
@@ -333,14 +430,14 @@ export default function JobDetailsPage() {
               >
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="app-section-title">Required Skills</h2>
-                  {isStudent && totalCount > 0 && (
+                  {skillsReady && totalCount > 0 && (
                     <span className="text-caption font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-pill border border-emerald-200 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
                       {matchedCount} / {totalCount} Matched
                     </span>
                   )}
                 </div>
 
-                {isStudent && (
+                {skillsReady && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
                     <span className="flex items-center text-emerald-600 dark:text-emerald-400 font-medium">
                       <Check className="w-4 h-4 mr-1 text-emerald-600 dark:text-emerald-400 flex-shrink-0" /> Matched Skill
@@ -361,7 +458,7 @@ export default function JobDetailsPage() {
                       : null
                     
                     const reqName = skillName.toLowerCase().trim()
-                    const matched = isStudent && checkSkillMatch(candidateSkills, reqName)
+                    const matched = skillsReady && checkSkillMatch(candidateSkills, reqName)
                     
                     return (
                       <span
@@ -374,7 +471,7 @@ export default function JobDetailsPage() {
                               : 'bg-surface-sunken border-hairline text-ink-muted'
                         }`}
                       >
-                        {isStudent && (
+                        {skillsReady && (
                           matched 
                             ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
                             : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
@@ -443,6 +540,27 @@ export default function JobDetailsPage() {
                   ))}
                 </div>
               </motion.div>
+            )}
+
+            {/* Skills enrichment failure — the job itself loaded, so this is a
+                notice beside it, never the job failure screen. */}
+            {isStudent && skillsError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-hairline bg-surface-sunken p-4"
+              >
+                <p className="text-caption text-ink-muted">
+                  <span className="font-semibold text-ink">Skill match unavailable.</span>{' '}
+                  {skillsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSkillsReload((count) => count + 1)}
+                  className="app-btn-secondary app-btn-sm"
+                >
+                  Retry skills
+                </button>
+              </div>
             )}
 
             {/* Apply Button */}

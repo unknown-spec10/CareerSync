@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import UpgradePage from './UpgradePage'
@@ -63,15 +63,19 @@ describe('UpgradePage — honest plan surface', () => {
   it('wires Pro activation to the live endpoint and reports the returned allowance', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({
-      data: { is_premium: true, current_credits: 300, weekly_limit: 300 },
+      data: { is_premium: true, current_credits: 250, weekly_limit: 250 },
     })
     renderUpgrade()
 
     await user.click(await screen.findByRole('button', { name: /activate pro \(demo\)/i }))
 
     expect(api.post).toHaveBeenCalledWith('/api/credits/upgrade')
-    // The amount comes from the response, not from a hardcoded string.
-    await screen.findByText(/pro plan activated \(demo\)\. weekly credits refilled to 300/i)
+    // The amount comes from the response, not from a hardcoded string: a
+    // response of 250 must never be reported as the old 300.
+    expect(
+      await screen.findByText(/pro plan activated \(demo\)\. weekly credits refilled to 250/i)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/weekly credits refilled to 300/i)).not.toBeInTheDocument()
   })
 
   it('invalidates the shared credits cache so the layout wallet picks up the new plan', async () => {
@@ -93,5 +97,32 @@ describe('UpgradePage — honest plan surface', () => {
     await waitFor(() => expect(balanceReads()).toBe(2))
     // The page itself renders the revalidated plan, not a stale snapshot.
     expect(await screen.findByRole('button', { name: /pro plan activated/i })).toBeInTheDocument()
+  })
+
+  it('shows a rejected upgrade exactly once and clears the processing state', async () => {
+    const user = userEvent.setup()
+    let rejectPost
+    api.post.mockReturnValueOnce(new Promise((_, reject) => { rejectPost = reject }))
+    renderUpgrade()
+
+    const activate = await screen.findByRole('button', { name: /activate pro \(demo\)/i })
+    await user.click(activate)
+    expect(activate).toBeDisabled()
+    expect(activate).toHaveAttribute('aria-busy', 'true')
+
+    await act(async () => {
+      rejectPost({
+        response: { status: 402, data: { detail: 'Upgrade unavailable in this demo' } },
+      })
+      await Promise.resolve()
+    })
+
+    // The 402 detail is the only channel for this failure — one toast, no
+    // duplicate inline copy — and the button comes back from processing.
+    const notice = await screen.findByText('Upgrade unavailable in this demo')
+    expect(screen.getAllByText('Upgrade unavailable in this demo')).toHaveLength(1)
+    expect(notice.closest('.toast-item')).not.toBeNull()
+    expect(activate).toBeEnabled()
+    expect(activate).toHaveAttribute('aria-busy', 'false')
   })
 })

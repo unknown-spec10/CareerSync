@@ -10,8 +10,13 @@ describe('getDashboardPath', () => {
     expect(getDashboardPath('admin')).toBe('/admin/dashboard')
   })
 
+  it('routes an employer to the explicit no-portal screen, not a student route', () => {
+    expect(getDashboardPath('employer')).toBe('/no-portal')
+    expect(getDashboardPath('employer', '/student/dashboard')).toBe('/no-portal')
+  })
+
   it('keeps the caller-provided fallback for unknown roles', () => {
-    expect(getDashboardPath('employer', '/student/dashboard')).toBe('/student/dashboard')
+    expect(getDashboardPath('staff', '/no-portal')).toBe('/no-portal')
     expect(getDashboardPath(undefined, '/login')).toBe('/login')
   })
 })

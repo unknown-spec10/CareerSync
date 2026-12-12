@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { getAuthToken } from '../utils/authToken'
 import { endSession } from '../utils/session'
-import { makeRetryable } from '../utils/apiRetry'
+import { makeRetryable, isRequestAborted } from '../utils/apiRetry'
 
 // API Base URL configuration
 // In development: uses Vite proxy (/api -> http://localhost:8000/api)
@@ -20,7 +20,10 @@ export const apiUrl = (path) => {
   return `${base}${path.startsWith('/') ? '' : '/'}${path}`
 }
 
-// Create axios instance with base configuration
+// Create axios instance with base configuration.
+// Credentials are deliberately NOT enabled instance-wide: only the Google
+// exchange POST needs the HttpOnly binding cookie, and that request opts in
+// with `withCredentials: true` at its call site (LoginPage.jsx).
 export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
@@ -56,6 +59,14 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // An aborted read is normal navigation (or a page superseding its own
+    // fetch), not a failed request. The caller already ignores it; logging it
+    // at error level turns every route change into a phantom incident.
+    if (isRequestAborted(error)) {
+      console.debug('Request aborted:', String(error.config?.url || ''))
+      return Promise.reject(error)
+    }
+
     // Handle common errors
     if (error.response) {
       // Server responded with error status
@@ -68,25 +79,39 @@ api.interceptors.response.use(
         // header and both server-state caches. The current location is
         // preserved first so an interrupted interview can resume after login.
         console.error('Unauthorized:', message)
-        try {
-          const path = window.location.pathname + window.location.search
-          if (path.startsWith('/dashboard/interview/')) {
-            sessionStorage.setItem('post_login_redirect', path)
+        // A 401 from the change-password credential check is a wrong current
+        // password, not an expired session: the form owns that message. The
+        // endpoint answers 400 now; this keeps an older backend's 401 from
+        // signing the user out mid-form.
+        const credentialCheck = String(error.config?.url || '').includes(
+          '/api/auth/change-password'
+        )
+        if (!credentialCheck) {
+          try {
+            const path = window.location.pathname + window.location.search
+            if (path.startsWith('/dashboard/interview/')) {
+              sessionStorage.setItem('post_login_redirect', path)
+            }
+          } catch {
+            // storage may be unavailable — still redirect to login
           }
-        } catch {
-          // storage may be unavailable — still redirect to login
-        }
-        endSession()
+          endSession()
 
-        // Only redirect if not already on login/register pages
-        if (window.location.pathname !== '/login' &&
-          window.location.pathname !== '/register') {
-          window.location.href = '/login'
+          // Only redirect if not already on login/register pages
+          if (window.location.pathname !== '/login' &&
+            window.location.pathname !== '/register') {
+            window.location.href = '/login'
+          }
         }
       } else if (status === 404) {
-        console.error('Not found:', message)
+        // The page renders its own not-found/empty state for a 404. The raw
+        // Axios error is an expected answer, not an incident — warn only.
+        console.warn('Not found:', message)
       } else if (status === 429) {
-        console.error('Rate limit exceeded:', message)
+        // Rate limits are decisions: the caller owns the inline countdown or
+        // "try later" message. Logging the raw error at error level double-
+        // reports it and breaks the one-failure-one-channel contract.
+        console.warn('Rate limit exceeded:', message)
       } else if (status >= 500) {
         console.error('Server error:', message)
       }
@@ -101,10 +126,14 @@ api.interceptors.response.use(
   }
 )
 
-// Add retry logic for network failures
+// Add retry logic for network failures.
+// 429 is deliberately absent: a rate-limit response is a decision, not a
+// transient blip. Retrying an answer POST produced a second 429 and restarted
+// the countdown (and the server may already have recorded the attempt), so the
+// original error and its inline "wait N seconds" message must reach the page.
 makeRetryable(api, {
   maxRetries: 3,
-  retryableStatuses: [408, 429, 500, 502, 503, 504]
+  retryableStatuses: [408, 500, 502, 503, 504]
 })
 
 /**

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { hasParsedResumeData } from './useProfileOverview'
 
 // Poll for up to ~60 seconds while the parser updates the student profile.
@@ -12,18 +13,38 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /**
  * useResumeUpload — upload, parse trigger, and the inline 60-second parse poll.
  *
+ * One hook for every upload surface: `upload` accepts either a file input's
+ * change event (the profile page binds it directly to `onChange`) or a `File`
+ * (the dashboard's modal form). `fields` are extra form values for that upload;
+ * `onParsed` runs once the parse has actually settled.
+ *
  * `refreshResume` is the page's resume read path (`GET /api/student/profile`
- * that also stores the payload). The poll calls it with `reportError: false`
- * so a transient poll failure is retried silently instead of replacing the
- * page with the load-failure alert. `refreshRecommendations` is called once the
- * parse settles, because the new skills change the scorecard's job options.
+ * that also stores the payload, or the dashboard's adapter that returns it).
+ * The poll calls it with `reportError: false` so a transient poll failure is
+ * retried silently instead of replacing the page with the load-failure alert.
+ * `refreshRecommendations` is called once the parse settles, because the new
+ * skills change the scorecard's job options.
  *
- * The poll is cancellable: a ref is set on unmount, so leaving the page stops
- * the loop instead of firing ~12 more GETs (and scorecard fetches).
+ * `queued` is the backend's default answer, not success: only the poll may
+ * report a parse as complete. A sync parse is only a success when the fresh
+ * profile carries parsed data — the body's `applicant_id` is present on
+ * failure answers too. `duplicate` is a message, not a success, and a failed
+ * parse (`ok:false`, `status:'failed'`, `parse_status:'failed'`) keeps the
+ * file selected so the caller can retry. The poll is cancellable — a ref is set
+ * on unmount, so leaving the page stops the loop instead of firing ~12 more
+ * GETs (and scorecard fetches). `reset()` clears the message for a caller that
+ * reopens its upload surface; `clearStatus()` is the same latch-clear for any
+ * other profile action that supersedes an earlier upload result.
  *
- * Status is rendered by the resume section, not a toast — one channel per
- * failure, and the message is what the user needs to read.
+ * Status is rendered by the caller, not a toast — one channel per failure, and
+ * the message is what the user needs to read.
  */
+const responseMessage = (data) => {
+  if (typeof data?.message === 'string' && data.message.trim()) return data.message
+  if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail
+  return ''
+}
+
 export function useResumeUpload({ refreshResume, refreshRecommendations }) {
   const [uploading, setUploading] = useState(false)
   const [parsing, setParsing] = useState(false)
@@ -51,38 +72,49 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
       await wait(POLL_INTERVAL_MS)
       // Leaving the page must stop the loop: otherwise it keeps running for a
       // further ~60s, issuing a GET (and a scorecard fetch) on every tick.
-      if (pollCancelledRef.current) return
+      if (pollCancelledRef.current) return null
       try {
         const data = await refreshResume({ reportError: false })
-        if (pollCancelledRef.current) return
+        if (pollCancelledRef.current) return null
         if (hasParsedResumeData(data)) {
           setParsing(false)
           setStatusType('success')
           setStatusMessage('Parsing complete. Your profile has been updated.')
-          refreshRecommendations(data?.applicant_id)
-          return
+          // Await the caller's refresh so `onParsed` runs against fresh state:
+          // a modal that closes on parse completion must not show the old data.
+          await refreshRecommendations(data?.applicant_id)
+          return data
         }
       } catch (err) {
         // silent-ok: transient poll; the loop retries, then shows the parse-delay notice
-        console.error('Error polling parsed resume data:', err)
+        logApiFailure('Error polling parsed resume data:', err)
       }
     }
 
-    if (pollCancelledRef.current) return
+    if (pollCancelledRef.current) return null
     setParsing(false)
     setStatusType('info')
     setStatusMessage('Parsing is taking longer than usual. Please refresh after a moment.')
+    return null
   }, [refreshResume, refreshRecommendations])
 
   const upload = useCallback(
-    async (event) => {
+    async (input, { fields = {}, onParsed } = {}) => {
       // The file inputs are disabled while a job is in flight; this catches a
       // second change event queued before that state lands. Two uploads would
       // otherwise run two upload + parse jobs for one file.
       if (uploadInFlightRef.current || uploading || parsing) return
 
-      const file = event.target.files[0]
+      // An input change event carries the file under `target.files`; the
+      // dashboard's modal passes the selected File itself.
+      const fileInput = input?.target?.files ? input.target : null
+      const file = fileInput ? fileInput.files[0] : input
       if (!file) return
+
+      // A file input fires `change` only when its value changes. Leaving the
+      // previous path behind made re-selecting the same file after a failure a
+      // no-op; the File is already held above, so the input can be cleared now.
+      if (fileInput) fileInput.value = ''
 
       uploadInFlightRef.current = true
       setUploading(true)
@@ -92,35 +124,98 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
       try {
         const formData = new FormData()
         formData.append('resume', file)
+        Object.entries(fields).forEach(([name, value]) => {
+          if (value !== undefined && value !== null && value !== '') {
+            formData.append(name, value)
+          }
+        })
 
         const response = await api.post('/api/upload/resume', formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         })
+        const uploadData = response?.data ?? {}
 
-        if (response.data?.applicant_id) {
-          setStatusMessage('Resume uploaded. Parsing in progress...')
-          setParsing(true)
-
-          const parseResponse = await api.post(`/parse/${response.data.applicant_id}`, null, {
-            timeout: 120000,
-          })
-
-          if (parseResponse?.data?.status === 'queued') {
-            setStatusType('info')
-            setStatusMessage('Parsing queued. This may take up to a minute...')
-            await pollForParsedResume()
-          } else {
-            // Keep `parsing` true until the fresh payload lands, so the
-            // scorecard effect fetches once with the new resume instead of twice.
-            const fresh = await refreshResume()
-            setParsing(false)
-            setStatusType('success')
-            setStatusMessage('Resume uploaded and parsed successfully.')
-            refreshRecommendations(fresh?.applicant_id)
-          }
+        if (uploadData.status === 'duplicate') {
+          // The backend only calls this a duplicate when the earlier parse was
+          // accepted, and it queues nothing: report the state without claiming
+          // a new parse or closing the caller's surface.
+          setParsing(false)
+          setStatusType('info')
+          setStatusMessage('This resume is already on file.')
+          return
         }
+
+        if (uploadData.ok === false || uploadData.status === 'failed') {
+          setParsing(false)
+          setStatusType('error')
+          setStatusMessage(
+            responseMessage(uploadData) || 'The resume could not be uploaded. Please try again.'
+          )
+          return
+        }
+
+        if (!uploadData.applicant_id) {
+          setParsing(false)
+          setStatusType('error')
+          setStatusMessage('The upload did not return a profile to parse. Please try again.')
+          return
+        }
+
+        setStatusMessage('Resume uploaded. Parsing in progress...')
+        setParsing(true)
+
+        const parseResponse = await api.post(`/parse/${uploadData.applicant_id}`, null, {
+          timeout: 120000,
+        })
+        const parseData = parseResponse?.data ?? {}
+
+        if (
+          parseData.ok === false ||
+          parseData.status === 'failed' ||
+          parseData.parse_status === 'failed'
+        ) {
+          // The route answers 200 with `ok:false` / `status:'failed'` for a
+          // parse it could not persist. Keep the file: the caller may retry.
+          setParsing(false)
+          setStatusType('error')
+          setStatusMessage(
+            responseMessage(parseData) || 'The resume could not be parsed. Please try again.'
+          )
+          return
+        }
+
+        if (parseData.status === 'queued') {
+          // Queued is not parsed. The poll is the only path that may claim
+          // success, and `onParsed` fires only when it actually finds the data.
+          setStatusType('info')
+          setStatusMessage('Parsing queued. This may take up to a minute...')
+          const parsed = await pollForParsedResume()
+          if (parsed) onParsed?.(parsed)
+          return
+        }
+
+        // Keep `parsing` true until the fresh payload lands, so the
+        // scorecard effect fetches once with the new resume instead of twice.
+        const fresh = await refreshResume()
+        setParsing(false)
+
+        // `applicant_id` in the response proves a row exists, not that the
+        // parser produced anything. Only the fresh profile can say that.
+        if (!hasParsedResumeData(fresh)) {
+          setStatusType('error')
+          setStatusMessage(
+            'The parse finished, but no resume details were found. Try a different file.'
+          )
+          return
+        }
+
+        setStatusType('success')
+        setStatusMessage('Resume uploaded and parsed successfully.')
+        // Same ordering as the queued path: refresh before `onParsed`.
+        await refreshRecommendations(fresh?.applicant_id)
+        onParsed?.(fresh)
       } catch (err) {
-        // The resume section renders this status inline; a toast duplicated it.
+        // The caller renders this status inline; a toast duplicated it.
         setParsing(false)
         setStatusType('error')
         setStatusMessage(getApiError(err, 'Failed to upload or parse resume.'))
@@ -132,10 +227,26 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
     [uploading, parsing, refreshResume, refreshRecommendations, pollForParsedResume]
   )
 
+  // Any other profile action (avatar upload, preview, edit/save) supersedes a
+  // previous upload result. Without this, a 429 from an earlier upload stayed
+  // on screen as a live alert while the user was doing something unrelated.
+  const clearStatus = useCallback(() => {
+    setStatusMessage('')
+    setStatusType('info')
+  }, [])
+
+  const reset = useCallback(() => {
+    // A modal closed and reopened describes a new attempt; the previous
+    // message and the previous attempt's status must not carry over.
+    clearStatus()
+  }, [clearStatus])
+
   return {
     data: { statusMessage, statusType },
     uploading,
     parsing,
     upload,
+    reset,
+    clearStatus,
   }
 }

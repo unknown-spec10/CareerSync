@@ -22,6 +22,7 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
+import NoPortalPage from './NoPortalPage'
 import { __resetAuthTokenForTests, setAuthToken } from '../../../shared/utils/authToken'
 import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
@@ -79,6 +80,7 @@ function loginRoutes() {
       />
       <Route path="/forgot-password" element={<div>FORGOT</div>} />
       <Route path="/register" element={<div>REGISTER</div>} />
+      <Route path="/no-portal" element={<NoPortalPage />} />
     </Routes>
   )
 }
@@ -135,7 +137,7 @@ describe('LoginPage — credential login contract', () => {
     expect(api.defaults.headers.common.Authorization).toBe('Bearer tok-abc')
   })
 
-  it('routes unknown roles to the student dashboard fallback', async () => {
+  it('routes an employer to the no-portal screen instead of the student dashboard', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({
       data: { access_token: 'tok-e', user: { id: 2, role: 'employer' } },
@@ -146,7 +148,13 @@ describe('LoginPage — credential login contract', () => {
     await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    // No employer portal exists, so the user is told that explicitly rather
+    // than being routed into a student dashboard their role cannot open.
+    expect(
+      await screen.findByRole('heading', { name: /no portal for this role/i })
+    ).toBeInTheDocument()
+    expect(screen.getByText(/no employer portal/i)).toBeInTheDocument()
+    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
   })
 
   it('shows the backend error detail on failed login and does not create a session', async () => {
@@ -258,7 +266,9 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
     await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
 
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'code-123' })
+    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'code-123' }, {
+      withCredentials: true,
+    })
 
     // Same session persistence as the password flow
     expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('tok-oauth')
@@ -269,6 +279,23 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
       role: 'student',
     })
     expect(api.defaults.headers.common.Authorization).toBe('Bearer tok-oauth')
+  })
+
+  it('sends the HttpOnly exchange cookie with the redemption POST', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-cookie', user: { id: 11, role: 'student' } },
+    })
+    renderLogin('/login?exchange=cookie-code')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    const exchangeCall = api.post.mock.calls.find(
+      ([url]) => url === '/api/auth/google/exchange'
+    )
+    expect(exchangeCall).toBeDefined()
+    expect(exchangeCall[1]).toEqual({ code: 'cookie-code' })
+    // Without credentials the backend cannot see the binding cookie and the
+    // exchange answers 400 even though the code itself is valid.
+    expect(exchangeCall[2]).toMatchObject({ withCredentials: true })
   })
 
   it('redeems the single-use code exactly once under StrictMode double effects', async () => {
@@ -285,7 +312,9 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
 
     await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'strict-code' })
+    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'strict-code' }, {
+      withCredentials: true,
+    })
   })
 
   it('shows the backend error and stays on the login page for an invalid or expired code', async () => {
@@ -297,11 +326,14 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
     })
     renderLogin('/login?exchange=stale-code')
 
-    // Inline alert + toast, matching the failed-password-login display
-    await waitFor(() => {
-      const notices = screen.getAllByText('Invalid or expired exchange code. Please sign in again.')
-      expect(notices.length).toBeGreaterThanOrEqual(1)
-    })
+    // The backend detail is reported verbatim exactly once, in the inline
+    // alert — the same single-channel display as a failed password login.
+    const notice = await screen.findByText('Invalid or expired exchange code. Please sign in again.')
+    expect(
+      screen.getAllByText('Invalid or expired exchange code. Please sign in again.')
+    ).toHaveLength(1)
+    expect(notice.closest('[role="alert"]')).not.toBeNull()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
 
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('_secure_token')).toBeNull()

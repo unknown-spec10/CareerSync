@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { motion } from 'framer-motion'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
@@ -11,6 +11,8 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import { getApiError } from '../../../shared/utils/apiError'
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
   groupApplicationsByLane,
   mapStatusToColumn,
@@ -19,40 +21,33 @@ import ApplicationTracker, {
 export default function MyApplicationsPage() {
   const toast = useToast()
   const navigate = useNavigate()
-  const [applications, setApplications] = useState([])
-  const [loading, setLoading] = useState(true)
-  // Set only when the list read itself failed. It hides the kanban, activity
-  // and summary (which would otherwise read as a genuinely empty account) and
-  // is the single channel for that failure — no toast duplicates it.
-  const [loadError, setLoadError] = useState('')
+  // The board is one of five consumers of the shared applications read. It
+  // keeps its own derived data (lanes, activity, summary) and its own error
+  // card, but the fetch and the cache belong to `shared/api/queries.js`, so a
+  // status write here invalidates the entry the bell, the job board and the
+  // dashboard also render.
+  const {
+    data: applicationsData,
+    error: applicationsError,
+    loading,
+    refetch: refetchApplications,
+  } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
+
+  const applications = useMemo(() => applicationsData ?? [], [applicationsData])
+  // Set only when the list read itself failed. Before anything has loaded it is
+  // the whole body (zeroed lanes would read as a genuinely empty account); when
+  // a background re-read fails, the last successful list is still render-worthy
+  // and stays on screen with this failure as a banner above it.
+  const loadError = applicationsError
+    ? getApiError(applicationsError, 'Failed to load applications. Please try again.')
+    : ''
+  const hasLoadedApplications = applicationsData !== undefined
+  const firstLoadFailed = Boolean(loadError) && !hasLoadedApplications
   // One in-flight status change per application. Accept then Decline used to
   // fire two PATCHes and leave the card in whichever lane answered last; the
   // ref is the synchronous guard, the Set drives the disabled buttons.
   const [pendingStatusIds, setPendingStatusIds] = useState(() => new Set())
   const pendingStatusRef = useRef(new Set())
-
-  // Stable across renders: the mount read and the Retry / status-change
-  // refreshes all share one loader, so it can be an honest effect dependency.
-  const fetchApplications = useCallback(async () => {
-    try {
-      setLoading(true)
-      setLoadError('')
-      const res = await api.get('/api/student/applications/jobs')
-      const data = Array.isArray(res.data) ? res.data : (res.data?.applications || res.data?.jobs || [])
-      setApplications(data)
-    } catch (err) {
-      console.error('Failed to load applications:', err)
-      // The inline role="alert" card below is the only channel for this
-      // failure; the list is not cleared into an empty state, it is hidden.
-      setLoadError(getApiError(err, 'Failed to load applications. Please try again.'))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchApplications()
-  }, [fetchApplications])
 
   // Same lane buckets the tracker renders, reused for the summary and the
   // upcoming-interviews rail so the counts can never disagree with the board.
@@ -106,9 +101,15 @@ export default function MyApplicationsPage() {
     pendingStatusRef.current.add(appId)
     setPendingStatusIds(new Set(pendingStatusRef.current))
     try {
-      await api.patch(`/api/student/applications/${appId}/status`, { status: newStatus })
+      // The route declares `status: str = Body(...)`, i.e. a bare JSON string.
+      // Sending `{ status: ... }` answered 422 and silently broke Accept/Decline.
+      await api.patch(`/api/student/applications/${appId}/status`, newStatus)
       toast.success(`Application status updated successfully.`)
-      fetchApplications()
+      // The board is not the only reader: the layout bell, the job board's
+      // Applied badges and the dashboard stats render the same entry. Drop it
+      // and re-read once, so every consumer sees the new status.
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
     } catch (err) {
       console.error(err)
       toast.error(getApiError(err, 'Failed to update status. Please try again.'))
@@ -139,8 +140,10 @@ export default function MyApplicationsPage() {
           </p>
         </motion.div>
 
-        {/* List read failed: one inline alert with retry; no kanban, activity
-            or summary may render as if the account were empty. */}
+        {/* List read failed. A first-load failure is the only body content; a
+            failed background re-read keeps the last successful board and only
+            adds this banner above it. One inline channel either way — no toast
+            duplicates it. */}
         {loadError && (
           <div
             role="alert"
@@ -149,13 +152,22 @@ export default function MyApplicationsPage() {
             <span className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                <span className="block font-semibold">Could not load your applications</span>
+                <span className="block font-semibold">
+                  {firstLoadFailed
+                    ? 'Could not load your applications'
+                    : 'Could not refresh your applications'}
+                </span>
                 <span className="mt-0.5 block">{loadError}</span>
+                {!firstLoadFailed && (
+                  <span className="mt-0.5 block">
+                    Showing what loaded successfully before the refresh.
+                  </span>
+                )}
               </span>
             </span>
             <button
               type="button"
-              onClick={fetchApplications}
+              onClick={() => refetchApplications()}
               className="app-btn-secondary app-btn-sm shrink-0"
             >
               Retry
@@ -164,7 +176,7 @@ export default function MyApplicationsPage() {
         )}
 
         {/* Main 70/30 Layout */}
-        {!loadError && (
+        {!firstLoadFailed && (
         <div className="flex flex-col lg:flex-row gap-6">
 
           {/* === LEFT: Main Kanban Pane (70%) === */}

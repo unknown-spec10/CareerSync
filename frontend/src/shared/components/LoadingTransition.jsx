@@ -1,36 +1,23 @@
-import { motion, AnimatePresence } from 'framer-motion'
-
 /**
- * Loading transition overlay for page navigation
+ * Loading transition overlay for page navigation.
+ *
+ * F8b: this overlay is part of the entry chunk, so it animates in CSS only —
+ * the fade comes from `.app-loading-*`, the ring spins with Tailwind's
+ * `animate-spin`. The reduced-motion base layer in `app/index.css` stops the
+ * fade and slows the spin, so no JS animation runtime is needed for the shell.
  */
 export const LoadingTransition = ({ isLoading }) => {
+  if (!isLoading) return null
+
   return (
-    <AnimatePresence>
-      {isLoading && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas backdrop-blur-sm"
-        >
-          <div className="text-center">
-            <motion.div
-              animate={{ rotate: 360 }}
-              transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-              className="w-16 h-16 mx-auto mb-4 border-4 border-hairline border-t-primary-600 rounded-pill"
-            />
-            <motion.p
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="text-ink-muted font-medium"
-            >
-              Loading...
-            </motion.p>
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div className="app-loading-overlay fixed inset-0 z-50 flex items-center justify-center bg-canvas backdrop-blur-sm">
+      <div className="text-center">
+        <div className="mx-auto mb-4 h-16 w-16 animate-spin rounded-pill border-4 border-hairline border-t-primary-600" />
+        <p className="app-loading-label text-ink-muted font-medium">
+          Loading...
+        </p>
+      </div>
+    </div>
   )
 }
 

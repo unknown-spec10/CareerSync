@@ -62,7 +62,8 @@ export default function BypassModal({
   creditsBalance,
   bypassCost,
   recalcLoading,
-  onConfirmBypass
+  onConfirmBypass,
+  error = ''
 }) {
   return (
     <Modal
@@ -144,6 +145,16 @@ export default function BypassModal({
             -{bypassCost} Credits
           </div>
         </div>
+
+        {/* A failed paid refresh is reported here, inside the top-layer dialog.
+            A toast raised behind a native <dialog> is invisible and expires
+            before the user dismisses it. */}
+        {error && (
+          <div role="alert" className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-error mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="text-caption font-semibold text-error">{error}</p>
+          </div>
+        )}
 
         {creditsBalance !== null && creditsBalance < bypassCost && (
           <div className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">

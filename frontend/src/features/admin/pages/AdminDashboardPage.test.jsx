@@ -80,7 +80,7 @@ describe('AdminDashboardPage', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads overview, audit log, and config in one wave and renders the stat cards', async () => {
+  it('loads the overview and the audit log on mount, and not the configuration panel', async () => {
     renderPage()
 
     expect(await screen.findByText('Total users')).toBeInTheDocument()
@@ -92,7 +92,31 @@ describe('AdminDashboardPage', () => {
     expect(api.get).toHaveBeenCalledWith('/api/admin/audit-logs', {
       params: { skip: 0, limit: 20 },
     })
-    expect(api.get).toHaveBeenCalledWith('/api/admin/config')
+    // The default tab is the audit log: the read-only config panel is a
+    // reference nobody opened yet, so mounting must not spend a request on it.
+    expect(api.get).not.toHaveBeenCalledWith('/api/admin/config')
+  })
+
+  it('reads the configuration once, when its tab is first opened', async () => {
+    renderPage()
+
+    await screen.findByText('Total users')
+    expect(api.get).not.toHaveBeenCalledWith('/api/admin/config')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
+    expect(await screen.findByText('credit_config')).toBeInTheDocument()
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/admin/config')
+    ).toHaveLength(1)
+
+    // Leaving and re-entering the tab is not a second read: the panel holds
+    // its payload until an explicit Retry/Refresh.
+    await userEvent.click(screen.getByRole('tab', { name: 'Audit log' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
+    expect(screen.getByText('credit_config')).toBeInTheDocument()
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/admin/config')
+    ).toHaveLength(1)
   })
 
   it('shows the pending-jobs attention strip linking to the moderation queue', async () => {
@@ -109,7 +133,7 @@ describe('AdminDashboardPage', () => {
     expect(await screen.findByText('admin_user_active_update')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
-    expect(screen.getByText('credit_config')).toBeInTheDocument()
+    expect(await screen.findByText('credit_config')).toBeInTheDocument()
     expect(screen.getByText('Weekly credit allowance')).toBeInTheDocument()
     expect(screen.getAllByText(/read-only view/i).length).toBeGreaterThan(0)
 
@@ -183,5 +207,46 @@ describe('AdminDashboardPage', () => {
     expect(screen.queryByRole('region', { name: /notifications/i })).not.toBeInTheDocument()
     // A failed overview must not render misleading zero stat cards.
     expect(screen.queryByText('Total users')).not.toBeInTheDocument()
+  })
+
+  it('keeps a loaded audit log and the moderation strip when only the overview fails', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/overview') {
+        return Promise.reject({ response: { status: 500, data: { detail: 'Overview offline' } } })
+      }
+      if (url === '/api/admin/audit-logs') return Promise.resolve({ data: auditPage })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Overview offline')).toBeInTheDocument()
+    // The audit tab is read independently: its rows must survive the overview
+    // failure instead of being blanked with the stat cards.
+    expect(screen.getByRole('tab', { name: 'Audit log' })).toBeInTheDocument()
+    expect(screen.getByText('admin_job_approved')).toBeInTheDocument()
+    expect(screen.getByText('{"new_status":"approved"}')).toBeInTheDocument()
+    // The moderation strip stays reachable but never claims a clear/zero queue
+    // from a payload that failed to load.
+    expect(screen.getByText('Moderation queue status unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /open moderation queue/i })).toHaveAttribute(
+      'href',
+      '/admin/jobs'
+    )
+    expect(screen.queryByText('Total users')).not.toBeInTheDocument()
+    expect(screen.queryByText('Moderation queue is clear')).not.toBeInTheDocument()
+  })
+
+  it('never writes to the configuration API from the read-only Configuration tab', async () => {
+    renderPage()
+    await screen.findByText('Total users')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
+    expect(await screen.findByText('credit_config')).toBeInTheDocument()
+
+    const configWrites = [...api.post.mock.calls, ...api.patch.mock.calls].filter(([url]) =>
+      String(url).includes('/api/admin/config')
+    )
+    expect(configWrites).toEqual([])
   })
 })

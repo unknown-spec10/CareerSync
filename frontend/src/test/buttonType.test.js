@@ -4,11 +4,6 @@ import { describe, expect, it } from 'vitest'
 
 const SOURCE_ROOT = path.resolve('src')
 
-// Files that the a11y sweep does not own. The jobs page was rewritten in a
-// parallel change and its five remaining buttons are tracked there; remove an
-// entry once that file declares every type.
-const ALLOWED_FILES = new Set(['src/features/jobs/pages/JobsPage.jsx'])
-
 // A `<button>` inside a form defaults to `submit`, so an interactive control
 // that forgets `type` can submit (or reload) the page. Parse the opening tag
 // with brace/quote awareness because an onClick arrow (`=>`) must not be
@@ -75,7 +70,6 @@ describe('buttons declare their type', () => {
     const offenders = []
     for (const file of sourceFiles(SOURCE_ROOT)) {
       const relative = path.relative(process.cwd(), file).split(path.sep).join('/')
-      if (ALLOWED_FILES.has(relative)) continue
       for (const { tag, line } of buttonsMissingType(fs.readFileSync(file, 'utf8'))) {
         offenders.push(`${relative}:${line}\n  ${tag.replace(/\s+/g, ' ').slice(0, 140)}`)
       }

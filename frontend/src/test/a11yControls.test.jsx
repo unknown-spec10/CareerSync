@@ -1,0 +1,369 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
+
+// One guard suite for the controls a screen reader cannot reach: the auth
+// banners that reported an outcome silently, the password-visibility toggles
+// that had no accessible name, the interview controls, and the learning-path
+// card that was pointer-only. The boundary mocked is HTTP (plus the two
+// interview hooks the session page needs to render its recorder).
+vi.mock('../shared/api/api', () => ({
+  default: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: vi.fn(),
+    defaults: { headers: { common: {} } },
+  },
+  API_BASE_URL: '',
+  clearApiReadCache: vi.fn(),
+}))
+
+vi.mock('../features/interview/hooks/useLiveInterview', () => ({ default: vi.fn() }))
+vi.mock('../features/interview/components/EditorPane', () => ({ default: () => null }))
+vi.mock('../features/interview/hooks/useAudioRecorder', () => ({
+  default: vi.fn(),
+  MAX_RECORD_SECONDS: 55,
+}))
+
+import api from '../shared/api/api'
+import useLiveInterview from '../features/interview/hooks/useLiveInterview'
+import useAudioRecorder from '../features/interview/hooks/useAudioRecorder'
+import RegisterPage from '../features/auth/pages/RegisterPage'
+import VerifyCodePage from '../features/auth/pages/VerifyCodePage'
+import LoginPage from '../features/auth/pages/LoginPage'
+import ResetPasswordPage from '../features/auth/pages/ResetPasswordPage'
+import InterviewPage from '../features/interview/pages/InterviewPage'
+import InterviewSessionPage from '../features/interview/pages/InterviewSessionPage'
+import MyLearningPathsPage from '../features/learning/pages/MyLearningPathsPage'
+
+const recorderState = (overrides = {}) => ({
+  status: 'idle',
+  error: null,
+  recordStartedAt: null,
+  recordLimit: 55,
+  recordLimitHit: false,
+  micStream: null,
+  isSpeechSupported: true,
+  startRecording: vi.fn(),
+  stopRecording: vi.fn(),
+  clearRecorder: vi.fn(),
+  ...overrides,
+})
+
+const liveState = (overrides = {}) => ({
+  session: null,
+  phase: 'INTRO',
+  remainingSec: 2700,
+  presence: 'listening',
+  transcript: [],
+  copilot: [],
+  copilotBusy: false,
+  codeByLang: { python: '', javascript: '', cpp: '' },
+  language: 'python',
+  runResult: null,
+  running: false,
+  micOn: false,
+  speakerOn: true,
+  notice: '',
+  announcement: '',
+  ended: false,
+  queuedCount: 0,
+  listening: false,
+  interim: '',
+  sttSupported: true,
+  draft: '',
+  setDraft: vi.fn(),
+  executionEnabled: false,
+  problems: [],
+  suggestedSlug: null,
+  history: [],
+  activity: vi.fn(),
+  notify: vi.fn(),
+  clock: vi.fn(() => '00:00'),
+  join: vi.fn().mockResolvedValue({ session_id: 'sess-1' }),
+  resumeFrom: vi.fn().mockResolvedValue(undefined),
+  refreshActive: vi.fn().mockResolvedValue({ status: 'none' }),
+  loadProblems: vi.fn().mockResolvedValue({ problems: [], execution_enabled: false, suggested_slug: null }),
+  refreshHistory: vi.fn().mockResolvedValue([]),
+  sendGreeting: vi.fn(),
+  send: vi.fn(),
+  toggleMic: vi.fn(),
+  toggleSpeaker: vi.fn(),
+  testVoice: vi.fn(),
+  runCode: vi.fn(),
+  askCopilot: vi.fn(),
+  copySnippet: vi.fn(),
+  onCodeChange: vi.fn(),
+  selectLanguage: vi.fn(),
+  endInterview: vi.fn().mockResolvedValue('sess-1'),
+  reset: vi.fn(),
+  ...overrides,
+})
+
+const renderAt = (ui, entries = ['/']) =>
+  render(<MemoryRouter initialEntries={entries}>{ui}</MemoryRouter>)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  sessionStorage.clear()
+  localStorage.clear()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  // InterviewPage only needs lobby defaults; the session page overrides the
+  // whole object per test.
+  useLiveInterview.mockReturnValue(liveState())
+  useAudioRecorder.mockReturnValue(recorderState())
+})
+
+afterEach(() => {
+  sessionStorage.clear()
+  localStorage.clear()
+  vi.restoreAllMocks()
+})
+
+describe('auth pages — banners are announced', () => {
+  it('RegisterPage reports a failed signup in a live alert', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'That email is already registered' } },
+    })
+    renderAt(<RegisterPage />, ['/register'])
+
+    await user.type(screen.getByLabelText(/full name/i), 'Jane Smith')
+    await user.type(screen.getByLabelText(/email address/i), 'jane@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'password123')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('That email is already registered')
+  })
+
+  it('RegisterPage announces the verification step it swaps the form for', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ data: {} })
+    renderAt(<RegisterPage />, ['/register'])
+
+    await user.type(screen.getByLabelText(/full name/i), 'Jane Smith')
+    await user.type(screen.getByLabelText(/email address/i), 'jane@example.com')
+    await user.type(screen.getByLabelText(/^password$/i), 'password123')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/check your email/i)
+  })
+
+  it('VerifyCodePage reports a rejected code as an alert and a resend as a status', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Invalid or expired verification code' } },
+    })
+    renderAt(
+      <Routes>
+        <Route path="/verify-code" element={<VerifyCodePage />} />
+      </Routes>,
+      ['/verify-code?email=student%40example.com']
+    )
+
+    await user.type(screen.getByPlaceholderText('Enter 6-digit code'), '000000')
+    await user.click(screen.getByRole('button', { name: /verify code/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Invalid or expired verification code')
+
+    api.post.mockResolvedValueOnce({ data: { message: 'New verification code sent!' } })
+    await user.click(screen.getByRole('button', { name: /resend code/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent('New verification code sent!')
+  })
+
+  it('LoginPage announces the post-redirect success message', () => {
+    renderAt(<Routes><Route path="/login" element={<LoginPage />} /></Routes>, [
+      { pathname: '/login', state: { message: 'Email verified successfully! Please login.' } },
+    ])
+
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Email verified successfully! Please login.')
+  })
+})
+
+describe('password visibility toggles', () => {
+  it('LoginPage names its toggle and exposes the pressed state', async () => {
+    const user = userEvent.setup()
+    renderAt(<Routes><Route path="/login" element={<LoginPage />} /></Routes>, ['/login'])
+
+    const password = screen.getByPlaceholderText('Enter your password')
+    expect(password).toHaveAttribute('type', 'password')
+
+    const show = screen.getByRole('button', { name: 'Show password' })
+    expect(show).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(show)
+
+    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(password).toHaveAttribute('type', 'text')
+  })
+
+  it('RegisterPage names its toggle and exposes the pressed state', async () => {
+    const user = userEvent.setup()
+    renderAt(<RegisterPage />, ['/register'])
+
+    const password = screen.getByPlaceholderText('Min. 8 characters')
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+
+    expect(password).toHaveAttribute('type', 'text')
+    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  })
+
+  it('ResetPasswordPage gives the new and confirm toggles distinct names', async () => {
+    const user = userEvent.setup()
+    renderAt(<ResetPasswordPage />, ['/reset-password'])
+
+    const newPassword = screen.getByLabelText('New Password')
+    const confirmPassword = screen.getByLabelText('Confirm New Password')
+
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+
+    expect(newPassword).toHaveAttribute('type', 'text')
+    // The two toggles are independent, and each one still names its own field.
+    expect(confirmPassword).toHaveAttribute('type', 'password')
+    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Show confirmation password' })
+    ).toHaveAttribute('aria-pressed', 'false')
+  })
+})
+
+describe('interview controls', () => {
+  it('InterviewPage history entries link to their results by problem name', async () => {
+    const user = userEvent.setup()
+    const row = {
+      session_id: 'sess-1',
+      problem_title: 'Design an LRU Cache',
+      status: 'ready',
+      overall_score: 0.8,
+    }
+    useLiveInterview.mockReturnValue(liveState({
+      history: [row],
+      refreshHistory: vi.fn().mockResolvedValue([row]),
+    }))
+    renderAt(
+      <Routes>
+        <Route path="/dashboard/interview" element={<InterviewPage />} />
+        <Route
+          path="/dashboard/interview/results/:sessionId"
+          element={<div>RESULTS_MARKER</div>}
+        />
+      </Routes>,
+      ['/dashboard/interview']
+    )
+
+    const link = await screen.findByRole('link', { name: /Design an LRU Cache/ })
+    expect(screen.getByRole('button', { name: 'Join Interview' })).toBeInTheDocument()
+
+    await user.click(link)
+
+    expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
+  })
+
+  it('InterviewPage mic check reports unsupported browsers accessibly', async () => {
+    const user = userEvent.setup()
+    renderAt(
+      <Routes>
+        <Route path="/dashboard/interview" element={<InterviewPage />} />
+      </Routes>,
+      ['/dashboard/interview']
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Test Mic' }))
+    expect(await screen.findByText('Voice not supported in this browser')).toBeInTheDocument()
+  })
+
+  it('InterviewSessionPage shows recorder failures and named mic/speaker toggles', async () => {
+    const activeState = {
+      status: 'active',
+      session_id: 'sess-1',
+      problem: { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', statement: 's', difficulty: 'medium' },
+      initial_code: { python: '', javascript: '', cpp: '' },
+      language: 'python',
+      code: '',
+      phase: 'INTRO',
+      remaining_sec: 2700,
+      duration_sec: 2700,
+      transcript: [],
+      execution_enabled: false,
+    }
+    useLiveInterview.mockReturnValue(liveState({
+      notice: 'Microphone permission denied',
+      session: {
+        session_id: 'sess-1',
+        problem: activeState.problem,
+        duration_sec: 2700,
+      },
+      refreshActive: vi.fn().mockResolvedValue(activeState),
+    }))
+
+    renderAt(
+      <Routes>
+        <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+      </Routes>,
+      ['/dashboard/interview/sess-1']
+    )
+
+    expect(await screen.findByText('Microphone permission denied')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Enable Mic/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Toggle speaker' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'End Interview' })).toBeInTheDocument()
+    // Run-less Phase 1: no Run Code button while execution is disabled.
+    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('learning-path cards are reachable by keyboard', () => {
+  const path = {
+    id: 11,
+    status: 'active',
+    created_at: '2026-10-01T10:00:00Z',
+    priority_skills: ['Python', 'SQL'],
+    progress_percentage: 40,
+    skill_gaps: {},
+  }
+
+  it('opens the path from a real link and keeps the row actions out of it', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('_secure_db_applicant_id', btoa(JSON.stringify(7)))
+    api.get.mockResolvedValue({ data: [path] })
+
+    renderAt(
+      <Routes>
+        <Route path="/dashboard/learning-paths" element={<MyLearningPathsPage />} />
+        <Route
+          path="/dashboard/learning-path/:pathId"
+          element={<div>LEARNING_PATH_DETAIL</div>}
+        />
+      </Routes>,
+      ['/dashboard/learning-paths']
+    )
+
+    const link = await screen.findByRole('link', { name: /learning path #11/i })
+    expect(link).toHaveAttribute('href', '/dashboard/learning-path/11')
+    // The toggle/delete buttons must stay outside the link: a button nested in
+    // a link is invalid and its clicks would navigate.
+    expect(within(link).queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Delete learning path' })).toBeInTheDocument()
+
+    await user.click(link)
+
+    expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
+  })
+})

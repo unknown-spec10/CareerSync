@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { calculateProfileCompletion } from '../utils/profileCompletion'
@@ -36,6 +37,13 @@ export default function StudentProfile() {
   const [savingProfile, setSavingProfile] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState('')
 
+  // The personal draft is mutated on every keystroke, so Cancel must put back
+  // the three fields the form owns — otherwise the disabled inputs keep showing
+  // edits the user discarded, and the next Save would persist them. Only those
+  // fields are snapshotted: the avatar and skills are written immediately and
+  // are not part of this draft.
+  const draftBeforeEditRef = useRef(null)
+
   // Synchronous in-flight guard: the state below drives the disabled UI, but a
   // ref is what stops a second submit that arrives before React re-renders.
   const savingProfileRef = useRef(false)
@@ -55,6 +63,20 @@ export default function StudentProfile() {
     refreshResume: overview.refreshResume,
     refreshRecommendations: overview.refreshRecommendations,
   })
+  const { clearStatus } = resumeUpload
+
+  // One hook backs two upload surfaces. Only the surface that started the
+  // attempt renders its status, so a failure appears exactly once rather than
+  // both in the header and in the Resume section.
+  const [uploadSurface, setUploadSurface] = useState('resume')
+  const uploadFromHeader = (input) => {
+    setUploadSurface('header')
+    return resumeUpload.upload(input)
+  }
+  const uploadFromResume = (...args) => {
+    setUploadSurface('resume')
+    return resumeUpload.upload(...args)
+  }
 
   // Grading only starts once a parse has settled: `enabled` stays false while a
   // poll runs, and `resumeToken` is the payload that settles it.
@@ -69,30 +91,77 @@ export default function StudentProfile() {
     resumeToken: resumeData,
     filename: resumeData?.resume_filename,
   })
+  // Opening the preview is a new profile action: any error latched by an
+  // earlier upload must not still be announced as the result of this one.
+  const previewSurface = {
+    ...preview,
+    toggle: async (...args) => {
+      clearStatus()
+      return preview.toggle(...args)
+    },
+  }
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault()
+    clearStatus()
     // Two clicks used to send two PATCHes; guard both synchronously (ref) and
     // visually (state).
     if (savingProfileRef.current) return
     savingProfileRef.current = true
     setSavingProfile(true)
+    const submitted = {
+      full_name: profile.full_name,
+      phone: profile.phone,
+      location: profile.location,
+    }
     try {
       await api.patch('/api/auth/profile', {
-        name: profile.full_name,
-        phone: profile.phone,
-        location: profile.location,
+        name: submitted.full_name,
+        phone: submitted.phone,
+        location: submitted.location,
       })
       toast.success('Profile updated successfully')
+      // The draft is now the server's copy: there is nothing to discard.
+      draftBeforeEditRef.current = null
       setEditing(false)
-      overview.refreshProfile()
+      await overview.refreshProfile()
+      // `/auth/me` has no `location` — it lives on the applicant row — so its
+      // re-read re-seeds the draft from the stale resume fallback and drops
+      // what was just saved. Re-read the resume too, then restore the values
+      // the user submitted: no reload, and no flash back to the old location.
+      try {
+        await overview.refreshResume({ reportError: false })
+      } catch (err) {
+        // silent-ok: the PATCH already committed; the submitted draft below
+        // stays on screen even if the follow-up read fails.
+      }
+      overview.setProfile((prev) => ({ ...prev, ...submitted }))
     } catch (err) {
-      console.error('Error updating profile:', err)
+      logApiFailure('Error updating profile:', err)
       toast.error('Failed to update profile')
     } finally {
       savingProfileRef.current = false
       setSavingProfile(false)
     }
+  }
+
+  // Edit starts a draft; Cancel discards it by restoring the snapshot taken
+  // when editing began.
+  const toggleEditing = () => {
+    clearStatus()
+    if (!editing) {
+      draftBeforeEditRef.current = {
+        full_name: profile.full_name,
+        phone: profile.phone,
+        location: profile.location,
+      }
+      setEditing(true)
+      return
+    }
+    const snapshot = draftBeforeEditRef.current
+    draftBeforeEditRef.current = null
+    if (snapshot) overview.setProfile((prev) => ({ ...prev, ...snapshot }))
+    setEditing(false)
   }
 
   if (loading) {
@@ -168,16 +237,19 @@ export default function StudentProfile() {
           profile={profile}
           editing={editing}
           savingProfile={savingProfile}
-          onToggleEdit={() => setEditing(!editing)}
+          onToggleEdit={toggleEditing}
           onSaveProfile={handleUpdateProfile}
           uploadingResume={resumeUpload.uploading}
           parsingResume={resumeUpload.parsing}
-          onResumeUpload={resumeUpload.upload}
+          onResumeUpload={uploadFromHeader}
+          statusMessage={uploadSurface === 'header' ? resumeUpload.data.statusMessage : ''}
+          statusType={resumeUpload.data.statusType}
           completion={profileCompletion}
           completionLoading={loading || loadingResumeData}
-          onProfilePictureChange={(url) =>
+          onProfilePictureChange={(url) => {
+            clearStatus()
             overview.setProfile((prev) => ({ ...prev, profile_picture_url: url }))
-          }
+          }}
           toast={toast}
         />
 
@@ -206,15 +278,15 @@ export default function StudentProfile() {
               loadingResumeData={loadingResumeData}
               uploading={resumeUpload.uploading}
               parsing={resumeUpload.parsing}
-              statusMessage={resumeUpload.data.statusMessage}
+              statusMessage={uploadSurface === 'resume' ? resumeUpload.data.statusMessage : ''}
               statusType={resumeUpload.data.statusType}
-              onUpload={resumeUpload.upload}
+              onUpload={uploadFromResume}
               scorecard={scorecard}
               selectedJobId={selectedJobId}
               onSelectJob={setSelectedJobId}
               recommendations={recommendations}
               onScorecardRetry={() => scorecard.refresh(selectedJobId || null)}
-              preview={preview}
+              preview={previewSurface}
             />
 
             <SkillsSection skills={mergedSkills} />

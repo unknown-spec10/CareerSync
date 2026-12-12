@@ -8,6 +8,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
 const renderApplications = (initialEntries = ['/apps']) =>
   render(
@@ -23,6 +24,9 @@ const renderApplications = (initialEntries = ['/apps']) =>
 describe('MyApplicationsPage — sticky rail contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // The page shares one applications entry with the shell and the job board;
+    // a warm entry from an earlier test would suppress this test's read.
+    clearQueryCache()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
@@ -33,6 +37,7 @@ describe('MyApplicationsPage — sticky rail contract', () => {
   })
 
   afterEach(() => {
+    clearQueryCache()
     vi.restoreAllMocks()
   })
 
@@ -118,10 +123,71 @@ describe('MyApplicationsPage — sticky rail contract', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
 
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', { status: 'accepted' })
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'accepted')
     )
-    // The page owns the write and reloads the board afterwards; the tracker
-    // itself is presentational and only calls back.
+    // The page owns the write and invalidates the shared applications entry
+    // afterwards; exactly one re-read follows (mount read + invalidated read),
+    // and every other consumer of the key re-renders from the same entry.
     await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(2))
+  })
+
+  it('keeps the last successful board when the background re-read fails (C15)', async () => {
+    const REFRESH_FAILURE = 'Applications could not be refreshed.'
+    let reads = 0
+    api.get.mockImplementation((url) => {
+      if (url !== '/api/student/applications/jobs') {
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      }
+      reads += 1
+      if (reads === 1) {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'offered' },
+            ],
+          },
+        })
+      }
+      // The PATCH landed; the re-read that follows it does not.
+      return Promise.reject({ response: { status: 503, data: { detail: REFRESH_FAILURE } } })
+    })
+    api.patch.mockResolvedValue({ data: { success: true } })
+    renderApplications()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+
+    // The write's own confirmation is a success toast; the refresh failure gets
+    // one inline channel and is never duplicated as a toast.
+    expect(await screen.findByText(/application status updated successfully/i)).toBeInTheDocument()
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]).toHaveTextContent(REFRESH_FAILURE)
+    expect(screen.getAllByText(REFRESH_FAILURE)).toHaveLength(1)
+
+    // The cached list is still render-worthy: the board and its job stay on
+    // screen, with the refresh banner above them and a retry that refetches.
+    expect(screen.getByText('Backend Dev')).toBeInTheDocument()
+    expect(screen.getByText('Offer Received!')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
+  it('renders only the error card when nothing has loaded yet', async () => {
+    const LOAD_FAILURE = 'Applications service unavailable.'
+    api.get.mockImplementation((url) => {
+      if (url !== '/api/student/applications/jobs') {
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      }
+      return Promise.reject({ response: { status: 503, data: { detail: LOAD_FAILURE } } })
+    })
+    renderApplications()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(LOAD_FAILURE)
+    expect(screen.getAllByText(LOAD_FAILURE)).toHaveLength(1)
+    // No board, activity or summary: an unloaded account must not render as an
+    // empty one. The error card is the only body content until a read succeeds.
+    expect(screen.queryByText('Upcoming Interviews')).not.toBeInTheDocument()
+    expect(screen.queryByText('Recent Activity')).not.toBeInTheDocument()
+    expect(screen.queryByText('Application Summary')).not.toBeInTheDocument()
   })
 })

@@ -72,6 +72,33 @@ describe('ResultsPage — resume analysis surface', () => {
     expect(screen.queryByRole('button', { name: /export report/i })).not.toBeInTheDocument()
   })
 
+  it('does not fabricate 0% accuracy when the payload has no confidence field', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        parsed_data: { personal_info: { name: 'Jane Doe' }, skills: [{ name: 'React' }] },
+        // The real applicant read has per-section data but no llm_confidence.
+        per_section_confidence: { name: 0.8 },
+      },
+    })
+    renderResults()
+
+    await screen.findByText('Resume Analysis Results')
+    expect(screen.queryByText(/0%/)).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.getByText('Not available')).toBeInTheDocument()
+  })
+
+  it('shows the real overall_confidence when the applicant read reports it', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { parsed_data: { overall_confidence: 0.73, skills: [] } },
+    })
+    renderResults()
+
+    await screen.findByText('Resume Analysis Results')
+    expect(screen.getByText('73%')).toBeInTheDocument()
+    expect(screen.getByText('Overall Accuracy')).toBeInTheDocument()
+  })
+
   it('keeps the left summary rail sticky on desktop only', async () => {
     api.get.mockResolvedValueOnce({ data: parsedPayload })
     renderResults()

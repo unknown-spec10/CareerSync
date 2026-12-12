@@ -44,7 +44,7 @@ const ROUTES = [
   ['/', null], ['/login', null], ['/register', null], ['/verify-code', null],
   ['/forgot-password', null], ['/reset-password', null],
   ['/jobs', 'student'], ['/job/11', 'student'],
-  ['/student/dashboard', 'student'], ['/student/intelligence', 'student'],
+  ['/student/dashboard', 'student'], ['/student/ai-guru', 'student'],
   ['/student/profile', 'student'], ['/student/applications', 'student'],
   ['/results/app_1', 'student'],
   ['/dashboard/interview', 'student'], ['/dashboard/interview/sess-1', 'student'],

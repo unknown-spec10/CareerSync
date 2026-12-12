@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, User, Sparkles, BookOpen, Briefcase, LogOut,
@@ -6,7 +6,7 @@ import {
   ShieldCheck, Users, ClipboardList
 } from 'lucide-react'
 import api from '../api/api'
-import { loadCurrentUser, loadCredits } from '../api/queries'
+import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
@@ -15,9 +15,11 @@ import { useDialog } from '../hooks/useDialog'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 
 // Server-state keys and their TTLs live in the cache registry
-// (`CACHE_KEYS.user` / `CACHE_KEYS.credits`): this layout owns both reads, and
-// the profile page, upgrade page and recommendations hook consume the same
-// entries instead of declaring their own copies of the keys.
+// (`CACHE_KEYS.user` / `CACHE_KEYS.credits` / `CACHE_KEYS.applications`): this
+// layout owns the wallet and the bell reads, and the profile page, upgrade page,
+// recommendations hook, job board, job details, applications board and
+// dashboard consume the same entries instead of declaring their own copies of
+// the keys.
 
 // Same route labels as the browser tab (shared/utils/routeTitles); only the
 // unknown-path fallback differs here: the header shows the last path segment
@@ -31,11 +33,6 @@ export default function DashboardLayout({ children }) {
   const navigate = useNavigate()
   const notificationPanelRef = useRef(null)
 
-  // Bell data is read once per student id. A cached `credits` / `user`
-  // revalidation replaces those objects without changing the data they carry,
-  // so object identity must never drive that request.
-  const applicationsRequestRef = useRef({ userId: null, promise: null })
-  const mountedRef = useRef(true)
   const navigateRef = useRef(navigate)
 
   // State
@@ -47,9 +44,9 @@ export default function DashboardLayout({ children }) {
   // Theme lives in one place: the shared hook owns the class, the
   // <meta name="color-scheme"> hint, persistence and cross-tab sync.
   const { theme, toggleTheme } = useTheme()
-  // Snapshot of GET /api/student/applications/jobs, tagged with the user id it
-  // belongs to so a stale snapshot is never shown for another account.
-  const [applications, setApplications] = useState(null)
+  // Notifications derived from the shared `applications` read below, never
+  // fetched here (the endpoint and its normalisation are owned by
+  // `shared/api/queries.js`).
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
@@ -60,10 +57,10 @@ export default function DashboardLayout({ children }) {
   const userRole = user?.role
   const isStudent = userRole === 'student'
 
-  // Shared server state: the layout owns both reads, and every other consumer
-  // of the key renders the same entry instead of issuing its own request. The
-  // requests themselves (and what a failure looks like) live in
-  // `shared/api/queries.js`, which every consumer of these two keys imports.
+  // Shared server state: the layout owns the wallet and the bell feed, and
+  // every other consumer of a key renders the same entry instead of issuing its
+  // own request. The requests themselves (and what a failure looks like) live
+  // in `shared/api/queries.js`, which every consumer of these keys imports.
   const { data: freshUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser)
   const { data: cachedCredits, refetch: refetchCredits } = useCachedQuery(
     CACHE_KEYS.credits,
@@ -72,6 +69,16 @@ export default function DashboardLayout({ children }) {
   )
   // Rendering below treats "no balance yet" as null (wallet hidden).
   const credits = cachedCredits ?? null
+  // The bell's application count/stage notifications come from the same entry
+  // the job board's Applied badges and the applications page read. No snapshot
+  // is tagged with a user id: the cache is identity-scoped (`endSession()` and
+  // the token-derived namespace), so an entry visible here belongs to the
+  // signed-in account.
+  const { data: applicationsData, error: applicationsError } = useCachedQuery(
+    CACHE_KEYS.applications,
+    loadApplications,
+    { enabled: isStudent }
+  )
 
   const toggleCollapse = () => {
     setCollapsed(prev => {
@@ -94,13 +101,6 @@ export default function DashboardLayout({ children }) {
   useEffect(() => {
     navigateRef.current = navigate
   }, [navigate])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   // Mount-only bootstrap: the session user is already in state/storage, so this
   // only guards a missing session and keeps the profile-update channel wired.
@@ -164,46 +164,19 @@ export default function DashboardLayout({ children }) {
   const creditBalance = credits?.current_credits
   const creditLimit = credits?.weekly_limit
 
-  // Applications snapshot: one request per student id, reused by every later
-  // re-derivation of the notification list. The ref holds the in-flight promise
-  // so React 18 StrictMode's mount/unmount/mount neither drops the result nor
-  // doubles the request.
-  useEffect(() => {
-    if (!userId || !isStudent) return
+  // A failed shared read still lets the rest of the bell derive (the welcome
+  // and wallet items do not depend on the application list).
+  const applicationsLoaded = applicationsData !== undefined || applicationsError !== null
+  // Stable identity: a fresh `[]` per render would re-run the derivation
+  // effect forever once the list is empty.
+  const applicationsList = useMemo(() => applicationsData ?? [], [applicationsData])
 
-    let request = applicationsRequestRef.current
-    if (request.userId !== userId) {
-      request = { userId, promise: null }
-      applicationsRequestRef.current = request
-      // Drop the previous account's snapshot before the new one arrives.
-      setApplications(null)
-      setNotifications([])
-      setHasNewNotifications(false)
-    }
-
-    if (!request.promise) {
-      request.promise = api
-        .get('/api/student/applications/jobs')
-        .then((res) => res.data?.applications || [])
-        .catch((err) => {
-          // Background read: log and fall back to an empty pipeline so the
-          // rest of the bell still derives. No second surface is added.
-          console.warn('Failed to load applications for notifications:', err)
-          return []
-        })
-        .then((list) => {
-          if (mountedRef.current && applicationsRequestRef.current === request) {
-            setApplications({ userId, list })
-          }
-          return list
-        })
-    }
-  }, [userId, isStudent])
-
-  // Notifications are derived, never fetched: a credits change only rebuilds
-  // this list from the cached applications snapshot. Dismissing the panel
-  // clears state and stays cleared until a dependency genuinely changes — a
-  // same-valued poll changes none of them, so it cannot resurrect the list.
+  // Notifications are derived, never fetched: a credits or applications change
+  // only rebuilds this list from the cached reads. Dismissing the panel clears
+  // state and stays cleared until a dependency genuinely changes — a
+  // same-valued revalidation changes none of them, so it cannot resurrect the
+  // list. The applications list is invalidated by every apply/status write, so
+  // the bell reflects the new pipeline instead of staying stale.
   useEffect(() => {
     if (!userId) return
     // Admin notifications are not modelled yet; keep the bell empty rather
@@ -214,8 +187,8 @@ export default function DashboardLayout({ children }) {
       return
     }
 
-    // Wait for this user's snapshot so the list is assembled in one pass.
-    if (!applications || applications.userId !== userId) return
+    // Wait for the shared read to settle so the list is assembled in one pass.
+    if (!applicationsLoaded) return
 
     const list = []
 
@@ -250,7 +223,7 @@ export default function DashboardLayout({ children }) {
       }
     }
 
-    const apps = applications.list
+    const apps = applicationsList
     if (apps.length > 0) {
       list.push({
         id: 'apps-count',
@@ -274,7 +247,7 @@ export default function DashboardLayout({ children }) {
 
     setNotifications(list)
     setHasNewNotifications(list.length > 0)
-  }, [userId, isStudent, creditsLoaded, creditBalance, creditLimit, applications])
+  }, [userId, isStudent, creditsLoaded, creditBalance, creditLimit, applicationsLoaded, applicationsList])
 
   // Track the notification popover's open state so the bell can expose
   // aria-expanded. The popover itself handles light dismiss and the top layer.
@@ -311,7 +284,7 @@ export default function DashboardLayout({ children }) {
           { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
           { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
           { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
-          { to: '/student/intelligence', label: 'AI Guru', icon: Shield },
+          { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
           { to: '/student/profile', label: 'Profile Settings', icon: User }
         ]
       case 'admin':
@@ -343,7 +316,7 @@ export default function DashboardLayout({ children }) {
         {/* Brand Header */}
         <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
           <div className="flex items-center gap-2 flex-1 min-w-0">
-            <img src="/logo.png" alt="CareerSync Logo" className="h-7 w-7 object-contain shrink-0" />
+            <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="h-7 w-7 object-contain shrink-0" />
             <span title="CareerSync AI" className={`font-display text-title font-bold tracking-[-0.02em] text-ink whitespace-nowrap transition-all duration-300 origin-left overflow-hidden ${collapsed ? 'max-w-0 opacity-0 scale-x-0 pointer-events-none' : 'opacity-100 scale-x-100'}`}>
               CareerSync AI
             </span>
@@ -371,6 +344,10 @@ export default function DashboardLayout({ children }) {
               <img
                 src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
                 alt="User Avatar"
+                loading="lazy"
+                decoding="async"
+                width="40"
+                height="40"
                 className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
               />
             ) : (
@@ -627,6 +604,10 @@ export default function DashboardLayout({ children }) {
                     <img
                       src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
                       alt="User Avatar"
+                      loading="lazy"
+                      decoding="async"
+                      width="32"
+                      height="32"
                       className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
                     />
                   ) : (
@@ -664,7 +645,7 @@ export default function DashboardLayout({ children }) {
           <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
               <div className="flex justify-between items-center mb-xl">
                 <div className="flex items-center">
-                  <img src="/logo.png" alt="CareerSync Logo" className="h-7 w-7 object-contain mr-sm" />
+                  <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="h-7 w-7 object-contain mr-sm" />
                   <span className="font-display text-title font-bold tracking-[-0.02em] text-ink">
                     CareerSync AI
                   </span>

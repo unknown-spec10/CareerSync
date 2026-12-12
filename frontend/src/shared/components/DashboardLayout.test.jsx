@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
-import { invalidate, clearQueryCache } from '../hooks/useCachedQuery'
+import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 import { logout } from '../utils/logout'
 
 vi.mock('../api/api', () => ({
@@ -122,6 +122,42 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     // longer detects a mismatch and re-reads /api/auth/me (F7).
     expect(meCalls()).toBe(2)
     expect(creditsCalls()).toBe(2)
+  })
+
+  it('rebuilds the bell from the shared applications entry after a write invalidates it', async () => {
+    let applications = [{ id: 1, job_id: 11, status: 'applied' }]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 100 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    renderLayout()
+
+    // The pipeline notification is derived from the shared read, not from a
+    // layout-private snapshot.
+    expect(
+      await screen.findByText(/tracking 1 active job application/i)
+    ).toBeInTheDocument()
+
+    // A status write on My Applications applied elsewhere; the server now
+    // reports two applications and the write invalidated the shared key.
+    applications = [
+      ...applications,
+      { id: 2, job_id: 12, status: 'interviewing' },
+    ]
+    act(() => invalidate(CACHE_KEYS.applications))
+
+    expect(
+      await screen.findByText(/tracking 2 active job applications/i)
+    ).toBeInTheDocument()
+    // The bell also picks up the newly interviewed application without any
+    // extra endpoint of its own.
+    expect(screen.getByText(/Interview Scheduled/i)).toBeInTheDocument()
   })
 
   it('does not request the student wallet for an admin session', async () => {

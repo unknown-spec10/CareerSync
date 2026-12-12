@@ -4,10 +4,12 @@ import { getApiError } from '../../../shared/utils/apiError'
 /**
  * AI credit balance.
  *
- * Three honest states behind the header: the balance, a failed read with the
- * real reason and a Retry wired to `onRetryCredits`, and the loading line while
- * the read is still in flight. A settled read with no payload is its own
- * "unavailable" state rather than an endless spinner.
+ * Four honest states behind the header: the balance, a failed read with the
+ * real reason and a Retry wired to `onRetryCredits`, the loading line while the
+ * read is still in flight, and a settled read with no payload. The last one is
+ * the 404 case the shared loader maps to `null` (a student without an applicant
+ * row yet): it is onboarding, not an error, so it gets no failure banner and no
+ * Retry that can only repeat the same 404.
  */
 export default function CreditsSection({
   creditInfo,
@@ -17,8 +19,17 @@ export default function CreditsSection({
   onViewHistory,
 }) {
   const creditBalance = typeof creditInfo?.current_credits === 'number' ? creditInfo.current_credits : 0
-  const deepAnalysisCost = creditInfo?.costs?.deep_analysis || 5
-  const estimatedAnalyses = deepAnalysisCost > 0 ? Math.floor(creditBalance / deepAnalysisCost) : 0
+  // Only quote prices the backend actually returns. A previous version divided
+  // by a hardcoded `deep_analysis || 5` and invented an "estimated analyses"
+  // count for a feature that does not exist.
+  const realCosts = [
+    typeof creditInfo?.costs?.full_interview === 'number'
+      ? `${creditInfo.costs.full_interview} credits per 10-question mock interview (5–15 by question count)`
+      : null,
+    typeof creditInfo?.costs?.learning_path === 'number'
+      ? `${creditInfo.costs.learning_path} credits per learning path`
+      : null,
+  ].filter(Boolean)
 
   return (
     <section id="credits" className="surface-card p-8">
@@ -33,8 +44,10 @@ export default function CreditsSection({
         <div>
           <div className="text-center py-8 rounded-card border border-amber-200 bg-amber-50/60 dark:border-amber-500/30 dark:bg-amber-500/10 mb-6">
             <div className="text-display-lg text-amber-600 dark:text-amber-400 mb-2">{creditBalance}</div>
-            <p className="text-ink-muted font-medium">Tokens remaining</p>
-            <p className="text-caption text-ink-muted mt-1">Estimated {estimatedAnalyses} deep career analyses</p>
+            <p className="text-ink-muted font-medium">Credits remaining</p>
+            <p className="text-caption text-ink-muted mt-1">
+              {realCosts.length > 0 ? realCosts.join(' · ') : 'Costs are shown on each paid action'}
+            </p>
             <p className="text-caption text-ink-subtle mt-2">
               Next refill in {creditInfo.next_refill_days}d {creditInfo.next_refill_hours}h
             </p>
@@ -46,7 +59,7 @@ export default function CreditsSection({
             View Transaction History <ChevronRight className="w-4 h-4" />
           </button>
         </div>
-      ) : creditsError || !loadingCredits ? (
+      ) : creditsError ? (
         <div
           role="alert"
           className="rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
@@ -56,9 +69,7 @@ export default function CreditsSection({
             <div className="flex-1">
               <p className="font-semibold">Could not load your credit balance</p>
               <p className="mt-1">
-                {creditsError
-                  ? getApiError(creditsError, 'Your current balance is unknown.')
-                  : 'Your current balance is unknown.'}
+                {getApiError(creditsError, 'Your current balance is unknown.')}
               </p>
               {onRetryCredits && (
                 <button
@@ -72,9 +83,13 @@ export default function CreditsSection({
             </div>
           </div>
         </div>
-      ) : (
+      ) : loadingCredits ? (
         <p role="status" className="text-body text-ink-muted text-center py-8">
           Loading credit information...
+        </p>
+      ) : (
+        <p role="status" className="text-body text-ink text-center py-8">
+          No credits yet — upload a resume to get started
         </p>
       )}
     </section>

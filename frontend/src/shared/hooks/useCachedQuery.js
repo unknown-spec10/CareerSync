@@ -48,16 +48,24 @@ const listeners = new Map()
 
 /**
  * The shared keys and the freshness bound each one uses. Every consumer imports
- * these instead of re-declaring `'user'` / `'credits'` and their TTLs, so a key
- * can only be renamed or a TTL changed in one place. Each entry is
- * `{ key, ttlMs }` and may be passed wherever a key string is accepted:
+ * these instead of re-declaring `'user'` / `'credits'` / `'applications'` and
+ * their TTLs, so a key can only be renamed or a TTL changed in one place. Each
+ * entry is `{ key, ttlMs }` and may be passed wherever a key string is accepted:
  *
  *   useCachedQuery(CACHE_KEYS.user, loadUser)   // ttl comes from the registry
  *   invalidate(CACHE_KEYS.credits)
+ *
+ * `applications` is the student's tracked-application list. Only the student's
+ * own writes change it (apply, status change) and each one invalidates the key,
+ * so the TTL is a backstop for a change made in another tab or device rather
+ * than the mechanism that keeps the board honest. A minute is long enough that
+ * moving between the job board, My Applications and the dashboard reuses the
+ * entry instead of re-reading it five times.
  */
 export const CACHE_KEYS = Object.freeze({
   user: Object.freeze({ key: 'user', ttlMs: 5 * 60_000 }),
   credits: Object.freeze({ key: 'credits', ttlMs: 30_000 }),
+  applications: Object.freeze({ key: 'applications', ttlMs: 60_000 }),
 })
 
 /**

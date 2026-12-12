@@ -106,13 +106,14 @@ describe('RegisterPage — account creation contract', () => {
     api.post.mockResolvedValueOnce({ data: { message: 'User registered successfully' } })
     renderRegister()
 
-    const values = await fillRegistration(user)
+    // A mixed-case address is normalised before it is stored or verified.
+    const values = await fillRegistration(user, { email: 'New@Example.COM' })
     await user.click(submitButton())
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
     expect(api.post).toHaveBeenCalledWith('/api/auth/register', {
       name: values.name,
-      email: values.email,
+      email: 'new@example.com',
       password: values.password,
       phone: values.phone,
       role: 'student',
@@ -120,7 +121,7 @@ describe('RegisterPage — account creation contract', () => {
 
     // Success advances to the in-page verification step (no navigation yet).
     expect(await screen.findByRole('heading', { name: /check your email/i })).toBeInTheDocument()
-    expect(screen.getByText(values.email)).toBeInTheDocument()
+    expect(screen.getByText('new@example.com')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^create account$/i })).not.toBeInTheDocument()
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
   })

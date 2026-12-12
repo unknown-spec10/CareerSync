@@ -102,6 +102,31 @@ describe('TransactionHistoryPage', () => {
     // and the summary card must not be derived from the failed payload.
     expect(screen.queryByText('No transactions found')).not.toBeInTheDocument()
     expect(screen.queryByText('Summary')).not.toBeInTheDocument()
+    // A 500 is an incident: the inline alert is the user's copy, the console
+    // error is the operator's trace. Both are allowed.
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
+    api.get.mockRejectedValue({
+      response: { status: 404, data: { detail: 'No ledger for this applicant yet' } },
+    })
+
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('No ledger for this applicant yet')
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalled()
+  })
+
+  it('does not report an aborted read as an error', async () => {
+    api.get.mockRejectedValue(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+
+    renderPage()
+
+    await screen.findByRole('alert')
+    expect(console.error).not.toHaveBeenCalled()
   })
 
   it('re-issues the request when Retry is clicked and then shows the rows', async () => {
@@ -168,5 +193,49 @@ describe('TransactionHistoryPage', () => {
     expect(within(spent).getByText('5')).toBeInTheDocument()
     expect(within(refilled).getByText('20')).toBeInTheDocument()
     expect(within(bonuses).getByText('10')).toBeInTheDocument()
+  })
+
+  it('renders negative bonus amounts with their real sign and debit colour', async () => {
+    // The ledger stores these as -1 and -100; the old UI showed +1/+100 in green.
+    api.get.mockResolvedValue({
+      data: [
+        {
+          id: 4,
+          transaction_type: 'bonus',
+          amount: -1,
+          balance_after: 84,
+          activity_type: 'admin_adjustment',
+          created_at: '2026-10-04T10:00:00Z',
+        },
+        {
+          id: 5,
+          transaction_type: 'bonus',
+          amount: -100,
+          balance_after: 84,
+          activity_type: 'admin_adjustment',
+          created_at: '2026-10-05T10:00:00Z',
+        },
+        transactions[2], // +10 bonus stays a credit
+      ],
+    })
+
+    renderPage()
+    await screen.findByText('Credit Transaction History')
+
+    expect(screen.getByText('-1')).toBeInTheDocument()
+    expect(screen.getByText('-100')).toBeInTheDocument()
+    expect(screen.getByText('+10')).toBeInTheDocument()
+    expect(screen.queryByText('+1')).not.toBeInTheDocument()
+    expect(screen.queryByText('+100')).not.toBeInTheDocument()
+
+    const amountClass = (text) => screen.getByText(text).className
+    expect(amountClass('-1')).toContain('text-red-600')
+    expect(amountClass('-100')).toContain('text-red-600')
+    expect(amountClass('+10')).toContain('text-green-600')
+
+    // Summary uses the same signed amounts as the rows, so a negative bonus
+    // reduces the bonus total rather than being silently flipped positive.
+    const bonuses = screen.getByText('Total Bonuses').parentElement
+    expect(within(bonuses).getByText('-91')).toBeInTheDocument()
   })
 })

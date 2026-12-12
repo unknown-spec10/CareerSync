@@ -1,7 +1,32 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Modal from './Modal'
+
+// jsdom has no native dialog methods/events. Emulate them so StrictMode's
+// double-invoked effects can be exercised with the platform's deferred
+// `close` event, which is what used to dismiss a freshly opened modal.
+function installBrowserDialog() {
+  const proto = window.HTMLDialogElement?.prototype
+  if (!proto) return () => {}
+  const originalShowModal = proto.showModal
+  const originalClose = proto.close
+  proto.showModal = function showModal() {
+    this.setAttribute('open', '')
+  }
+  proto.close = function close() {
+    if (!this.open) return
+    this.open = false
+    setTimeout(() => this.dispatchEvent(new Event('close')), 0)
+  }
+  return () => {
+    if (originalShowModal === undefined) delete proto.showModal
+    else proto.showModal = originalShowModal
+    if (originalClose === undefined) delete proto.close
+    else proto.close = originalClose
+  }
+}
 
 describe('Modal — native dialog contract', () => {
   it('renders title and children when open', () => {
@@ -38,6 +63,23 @@ describe('Modal — native dialog contract', () => {
       </Modal>
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes the element through close() before unmounting, so focus can return', () => {
+    const { unmount } = render(
+      <Modal isOpen onClose={() => {}} title="Return focus">
+        <p>x</p>
+      </Modal>
+    )
+    const dialog = screen.getByRole('dialog')
+    // jsdom has no HTMLDialogElement.close(); stubbing it on the element is how
+    // the close path is observed here.
+    const close = vi.fn()
+    dialog.close = close
+
+    unmount()
+
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it('closes on Escape', async () => {
@@ -162,5 +204,73 @@ describe('Modal — native dialog contract', () => {
     )
     await userEvent.click(screen.getByRole('dialog'))
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('Modal — deferred close event under StrictMode', () => {
+  let restoreDialog
+
+  beforeEach(() => {
+    restoreDialog = installBrowserDialog()
+  })
+
+  afterEach(() => {
+    restoreDialog()
+  })
+
+  it('is still visible after 500 ms when effects are double-invoked', async () => {
+    const onClose = vi.fn()
+    render(
+      <StrictMode>
+        <Modal isOpen onClose={onClose} title="Job Details">
+          <p>BODY_CONTENT</p>
+        </Modal>
+      </StrictMode>
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Job Details' })
+
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    expect(dialog).toBeInTheDocument()
+    expect(dialog).toBeVisible()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('still light-dismisses on a backdrop press', async () => {
+    const onClose = vi.fn()
+    render(
+      <StrictMode>
+        <Modal isOpen onClose={onClose} title="Backdrop">
+          <button type="button">Inner</button>
+        </Modal>
+      </StrictMode>
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Backdrop' })
+
+    // Let the StrictMode teardown's stale event arrive and be ignored first.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // With `closedby="any"` unsupported here, the hook's pointer fallback
+    // reproduces a backdrop press by calling close() on the element; the
+    // resulting deferred close event must still reach the owner.
+    await userEvent.click(dialog)
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
+
+  it('does not refuse the browser close request when Escape is allowed', async () => {
+    render(
+      <StrictMode>
+        <Modal isOpen onClose={() => {}} title="Escapable">
+          <p>x</p>
+        </Modal>
+      </StrictMode>
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Escapable' })
+    const cancel = new Event('cancel', { cancelable: true })
+    dialog.dispatchEvent(cancel)
+    expect(cancel.defaultPrevented).toBe(false)
   })
 })

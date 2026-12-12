@@ -42,7 +42,18 @@ export const useDialog = ({ open = true, onClose, lightDismiss = true, escapeDis
     const dialog = dialogRef.current
     if (!dialog) return undefined
 
-    const handleClose = () => onCloseRef.current?.()
+    const handleClose = () => {
+      // The platform clears `open` *before* it queues the `close` event, so an
+      // event delivered while the element is open is stale. The one way that
+      // happens in practice is our own teardown below: under StrictMode's
+      // double-invoked effects, its `dialog.close()` queues a close event that
+      // is delivered only after the effects have re-run and `showModal()` has
+      // re-opened the element. Acting on that event would dismiss a dialog the
+      // user just opened. A real Esc/backdrop/dismissal close always leaves
+      // `open` false, so it still reaches the owner.
+      if (dialog.open) return
+      onCloseRef.current?.()
+    }
     dialog.addEventListener('close', handleClose)
 
     // `closedby="none"` is recent; where it is unsupported the browser would
@@ -113,6 +124,33 @@ export const useDialog = ({ open = true, onClose, lightDismiss = true, escapeDis
       document.removeEventListener('pointerup', onPointerUp, true)
     }
   }, [open, lightDismiss])
+
+  // Closing the element before React removes it is what makes the platform
+  // return focus to the invoker: an open modal `<dialog>` that is detached
+  // without `close()` never runs those steps. Declared last so its cleanup runs
+  // after the `close` listener above is detached — closing here must not call
+  // `onClose` a second time. A dialog the browser already closed (Esc, a
+  // backdrop press) is left alone.
+  //
+  // `close()` queues its `close` event as a task, and StrictMode replays every
+  // effect on mount: the event can therefore land after this cleanup and after
+  // the open effect has called `showModal()` again. That is why the `close`
+  // handler above ignores events delivered while the element is open.
+  useEffect(() => {
+    if (!open) return undefined
+    const dialog = dialogRef.current
+    if (!dialog) return undefined
+
+    return () => {
+      if (typeof dialog.close === 'function') {
+        if (dialog.open) dialog.close()
+      } else {
+        // Layout-less engines have no `close()`; dropping the attribute keeps
+        // the element from staying marked open if it is reused.
+        dialog.removeAttribute('open')
+      }
+    }
+  }, [open])
 
   return dialogRef
 }

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   Briefcase,
   MapPin,
@@ -29,7 +28,10 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch, formatBreakdownLabel } from '../../../shared/utils/skillMatch'
-import JobCard, { jobMarkdownComponents } from '../components/JobCard'
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { loadApplications } from '../../../shared/api/queries'
+import JobCard from '../components/JobCard'
+import JobDescription from '../components/JobDescription'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
@@ -43,9 +45,47 @@ export default function JobsPage() {
 
   const [selectedJob, setSelectedJob] = useState(null)
 
-  // Student application tracking
-  const [appliedJobIds, setAppliedJobIds] = useState(new Set())
-  const [appliedStatusError, setAppliedStatusError] = useState('')
+  // The paid refresh happens inside the top-layer bypass dialog. The hook
+  // reports a 402/network failure through `toast.error`, but a toast raised
+  // behind a native <dialog> is invisible and expires in 3 s. Mirror that
+  // error into inline dialog state while the dialog is open; every other toast
+  // still goes through the shared queue untouched.
+  const [bypassError, setBypassError] = useState('')
+  const bypassOpenRef = useRef(false)
+  const recommendationsToast = {
+    ...toast,
+    error: (message, duration) => {
+      if (bypassOpenRef.current) setBypassError(String(message ?? ''))
+      return toast.error(message, duration)
+    },
+  }
+
+  // Student application tracking. The list itself lives in the shared
+  // `applications` entry (the board, the bell and the dashboard read the same
+  // one); this surface only derives the applied ids from it.
+  const {
+    data: applicationsData,
+    error: applicationsError,
+    refetch: refetchApplications,
+  } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
+    enabled: showApplicantFeatures,
+  })
+  // A failed read joins the page banner: the Applied badges decide whether
+  // Easy Apply is offered, so silence would change what the cards claim.
+  const appliedStatusError = applicationsError
+    ? getApiError(applicationsError, 'Could not load your application status.')
+    : ''
+  // Application ids the server has confirmed (a 2xx apply, or a 409) while the
+  // shared list read is failing. They live in state, not the guard ref: the
+  // badge renders from state, and the button must stop offering a request the
+  // server can only answer with another 409. A successful read clears them —
+  // the list is authoritative.
+  const [optimisticAppliedIds, setOptimisticAppliedIds] = useState(() => new Set())
+  const appliedJobIds = useMemo(() => {
+    const ids = new Set((applicationsData ?? []).map((app) => app.job_id))
+    for (const id of optimisticAppliedIds) ids.add(id)
+    return ids
+  }, [applicationsData, optimisticAppliedIds])
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
@@ -104,7 +144,18 @@ export default function JobsPage() {
     handleCooldownEnd,
     handleRecomputeRecommendations,
     fetchRecommendations,
-  } = useRecommendations({ enabled: showApplicantFeatures, toast })
+  } = useRecommendations({ enabled: showApplicantFeatures, toast: recommendationsToast })
+
+  useEffect(() => {
+    bypassOpenRef.current = showBypassModal
+  }, [showBypassModal])
+
+  // Every attempt starts from a clean dialog. A failure leaves the error in
+  // place and never closes the dialog, so the user can read it and decide.
+  const runRecommendations = (bypass) => {
+    setBypassError('')
+    return handleRecomputeRecommendations(bypass)
+  }
 
   const loading = jobsLoading || recsLoading
   // One banner for the whole screen: the list read, the recommendation read and
@@ -122,30 +173,21 @@ export default function JobsPage() {
     loadingRef.current = loading
   }, [hasMore, loading])
 
-  // Fetch student application tracking list. Its failure joins the page banner
-  // (the applied badges decide whether Easy Apply is offered, so silence would
-  // change what the cards claim).
-  const fetchAppliedJobs = useCallback(async () => {
-    if (currentUser?.role !== 'student') return
-    try {
-      const response = await api.get('/api/student/applications/jobs')
-      const ids = (response.data?.applications || []).map(app => app.job_id)
-      setAppliedJobIds(new Set(ids))
-      setAppliedStatusError('')
-    } catch (error) {
-      console.error('Error fetching student applications:', error)
-      setAppliedStatusError(getApiError(error, 'Could not load your application status.'))
-    }
-  }, [currentUser?.role])
-
-  useEffect(() => {
-    fetchAppliedJobs()
-  }, [currentUser?.email, currentUser?.role, fetchAppliedJobs])
-
-  // Keep the synchronous applied-id mirror aligned with fetched/updated state.
+  // Keep the synchronous applied-id mirror aligned with the shared read so the
+  // apply guard sees the same set the badges render. A failed read joins the
+  // page banner (the applied badges decide whether Easy Apply is offered, so
+  // silence would change what the cards claim).
   useEffect(() => {
     appliedJobIdsRef.current = appliedJobIds
   }, [appliedJobIds])
+
+  // A successful shared read supersedes the optimistic ids: the board and the
+  // badges now have the server's answer, including when that answer is "not
+  // applied". This is what keeps a stopgap badge from becoming permanent.
+  useEffect(() => {
+    if (applicationsData === undefined) return
+    setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
+  }, [applicationsData])
 
   const handleApply = useCallback(async (jobId) => {
     if (!currentUser) {
@@ -164,14 +206,33 @@ export default function JobsPage() {
 
     applyingIdsRef.current.add(jobId)
     setApplyingIds(prev => new Set(prev).add(jobId))
+
+    // Set the synchronous guard and the rendered state together: between the
+    // POST settling and the next render, a rapid second click must find the
+    // id in the ref.
+    const markApplied = () => {
+      appliedJobIdsRef.current = new Set(appliedJobIdsRef.current).add(jobId)
+      setOptimisticAppliedIds(prev => (prev.has(jobId) ? prev : new Set(prev).add(jobId)))
+    }
+
     try {
       await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
-      toast.success('Successfully applied! Your profile has been shared with the recruiter.')
-      appliedJobIdsRef.current = new Set(appliedJobIdsRef.current).add(jobId)
-      setAppliedJobIds(prev => new Set([...prev, jobId]))
+      // Honest confirmation: the application record exists and is trackable.
+      // No email is sent and there is no employer portal to share the profile.
+      toast.success('Application submitted. Track it in My Applications.')
+      // The POST proved the application exists: hold the badge on through the
+      // shared re-read, and keep holding it if that re-read fails.
+      markApplied()
     } catch (error) {
-      const errorMsg = getApiError(error, 'Failed to apply')
-      toast.error(errorMsg)
+      const status = error?.response?.status ?? null
+      toast.error(getApiError(error, 'Failed to apply'))
+      if (status === 409) {
+        // The server already holds this application (another tab, or a request
+        // that raced this one). Flip the badge now so a second click cannot
+        // send another POST that can only answer 409; the re-read below
+        // replaces the optimistic id with the server's list when it succeeds.
+        markApplied()
+      }
     } finally {
       applyingIdsRef.current.delete(jobId)
       setApplyingIds(prev => {
@@ -181,7 +242,14 @@ export default function JobsPage() {
         return next
       })
     }
-  }, [currentUser, navigate, toast])
+
+    // Every outcome re-reads the shared entry, so the board, the bell and the
+    // dashboard follow the server rather than this request's status code. The
+    // optimistic id above survives a failed re-read (state, not the guard ref,
+    // is what renders the badge) and is cleared when a read succeeds.
+    invalidate(CACHE_KEYS.applications)
+    await refetchApplications()
+  }, [currentUser, navigate, toast, refetchApplications])
 
   const handleOpenDetails = useCallback(async (job) => {
     try {
@@ -336,16 +404,20 @@ export default function JobsPage() {
   const showSeeMore = showApplicantFeatures && (hasMoreBatched || canLoadMoreMatches)
   const studentExhausted = showApplicantFeatures && !hasMoreBatched && !canLoadMoreMatches
 
-  // Retry re-issues whichever fetch owns the banner's error: public listings
-  // (non-students) or the recommendation pipeline (students).
+  // Retry re-issues whichever fetch owns the banner's error: the shared
+  // applications read (students only), the public listings (non-students) or
+  // the recommendation pipeline (students). The applications read is only a
+  // failure surface for a student; retrying it for a visitor would issue a
+  // student-only request with no credential.
   const retryFetch = () => {
-    // Clear the auxiliary error so a successful retry removes the banner, and
-    // re-run whichever reads own the failure.
-    setAppliedStatusError('')
-    fetchAppliedJobs()
+    // A retried read clears its own error, which removes that part of the
+    // banner; re-run whichever reads own the failure.
+    if (showApplicantFeatures && applicationsError) {
+      refetchApplications()
+    }
     if (recsError) {
       fetchRecommendations()
-    } else {
+    } else if (jobsError) {
       fetchJobs()
     }
   }
@@ -416,7 +488,8 @@ export default function JobsPage() {
               </Link>
               {cooldownActive ? (
                 <button
-                  onClick={() => handleRecomputeRecommendations(false)}
+                  type="button"
+                  onClick={() => runRecommendations(false)}
                   disabled={recalcLoading}
                   className={`inline-flex items-center gap-2 px-4 py-2 rounded-card font-bold transition-all text-sm shadow-soft-sm border duration-200 active:scale-95 cursor-pointer ${
                     recalcLoading
@@ -434,7 +507,8 @@ export default function JobsPage() {
                 </button>
               ) : (
                 <button
-                  onClick={() => handleRecomputeRecommendations(false)}
+                  type="button"
+                  onClick={() => runRecommendations(false)}
                   disabled={recalcLoading}
                   className={`inline-flex items-center gap-2 font-semibold transition-all shadow-soft-xs cursor-pointer ${ recalcLoading ? 'bg-surface-sunken border-hairline text-ink-subtle cursor-not-allowed rounded-card border text-sm' : 'app-btn-secondary app-btn-sm !rounded-card !text-sm' }`}
                 >
@@ -509,6 +583,7 @@ export default function JobsPage() {
         {showSeeMore && (
           <div className="mt-8 text-center">
             <button
+              type="button"
               onClick={handleSeeMore}
               disabled={moreLoading}
  className="app-btn-secondary app-btn-sm inline-flex items-center gap-2 disabled:opacity-50"
@@ -670,7 +745,8 @@ export default function JobsPage() {
                                     <div className="text-xs text-yellow-800/90 mt-1">We couldn't find explicit skills for this job. You can re-run recommendations or update your profile to surface skill matches.</div>
                                     <div className="mt-3 flex gap-2">
                                       <button
-                                        onClick={() => handleRecomputeRecommendations(false)}
+                                        type="button"
+                                        onClick={() => runRecommendations(false)}
                                         disabled={recalcLoading}
                                         aria-busy={recalcLoading}
                                         className="px-3 py-1 bg-yellow-100 border border-yellow-200 rounded-card text-yellow-800 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50"
@@ -770,9 +846,7 @@ export default function JobsPage() {
                   <div className="surface-card p-5">
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
-                      <SafeMarkdown components={jobMarkdownComponents}>
-                        {selectedJob.description}
-                      </SafeMarkdown>
+                      <JobDescription>{selectedJob.description}</JobDescription>
                     </div>
                   </div>
                 )}
@@ -789,13 +863,17 @@ export default function JobsPage() {
 
       <BypassModal
         open={showBypassModal}
-        onClose={() => setShowBypassModal(false)}
+        onClose={() => {
+          setBypassError('')
+          setShowBypassModal(false)
+        }}
         cooldownExpiresAt={cooldownExpiresAt}
         onCooldownEnd={handleCooldownEnd}
         creditsBalance={creditsBalance}
         bypassCost={bypassCost}
         recalcLoading={recalcLoading}
-        onConfirmBypass={() => handleRecomputeRecommendations(true)}
+        onConfirmBypass={() => runRecommendations(true)}
+        error={bypassError}
       />
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />

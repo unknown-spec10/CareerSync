@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
@@ -76,7 +76,7 @@ function mockProfileApi() {
       return Promise.resolve({
         data: {
           current_credits: 42,
-          costs: { deep_analysis: 5 },
+          costs: { full_interview: 10, learning_path: 10 },
           next_refill_days: 2,
           next_refill_hours: 3,
         },
@@ -87,7 +87,7 @@ function mockProfileApi() {
       return next ? next() : Promise.resolve({ data: scorecardPayload })
     }
     if (url.startsWith('/api/recommendations/')) {
-      return Promise.resolve({ data: { job_recommendations: [] } })
+      return Promise.resolve({ data: { recommended: [], more_matches: [] } })
     }
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
@@ -149,6 +149,109 @@ describe('StudentProfile', () => {
     expect(api.get).toHaveBeenCalledWith('/api/student/profile')
   })
 
+  it('quotes only real credit prices instead of inventing deep-analysis counts', async () => {
+    renderPage()
+
+    // The interview cost depends on question count, so the price line names the
+    // 10-question reference price and states the real 5–15 range.
+    expect(
+      await screen.findByText(
+        '10 credits per 10-question mock interview (5–15 by question count) · 10 credits per learning path'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/deep career analyses/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tokens remaining/i)).not.toBeInTheDocument()
+  })
+
+  it('shows a rejected header upload inline instead of silently swallowing it', async () => {
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.reject({
+          response: { status: 400, data: { detail: 'Invalid file type. Supported: PDF, DOCX, TXT' } },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    fireEvent.change(input, { target: { files: [new File(['x'], 'bad.png', { type: 'image/png' })] } })
+
+    const message = await screen.findByText('Invalid file type. Supported: PDF, DOCX, TXT')
+    expect(message.closest('[role="alert"]')).not.toBeNull()
+    // One channel only: the Resume section does not repeat the same message.
+    expect(screen.getAllByText('Invalid file type. Supported: PDF, DOCX, TXT')).toHaveLength(1)
+  })
+
+  const RATE_LIMIT_MESSAGE = 'Upload rate limit reached. Wait a minute and try again.'
+
+  function mockRateLimitedUpload() {
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.reject({
+          response: { status: 429, data: { detail: RATE_LIMIT_MESSAGE } },
+        })
+      }
+      if (url === '/api/auth/profile/picture') {
+        return Promise.resolve({ data: { profile_picture_url: 'https://example.com/avatar.png' } })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+  }
+
+  async function latchRateLimitError() {
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    fireEvent.change(input, {
+      target: { files: [new File(['x'], 'too-many.pdf', { type: 'application/pdf' })] },
+    })
+    expect(await screen.findByText(RATE_LIMIT_MESSAGE)).toBeInTheDocument()
+  }
+
+  it('clears a latched upload rate-limit alert when the user starts editing', async () => {
+    const user = userEvent.setup()
+    mockRateLimitedUpload()
+    await latchRateLimitError()
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    await waitFor(() =>
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+    )
+  })
+
+  it('clears a latched upload rate-limit alert after an avatar upload', async () => {
+    mockRateLimitedUpload()
+    await latchRateLimitError()
+
+    const avatarInput = document.querySelector('input[type=file][accept="image/*"]')
+    fireEvent.change(avatarInput, {
+      target: { files: [new File(['x'], 'avatar.png', { type: 'image/png' })] },
+    })
+
+    await waitFor(() =>
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+    )
+  })
+
+  it('clears a latched upload rate-limit alert when the preview is opened', async () => {
+    const user = userEvent.setup()
+    mockRateLimitedUpload()
+    await latchRateLimitError()
+
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+
+    await waitFor(() =>
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+    )
+    expect(await screen.findByTitle('Resume Preview')).toBeInTheDocument()
+  })
+
   it('reads identity and credits from the shared cache instead of fetching its own copies', async () => {
     // First visit populates the shared `user`/`credits` entries the layout owns.
     const first = renderPage()
@@ -207,7 +310,9 @@ describe('StudentProfile', () => {
     expect(screen.getByText('React')).toBeInTheDocument()
 
     const download = await screen.findByRole('link', { name: /download/i })
-    expect(download.getAttribute('href')).toContain('/api/student/resume/preview?token=')
+    expect(download.getAttribute('href')).toContain('/api/student/resume/preview?download=1')
+    expect(download.getAttribute('href')).not.toContain('token=')
+    expect(download).not.toHaveAttribute('target', '_blank')
     expect(download).toHaveAttribute('download', 'ada_resume.pdf')
   })
 
@@ -228,15 +333,18 @@ describe('StudentProfile', () => {
     expect(screen.queryByText('No resume uploaded yet')).not.toBeInTheDocument()
   })
 
-  it('mints a preview token and uses it in the preview URL instead of the session JWT', async () => {
+  it('keeps the download anchor Bearer-only and puts the minted token in the preview URL', async () => {
     const user = userEvent.setup()
     renderPage()
 
     const download = await screen.findByRole('link', { name: /download/i })
     expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token')
 
+    // The anchor cannot send a header; its click handler downloads through the
+    // authenticated client, so neither preview token nor session JWT is in href.
     const downloadHref = download.getAttribute('href')
-    expect(downloadHref).toContain(`token=${PREVIEW_TOKEN}`)
+    expect(downloadHref).toContain('/api/student/resume/preview?download=1')
+    expect(downloadHref).not.toContain('token=')
     expect(downloadHref).not.toContain(SESSION_JWT)
 
     await user.click(screen.getByRole('button', { name: /view preview/i }))
@@ -315,6 +423,38 @@ describe('StudentProfile', () => {
     expect(screen.queryByDisplayValue('Ada Server')).not.toBeInTheDocument()
   })
 
+  it('restores the discarded draft when Cancel is clicked', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const nameInput = await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Grace Hopper')
+    expect(screen.getByDisplayValue('Grace Hopper')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+
+    // Cancel discards the edit: the disabled inputs show what was on screen
+    // before editing started, not the abandoned draft.
+    expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Grace Hopper')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('Ada Lovelace')).toBeDisabled()
+    expect(api.patch).not.toHaveBeenCalled()
+
+    // …and a later Save must persist the restored value, never the discarded one.
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
+        name: 'Ada Lovelace',
+        phone: '+911234567890',
+        location: 'Pune',
+      })
+    })
+  })
+
   it('dismisses the profile alert once the page retry succeeds', async () => {
     meQueue = [
       () =>
@@ -336,6 +476,26 @@ describe('StudentProfile', () => {
       expect(screen.queryByText('Your profile could not be loaded')).not.toBeInTheDocument()
     })
     expect(screen.queryByText('Identity service offline')).not.toBeInTheDocument()
+  })
+
+  it('treats a 404 wallet read as "no credits yet", not a failed balance', async () => {
+    // The shared loader maps this 404 to null. The profile must render the
+    // onboarding guidance, not the failure banner with a Retry that can only
+    // answer 404 again.
+    creditsQueue = [
+      () =>
+        Promise.reject({
+          response: { status: 404, data: { detail: 'Credit balance not found' } },
+        }),
+    ]
+
+    renderPage()
+
+    expect(
+      await screen.findByText('No credits yet — upload a resume to get started')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Could not load your credit balance')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
   })
 
   it('shows a credits error with a Retry instead of spinning forever', async () => {
@@ -361,5 +521,81 @@ describe('StudentProfile', () => {
     expect(
       api.get.mock.calls.filter(([url]) => url === '/api/credits/balance')
     ).toHaveLength(2)
+  })
+
+  it('keeps the saved location on screen after Save without a page reload', async () => {
+    const user = userEvent.setup()
+    // The real /auth/me has no `location`: it lives on the applicant row.
+    meResponse = { ...me, location: undefined }
+    resumePayload = { ...parsedResume, personal_info: { location: 'Pune' } }
+    api.patch.mockImplementation((url, payload) => {
+      // The server writes the city on the applicant row, which the resume read
+      // reports on the next GET.
+      resumePayload = {
+        ...resumePayload,
+        personal_info: { ...resumePayload.personal_info, location: payload.location },
+      }
+      meResponse = { ...meResponse, name: payload.name, phone: payload.phone }
+      return Promise.resolve({ data: { status: 'success' } })
+    })
+
+    renderPage()
+    expect(await screen.findByDisplayValue('Pune')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const locationInput = screen.getByLabelText('Location')
+    await user.clear(locationInput)
+    await user.type(locationInput, 'Chennai')
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
+        name: 'Ada Lovelace',
+        phone: '+911234567890',
+        location: 'Chennai',
+      })
+    })
+    expect(await screen.findByDisplayValue('Chennai')).toBeInTheDocument()
+    expect(screen.getByLabelText('Location').value).toBe('Chennai')
+
+    // A later background revalidation of the shared user entry must not bring
+    // back the pre-save value now that editing has ended.
+    act(() => {
+      invalidate(CACHE_KEYS.user)
+    })
+    await waitFor(() => {
+      expect(api.get.mock.calls.filter(([url]) => url === '/api/auth/me')).toHaveLength(3)
+    })
+    expect(screen.getByLabelText('Location').value).toBe('Chennai')
+  })
+
+  it('round-trips special characters as literal text, never &lt;…&gt;', async () => {
+    const user = userEvent.setup()
+    const malicious = '<img src=x onerror="window.__xss=1">'
+    meResponse = { ...me, name: malicious }
+
+    const { container } = renderPage()
+    const nameInput = await screen.findByLabelText('Full Name')
+    expect(nameInput.value).toBe(malicious)
+    expect(nameInput.value).not.toContain('&lt;')
+
+    // The server value is raw; React escaping must keep it inert in the DOM.
+    expect(container.querySelector('img[onerror]')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.clear(nameInput)
+    await user.type(nameInput, malicious)
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
+        name: malicious,
+        phone: '+911234567890',
+        location: 'Pune',
+      })
+    })
+    expect(screen.getByLabelText('Full Name').value).toBe(malicious)
+    expect(screen.getByLabelText('Full Name').value).not.toContain('&lt;')
+    expect(container.querySelector('img[onerror]')).toBeNull()
   })
 })

@@ -70,13 +70,13 @@ export default function VerifyCodePage() {
 
         <div className="surface-card p-6">
           {status === 'error' && (
-            <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-center space-x-2">
+            <div role="alert" className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-center space-x-2">
               <AlertTriangle className="w-5 h-5 text-rose-500 dark:text-rose-400" />
               <span className="text-rose-600 dark:text-rose-400 text-caption font-medium">{message}</span>
             </div>
           )}
           {status === 'success' && (
-            <div className="mb-4 p-3 bg-success/10 border border-success/20 rounded-card flex items-center space-x-2">
+            <div role="status" className="mb-4 p-3 bg-success/10 border border-success/20 rounded-card flex items-center space-x-2">
               <CheckCircle className="w-5 h-5 text-success" />
               <span className="text-success text-caption font-medium">{message}</span>
             </div>

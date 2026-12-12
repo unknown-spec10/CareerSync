@@ -47,8 +47,10 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
 
       // Check if user has required role
       if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
-        // Wrong role, redirect to appropriate dashboard
-        setRedirectPath(getDashboardPath(user.role, '/student/dashboard'))
+        // Wrong role: go to the role's own dashboard. A role with no portal
+        // resolves to the explicit no-portal screen (never a student route its
+        // guard would reject and leave blank).
+        setRedirectPath(getDashboardPath(user.role, '/no-portal'))
         setLoading(false)
         return
       }

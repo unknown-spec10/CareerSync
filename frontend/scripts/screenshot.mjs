@@ -85,11 +85,11 @@ const MOCKS = [
   ]}],
   [/\/api\/student\/applicant(?:\?.*)?$/, { id: 7, applicant_id: 'app_1', location_city: 'bengaluru', skills: ['React', 'TypeScript'] }],
   [/\/api\/student\/profile(?:\?.*)?$/, { personal_info: { name: 'Maya Chen', location: 'Bengaluru, India' }, display_name: 'Maya Chen', skills: ['React', 'TypeScript'] }],
-  [/\/api\/recommendations\/\d+/, { cooldown_active: false, job_recommendations: [
+  [/\/api\/recommendations\/\d+/, { cooldown_active: false, recommended: [
     { job: { ...JOB, id: 11 }, match_score: 0.91, scoring_breakdown: {} },
     { job: { ...JOB, id: 12, title: 'Platform Engineer', company: 'Globex' }, match_score: 0.74, scoring_breakdown: {} },
     { job: { ...JOB, id: 13, title: 'Fullstack Developer', company: 'Initech' }, match_score: 0.62, scoring_breakdown: {} },
-  ]}],
+  ], more_matches: [], more_total: 0, more_offset: 0, total: 3, recommended_count: 3 }],
   [/\/api\/jobs/, { jobs: [JOB, { ...JOB, id: 12, title: 'Platform Engineer', company: 'Globex' }, { ...JOB, id: 13, title: 'Fullstack Developer', company: 'Initech', location_city: 'Remote' }], total: 3 }],
   [/\/api\/job\/\d+(?:\?.*)?$/, { job: JOB, employer: { company_name: 'Acme Corp', location_city: 'Bengaluru' }, metadata: { tags: ['React', 'TypeScript'] }, already_applied: false }],
   [/\/api\/applicant\/app_1(?:\?.*)?$/, { parsed_data: {
@@ -102,7 +102,7 @@ const MOCKS = [
   }, flags: [] }],
   [/\/api\/interview\/history$/, []],
   [/\/api\/interview\/active-session$/, { data: null }],
-  [/\/api\/interview\/candidate-intelligence$/, { profile: {
+  [/\/api\/interview\/ai-guru$/, { profile: {
     sessions_count: 6,
     summary: 'Maya shows strong frontend fundamentals and uses concrete examples when discussing UI architecture.',
     last_updated: '2026-08-01T10:00:00Z',
@@ -178,7 +178,7 @@ const ROUTES = [
   ['interview-setup', '/dashboard/interview', 'student'],
   ['interview-session', '/dashboard/interview/sess-1', 'student'],
   ['interview-results', '/dashboard/interview/results/sess-1', 'student'],
-  ['candidate-intelligence', '/student/intelligence', 'student'],
+  ['ai-guru', '/student/ai-guru', 'student'],
   ['learning-paths', '/dashboard/learning-paths', 'student'],
   ['learning-path', '/dashboard/learning-path/lp1', 'student'],
   ['student-profile', '/student/profile', 'student'],

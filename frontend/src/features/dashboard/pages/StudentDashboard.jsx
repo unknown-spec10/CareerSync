@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -15,6 +15,9 @@ import Spinner from '../../../shared/components/Spinner'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
+import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
+import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { loadApplications } from '../../../shared/api/queries'
 
 export default function StudentDashboard() {
   const navigate = useNavigate()
@@ -23,7 +26,13 @@ export default function StudentDashboard() {
   // State
   const [applicantData, setApplicantData] = useState(null)
   const [studentProfile, setStudentProfile] = useState(null)
-  const [jobApplications, setJobApplications] = useState([])
+  // The application list is shared with the layout bell, the job board's
+  // Applied badges and the applications page — not a dashboard copy.
+  const {
+    data: applicationsData,
+    refetch: refetchApplications,
+  } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
+  const jobApplications = applicationsData ?? []
   const [recommendations, setRecommendations] = useState([])
   const [moreTotal, setMoreTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -38,26 +47,29 @@ export default function StudentDashboard() {
   const [applicantLoaded, setApplicantLoaded] = useState(false)
 
   // Upload State
-  const [uploadLoading, setUploadLoading] = useState(false)
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
 
   // Interview Stats
   const [completedInterviewsCount, setCompletedInterviewsCount] = useState(0)
 
-  const fetchAll = async () => {
+  const fetchAll = useCallback(async ({ showLoader = true } = {}) => {
     try {
-      setLoading(true)
+      if (showLoader) setLoading(true)
       const storedId = secureStorage.getItem('db_applicant_id')
       let profileId = storedId
 
       // Wave 1: independent reads fire together so one slow/failed call
-      // cannot delay the others (previously five sequential awaits).
+      // cannot delay the others (previously five sequential awaits). The
+      // applications read is the shared one: `refetchApplications()` joins an
+      // in-flight read from the shell (one request for the whole screen) and
+      // goes through the same normalisation and error policy as every other
+      // consumer.
       const ts = Date.now()
       const [applicantResult, studentProfileResult, appsResult, scorecardResult] = await Promise.allSettled([
         api.get(`/api/student/applicant?t=${ts}`),
         api.get(`/api/student/profile?t=${ts}`),
-        api.get(`/api/student/applications/jobs?t=${ts}`),
+        refetchApplications(),
         api.get(`/api/student/resume/scorecard?t=${ts}`),
       ])
 
@@ -72,7 +84,16 @@ export default function StudentDashboard() {
           secureStorage.setItem('db_applicant_id', String(profileId))
         }
       } else {
-        failures.push('your profile')
+        // 404 means "no applicant row yet" — a new account, not a failed
+        // read. Treat it as a successful empty read so the onboarding prompt
+        // shows instead of an error banner with a misleading Retry button.
+        const status = applicantResult.reason?.response?.status
+        if (status === 404) {
+          setApplicantData(null)
+          setApplicantLoaded(true)
+        } else {
+          failures.push('your profile')
+        }
       }
 
       if (studentProfileResult.status === 'fulfilled') {
@@ -81,9 +102,10 @@ export default function StudentDashboard() {
         failures.push('your resume details')
       }
 
-      if (appsResult.status === 'fulfilled') {
-        setJobApplications(appsResult.value.data?.applications || [])
-      } else {
+      // `refetch()` resolves the shared read's value: an array on success,
+      // `undefined` when the read failed (the failure is already recorded on
+      // the entry, with the same message policy as every other read).
+      if (!Array.isArray(appsResult.value)) {
         failures.push('your applications')
       }
 
@@ -102,17 +124,14 @@ export default function StudentDashboard() {
         const recTs = Date.now()
         const [recResult, interviewResult] = await Promise.allSettled([
           api.get(`/api/recommendations/${profileId}?t=${recTs}`),
-          api.get('/api/interview/history'),
+          api.get('/api/live-interview/history'),
         ])
 
         if (recResult.status === 'fulfilled') {
           const data = recResult.value.data || {}
-          // Presentation cut: `recommended` top slice plus the
-          // `more_matches` remainder; older responses carry only
-          // `job_recommendations`, used as-is for backward compatibility.
-          setRecommendations(
-            Array.isArray(data.recommended) ? data.recommended : (data.job_recommendations || [])
-          )
+          // Presentation cut: `recommended` top slice plus the paged
+          // `more_matches` remainder. The list is served once, never repeated.
+          setRecommendations(Array.isArray(data.recommended) ? data.recommended : [])
           setMoreTotal(data.more_total ?? (Array.isArray(data.more_matches) ? data.more_matches.length : 0))
         } else {
           failures.push('your recommendations')
@@ -120,7 +139,7 @@ export default function StudentDashboard() {
 
         if (interviewResult.status === 'fulfilled') {
           const sessions = interviewResult.value.data || []
-          const completed = sessions.filter(s => s.status?.toLowerCase() === 'completed').length
+          const completed = sessions.filter(s => ['completed', 'ready'].includes(s.status?.toLowerCase())).length
           setCompletedInterviewsCount(completed)
         } else {
           failures.push('your interview history')
@@ -135,63 +154,64 @@ export default function StudentDashboard() {
     } catch (err) {
       setLoadError(getApiError(err, 'The dashboard could not be loaded.'))
     } finally {
-      setLoading(false)
+      if (showLoader) setLoading(false)
     }
-  }
+  }, [refetchApplications])
 
   useEffect(() => {
     fetchAll()
-  }, [])
+  }, [fetchAll])
+
+  // Upload and queued-parse handling has one owner: the same hook the profile
+  // page uses. The dashboard adapts it to its own reads — the poll needs the
+  // resume payload, and a settled parse re-runs the dashboard's reads.
+  const resumeUpload = useResumeUpload({
+    refreshResume: async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+    refreshRecommendations: () => fetchAll({ showLoader: false }),
+  })
+  const { statusMessage, statusType } = resumeUpload.data
+  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
+
+  // A fresh open is a fresh attempt: the hook's last message and the previously
+  // picked File must not be re-offered (or re-uploaded) for the next one.
+  const openUploadForm = () => {
+    setSelectedResume(null)
+    setError(null)
+    resumeUpload.reset()
+    setShowUploadForm(true)
+  }
+
+  const closeUploadForm = () => {
+    setSelectedResume(null)
+    setError(null)
+    resumeUpload.reset()
+    setShowUploadForm(false)
+  }
 
   const handleFileUpload = async (e) => {
     e.preventDefault()
-    setUploadLoading(true)
     setError(null)
 
     if (!selectedResume) {
       setError('Please select a resume file')
-      setUploadLoading(false)
       return
     }
 
-    try {
-      const formData = new FormData()
-      formData.append('resume', selectedResume)
+    // Read the optional fields before the first await: React clears
+    // `currentTarget` once the submit handler yields.
+    const form = e.currentTarget
+    const fields = {}
+    const location = form.querySelector('input[name="location"]')?.value
+    const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
+    if (location) fields.location = location
+    if (jeeRank) fields.jee_rank = jeeRank
 
-      const form = e.currentTarget
-      const locationInput = form.querySelector('input[name="location"]')
-      const jeeRankInput = form.querySelector('input[name="jee_rank"]')
-
-      if (locationInput && locationInput.value) {
-        formData.append('location', locationInput.value)
-      }
-      if (jeeRankInput && jeeRankInput.value) {
-        formData.append('jee_rank', jeeRankInput.value)
-      }
-
-      const response = await api.post('/upload', formData, {
-        timeout: 120000
-      })
-
-      if (response.data.applicant_id) {
-        const parseRes = await api.post(`/parse/${response.data.applicant_id}`, null, {
-          timeout: 120000
-        })
-        toast.success('Resume uploaded and parsed successfully!')
-        setShowUploadForm(false)
-
-        const dbId = parseRes.data?.db_applicant_id
-        if (dbId) {
-          secureStorage.setItem('db_applicant_id', String(dbId))
-        }
-        fetchAll()
-      }
-    } catch (err) {
-      // The upload dialog renders this inline; a toast would duplicate it.
-      setError(getApiError(err, 'Upload or parsing failed.'))
-    } finally {
-      setUploadLoading(false)
-    }
+    // The hook closes the modal through `onParsed` only after the parse has
+    // settled; closing on the parse POST would claim success for a queued job.
+    await resumeUpload.upload(selectedResume, {
+      fields,
+      onParsed: closeUploadForm,
+    })
   }
 
   if (loading) {
@@ -306,7 +326,7 @@ export default function StudentDashboard() {
         </div>
         <div>
           <button type="button" 
-            onClick={() => setShowUploadForm(true)}
+            onClick={openUploadForm}
             className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2"
           >
             <Upload className="h-4 w-4 shrink-0" />
@@ -348,8 +368,8 @@ export default function StudentDashboard() {
             <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
               Upload your resume so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
             </p>
-            <button type="button" 
-              onClick={() => setShowUploadForm(true)} 
+            <button type="button"
+              onClick={openUploadForm}
               className="app-btn-primary"
             >
               Get Started
@@ -425,7 +445,7 @@ export default function StudentDashboard() {
                       Review Scorecard
                     </Link>
                     <Link
-                      to="/student/intelligence"
+                      to="/student/ai-guru"
                       className="px-4 py-2 text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 transition-colors font-body text-caption font-semibold flex items-center gap-1"
                     >
                       <Sparkles className="w-4 h-4 text-primary-600 dark:text-primary-400" />
@@ -559,7 +579,7 @@ export default function StudentDashboard() {
       {/* Upload Modal — a native <dialog> through the shared Modal primitive. */}
       <Modal
         isOpen={showUploadForm}
-        onClose={() => setShowUploadForm(false)}
+        onClose={closeUploadForm}
         size="md"
         title="Upload Resume"
       >
@@ -572,14 +592,28 @@ export default function StudentDashboard() {
               {error}
             </div>
           )}
+          {statusMessage && (
+            <div
+              role={statusType === 'error' ? 'alert' : 'status'}
+              className={`rounded-card border p-3 text-caption font-semibold ${
+                statusType === 'success'
+                  ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300'
+                  : statusType === 'error'
+                    ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20'
+                    : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300'
+              }`}
+            >
+              {statusMessage}
+            </div>
+          )}
           <div>
-            <label htmlFor="resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX)</label>
+            <label htmlFor="resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
             <input 
               id="resume-file"
               type="file" 
               name="resume" 
               required 
-              accept=".pdf,.docx"
+              accept=".pdf,.docx,.txt"
               className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
               onChange={(e) => setSelectedResume(e.target.files[0])}
             />
@@ -597,11 +631,11 @@ export default function StudentDashboard() {
           <button 
             type="submit" 
             className="app-btn-primary w-full" 
-            disabled={uploadLoading}
-            aria-busy={uploadLoading}
+            disabled={uploadBusy}
+            aria-busy={uploadBusy}
           >
-            {uploadLoading ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
-            <span>Upload &amp; Process</span>
+            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
           </button>
         </form>
       </Modal>

@@ -78,7 +78,20 @@ export default function ResultsPage() {
   // Flags may be returned at top-level or inside parsed_data depending on backend.
   const flags = data?.flags || parsed.flags || data?.parse_flags || []
   const needsReview = data?.needs_review || parsed.needs_review || false
-  const llm_confidence = parsed.llm_confidence ?? data?.llm_confidence ?? 0
+  // The applicant read reports `overall_confidence` inside `parsed_data` (and
+  // `per_section_confidence` at the top level); it has no `llm_confidence`.
+  // The old key is kept only for nav-state payloads from the parse flow. A
+  // missing value is "not available" — never a fabricated 0%.
+  const rawConfidence =
+    parsed.overall_confidence ??
+    data?.overall_confidence ??
+    parsed.llm_confidence ??
+    data?.llm_confidence ??
+    null
+  const confidence =
+    typeof rawConfidence === 'number' && Number.isFinite(rawConfidence) && rawConfidence >= 0 && rawConfidence <= 1
+      ? `${(rawConfidence * 100).toFixed(0)}%`
+      : null
 
   return (
     <div className="relative pb-8">
@@ -211,9 +224,11 @@ export default function ResultsPage() {
               </div>
               <div className="text-center">
                 <div className="font-display text-display-lg font-bold text-primary-400 mb-2">
-                  {((llm_confidence || 0) * 100).toFixed(0)}%
+                  {confidence ?? '—'}
                 </div>
-                <p className="text-caption text-ink-muted">Overall Accuracy</p>
+                <p className="text-caption text-ink-muted">
+                  {confidence ? 'Overall Accuracy' : 'Not available'}
+                </p>
               </div>
             </motion.div>
           </div>

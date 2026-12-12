@@ -254,7 +254,7 @@ describe('AdminUsersPage', () => {
     expect(within(drawer).getAllByText('+25').length).toBeGreaterThan(0)
   })
 
-  it('disables the adjustment form when no applicant credit account can be resolved', async () => {
+  it('disables the adjustment form when no applicant profile can be resolved', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
         return Promise.resolve({ data: { users: [alice], total: 1 } })
@@ -271,8 +271,95 @@ describe('AdminUsersPage', () => {
 
     const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
     expect(
-      await within(drawer).findByText(/no credit account activity was found/i)
+      await within(drawer).findByText(/no applicant profile was found/i)
     ).toBeInTheDocument()
     expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeDisabled()
+    expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('Not resolved')
+  })
+
+  it('grants a first balance using the applicant id resolved from the user id', async () => {
+    // L8: no prior transaction exists, so the only source of the applicant id
+    // is the `applicant_id` the admin users list resolved server-side.
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/users') {
+        return Promise.resolve({
+          data: { users: [{ ...alice, applicant_id: 7 }], total: 1 },
+        })
+      }
+      if (url === '/api/admin/credits/transactions') {
+        return Promise.resolve({ data: { transactions: [], total: 0 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({
+      data: { applicant_id: 7, current_credits: 85, transaction: creditTransaction },
+    })
+
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    await waitFor(() => {
+      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+    })
+    expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
+    expect(within(drawer).queryByText(/no applicant profile was found/i)).toBeNull()
+
+    await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
+    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'First balance grant')
+    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/admin/credits/adjust', {
+        applicant_id: 7,
+        amount: 25,
+        reason: 'First balance grant',
+      })
+    })
+  })
+
+  it('reports an invalid credit adjustment inline and keeps the drawer open', async () => {
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    await waitFor(() => {
+      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+    })
+    await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '0')
+    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Goodwill credit for user')
+    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+
+    // The toast popover is deferred while the native drawer dialog is open, so
+    // the validation message has to be inside that dialog.
+    const alert = await within(drawer).findByRole('alert')
+    expect(alert).toHaveTextContent('Enter a non-zero whole number of credits.')
+    expect(alert.closest('[popover]')).toBeNull()
+    expect(drawer).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the backend credit-adjustment failure inline in the open drawer', async () => {
+    api.post.mockRejectedValueOnce({
+      response: { status: 402, data: { detail: 'Credit ledger is locked' } },
+    })
+
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    await waitFor(() => {
+      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+    })
+    await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
+    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Goodwill credit for user')
+    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+
+    const alert = await within(drawer).findByRole('alert')
+    expect(alert).toHaveTextContent('Credit ledger is locked')
+    expect(drawer).toBeInTheDocument()
   })
 })

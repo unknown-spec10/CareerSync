@@ -21,12 +21,38 @@ const DEFAULT_RETRY_CONFIG = {
 const IDEMPOTENT_METHODS = ['get', 'head', 'options']
 
 /**
+ * Request outcomes the UI has already answered: a cancelled read (the user
+ * navigated, a page superseded its own fetch) and a 4xx whose message the
+ * caller renders inline. Neither is an incident, so neither belongs at
+ * `console.error` level or in a retry loop. Network failures and 5xx are not
+ * in this set — those stay logged and, where safe, retried.
+ */
+export const isRequestAborted = (error) => {
+  if (!error) return false
+  if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return true
+  return error.config?.signal?.aborted === true ||
+    error.response?.config?.signal?.aborted === true
+}
+
+export const isHandledClientError = (error) => {
+  const status = Number(error?.response?.status)
+  return isRequestAborted(error) || (status >= 400 && status < 500)
+}
+
+/** Log a failure at the level its handling deserves, keeping the user-facing error intact. */
+export const logApiFailure = (label, error) => {
+  if (isHandledClientError(error)) console.warn(label, error)
+  else console.error(label, error)
+}
+
+/**
  * A retry must not be able to duplicate a write.
  * - idempotent methods: always eligible
  * - 429: the request was rejected before processing, so any method is safe
  * - anything else: only with an explicit `retryable: true` on the request config
  */
 export const mayRetryRequest = (config = {}, error) => {
+  if (config.noRetry === true) return false
   const method = String(config.method || 'get').toLowerCase()
   if (IDEMPOTENT_METHODS.includes(method)) return true
   if (config.retryable === true) return true
@@ -45,6 +71,10 @@ const calculateDelay = (attempt, config) => {
  * Determine if error is retryable
  */
 const isRetryable = (error, config) => {
+  // A cancellation is a deliberate outcome, never a transient failure — even
+  // on a GET or a request that opted into write retries.
+  if (isRequestAborted(error)) return false
+
   // Network errors
   if (!error.response && error.code) {
     return config.retryableErrors.includes(error.code)

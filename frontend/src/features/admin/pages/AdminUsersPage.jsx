@@ -63,6 +63,9 @@ export default function AdminUsersPage() {
   const [adjustAmount, setAdjustAmount] = useState('')
   const [adjustReason, setAdjustReason] = useState('')
   const [adjusting, setAdjusting] = useState(false)
+  // A toast is deferred while the native drawer <dialog> is open, so credit
+  // adjustment errors must be spoken inside the drawer itself.
+  const [adjustError, setAdjustError] = useState('')
   const [lastAdjustment, setLastAdjustment] = useState(null)
   const drawerRequestRef = useRef(0)
 
@@ -123,6 +126,7 @@ export default function AdminUsersPage() {
     setDrawerUser(null)
     setLastAdjustment(null)
     setDrawerError('')
+    setAdjustError('')
     setAdjustAmount('')
     setAdjustReason('')
   }, [])
@@ -138,6 +142,7 @@ export default function AdminUsersPage() {
     setDrawerApplicantId(null)
     setDrawerBalance(null)
     setDrawerError('')
+    setAdjustError('')
     setLastAdjustment(null)
     setAdjustAmount('')
     setAdjustReason('')
@@ -151,8 +156,13 @@ export default function AdminUsersPage() {
       if (requestId !== drawerRequestRef.current) return
       const transactions = data?.transactions || []
       setDrawerTransactions(transactions)
+      // A user with no prior ledger row has nothing to derive an applicant id
+      // from. The users list carries the id resolved by latest_applicant_for_user,
+      // so the very first balance grant is possible too.
       setDrawerApplicantId(
-        transactions.find((tx) => tx.applicant_id != null)?.applicant_id ?? null
+        transactions.find((tx) => tx.applicant_id != null)?.applicant_id ??
+          user.applicant_id ??
+          null
       )
       setDrawerBalance(transactions[0]?.balance_after ?? null)
     } catch (err) {
@@ -171,15 +181,18 @@ export default function AdminUsersPage() {
     const amount = Number(adjustAmount)
     const reason = adjustReason.trim()
 
+    // Never close the drawer on a validation failure: the only visible error
+    // channel while a dialog owns the top layer is this inline alert.
     if (!Number.isInteger(amount) || amount === 0) {
-      showError('Enter a non-zero whole number of credits.')
+      setAdjustError('Enter a non-zero whole number of credits.')
       return
     }
     if (reason.length < 10) {
-      showError('Add a reason of at least 10 characters for the audit trail.')
+      setAdjustError('Add a reason of at least 10 characters for the audit trail.')
       return
     }
 
+    setAdjustError('')
     setAdjusting(true)
     const before = drawerBalance
     try {
@@ -207,7 +220,7 @@ export default function AdminUsersPage() {
       setAdjustAmount('')
       setAdjustReason('')
     } catch (err) {
-      showError(getApiError(err, 'Unable to adjust credits for this user'))
+      setAdjustError(getApiError(err, 'Unable to adjust credits for this user'))
     } finally {
       setAdjusting(false)
     }
@@ -459,8 +472,14 @@ export default function AdminUsersPage() {
                     <>
                       {!drawerApplicantId && (
                         <div className="mt-4 rounded-card border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-                          No credit account activity was found for this user, so an applicant id cannot be resolved.
-                          Adjustments unlock after the student has an initial credit transaction.
+                          No applicant profile was found for this user, so an applicant id cannot be resolved.
+                          Credit adjustments require a linked applicant profile.
+                        </div>
+                      )}
+                      {adjustError && (
+                        <div className={`mt-4 ${errorBannerClass}`} role="alert">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{adjustError}</span>
                         </div>
                       )}
                       <form onSubmit={handleAdjustCredits} className="mt-4 space-y-3">

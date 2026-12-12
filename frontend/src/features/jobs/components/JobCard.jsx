@@ -1,6 +1,5 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import SafeMarkdown from '../../../shared/components/SafeMarkdown'
 import {
   Briefcase,
   MapPin,
@@ -13,35 +12,7 @@ import {
   Check
 } from 'lucide-react'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
-
-// Markdown renderers shared by the card body and the job-details modal.
-export const jobMarkdownComponents = {
-  h1: ({ children }) => <h1 className="text-sm font-bold text-ink mb-2">{children}</h1>,
-  h2: ({ children }) => <h2 className="text-sm font-bold text-ink mb-2">{children}</h2>,
-  h3: ({ children }) => <h3 className="text-sm font-semibold text-ink mb-1.5">{children}</h3>,
-  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed text-inherit">{children}</p>,
-  ul: ({ children }) => <ul className="mb-2 ml-4 space-y-1 list-disc text-inherit">{children}</ul>,
-  ol: ({ children }) => <ol className="mb-2 ml-4 space-y-1 list-decimal text-inherit">{children}</ol>,
-  li: ({ children }) => <li className="leading-relaxed pl-1">{children}</li>,
-  strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
-  code: ({ inline, children }) => {
-    if (inline) {
-      return <code className="bg-surface-sunken text-primary-700 dark:text-primary-300 px-1.5 py-0.5 rounded-card border border-hairline font-mono text-[10px]">{children}</code>
-    }
-
-    return (
-      <pre className="bg-slate-900 text-slate-100 p-3 rounded-card overflow-x-auto text-[10px] leading-relaxed border border-slate-800 mb-2">
-        <code>{children}</code>
-      </pre>
-    )
-  },
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300 underline font-semibold">
-      {children}
-    </a>
-  ),
-  blockquote: ({ children }) => <blockquote className="border-l-4 border-primary-200 dark:border-primary-800 pl-3 italic text-ink-muted mb-2">{children}</blockquote>,
-}
+import JobDescription from './JobDescription'
 
 const JobCard = React.memo(({
   job,
@@ -174,9 +145,7 @@ const JobCard = React.memo(({
 
       {job.description && (
         <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline line-clamp-4 overflow-hidden">
-          <SafeMarkdown components={jobMarkdownComponents}>
-            {job.description}
-          </SafeMarkdown>
+          <JobDescription>{job.description}</JobDescription>
         </div>
       )}
 

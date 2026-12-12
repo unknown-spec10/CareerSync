@@ -1,51 +1,37 @@
-import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import {
   ArrowRight, Sparkles, Shield, CheckCircle, Brain,
-  Compass, Target, Zap, Check
+  Compass, Target, Check
 } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
 
-const EASE = [0.22, 1, 0.36, 1]
-
+// Entrance motion is CSS (`.app-reveal` in app/index.css) so this entry-chunk
+// component does not pay for a JS animation runtime. The delay is staggered
+// through a custom property, and reduced motion skips the animation entirely.
 function Reveal({ children, delay = 0, className = '' }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 18 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-80px' }}
-      transition={{ duration: 0.6, delay, ease: EASE }}
-      className={className}
+    <div
+      className={`app-reveal ${className}`.trim()}
+      style={{ '--reveal-delay': `${Math.round(delay * 1000)}ms` }}
     >
       {children}
-    </motion.div>
+    </div>
   )
 }
 
 export default function Hero() {
   const navigate = useNavigate()
-  const [emailInput, setEmailInput] = useState('')
 
-  const handleGetStarted = () => {
+  const isSignedIn = () => {
     const token = secureStorage.getItem('token')
     const user = secureStorage.getItem('user')
-
-    if (token && user?.role) {
-      navigate('/dashboard')
-    } else {
-      navigate('/register')
-    }
+    return Boolean(token && user?.role)
   }
 
-  const handleEarlyAccess = (e) => {
-    e.preventDefault()
-    if (emailInput.trim()) {
-      navigate(`/register?email=${encodeURIComponent(emailInput.trim())}`)
-    } else {
-      navigate('/register')
-    }
+  const handleGetStarted = () => {
+    navigate(isSignedIn() ? '/dashboard' : '/register')
   }
+
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-canvas pt-16 font-body transition-colors duration-300">
@@ -57,12 +43,7 @@ export default function Hero() {
       {/* --- HERO SECTION --- */}
       <section className="landing-shell relative z-10 grid grid-cols-1 items-center gap-14 pb-16 pt-14 sm:pt-20 lg:grid-cols-12 lg:gap-10 lg:pb-24 lg:pt-28">
         {/* Left Column: Headline */}
-        <motion.div
-          initial={{ opacity: 0, y: 22 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, ease: EASE }}
-          className="space-y-6 text-left lg:col-span-7"
-        >
+        <div className="app-reveal space-y-6 text-left lg:col-span-7">
           {/* Tag Pill */}
           <div className="inline-flex items-center gap-2 rounded-pill border border-hairline bg-surface-raised px-3.5 py-1.5 shadow-soft-xs">
             <Sparkles className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
@@ -95,14 +76,12 @@ export default function Hero() {
               <span>View Demo</span>
             </button>
           </div>
-        </motion.div>
+        </div>
 
         {/* Right Column: Hero Mockup Widget */}
-        <motion.div
-          initial={{ opacity: 0, y: 28 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.75, delay: 0.12, ease: EASE }}
-          className="relative mx-auto w-full max-w-sm lg:col-span-5 lg:ml-auto lg:mr-0"
+        <div
+          className="app-reveal relative mx-auto w-full max-w-sm lg:col-span-5 lg:ml-auto lg:mr-0"
+          style={{ '--reveal-delay': '120ms' }}
         >
           <div className="absolute inset-0 rounded-hero bg-gradient-to-br from-primary-500/15 via-transparent to-indigo-500/15 blur-2xl" />
 
@@ -159,7 +138,7 @@ export default function Hero() {
               <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-ink-muted">Resume Verified</span>
             </div>
           </div>
-        </motion.div>
+        </div>
       </section>
 
       {/* --- FEATURES SECTION --- */}
@@ -323,17 +302,14 @@ export default function Hero() {
                   </p>
                   <p className="text-caption font-medium text-ink-subtle">The default account in this demo.</p>
                   <ul className="space-y-2.5 pt-2 text-caption font-medium text-ink-muted">
-                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 10 credits — a full mock interview</li>
+                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5–15 credits by question count (default 10)</li>
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 10 credits — a learning path</li>
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5 credits — refreshing recommendations inside the cooldown</li>
                   </ul>
                 </div>
-                <button type="button"
-                  onClick={handleGetStarted}
-                  className="mt-7 w-full rounded-pill border border-hairline bg-surface-raised px-4 py-3 text-caption font-bold text-ink shadow-soft-xs transition-colors duration-300 hover:border-hairline-strong hover:bg-surface-sunken"
-                >
-                  Create free account
-                </button>
+                <p className="mt-7 text-caption font-medium text-ink-subtle">
+                  Included with the free demo — no sign-up here. Use Get Started Free above.
+                </p>
               </div>
             </Reveal>
 
@@ -353,12 +329,9 @@ export default function Hero() {
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-white" /> Switching to Pro tops your balance up to 300 right away</li>
                   </ul>
                 </div>
-                <button type="button"
-                  onClick={handleGetStarted}
-                  className="relative mt-7 w-full rounded-pill bg-primary-100 px-4 py-3 text-caption font-bold text-primary-800 shadow-soft-xs transition-colors duration-300 hover:bg-primary-200 dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
-                >
-                  Try Pro (demo)
-                </button>
+                <p className="relative mt-7 text-caption font-medium text-primary-100">
+                  Pro is a free toggle after you enter. Use Get Started Free above.
+                </p>
               </div>
             </Reveal>
           </div>
@@ -384,23 +357,9 @@ export default function Hero() {
                 Explore the full demo: resume parsing, job matching, mock interviews and learning paths, all on a seeded dataset.
               </p>
 
-              <form onSubmit={handleEarlyAccess} className="mx-auto flex max-w-md flex-col items-center justify-center gap-3 pt-2 sm:flex-row">
-                <input
-                  type="email"
-                  placeholder="Enter your email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full rounded-pill border border-white/15 bg-black/25 px-5 py-3.5 text-sm text-white shadow-soft-xs outline-none transition-all placeholder:text-white/50 focus:border-primary-300 focus:ring-2 focus:ring-primary-300/30"
-                  required
-                />
-                <button
-                  type="submit"
-                  className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-pill bg-primary-100 px-6 py-3.5 text-sm font-bold text-primary-800 shadow-soft-sm transition-colors duration-300 hover:bg-primary-200 sm:w-auto dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
-                >
-                  <Zap className="h-4 w-4 fill-current" />
-                  <span>Create account</span>
-                </button>
-              </form>
+              <p className="mx-auto max-w-md text-caption font-medium text-white/75">
+                Use <strong className="font-semibold text-white">Get Started Free</strong> above to enter the demo.
+              </p>
 
               <p className="text-caption font-medium text-white/55">
                 Demo build — free to use, with no payments and no card details.

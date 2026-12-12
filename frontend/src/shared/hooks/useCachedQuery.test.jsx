@@ -100,6 +100,53 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the last good value when a revalidation after invalidate fails', async () => {
+    const failure = new Error('revalidation down')
+    let fail = false
+    const fetcher = vi.fn(() =>
+      fail ? Promise.reject(failure) : Promise.resolve({ current_credits: 60 })
+    )
+    const { result } = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
+    await waitFor(() => expect(result.current.data).toEqual({ current_credits: 60 }))
+
+    fail = true
+    act(() => invalidate(KEY))
+    await waitFor(() => expect(result.current.error).toBe(failure))
+
+    // A failed re-read never blanks a value the user already had, and it is not
+    // a first-load spinner: the banner can sit above the stale balance.
+    expect(result.current.data).toEqual({ current_credits: 60 })
+    expect(result.current.loading).toBe(false)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a stale in-flight read that lands after invalidate replaces it', async () => {
+    const first = deferred()
+    const fetcher = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ current_credits: 300, source: 'read-2' })
+
+    const { result } = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+    expect(result.current.data).toBeUndefined()
+
+    // The mutation invalidates while read 1 is still pending; the replacement
+    // read resolves with the new value before the old one answers.
+    act(() => invalidate(KEY))
+    await waitFor(() =>
+      expect(result.current.data).toEqual({ current_credits: 300, source: 'read-2' })
+    )
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      first.resolve({ current_credits: 60, source: 'read-1' })
+      await first.promise
+    })
+
+    expect(result.current.data).toEqual({ current_credits: 300, source: 'read-2' })
+  })
+
   it('retries a failed key through refetch() and recovers', async () => {
     const fetcher = vi
       .fn()
@@ -196,6 +243,9 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
   it('exports one registry for the shared keys and their TTLs', () => {
     expect(CACHE_KEYS.user).toEqual({ key: 'user', ttlMs: 5 * 60_000 })
     expect(CACHE_KEYS.credits).toEqual({ key: 'credits', ttlMs: 30_000 })
+    // One entry for the student's tracked applications; writes invalidate it,
+    // so the minute is a backstop for a change made in another tab/device.
+    expect(CACHE_KEYS.applications).toEqual({ key: 'applications', ttlMs: 60_000 })
   })
 
   it('takes a registry entry as the key and applies the registry TTL', async () => {

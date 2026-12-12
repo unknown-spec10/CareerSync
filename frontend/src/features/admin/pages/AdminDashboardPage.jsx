@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ export default function AdminDashboardPage() {
   const [audit, setAudit] = useState({ logs: [], total: 0 })
   const [config, setConfig] = useState([])
   const [configLoaded, setConfigLoaded] = useState(false)
+  const [configLoading, setConfigLoading] = useState(false)
   const [auditPage, setAuditPage] = useState(0)
   const [auditLoading, setAuditLoading] = useState(false)
   const [tab, setTab] = useState('audit')
@@ -45,19 +46,42 @@ export default function AdminDashboardPage() {
   const [loadError, setLoadError] = useState('')
   const [auditError, setAuditError] = useState('')
   const [configError, setConfigError] = useState('')
+  // The configuration panel is a read-only reference the console lands beside,
+  // not on: it is read when its tab is opened, once, and refreshed only after
+  // that. A ref (not state) so a request does not re-trigger its own effect.
+  const configRequestedRef = useRef(false)
+
+  const loadConfig = useCallback(async () => {
+    configRequestedRef.current = true
+    setConfigLoading(true)
+    setConfigError('')
+    try {
+      const data = await getAdminConfig()
+      setConfig(data?.config || [])
+      setConfigLoaded(true)
+    } catch (err) {
+      setConfig([])
+      setConfigLoaded(false)
+      setConfigError(getApiError(err, 'Unable to load configuration'))
+    } finally {
+      setConfigLoading(false)
+    }
+  }, [])
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
     setLoadError('')
     setAuditError('')
-    setConfigError('')
 
-    // One concurrent wave: overview + first audit page + config. allSettled so
-    // one failed tab never blanks the whole console.
-    const [overviewResult, auditResult, configResult] = await Promise.allSettled([
+    // Two independent reads: overview + first audit page. allSettled keeps a
+    // failed overview from hiding an audit log that loaded successfully (and
+    // the other way round); each section owns its own error channel below.
+    // The configuration panel is read on first use (and re-read here only once
+    // it has been loaded), so mounting the console does not spend a request on
+    // a panel nobody opened.
+    const [overviewResult, auditResult] = await Promise.allSettled([
       getAdminOverview(),
       getAdminAuditLogs({ skip: 0, limit: AUDIT_PAGE_SIZE }),
-      getAdminConfig(),
     ])
 
     if (overviewResult.status === 'fulfilled') {
@@ -80,21 +104,21 @@ export default function AdminDashboardPage() {
       setAuditError(getApiError(auditResult.reason, 'Unable to load audit logs'))
     }
 
-    if (configResult.status === 'fulfilled') {
-      setConfig(configResult.value?.config || [])
-      setConfigLoaded(true)
-    } else {
-      setConfig([])
-      setConfigLoaded(false)
-      setConfigError(getApiError(configResult.reason, 'Unable to load configuration'))
-    }
+    if (configRequestedRef.current) await loadConfig()
 
     setLoading(false)
-  }, [])
+  }, [loadConfig])
 
   useEffect(() => {
     loadDashboard()
   }, [loadDashboard])
+
+  // The config tab owns its own read: the first time it is opened, and never
+  // again unless the panel's Retry or the page Refresh asks.
+  useEffect(() => {
+    if (tab !== 'config' || configRequestedRef.current) return
+    loadConfig()
+  }, [tab, loadConfig])
 
   const changeAuditPage = async (nextPage) => {
     if (nextPage < 0) return
@@ -159,8 +183,7 @@ export default function AdminDashboardPage() {
           )}
 
           {overview && (
-            <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <AdminStatCard
                   label="Total users"
                   value={overview.users_total ?? 0}
@@ -189,11 +212,12 @@ export default function AdminDashboardPage() {
                   tone={pendingJobs > 0 ? 'amber' : 'emerald'}
                 />
               </div>
+            )}
 
               <Link
                 to="/admin/jobs"
                 className={`group mt-6 flex flex-col gap-3 rounded-card border p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                  pendingJobs > 0
+                  !overview || pendingJobs > 0
                     ? 'border-amber-200 bg-amber-50 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15'
                     : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100/70 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/15'
                 }`}
@@ -201,12 +225,12 @@ export default function AdminDashboardPage() {
                 <div className="flex items-start gap-3">
                   <span
                     className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-card ${
-                      pendingJobs > 0
+                      !overview || pendingJobs > 0
                         ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
                         : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                     }`}
                   >
-                    {pendingJobs > 0 ? (
+                    {!overview || pendingJobs > 0 ? (
                       <AlertTriangle className="h-5 w-5" aria-hidden="true" />
                     ) : (
                       <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
@@ -214,12 +238,16 @@ export default function AdminDashboardPage() {
                   </span>
                   <div>
                     <p className="text-body font-semibold text-ink">
-                      {pendingJobs > 0
-                        ? `${pendingJobs} job request${pendingJobs === 1 ? '' : 's'} awaiting moderation`
-                        : 'Moderation queue is clear'}
+                      {!overview
+                        ? 'Moderation queue status unavailable'
+                        : pendingJobs > 0
+                          ? `${pendingJobs} job request${pendingJobs === 1 ? '' : 's'} awaiting moderation`
+                          : 'Moderation queue is clear'}
                     </p>
                     <p className="mt-0.5 text-caption text-ink-muted">
-                      Approve or reject pending listings from the jobs moderation queue.
+                      {overview
+                        ? 'Approve or reject pending listings from the jobs moderation queue.'
+                        : 'The overview could not be loaded; open the queue to review pending listings.'}
                     </p>
                   </div>
                 </div>
@@ -237,7 +265,11 @@ export default function AdminDashboardPage() {
                       Recent activity
                     </h2>
                   </div>
-                  {recentActivity.length === 0 ? (
+                  {loadError ? (
+                    <p className="text-caption text-ink-muted">
+                      Recent activity unavailable because the overview could not be loaded.
+                    </p>
+                  ) : recentActivity.length === 0 ? (
                     <EmptyState
                       icon={ScrollText}
                       title="No activity recorded yet"
@@ -275,10 +307,10 @@ export default function AdminDashboardPage() {
                   </div>
                   <dl className="space-y-3 text-caption">
                     {[
-                      ['Accounts', creditTotals.accounts ?? 0],
-                      ['Credits in circulation', creditTotals.current_credits ?? 0],
-                      ['Lifetime earned', creditTotals.total_earned ?? 0],
-                      ['Lifetime spent', creditTotals.total_spent ?? 0],
+                      ['Accounts', overview ? (creditTotals.accounts ?? 0) : '—'],
+                      ['Credits in circulation', overview ? (creditTotals.current_credits ?? 0) : '—'],
+                      ['Lifetime earned', overview ? (creditTotals.total_earned ?? 0) : '—'],
+                      ['Lifetime spent', overview ? (creditTotals.total_spent ?? 0) : '—'],
                     ].map(([label, value]) => (
                       <div key={label} className="flex items-center justify-between gap-3">
                         <dt className="text-ink-muted">{label}</dt>
@@ -427,10 +459,16 @@ export default function AdminDashboardPage() {
                             <p className="font-semibold">Configuration unavailable</p>
                             <p className="mt-0.5 text-[11px]">{configError}</p>
                           </div>
-                          <button type="button" onClick={loadDashboard} className="app-btn-secondary app-btn-sm">
+                          <button type="button" onClick={loadConfig} className="app-btn-secondary app-btn-sm">
                             Retry
                           </button>
                         </div>
+                      </div>
+                    ) : configLoading ? (
+                      // A pending read is not an empty configuration either: the
+                      // table replaces this notice when the payload arrives.
+                      <div className="p-4" role="status" aria-live="polite">
+                        <p className="text-caption text-ink-muted">Loading configuration…</p>
                       </div>
                     ) : !configLoaded || config.length === 0 ? (
                       <EmptyState
@@ -485,8 +523,6 @@ export default function AdminDashboardPage() {
                   </div>
                 )}
               </section>
-            </>
-          )}
         </>
       )}
     </div>

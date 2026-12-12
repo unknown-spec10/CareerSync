@@ -28,6 +28,7 @@ const RegisterPage = lazy(() => import('../features/auth/pages/RegisterPage'))
 const VerifyCodePage = lazy(() => import('../features/auth/pages/VerifyCodePage'))
 const ForgotPasswordPage = lazy(() => import('../features/auth/pages/ForgotPasswordPage'))
 const ResetPasswordPage = lazy(() => import('../features/auth/pages/ResetPasswordPage'))
+const NoPortalPage = lazy(() => import('../features/auth/pages/NoPortalPage'))
 const StudentDashboard = lazy(() => import('../features/dashboard/pages/StudentDashboard'))
 const StudentProfile = lazy(() => import('../features/profile/pages/StudentProfile'))
 const AiGuruPage = lazy(() => import('../features/interview/pages/AiGuruPage'))
@@ -108,6 +109,17 @@ function AppContent() {
           <Route path="/resend-verification" element={<Navigate to="/verify-code" replace />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          {/* A signed-in role with no portal (e.g. employer) lands here instead
+              of a student route its guard would reject. Any authenticated role
+              may see it; the page explains the gap and offers sign-out. */}
+          <Route
+            path="/no-portal"
+            element={
+              <ProtectedRoute>
+                <NoPortalPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/job/:jobId" element={<JobDetailsPage />} />
 
@@ -300,9 +312,11 @@ function App() {
 
   return (
     <ErrorBoundary>
-      {/* framer-motion animations honour the OS "reduce motion" setting here,
-          so every motion.* component in the app respects it without each site
-          having to opt in. */}
+      {/* `MotionConfig` is the config-only export (~0.6 kB raw); importing it
+          here does not pull the `motion.*` runtime into the entry chunk — that
+          stays in the shared chunk the lazily loaded pages pull in. It keeps
+          `reducedMotion="user"` global, so every lazy page honours the OS
+          preference, while the shell itself animates in CSS (app/index.css). */}
       <MotionConfig reducedMotion="user">
         <Router>
           <AppContent />

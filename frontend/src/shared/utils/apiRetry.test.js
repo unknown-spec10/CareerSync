@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import axios from 'axios'
-import { retryRequest, makeRetryable, mayRetryRequest } from './apiRetry'
+import {
+  retryRequest,
+  makeRetryable,
+  mayRetryRequest,
+  isRequestAborted,
+  isHandledClientError,
+  logApiFailure,
+} from './apiRetry'
 
 const httpError = (status) => {
   const error = new Error(`HTTP ${status}`)
@@ -25,6 +32,12 @@ describe('mayRetryRequest — a retry must never duplicate a write', () => {
 
   it('allows a 429 for any method — the request was not processed', () => {
     expect(mayRetryRequest({ method: 'post' }, httpError(429))).toBe(true)
+  })
+
+  it('honours an explicit noRetry opt-out even for a 429', () => {
+    // POST /interview/start is paid: a rate-limit retry only changes the toast.
+    expect(mayRetryRequest({ method: 'post', noRetry: true }, httpError(429))).toBe(false)
+    expect(mayRetryRequest({ method: 'get', noRetry: true }, httpError(500))).toBe(false)
   })
 
   it('honours an explicit opt-in for a server-idempotent write', () => {
@@ -134,5 +147,81 @@ describe('retryRequest', () => {
     await expect(promise).rejects.toBe(err)
     // initial attempt + 2 retries
     expect(fn).toHaveBeenCalledTimes(3)
+  })
+
+  it('never retries an aborted read, even when the request opted into retries', async () => {
+    const err = Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    const fn = vi.fn().mockRejectedValue(err)
+
+    await expect(retryRequest(fn, { retryable: true, initialDelay: 1 })).rejects.toBe(err)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('handled client errors — error level and retry classification', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('recognises every axios cancellation shape', () => {
+    expect(isRequestAborted({ code: 'ERR_CANCELED' })).toBe(true)
+    expect(isRequestAborted({ name: 'CanceledError' })).toBe(true)
+    expect(isRequestAborted({ config: { signal: { aborted: true } } })).toBe(true)
+    expect(isRequestAborted(httpError(500))).toBe(false)
+  })
+
+  it('treats 4xx and aborts as handled but leaves 5xx and network failures as incidents', () => {
+    for (const status of [402, 404, 429]) {
+      expect(isHandledClientError(httpError(status))).toBe(true)
+    }
+    expect(isHandledClientError({ code: 'ERR_CANCELED' })).toBe(true)
+    expect(isHandledClientError(httpError(500))).toBe(false)
+    expect(isHandledClientError({ code: 'ECONNABORTED' })).toBe(false)
+  })
+
+  it('logs handled failures at warn and genuine failures at error', () => {
+    logApiFailure('read failed', httpError(404))
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalledWith('read failed', expect.anything())
+
+    console.warn.mockClear()
+    logApiFailure('read failed', httpError(500))
+    expect(console.error).toHaveBeenCalledWith('read failed', expect.anything())
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('makeRetryable — cancellations', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('does not retry an aborted GET', async () => {
+    let calls = 0
+    const instance = axios.create({
+      adapter: async (config) => {
+        calls += 1
+        const error = Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+        error.config = config
+        throw error
+      },
+    })
+    makeRetryable(instance, { initialDelay: 1, maxRetries: 2 })
+
+    await expect(instance.get('/api/things')).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+    expect(calls).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

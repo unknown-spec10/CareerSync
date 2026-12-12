@@ -4,6 +4,7 @@ import { ArrowDown, Gift, Clock, Filter, RefreshCw, AlertTriangle } from 'lucide
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import { getApiError } from '../../../shared/utils/apiError'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 
 const TransactionHistoryPage = () => {
   const [transactions, setTransactions] = useState([])
@@ -22,7 +23,7 @@ const TransactionHistoryPage = () => {
       const response = await api.get('/api/credits/transactions')
       setTransactions(Array.isArray(response.data) ? response.data : [])
     } catch (error) {
-      console.error('Error fetching transactions:', error)
+      logApiFailure('Error fetching transactions:', error)
       // A failed read must never be presented as "you have no transactions".
       setLoadError(getApiError(error, 'Unable to load your credit history'))
     } finally {
@@ -35,7 +36,19 @@ const TransactionHistoryPage = () => {
     return tx.transaction_type === filter
   })
 
-  const getTypeIcon = (type) => {
+  // The ledger stores the real sign (spends and negative adjustments are
+  // negative). Never infer a credit from `transaction_type` alone: a bonus can
+  // be a debit. A `spend` row is always a debit even if an older row carries a
+  // positive magnitude.
+  const amountOf = (tx) => {
+    const value = Number(tx?.amount)
+    return Number.isFinite(value) ? value : 0
+  }
+
+  const isDebit = (tx) => amountOf(tx) < 0 || tx?.transaction_type === 'spend'
+
+  const getTypeIcon = (type, tx) => {
+    if (isDebit(tx)) return <ArrowDown className="w-5 h-5 text-red-500" />
     switch (type) {
       case 'spend':
         return <ArrowDown className="w-5 h-5 text-red-500" />
@@ -48,7 +61,10 @@ const TransactionHistoryPage = () => {
     }
   }
 
-  const getTypeColor = (type) => {
+  const getTypeColor = (type, tx) => {
+    if (isDebit(tx)) {
+      return 'text-red-600 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-500/10 dark:border-red-500/30'
+    }
     switch (type) {
       case 'spend':
         return 'text-red-600 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-500/10 dark:border-red-500/30'
@@ -163,8 +179,8 @@ const TransactionHistoryPage = () => {
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-4 flex-1">
-                    <div className={`p-2 rounded-card border ${getTypeColor(tx.transaction_type)}`}>
-                      {getTypeIcon(tx.transaction_type)}
+                    <div className={`p-2 rounded-card border ${getTypeColor(tx.transaction_type, tx)}`}>
+                      {getTypeIcon(tx.transaction_type, tx)}
                     </div>
                     <div className="flex-1">
                       <div className="font-semibold text-ink">
@@ -187,13 +203,13 @@ const TransactionHistoryPage = () => {
                   <div className="text-right">
                     <div
                       className={`text-title-lg font-bold ${
-                        tx.transaction_type === 'spend'
+                        isDebit(tx)
                           ? 'text-red-600 dark:text-red-400'
                           : 'text-green-600 dark:text-green-400'
                       }`}
                     >
-                      {tx.transaction_type === 'spend' ? '-' : '+'}
-                      {Math.abs(tx.amount)}
+                      {isDebit(tx) ? '-' : '+'}
+                      {Math.abs(amountOf(tx))}
                     </div>
                     <div className="text-caption text-ink-muted">
                       Balance: {tx.balance_after}
@@ -233,7 +249,7 @@ const TransactionHistoryPage = () => {
               <div className="text-title-lg font-bold">
                 {transactions
                   .filter(tx => tx.transaction_type === 'spend')
-                  .reduce((sum, tx) => sum + Math.abs(tx.amount), 0)}
+                  .reduce((sum, tx) => sum + Math.abs(amountOf(tx)), 0)}
               </div>
             </div>
             <div>
@@ -241,15 +257,17 @@ const TransactionHistoryPage = () => {
               <div className="text-title-lg font-bold">
                 {transactions
                   .filter(tx => tx.transaction_type === 'refill')
-                  .reduce((sum, tx) => sum + tx.amount, 0)}
+                  .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
             </div>
             <div>
               <div className="text-caption text-white/80">Total Bonuses</div>
+              {/* Bonuses keep their ledger sign: a negative bonus row is a debit,
+                  not a positive contribution to this total. */}
               <div className="text-title-lg font-bold">
                 {transactions
                   .filter(tx => tx.transaction_type === 'bonus')
-                  .reduce((sum, tx) => sum + tx.amount, 0)}
+                  .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
             </div>
           </div>

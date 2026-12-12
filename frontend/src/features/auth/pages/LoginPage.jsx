@@ -141,7 +141,10 @@ export default function LoginPage() {
       sessionStorage.removeItem('post_login_redirect')
       navigate(postLoginRedirect, { replace: true })
     } else {
-      navigate(getDashboardPath(user.role, '/student/dashboard'), { replace })
+      // An unsupported role (e.g. employer) has no portal: `getDashboardPath`
+      // sends it to the explicit no-portal screen; the fallback covers any
+      // other role so it can never be routed into a student-only page.
+      navigate(getDashboardPath(user.role, '/no-portal'), { replace })
     }
     toastSuccess('Login successful!')
   }, [navigate, refetchUser, toastSuccess])
@@ -170,7 +173,13 @@ export default function LoginPage() {
       setLoading(true)
       const redeemExchangeCode = async () => {
         try {
-          const response = await api.post('/api/auth/google/exchange', { code: exchangeCode })
+          // The exchange code is only half the credential: the other half is
+          // the HttpOnly cookie planted by the backend on the Google login
+          // redirect. Send it here and only here — making the whole axios
+          // instance credentialed would attach cookies to every API call.
+          const response = await api.post('/api/auth/google/exchange', { code: exchangeCode }, {
+            withCredentials: true,
+          })
           const { access_token, user } = response.data
 
           // Drop the single-use code from the URL before redirecting, so a
@@ -342,7 +351,7 @@ export default function LoginPage() {
         
         {/* Logo and Brand */}
         <div className="z-10 flex items-center space-x-3">
-          <img src="/logo.png" alt="CareerSync Logo" className="w-10 h-10 object-contain" />
+          <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-10 h-10 object-contain" />
           <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">CareerSync AI</span>
         </div>
 
@@ -395,7 +404,7 @@ export default function LoginPage() {
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-slate-400 text-caption">
             <Sparkles className="w-4 h-4 text-primary-400" />
-            <span>Powered by DeepSeek</span>
+            <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
@@ -417,7 +426,7 @@ export default function LoginPage() {
         <div className="w-full max-w-md mx-auto">
           {/* Logo visible only on mobile/tablet */}
           <div className="flex md:hidden items-center space-x-3 mb-8">
-            <img src="/logo.png" alt="CareerSync Logo" className="w-8 h-8 object-contain" />
+            <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-8 h-8 object-contain" />
             <span className="font-display text-title font-bold text-ink tracking-[-0.02em]">CareerSync AI</span>
           </div>
 
@@ -429,6 +438,7 @@ export default function LoginPage() {
 
           {message && (
             <motion.div
+              role="status"
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               className="mb-6 p-4 bg-success/10 border border-success/20 rounded-card flex items-start space-x-3 text-success text-caption font-medium"
@@ -497,6 +507,8 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
                   className="absolute right-4 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}

@@ -40,8 +40,13 @@ export default function RegisterPage() {
     setError('')
     setLoading(true)
 
+    // Registration stores a normalised address; send the same spelling to
+    // verify-code so a mixed-case signup cannot lock itself out.
+    const email = formData.email.trim().toLowerCase()
+
     try {
-      await api.post('/api/auth/register', { ...formData, role: 'student' })
+      await api.post('/api/auth/register', { ...formData, email, role: 'student' })
+      setFormData((prev) => ({ ...prev, email }))
       setSuccess(true)
       // Don't navigate immediately - let user see the success message and enter code
     } catch (err) {
@@ -99,7 +104,7 @@ export default function RegisterPage() {
 
         {/* Logo and Brand */}
         <div className="z-10 flex items-center space-x-3">
-          <img src="/logo.png" alt="CareerSync Logo" className="w-10 h-10 object-contain" />
+          <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-10 h-10 object-contain" />
           <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">CareerSync AI</span>
         </div>
 
@@ -153,7 +158,7 @@ export default function RegisterPage() {
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-slate-400 text-caption">
             <Sparkles className="w-4 h-4 text-primary-400" />
-            <span>Powered by DeepSeek</span>
+            <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
@@ -175,7 +180,7 @@ export default function RegisterPage() {
         <div className="w-full max-w-md mx-auto">
           {/* Mobile Logo */}
           <div className="flex md:hidden items-center space-x-3 mb-8">
-            <img src="/logo.png" alt="CareerSync Logo" className="w-8 h-8 object-contain" />
+            <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-8 h-8 object-contain" />
             <span className="font-display text-title font-bold tracking-[-0.02em] text-ink">CareerSync AI</span>
           </div>
 
@@ -191,6 +196,7 @@ export default function RegisterPage() {
           {/* Error Banner */}
           {error && (
             <motion.div
+              role="alert"
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               className="mb-5 p-4 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-start space-x-3 text-rose-600 dark:text-rose-400 text-caption font-medium"
@@ -207,7 +213,9 @@ export default function RegisterPage() {
               animate={{ opacity: 1, y: 0 }}
               className="space-y-6"
             >
-              <div className="text-center">
+              {/* The form is replaced by this step, so it is the only thing that
+                  can tell a screen-reader user the signup landed. */}
+              <div className="text-center" role="status">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
                   <CheckCircle className="w-8 h-8 text-success" />
                 </div>
@@ -327,6 +335,8 @@ export default function RegisterPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
                     className="absolute right-4 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none transition-colors"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}

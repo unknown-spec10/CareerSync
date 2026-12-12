@@ -3,6 +3,7 @@ import { CheckCircle, Eye, EyeOff, Lock } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { logout } from '../../../shared/utils/logout'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 
@@ -20,6 +21,10 @@ const buttonClass = 'app-btn-primary'
 export default function SecuritySection({ accountActive, toast }) {
   const navigate = useNavigate()
   const [changingPassword, setChangingPassword] = useState(false)
+  // The change-password form owns its failure inline. A wrong current password
+  // is a form error, never a session expiry, so it is rendered here and not as
+  // a toast (one failure, one channel).
+  const [passwordError, setPasswordError] = useState('')
   const [passwords, setPasswords] = useState({ current: '', new: '', confirm: '' })
   const [showPasswords, setShowPasswords] = useState({ current: false, new: false, confirm: false })
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
@@ -43,16 +48,25 @@ export default function SecuritySection({ accountActive, toast }) {
     }
     changingPasswordRef.current = true
     setChangingPassword(true)
+    setPasswordError('')
     try {
       await api.patch('/api/auth/change-password', {
         current_password: passwords.current,
         new_password: passwords.new,
       })
-      toast.success('Password changed successfully')
+      // A successful change revokes the current JWT server-side. Keeping the
+      // in-memory token alive would only buy one request before a 401 bounced
+      // the user to /login with no explanation, so end the session here and
+      // carry the reason into the sign-in screen. No success toast: there is
+      // nothing the user can do while still "signed in".
       setPasswords({ current: '', new: '', confirm: '' })
+      logout()
+      navigate('/login', {
+        state: { message: 'Password changed. Please sign in again.' },
+      })
     } catch (err) {
-      console.error('Error changing password:', err)
-      toast.error(getApiError(err, 'Failed to change password'))
+      logApiFailure('Error changing password:', err)
+      setPasswordError(getApiError(err, 'Failed to change password'))
     } finally {
       changingPasswordRef.current = false
       setChangingPassword(false)
@@ -71,7 +85,7 @@ export default function SecuritySection({ accountActive, toast }) {
       logout()
       navigate('/login')
     } catch (err) {
-      console.error('Error deactivating account:', err)
+      logApiFailure('Error deactivating account:', err)
       toast.error(getApiError(err, 'Failed to deactivate account'))
     } finally {
       setDeactivating(false)
@@ -117,6 +131,8 @@ export default function SecuritySection({ accountActive, toast }) {
                   />
                   <button
                     type="button"
+                    aria-label={showPasswords.current ? 'Hide current password' : 'Show current password'}
+                    aria-pressed={showPasswords.current}
                     onClick={() => setShowPasswords({ ...showPasswords, current: !showPasswords.current })}
                     className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
                   >
@@ -137,6 +153,8 @@ export default function SecuritySection({ accountActive, toast }) {
                   />
                   <button
                     type="button"
+                    aria-label={showPasswords.new ? 'Hide new password' : 'Show new password'}
+                    aria-pressed={showPasswords.new}
                     onClick={() => setShowPasswords({ ...showPasswords, new: !showPasswords.new })}
                     className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
                   >
@@ -157,6 +175,8 @@ export default function SecuritySection({ accountActive, toast }) {
                   />
                   <button
                     type="button"
+                    aria-label={showPasswords.confirm ? 'Hide confirmation password' : 'Show confirmation password'}
+                    aria-pressed={showPasswords.confirm}
                     onClick={() => setShowPasswords({ ...showPasswords, confirm: !showPasswords.confirm })}
                     className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
                   >
@@ -164,6 +184,15 @@ export default function SecuritySection({ accountActive, toast }) {
                   </button>
                 </div>
               </div>
+
+              {passwordError && (
+                <p
+                  role="alert"
+                  className="rounded-card border border-red-200 bg-red-50 p-3 text-caption font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                >
+                  {passwordError}
+                </p>
+              )}
 
               <button
                 type="submit"

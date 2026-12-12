@@ -4,7 +4,6 @@ import {
   Menu, X, LayoutDashboard, Briefcase, LogOut, 
   User, Sparkles, BookOpen, Sun, Moon 
 } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
@@ -19,6 +18,9 @@ export default function Navbar() {
   const { theme, toggleTheme } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
+  // The landing page has exactly one entry point: the hero's Get Started Free
+  // CTA. The shared navbar must not offer a second one there.
+  const isLandingPage = location.pathname === '/'
   const previousScrollY = useRef(0)
 
   // One scroll listener for the whole component. The previous version kept
@@ -93,7 +95,7 @@ export default function Navbar() {
           { to: '/dashboard/interview', label: 'Practice', icon: Sparkles },
           { to: '/dashboard/learning-paths', label: 'Paths', icon: BookOpen },
           { to: '/jobs', label: 'Jobs', icon: Briefcase },
-          { to: '/student/intelligence', label: 'AI Guru', icon: Sparkles },
+          { to: '/student/ai-guru', label: 'AI Guru', icon: Sparkles },
         ]
       default:
         return []
@@ -118,8 +120,10 @@ export default function Navbar() {
             {/* Logo */}
             <Link to="/" className="group flex items-center gap-2.5">
               <img
-                src="/logo.png"
+                src="/logo-64.png"
                 alt="CareerSync Logo"
+                width="64"
+                height="64"
                 className="h-8 w-8 rounded-[10px] object-contain transition-transform duration-300 group-hover:scale-[1.04]"
               />
               <span className="font-display text-[1.0625rem] font-bold tracking-[-0.02em] text-ink transition-colors">
@@ -177,7 +181,7 @@ export default function Navbar() {
                   <LogOut className="h-4 w-4" />
                   <span>Logout</span>
                 </button>
-              ) : (
+              ) : isLandingPage ? null : (
                 <>
                   <Link 
                     to="/login" 
@@ -205,6 +209,7 @@ export default function Navbar() {
                 className={iconButton}
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
+                aria-controls="mobile-navigation"
               >
                 {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
               </button>
@@ -212,89 +217,88 @@ export default function Navbar() {
           </div>
         </div>
 
-        {/* Mobile Navigation */}
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
-              className="overflow-hidden border-t border-hairline bg-surface-overlay md:hidden"
-            >
-              <div className="landing-shell space-y-1 py-4">
-                {user ? (
-                  navLinks.map((link) => {
-                    const Icon = link.icon
-                    const active = isActive(link.to)
-                    return (
-                      <Link
-                        key={link.to}
-                        to={link.to}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={`flex items-center gap-2.5 rounded-card px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
-                          active
-                            ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300'
-                            : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                        }`}
-                      >
-                        <Icon className="h-5 w-5" />
-                        <span>{link.label}</span>
-                      </Link>
-                    )
-                  })
-                ) : (
-                  navLinks.map((link) => (
-                    <Link
-                      key={link.to}
-                      to={link.to}
-                      onClick={(e) => {
-                        setMobileMenuOpen(false)
-                        handleNavClick(e, link.targetId)
-                      }}
-                      className="block rounded-card px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
-                    >
-                      {link.label}
-                    </Link>
-                  ))
-                )}
+        {/* Mobile Navigation. The panel stays mounted and collapses its grid
+            row in CSS (`.app-collapse`), so opening and closing both animate
+            without a JS animation runtime in the entry chunk. `inert` keeps the
+            closed panel's links out of the tab order and the a11y tree. */}
+        <div
+          id="mobile-navigation"
+          className={`app-collapse grid border-t border-hairline bg-surface-overlay md:hidden ${
+            mobileMenuOpen ? 'is-open' : ''
+          }`}
+          inert={mobileMenuOpen ? undefined : ''}
+        >
+          <div className="landing-shell space-y-1 py-4">
+            {user ? (
+              navLinks.map((link) => {
+                const Icon = link.icon
+                const active = isActive(link.to)
+                return (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-2.5 rounded-card px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
+                      active
+                        ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300'
+                        : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" />
+                    <span>{link.label}</span>
+                  </Link>
+                )
+              })
+            ) : (
+              navLinks.map((link) => (
+                <Link
+                  key={link.to}
+                  to={link.to}
+                  onClick={(e) => {
+                    setMobileMenuOpen(false)
+                    handleNavClick(e, link.targetId)
+                  }}
+                  className="block rounded-card px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
+                >
+                  {link.label}
+                </Link>
+              ))
+            )}
 
-                {/* Mobile Logout/Login */}
-                {user ? (
-                  <div className="mt-3 border-t border-hairline pt-3">
-                    <button type="button"
-                      onClick={() => {
-                        handleLogout()
-                        setMobileMenuOpen(false)
-                      }}
-                      className="flex w-full items-center justify-center gap-2 rounded-full border border-hairline px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors hover:border-hairline-strong hover:text-ink"
-                    >
-                      <LogOut className="h-4 w-4" />
-                      <span>Logout</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-3 flex flex-col gap-2 border-t border-hairline pt-3">
-                    <Link
-                      to="/login"
-                      className="flex justify-center rounded-full px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
-                      onClick={() => setMobileMenuOpen(false)}
-                    >
-                      Log In
-                    </Link>
-                    <Link
-                      to="/register"
-                      className="flex justify-center rounded-full bg-primary-600 px-3 py-2.5 text-sm font-semibold text-white shadow-soft-xs dark:bg-primary-500"
-                      onClick={() => setMobileMenuOpen(false)}
-                    >
-                      Sign Up
-                    </Link>
-                  </div>
-                )}
+            {/* Mobile Logout/Login */}
+            {user ? (
+              <div className="mt-3 border-t border-hairline pt-3">
+                <button type="button"
+                  onClick={() => {
+                    handleLogout()
+                    setMobileMenuOpen(false)
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-full border border-hairline px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors hover:border-hairline-strong hover:text-ink"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Logout</span>
+                </button>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            ) : isLandingPage ? null : (
+              <div className="mt-3 flex flex-col gap-2 border-t border-hairline pt-3">
+                <Link
+                  to="/login"
+                  className="flex justify-center rounded-full px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  Log In
+                </Link>
+                <Link
+                  to="/register"
+                  className="flex justify-center rounded-full bg-primary-600 px-3 py-2.5 text-sm font-semibold text-white shadow-soft-xs dark:bg-primary-500"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  Sign Up
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </nav>
   )

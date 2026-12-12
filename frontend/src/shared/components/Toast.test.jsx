@@ -1,0 +1,83 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, act } from '@testing-library/react'
+import { Toast, ToastContainer } from './Toast'
+
+describe('Toast', () => {
+  let showPopover
+  let originalMatches
+  let originalShowPopover
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    showPopover = vi.fn()
+    originalMatches = Element.prototype.matches
+    originalShowPopover = Object.getOwnPropertyDescriptor(Element.prototype, 'showPopover')
+
+    // jsdom has no Popover API, so provide the two pieces ToastContainer needs:
+    // showPopover() and a `:popover-open` check that reports a closed popover.
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (selector) {
+      if (selector === ':popover-open') return false
+      return originalMatches.call(this, selector)
+    })
+    Object.defineProperty(Element.prototype, 'showPopover', {
+      configurable: true,
+      writable: true,
+      value: showPopover,
+    })
+  })
+
+  afterEach(() => {
+    document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.remove())
+    if (originalShowPopover) {
+      Object.defineProperty(Element.prototype, 'showPopover', originalShowPopover)
+    } else {
+      delete Element.prototype.showPopover
+    }
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('defers its popover while a dialog is open and shows it once when the dialog closes', () => {
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+
+    render(
+      <ToastContainer
+        toasts={[{ id: 1, message: 'Path restored', type: 'success' }]}
+        removeToast={vi.fn()}
+      />
+    )
+
+    // The dialog owns the top layer: the queued toast must stay out of it.
+    expect(showPopover).not.toHaveBeenCalled()
+
+    act(() => {
+      dialog.dispatchEvent(new Event('close'))
+    })
+
+    expect(showPopover).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears the removal timer while focus is inside the toast', () => {
+    const onClose = vi.fn()
+    render(<Toast message="Saved" duration={3000} onClose={onClose} />)
+    const closeButton = screen.getByRole('button', { name: 'Close notification' })
+
+    act(() => { vi.advanceTimersByTime(1000) })
+    fireEvent.focusIn(closeButton)
+
+    // The mount timer was cleared: time past its deadline cannot dismiss a
+    // toast somebody is about to interact with.
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.focusOut(closeButton, { relatedTarget: document.body })
+
+    // Leaving the toast starts a fresh full-duration timer.
+    act(() => { vi.advanceTimersByTime(2999) })
+    expect(onClose).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})

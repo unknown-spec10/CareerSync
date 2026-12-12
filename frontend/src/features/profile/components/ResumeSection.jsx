@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { motion } from 'framer-motion'
 import { AlertTriangle, Download, Eye, FileText, Upload } from 'lucide-react'
 import ScorecardSection from './ScorecardSection'
@@ -26,6 +27,17 @@ export default function ResumeSection({
   onScorecardRetry,
   preview,
 }) {
+  // The file input is hidden for the visual button, so the label is the
+  // keyboard-facing control: it takes focus and forwards Enter/Space to the
+  // input instead of leaving upload unreachable without a pointer.
+  const uploadInputRef = useRef(null)
+  const activateFileInput = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      uploadInputRef.current?.click()
+    }
+  }
+
   return (
     <section id="resume" className="surface-card p-8">
       <div className="flex items-center gap-3 mb-6">
@@ -96,9 +108,8 @@ export default function ResumeSection({
                 </button>
                 {preview.data.previewUrl ? (
                   <a
-                    href={preview.data.previewUrl}
+                    href={preview.data.downloadUrl || preview.data.previewUrl}
                     download={resumeData?.resume_filename || undefined}
-                    target="_blank"
                     rel="noreferrer"
                     onClick={preview.download}
                     className="app-btn-secondary app-btn-sm flex items-center gap-1.5"
@@ -160,10 +171,17 @@ export default function ResumeSection({
               ? 'Parsing can take a moment. Upload again if it never finishes, or refresh this page.'
               : 'Upload a PDF resume to extract your skills, education and ATS scorecard.'}
           </p>
-          <label className="app-btn-primary inline-flex items-center gap-2 cursor-pointer">
+          <label
+            role="button"
+            tabIndex={0}
+            aria-label="Upload PDF"
+            onKeyDown={activateFileInput}
+            className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
+          >
             <Upload className="w-4 h-4" aria-hidden="true" />
             Upload PDF
             <input
+              ref={uploadInputRef}
               type="file"
               accept=".pdf"
               onChange={onUpload}

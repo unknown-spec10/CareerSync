@@ -35,12 +35,20 @@ function renderReset(
   )
 }
 
+const emailField = () => screen.getByLabelText('Email Address')
 const codeField = () => screen.getByLabelText('6-Digit Reset Code')
 const newPasswordField = () => screen.getByLabelText('New Password')
 const confirmPasswordField = () => screen.getByLabelText('Confirm New Password')
 const submitButton = () => screen.getByRole('button', { name: /^reset password$/i })
 
-async function fillReset(user, { code = '123456', password = 'newpassword1', confirm = password } = {}) {
+async function fillReset(
+  user,
+  { code = '123456', password = 'newpassword1', confirm = password, email } = {}
+) {
+  if (email !== undefined) {
+    await user.clear(emailField())
+    await user.type(emailField(), email)
+  }
   await user.type(codeField(), code)
   await user.type(newPasswordField(), password)
   await user.type(confirmPasswordField(), confirm)
@@ -59,16 +67,30 @@ describe('ResetPasswordPage — code + new password contract', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders the code and both password fields, greeting the user by the email from router state', () => {
+  it('renders the email, code and both password fields, greeting the user by the email from router state', () => {
     renderReset()
 
     expect(screen.getByRole('heading', { name: /reset password/i })).toBeInTheDocument()
+    expect(emailField()).toHaveValue('student@example.com')
     expect(screen.getByText('student@example.com')).toBeInTheDocument()
     expect(codeField()).toHaveAttribute('maxLength', '6')
     expect(newPasswordField()).toHaveAttribute('type', 'password')
     expect(confirmPasswordField()).toHaveAttribute('type', 'password')
     expect(submitButton()).toBeEnabled()
     expect(screen.getByRole('link', { name: /back to login/i })).toHaveAttribute('href', '/login')
+  })
+
+  it('does not submit without an email address', async () => {
+    const user = userEvent.setup()
+    renderReset({ pathname: '/reset-password' })
+
+    await fillReset(user)
+    await user.click(submitButton())
+
+    // Native required/type=email validation blocks the submit (jsdom does not
+    // paint a bubble), so no request is sent with an empty address.
+    expect(emailField()).toBeInvalid()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('rejects mismatched passwords client-side without calling the API', async () => {
@@ -102,6 +124,31 @@ describe('ResetPasswordPage — code + new password contract', () => {
     // before the handler runs — so it is not asserted here.
   })
 
+  it('keeps alphabetic code input visible and explains the error inline', async () => {
+    const user = userEvent.setup()
+    renderReset()
+
+    await fillReset(user, { code: '12ab56' })
+
+    // L12: nothing is silently stripped; the user can see and fix the typo.
+    expect(codeField()).toHaveValue('12ab56')
+    expect(codeField()).toHaveAttribute('aria-invalid', 'true')
+    expect(await screen.findByText(/use digits only/i)).toBeInTheDocument()
+    expect(codeField()).toHaveAttribute('aria-describedby', 'code-error')
+
+    await user.click(submitButton())
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('gives an inline count hint while the code is incomplete', async () => {
+    const user = userEvent.setup()
+    renderReset()
+
+    await fillReset(user, { code: '123' })
+    expect(await screen.findByText(/enter all 6 digits \(3 entered\)/i)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('POSTs code, new_password and the known email to /api/auth/reset-password', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({ data: {} })
@@ -111,8 +158,7 @@ describe('ResetPasswordPage — code + new password contract', () => {
     await user.click(submitButton())
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
-    // The email binds the guess to one account (the backend accepts it when
-    // present), so it is sent whenever the router state carries it.
+    // The email binds the guess to one account and is now required.
     expect(api.post).toHaveBeenCalledWith('/api/auth/reset-password', {
       code: '654321',
       new_password: 'brandnewpass',
@@ -120,18 +166,20 @@ describe('ResetPasswordPage — code + new password contract', () => {
     })
   })
 
-  it('omits the email when a refresh lost the router state', async () => {
+  it('sends the email typed after a refresh lost the router state', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({ data: {} })
     renderReset({ pathname: '/reset-password' })
 
-    await fillReset(user, { code: '654321', password: 'brandnewpass' })
+    await fillReset(user, { code: '654321', password: 'brandnewpass', email: 'Student@Example.COM' })
     await user.click(submitButton())
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    // The address is required by the backend and normalised before sending.
     expect(api.post).toHaveBeenCalledWith('/api/auth/reset-password', {
       code: '654321',
       new_password: 'brandnewpass',
+      email: 'student@example.com',
     })
   })
 
