@@ -28,13 +28,56 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pdfplumber  # type: ignore
+
 from pdfminer.high_level import extract_text
 
-from ..config import ROUTER_THRESHOLDS
+from ..config import (
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_TEXT_RESUME_CHARS,
+    ROUTER_THRESHOLDS,
+)
 from ..core.interfaces import TextExtractor
 from .signals import ResumeType, classify_resume_type, clean_resume_text as _clean
 
 logger = logging.getLogger(__name__)
+
+# The upload and dispatch guards bound text resumes before they reach the engine,
+# but golden-set scripts and other offline callers invoke the parser directly.
+# Enforce the same cap here, where the text is actually read, so no caller can
+# push a multi-megabyte file into the CPU-bound regex/fuzzy-matching stages.
+TEXT_RESUME_TOO_LARGE_MESSAGE = (
+    f"resume text exceeds the parse limit of {MAX_TEXT_RESUME_CHARS} characters"
+)
+# UTF-8 is at most four bytes per code point; the small extra headroom covers a
+# BOM and a truncated trailing sequence. This many bytes is enough to decide the
+# character count without loading the whole file just to reject it.
+_TEXT_SAMPLE_BYTES = MAX_TEXT_RESUME_CHARS * 4 + 8
+
+
+class ResumeTextTooLarge(ValueError):
+    """A text resume is longer than the offline engine may safely parse."""
+
+    def __init__(self, chars: int) -> None:
+        self.chars = chars
+        super().__init__(f"{TEXT_RESUME_TOO_LARGE_MESSAGE} (got {chars})")
+
+
+def read_text_resume_capped(path: Path) -> str:
+    """Decode a text resume, refusing one longer than the engine's character cap.
+
+    Reads at most ``_TEXT_SAMPLE_BYTES`` so an oversized file is never loaded in
+    full merely to reject it. The cap counts decoded characters, not bytes, so
+    multi-byte resumes are judged the same way as the HTTP upload gate judges
+    them.
+    """
+    with path.open("rb") as handle:
+        sample = handle.read(_TEXT_SAMPLE_BYTES)
+    decoded = sample.decode("utf-8-sig", errors="ignore")
+    if len(decoded) > MAX_TEXT_RESUME_CHARS:
+        raise ResumeTextTooLarge(len(decoded))
+    # Match Path.read_text's universal-newline translation: without it a CRLF
+    # fixture becomes a blank line after clean_text() and golden parses drift.
+    return decoded.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class PdfTextExtractor(TextExtractor):
@@ -173,6 +216,21 @@ def _is_encrypted_error(exc: Exception) -> bool:
     return "password" in msg or "encrypt" in msg
 
 
+_UNSAFE_XML_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def reject_unsafe_docx_xml(xml_bytes: bytes) -> None:
+    """Reject a DOCX part declaring a DTD or entity before ElementTree parses it.
+
+    ``xml.etree.ElementTree.fromstring`` is not hardened against entity
+    declarations; a crafted ``word/document.xml`` can expand entities or pull
+    in a DTD. Uploads are untrusted, so both DOCX readers refuse those bytes
+    outright rather than relying on the parser's defaults.
+    """
+    if _UNSAFE_XML_RE.search(xml_bytes or b""):
+        raise ValueError("DOCX document.xml contains a DTD or entity declaration")
+
+
 def _ingest_pdf(path: Path) -> IngestResult:
     pages: List[PageIngest] = []
     all_tables: List[List[List[Optional[str]]]] = []
@@ -270,7 +328,26 @@ def _ingest_docx(path: Path) -> IngestResult:
 
     try:
         with zipfile.ZipFile(path) as zf:
+            # The central directory carries the declared uncompressed sizes, so a
+            # bomb is rejected before ``read`` expands it. The route checks the
+            # same limit; this keeps direct/offline callers safe too.
+            document = zf.getinfo("word/document.xml")
+            declared = sum(info.file_size for info in zf.infolist())
+            if (
+                document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES
+                or declared > MAX_DOCX_UNCOMPRESSED_BYTES
+            ):
+                logger.warning(
+                    "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
+                    path.name, max(document.file_size, declared),
+                    MAX_DOCX_UNCOMPRESSED_BYTES,
+                )
+                return IngestResult(
+                    raw_text="", resume_type=ResumeType.TEXT,
+                    flags=["docx_too_large"],
+                )
             xml_bytes = zf.read("word/document.xml")
+            reject_unsafe_docx_xml(xml_bytes)
         root = ET.fromstring(xml_bytes)
         texts = [n.text for n in root.iter() if n.tag.endswith("}t") and n.text]
         raw = "\n".join(texts)
@@ -298,7 +375,7 @@ def ingest_resume(file_path: str) -> IngestResult:
     if ext == ".pdf":
         return _ingest_pdf(path)
     if ext == ".txt":
-        raw = path.read_text(encoding="utf-8", errors="ignore")
+        raw = read_text_resume_capped(path)
         return IngestResult(raw_text=_clean(raw), resume_type=ResumeType.TEXT)
     if ext == ".docx":
         return _ingest_docx(path)
@@ -306,9 +383,10 @@ def ingest_resume(file_path: str) -> IngestResult:
         return IngestResult(raw_text="", resume_type=ResumeType.SCANNED,
                             flags=["image_needs_ocr"])
     try:
-        return IngestResult(raw_text=_clean(
-            path.read_text(encoding="utf-8", errors="ignore")),
-            resume_type=ResumeType.TEXT)
+        return IngestResult(raw_text=_clean(read_text_resume_capped(path)),
+                            resume_type=ResumeType.TEXT)
+    except ResumeTextTooLarge:
+        raise  # the cap is a refusal, not a readable-file error
     except Exception as e:
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT,
                             flags=[f"read_error:{e!s}"])

@@ -30,16 +30,18 @@ embedding/recommendation chain stay in ``embedding_tasks.py``.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
 from fastapi import BackgroundTasks, UploadFile
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import (
@@ -93,7 +95,8 @@ class StoredUpload:
     ``duplicate`` is set when this applicant already stored these exact bytes and
     their parse was accepted; ``upload`` is then the *prior* row, because no new
     ``uploads`` row is written. ``parse_task_id`` is ``None`` when the parse was
-    not dispatched (``ASYNC_PARSE_ENABLED`` off, duplicate, or dispatch failed).
+    not dispatched (``ASYNC_PARSE_ENABLED`` off, duplicate, an oversized stored
+    text resume, or dispatch failed).
     """
 
     applicant: Applicant
@@ -148,13 +151,91 @@ def _storage_path(applicant_id: str, file_name: str, data_root: Path) -> str:
     return str(Path(directory) / file_name)
 
 
+def _delete_objects(
+    storage_client: FileStorage,
+    paths: Iterable[str],
+    *,
+    keep: Optional[str] = None,
+) -> None:
+    """Best-effort deletion of superseded/abandoned objects.
+
+    A re-upload replaces the DB row and leaves the old object behind; a DB failure
+    after the bytes landed leaves the new one behind. Neither may fail the request
+    (the bytes are already durable and the row is the source of truth), but a
+    silent leak is how the bucket grows without bound, so failures are logged.
+    """
+    for path in set(paths):
+        if not path or path == keep:
+            continue
+        try:
+            storage_client.delete_file(path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not delete superseded upload object %s: %s", path, exc)
+
+
+def _snapshot_objects(
+    storage_client: FileStorage, paths: Iterable[str],
+) -> Dict[str, Optional[bytes]]:
+    """Capture the current bytes at each path before an upload overwrites them.
+
+    A same-filename re-upload writes the shared key ``resumes/{applicant}/<name>``
+    (and ``metadata.json``) in place, *before* the DB commit. If a later stage
+    fails, plain deletion would remove the object the previous DB row still
+    references — the prior resume would be gone, not merely superseded. Holding
+    the prior bytes (bounded by the upload size caps) lets compensation restore
+    them instead. A client without ``read_bytes`` snapshots nothing and
+    compensation falls back to deletion.
+    """
+    read_bytes = getattr(storage_client, "read_bytes", None)
+    if read_bytes is None:
+        return {}
+    snapshot: Dict[str, Optional[bytes]] = {}
+    for path in dict.fromkeys(p for p in paths if p):
+        try:
+            snapshot[path] = read_bytes(path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not snapshot prior upload object %s: %s", path, exc)
+            snapshot[path] = None
+    return snapshot
+
+
+def _restore_objects(
+    storage_client: FileStorage,
+    snapshot: Dict[str, Optional[bytes]],
+    fallback_paths: Iterable[str] = (),
+) -> None:
+    """Undo a failed upload's storage writes: restore prior bytes where an
+    object existed before, delete where none did, and delete any fallback
+    path the snapshot did not cover."""
+    handled = set()
+    for path, prior in snapshot.items():
+        handled.add(path)
+        try:
+            if prior is None:
+                storage_client.delete_file(path)
+            else:
+                storage_client.upload_fileobj(io.BytesIO(prior), path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not restore prior upload object %s: %s", path, exc)
+    _delete_objects(
+        storage_client, [p for p in fallback_paths if p not in handled],
+    )
+
+
 @dataclass(frozen=True)
 class _StoredFiles:
-    """Where one upload's resume landed, plus the hash of the bytes written."""
+    """Where one upload's files landed, plus the hash of the resume bytes."""
 
     file_name: str
     storage_path: str
     resume_hash: str
+    # Marksheets written beside the resume; used for compensation if the DB write
+    # fails after the bytes landed in object storage.
+    extra_paths: Tuple[str, ...] = ()
+    # Prior bytes at the resume/metadata/marksheet paths, captured before this
+    # upload overwrote them; compensation restores them so a failed re-upload
+    # cannot strand the previous row pointing at a deleted object.
+    prior_objects: Dict[str, Optional[bytes]] = field(default_factory=dict)
 
 
 async def store_upload(
@@ -192,13 +273,34 @@ async def store_upload(
         ),
     )
     if duplicate is not None:
+        # A retry with a new filename writes a second object before the duplicate
+        # policy short-circuits; the prior row is the one the app references.
+        prior_path = getattr(duplicate.upload, "storage_path", None)
+        if prior_path and prior_path != files.storage_path:
+            _delete_objects(storage_client, [files.storage_path])
         return duplicate
 
-    applicant, upload = _upsert_applicant(
-        db=db, user_id=user_id, applicant_id=applicant_id,
-        existing_applicant=existing_applicant, files=files,
-        location=location, preferences=preferences,
-    )
+    try:
+        applicant, upload, superseded = _upsert_applicant(
+            db=db, user_id=user_id, applicant_id=applicant_id,
+            existing_applicant=existing_applicant, files=files,
+            location=location, preferences=preferences,
+        )
+    except UploadError:
+        # The bytes landed before the row did. Restore whatever this upload
+        # overwrote (a same-name re-upload clobbers the prior resume/metadata
+        # keys in place) and delete only what did not exist before, so the
+        # previous row keeps pointing at a live object.
+        _restore_objects(
+            storage_client, files.prior_objects,
+            fallback_paths=[files.storage_path, *files.extra_paths],
+        )
+        raise
+
+    # The new row is committed; the previous resume object is now unreachable.
+    # Keep the new key when a same-name re-upload overwrote it in place.
+    _delete_objects(storage_client, superseded, keep=files.storage_path)
+
     return StoredUpload(
         applicant=applicant,
         upload=upload,
@@ -209,6 +311,24 @@ async def store_upload(
             background_tasks=background_tasks,
         ),
     )
+
+
+def _hash_and_store(
+    content: bytes, remote_path: str, storage_client: FileStorage
+) -> str:
+    """Hash the resume bytes and write them to storage — the file half of an upload.
+
+    This is the blocking work :func:`_store_files` runs through ``asyncio.to_thread``:
+    sha256 over a max-size (10 MB) resume plus the local/GCS write measured ~14 ms
+    together, and on the event loop that stalls every concurrent request. Nothing here
+    reads the database or the request's session — only the bytes and the storage client
+    cross the thread boundary.
+    """
+    resume_hash = hashlib.sha256(content).hexdigest()
+    # Hash the exact bytes that are stored: a BytesIO keeps the two from
+    # drifting if the upload's file pointer has already been consumed.
+    storage_client.upload_fileobj(io.BytesIO(content), remote_path)
+    return resume_hash
 
 
 async def _store_files(
@@ -228,17 +348,36 @@ async def _store_files(
     ``resolve_duplicate`` is asked with the stored hash after the resume write and
     before any other write: a duplicate retry re-stores the resume but writes neither
     the marksheets nor the sidecar, which is the historical order of effects.
+
+    The hash and the resume write are blocking (bytes and storage I/O only), so they run
+    in a worker thread; the duplicate check and every database write stay on the request
+    thread with the request's session.
     """
     file_name = sanitize_filename(resume.filename or "resume_upload")
     storage_path = _storage_path(applicant_id, file_name, data_root)
+    metadata_path = _storage_path(applicant_id, "metadata.json", data_root)
+    # Capture prior bytes at every path this upload is about to overwrite, so a
+    # failure below can restore them instead of deleting the live resume.
+    prior_objects = _snapshot_objects(
+        storage_client,
+        [storage_path, metadata_path]
+        + [
+            _storage_path(
+                applicant_id,
+                sanitize_filename(ms.filename or "marksheet_upload"),
+                data_root,
+            )
+            for ms in (marksheets or [])
+        ],
+    )
 
     try:
         resume_content = await resume.read()
-        resume_hash = hashlib.sha256(resume_content).hexdigest()
-        # Hash the exact bytes that are stored: a BytesIO keeps the two from
-        # drifting if the upload's file pointer has already been consumed.
-        storage_client.upload_fileobj(
-            io.BytesIO(resume_content), f"resumes/{applicant_id}/{file_name}"
+        resume_hash = await asyncio.to_thread(
+            _hash_and_store,
+            content=resume_content,
+            remote_path=f"resumes/{applicant_id}/{file_name}",
+            storage_client=storage_client,
         )
     except Exception as exc:
         logger.error("Failed to save resume file: %s", exc)
@@ -251,16 +390,37 @@ async def _store_files(
     if duplicate is not None:
         return stored, duplicate
 
-    marks_paths = await _store_marksheets(marksheets, applicant_id, data_root, storage_client)
-    _store_metadata(
-        applicant_id=applicant_id,
-        resume_storage_path=storage_path,
+    marks_paths: List[str] = []
+    try:
+        marks_paths = await _store_marksheets(marksheets, applicant_id, data_root, storage_client)
+        _store_metadata(
+            applicant_id=applicant_id,
+            resume_storage_path=storage_path,
+            resume_hash=resume_hash,
+            marks_paths=marks_paths,
+            jee_rank=jee_rank,
+            location=location,
+            preferences=preferences,
+            storage_client=storage_client,
+        )
+    except Exception:
+        # A partial upload is not a usable resume. Restore the prior objects
+        # this attempt overwrote (same-name re-upload) and remove only what
+        # did not exist before it, rather than deleting the live resume.
+        _restore_objects(
+            storage_client, prior_objects,
+            fallback_paths=[storage_path, *marks_paths, metadata_path],
+        )
+        raise
+
+    stored = _StoredFiles(
+        file_name=file_name,
+        storage_path=storage_path,
         resume_hash=resume_hash,
-        marks_paths=marks_paths,
-        jee_rank=jee_rank,
-        location=location,
-        preferences=preferences,
-        storage_client=storage_client,
+        # Metadata is part of this upload's footprint: a DB failure after the
+        # sidecar write must restore it too, not leave the new one behind.
+        extra_paths=tuple(marks_paths) + (metadata_path,),
+        prior_objects=prior_objects,
     )
     return stored, None
 
@@ -390,12 +550,22 @@ def _upsert_upload_row(
     applicant: Applicant,
     files: _StoredFiles,
     replace_existing: bool,
-) -> Upload:
-    """Write the resume row, deleting this applicant's previous resume row first."""
+) -> Tuple[Upload, List[str]]:
+    """Write the resume row and return the storage keys it supersedes."""
+    superseded: List[str] = []
     if replace_existing:
         # The per-applicant unique index is on (applicant_id, file_hash), so a
         # re-upload with different bytes would otherwise accumulate rows that the
-        # profile view has to disambiguate.
+        # profile view has to disambiguate. Capture the old keys first: once the
+        # rows are gone, nothing remembers which objects to prune.
+        superseded = [
+            path
+            for (path,) in db.query(Upload.storage_path).filter(
+                Upload.applicant_id == applicant.id,
+                Upload.file_type == "resume",
+            ).all()
+            if path
+        ]
         db.query(Upload).filter(
             Upload.applicant_id == applicant.id,
             Upload.file_type == "resume",
@@ -413,7 +583,7 @@ def _upsert_upload_row(
         "✓ Saved applicant %s to database (ID: %s)",
         applicant.applicant_id, applicant.id,
     )
-    return upload
+    return upload, superseded
 
 
 def _upsert_applicant(
@@ -425,7 +595,7 @@ def _upsert_applicant(
     files: _StoredFiles,
     location: Optional[str],
     preferences: Optional[str],
-) -> Tuple[Applicant, Upload]:
+) -> Tuple[Applicant, Upload, List[str]]:
     """Write the applicant and resume rows in order, bootstrap credits, then commit.
 
     One transaction: a failure rolls it all back and reports the historical 500 —
@@ -438,7 +608,7 @@ def _upsert_applicant(
             db=db, user_id=user_id, applicant_id=applicant_id,
             existing_applicant=existing_applicant, contact=contact,
         )
-        upload = _upsert_upload_row(
+        upload, superseded = _upsert_upload_row(
             db=db, applicant=applicant, files=files,
             replace_existing=existing_applicant is not None,
         )
@@ -446,7 +616,37 @@ def _upsert_applicant(
         # creates the CreditUsageStats row an inline version omitted.
         CreditService(db).get_or_create_account(applicant.id)
         db.commit()
-        return applicant, upload
+        return applicant, upload, superseded
+    except IntegrityError as exc:
+        # Two first uploads for one user can both see no applicant, generate
+        # different ids, and race on the unique (user_id) index. The loser used
+        # to surface an unhandled IntegrityError as a 500. Roll back, resolve
+        # the winner's row, and attach this upload to it.
+        db.rollback()
+        winner = latest_applicant_for_user(db, user_id)
+        if winner is None:
+            logger.error(
+                "Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True
+            )
+            raise UploadError(500, "Upload could not be saved. Please try again.") from exc
+        logger.info(
+            "Lost first-upload race for user %s; reusing applicant %s",
+            user_id, winner.applicant_id,
+        )
+        try:
+            upload, superseded = _upsert_upload_row(
+                db=db, applicant=winner, files=files, replace_existing=True,
+            )
+            CreditService(db).get_or_create_account(winner.id)
+            db.commit()
+            return winner, upload, superseded
+        except Exception as recovery_exc:
+            db.rollback()
+            logger.error(
+                "Failed to recover upload for %s: %s", applicant_id, recovery_exc,
+                exc_info=True,
+            )
+            raise UploadError(500, "Upload could not be saved. Please try again.") from recovery_exc
     except Exception as exc:
         db.rollback()
         logger.error("Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True)
@@ -463,11 +663,16 @@ def _dispatch_parse(
     if not settings.ASYNC_PARSE_ENABLED:
         return None
     try:
-        from ..tasks.dispatch import dispatch_parse_task
+        from ..tasks.dispatch import ParseInputTooLarge, dispatch_parse_task
 
         return dispatch_parse_task(
             applicant_id, _applicant_dir(applicant_id, data_root), background_tasks
         )
+    except ParseInputTooLarge as exc:
+        # The bytes are already committed and remain downloadable; only the
+        # parse is skipped, so no CPU-bound work reaches the worker.
+        logger.warning("Skipping parse dispatch for %s: %s", applicant_id, exc)
+        return None
     except Exception as exc:
         logger.warning("Could not auto-queue parse task for %s: %s", applicant_id, exc)
         return None
@@ -516,13 +721,29 @@ async def _store_marksheets(
     if not marksheets:
         return marks_paths
 
+    snapshots: Dict[str, Optional[bytes]] = {}
     try:
         for ms in marksheets:
             ms_name = sanitize_filename(ms.filename or "marksheet_upload")
+            # Snapshot before overwriting: a same-name marksheet from the prior
+            # upload must survive a failure here, not be deleted with the rest.
+            snapshots.update(_snapshot_objects(
+                storage_client,
+                [_storage_path(applicant_id, ms_name, data_root)],
+            ))
             await ms.seek(0)
-            storage_client.upload_fileobj(ms.file, f"resumes/{applicant_id}/{ms_name}")
+            # A storage write is blocking I/O, so it runs in a worker thread like the
+            # resume write in ``_store_files``. No session or ORM object crosses.
+            await asyncio.to_thread(
+                storage_client.upload_fileobj,
+                ms.file,
+                f"resumes/{applicant_id}/{ms_name}",
+            )
             marks_paths.append(_storage_path(applicant_id, ms_name, data_root))
     except Exception as exc:
+        # Earlier marksheets in this loop already landed; restore the prior
+        # bytes they overwrote and remove the rest, leaving no partial set.
+        _restore_objects(storage_client, snapshots, fallback_paths=marks_paths)
         logger.error("Failed to save marksheet file: %s", exc)
         raise UploadError(500, "Failed to save uploaded file") from exc
 
@@ -573,6 +794,8 @@ def persist_parse_result(
     * copy name/location from the parsed contact section onto the applicant row;
     * upsert the ``llm_parsed_records`` row (including the ``processing`` placeholder,
       which this call moves to its final status);
+    * record unrecognized skills in the durable curation queue (best effort, in a
+      savepoint — the queue is not part of the parse verdict);
     * insert a ``human_reviews`` row when the parse needs review.
 
     Commits are performed here so both callers leave the same committed state.
@@ -617,6 +840,12 @@ def persist_parse_result(
             )
         )
 
+    from .review_queue import record_unrecognized
+
+    record_unrecognized(
+        db, applicant.applicant_id, parsed_result.get("unrecognized_skills", [])
+    )
+
     db.commit()
 
     # Create human review entry for NEEDS_REVIEW parses
@@ -639,17 +868,31 @@ def _create_human_review_entry(db: Session, applicant_db_id: int, section_scores
         return
 
     try:
-        review = HumanReview(
-            applicant_id=applicant_db_id,
-            field="parse_confidence",
-            original_value=json.dumps({"low_confidence_sections": low_sections}),
-            corrected_value=None,
-            reason=(
-                f"Auto-flagged by parse pipeline v2: "
-                f"low confidence sections: {', '.join(low_sections.keys())}"
-            ),
+        # A re-parse goes through this same path. Inserting a fresh row each
+        # time accumulated stale flags for the same applicant, so the review
+        # queue grew on every retry and the newest result was buried. There is
+        # one parse-confidence review per applicant: refresh it in place.
+        review = (
+            db.query(HumanReview)
+            .filter(
+                HumanReview.applicant_id == applicant_db_id,
+                HumanReview.field == "parse_confidence",
+            )
+            .first()
         )
-        db.add(review)
+        if review is None:
+            review = HumanReview(
+                applicant_id=applicant_db_id, field="parse_confidence"
+            )
+            db.add(review)
+        review.original_value = json.dumps(
+            {"low_confidence_sections": low_sections}
+        )
+        review.corrected_value = None
+        review.reason = (
+            f"Auto-flagged by parse pipeline v2: "
+            f"low confidence sections: {', '.join(low_sections.keys())}"
+        )
         db.commit()
         logger.info(
             "Created human review entry for applicant %s — low sections: %s",

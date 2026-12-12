@@ -17,8 +17,14 @@ written into the repository.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import io
+import json
 import sys
+import threading
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -181,6 +187,72 @@ def test_the_same_bytes_from_a_different_applicant_are_stored(env):
         assert stored.read_bytes() == PDF_BYTES
 
 
+def test_lost_first_upload_race_reuses_the_winning_applicant(env, monkeypatch):
+    """Two first uploads for one user: the unique-index loser must not 500."""
+    db = env["db"]
+    winner = Applicant(
+        user_id=STUDENT_A, applicant_id="app_" + "9" * 32, display_name="Winner"
+    )
+    real_write = uploads._write_applicant
+
+    def rival_commits_then_loser_collides(**kwargs):
+        db.add(winner)
+        db.commit()
+        db.refresh(winner)
+        return real_write(**kwargs)  # flush hits uq_applicants_user_id
+
+    monkeypatch.setattr(uploads, "_write_applicant", rival_commits_then_loser_collides)
+    files = uploads._StoredFiles(
+        file_name="cv.pdf", storage_path="resumes/race/cv.pdf", resume_hash="b" * 64,
+    )
+    applicant, upload, _superseded = uploads._upsert_applicant(
+        db=db, user_id=STUDENT_A, applicant_id="app_" + "8" * 32,
+        existing_applicant=None, files=files, location=None, preferences=None,
+    )
+
+    assert applicant.id == winner.id
+    assert upload.applicant_id == winner.id
+    assert db.query(Applicant).filter_by(user_id=STUDENT_A).count() == 1
+
+
+def test_repeated_pending_review_parses_update_one_review_row(env):
+    """A retry of a NEEDS_REVIEW parse must not pile up stale review rows."""
+    from app.config import PARSE_STATUS_PENDING_REVIEW
+    from app.db import HumanReview
+
+    db = env["db"]
+    _as(env, STUDENT_A)
+    first = _upload(env)
+    assert first.status_code == 200, first.text
+    applicant = (
+        db.query(Applicant)
+        .filter_by(applicant_id=first.json()["applicant_id"])
+        .one()
+    )
+
+    def pending_result(skills_score):
+        return {
+            "normalized": {"skills": [{"name": "Python"}]},
+            "parse_status": PARSE_STATUS_PENDING_REVIEW,
+            "needs_review": True,
+            "per_section_confidence": {"overall": 0.4, "skills": skills_score},
+        }
+
+    uploads.persist_parse_result(applicant, pending_result(0.55), db)
+    uploads.persist_parse_result(applicant, pending_result(0.35), db)
+
+    rows = (
+        db.query(HumanReview)
+        .filter(HumanReview.applicant_id == applicant.id)
+        .all()
+    )
+    assert len(rows) == 1, "one parse-confidence review per applicant, not one per parse"
+    assert rows[0].field == "parse_confidence"
+    assert json.loads(rows[0].original_value)["low_confidence_sections"] == {
+        "skills": 0.35
+    }
+
+
 def test_a_marksheet_upload_stores_both_files(env):
     _as(env, STUDENT_A)
     response = _upload(env, marksheets=[("marksheet.pdf", MARKSHEET_BYTES)])
@@ -195,6 +267,42 @@ def test_a_marksheet_upload_stores_both_files(env):
     assert env["db"].query(Upload).filter(Upload.applicant_id == body["db_id"]).count() == 1
 
 
+def test_a_failed_reupload_restores_the_prior_resume_metadata_and_marksheet(env, monkeypatch):
+    """Compensation must not delete the live resume.
+
+    A same-filename re-upload overwrites ``cv.pdf``, ``marksheet.pdf`` and
+    ``metadata.json`` in place before the DB write; when that write fails, the
+    restored prior bytes are what the previous uploads row still references.
+    Deleting them (the old compensation) stranded the row on a missing object.
+    """
+    _as(env, STUDENT_A)
+    first = _upload(env, marksheets=[("marksheet.pdf", MARKSHEET_BYTES)])
+    assert first.status_code == 200, first.text
+    directory = _applicant_dir(env, first.json()["applicant_id"])
+    assert (directory / "metadata.json").exists()
+
+    def _db_failure(**_kwargs):
+        raise uploads.UploadError(500, "Upload could not be saved. Please try again.")
+
+    monkeypatch.setattr(uploads, "_upsert_applicant", _db_failure)
+    replacement_pdf = b"%PDF-1.4\n% replacement attempt\n%%EOF\n"
+    replacement_marksheet = b"%PDF-1.4\n% replacement marksheet\n%%EOF\n"
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[
+            ("resume", ("cv.pdf", replacement_pdf, "application/pdf")),
+            ("marksheets", ("marksheet.pdf", replacement_marksheet, "application/pdf")),
+        ],
+    )
+    assert second.status_code == 500, second.text
+
+    assert (directory / "cv.pdf").read_bytes() == PDF_BYTES
+    assert (directory / "marksheet.pdf").read_bytes() == MARKSHEET_BYTES
+    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["resume_hash"] == PDF_HASH
+    assert env["db"].query(Upload).count() == 1
+
+
 def test_a_storage_failure_maps_to_the_historical_500(env, monkeypatch):
     """The service raises UploadError; the route must turn it into the same 500 body."""
 
@@ -207,6 +315,168 @@ def test_a_storage_failure_maps_to_the_historical_500(env, monkeypatch):
     response = _upload(env)
     assert response.status_code == 500
     assert response.json()["detail"] == "Failed to save uploaded file"
+
+
+def test_the_hash_and_the_storage_write_run_off_the_event_loop(monkeypatch, tmp_path):
+    """The sha256 + storage write are blocking bytes I/O and must not stall the loop.
+
+    ``_store_files`` used to hash a max-size resume and write it to storage inline in
+    the async route: ~15 ms on this workstation, all of it with the event loop parked.
+    The hash and the write now run in a worker thread; the duplicate check (the database
+    work) does not.
+
+    The hasher and the storage client sleep, so a loop that is blocked scores zero
+    ticks no matter how fast or slow the machine is; a free loop ticks steadily. The
+    thread ids prove *where* each step ran, and the recorded bytes prove the hash still
+    covers exactly what was stored.
+    """
+    loop_thread = threading.get_ident()
+    payload = b"%PDF-1.4\n" + b"x" * (1024 * 1024)
+    hash_threads: list[int] = []
+    storage_threads: list[int] = []
+    duplicate_threads: list[int] = []
+    writes: list[tuple[str, bytes]] = []
+
+    class _SlowHasher:
+        @staticmethod
+        def sha256(data: bytes):
+            time.sleep(0.2)
+            hash_threads.append(threading.get_ident())
+            return hashlib.sha256(data)  # the real module, not the patched attribute
+
+    class _SlowStorage:
+        def upload_fileobj(self, fileobj, remote_path, is_public=False):
+            if not remote_path.endswith("cv.pdf"):
+                return remote_path  # the small metadata sidecar is not what this pins
+            time.sleep(0.2)
+            storage_threads.append(threading.get_ident())
+            writes.append((remote_path, fileobj.read()))
+            return remote_path
+
+    class _BytesUpload:
+        filename = "cv.pdf"
+
+        async def read(self):
+            return payload
+
+    monkeypatch.setattr(uploads, "hashlib", _SlowHasher)
+
+    async def scenario():
+        ticks = 0
+        done = False
+
+        async def ticker():
+            nonlocal ticks
+            while not done:
+                await asyncio.sleep(0.002)
+                if not done:
+                    ticks += 1
+
+        task = asyncio.create_task(ticker())
+        try:
+            stored, duplicate = await uploads._store_files(
+                resume=_BytesUpload(),
+                marksheets=None,
+                applicant_id="app_loop_offload",
+                data_root=tmp_path,
+                jee_rank=None,
+                location=None,
+                preferences=None,
+                storage_client=_SlowStorage(),
+                resolve_duplicate=lambda resume_hash: (
+                    duplicate_threads.append(threading.get_ident()) or None
+                ),
+            )
+        finally:
+            done = True
+            await asyncio.gather(task, return_exceptions=True)
+        return stored, duplicate, ticks
+
+    stored, duplicate, ticks = asyncio.run(scenario())
+
+    assert ticks >= 3, (
+        f"the event loop only ran {ticks} tick(s) while 0.4 s of hash/store work ran: "
+        "that work is still on the loop"
+    )
+    assert hash_threads and all(thread != loop_thread for thread in hash_threads), (
+        "sha256 ran on the event-loop thread"
+    )
+    assert storage_threads and all(thread != loop_thread for thread in storage_threads), (
+        "the storage write ran on the event-loop thread"
+    )
+    assert duplicate_threads == [loop_thread], (
+        "the duplicate check (database work) must stay on the request thread"
+    )
+    assert stored.resume_hash == hashlib.sha256(payload).hexdigest()
+    assert writes == [("resumes/app_loop_offload/cv.pdf", payload)]
+    assert duplicate is None
+
+
+def test_the_marksheet_write_runs_off_the_event_loop(tmp_path):
+    """A marksheet write is blocking storage I/O too, so it must not run on the loop.
+
+    ``_store_marksheets`` used to call ``storage_client.upload_fileobj`` inline in the
+    async upload route. The write now runs in a worker thread; only the file object and
+    the storage client cross (no session, no ORM row). The slow client plus a ticker
+    scores zero loop turns if the write is back on the loop.
+    """
+    loop_thread = threading.get_ident()
+    write_threads: list[int] = []
+    written: list[tuple[str, bytes]] = []
+
+    class _SlowStorage:
+        def upload_fileobj(self, fileobj, remote_path, is_public=False):
+            time.sleep(0.2)
+            write_threads.append(threading.get_ident())
+            written.append((remote_path, fileobj.read()))
+            return remote_path
+
+    class _Marksheet:
+        filename = "marksheet.pdf"
+
+        def __init__(self):
+            self.file = io.BytesIO(MARKSHEET_BYTES)
+
+        async def seek(self, offset):
+            self.file.seek(offset)
+
+    async def scenario():
+        ticks = 0
+        done = False
+
+        async def ticker():
+            nonlocal ticks
+            while not done:
+                await asyncio.sleep(0.002)
+                if not done:
+                    ticks += 1
+
+        task = asyncio.create_task(ticker())
+        try:
+            paths = await uploads._store_marksheets(
+                marksheets=[_Marksheet()],
+                applicant_id="app_marksheet_offload",
+                data_root=tmp_path,
+                storage_client=_SlowStorage(),
+            )
+        finally:
+            done = True
+            await asyncio.gather(task, return_exceptions=True)
+        return paths, ticks
+
+    paths, ticks = asyncio.run(scenario())
+
+    assert ticks >= 3, (
+        f"the event loop only ran {ticks} tick(s) while 0.2 s of marksheet storage "
+        "work ran: that write is still on the loop"
+    )
+    assert write_threads and all(thread != loop_thread for thread in write_threads), (
+        "the marksheet write ran on the event-loop thread"
+    )
+    assert written == [("resumes/app_marksheet_offload/marksheet.pdf", MARKSHEET_BYTES)]
+    assert paths == [
+        str(tmp_path / "resumes" / "app_marksheet_offload" / "marksheet.pdf")
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -267,3 +537,77 @@ def test_contact_fields_defaults_to_no_contact_information():
         "location_state": None,
         "preferred_locations": None,
     }
+
+
+def _upload_named(env, name, content, content_type="application/octet-stream"):
+    return env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", (name, content, content_type))],
+    )
+
+
+def test_a_pdf_extension_without_pdf_bytes_is_rejected(env):
+    """A renamed executable must not reach storage just because it is named .pdf."""
+    _as(env, STUDENT_A)
+    response = _upload_named(env, "cv.pdf", b"MZ\x90\x00 definitely not a pdf")
+    assert response.status_code == 400, response.text
+    assert "Invalid file content" in response.json()["detail"]
+    assert list(env["storage_root"].rglob("*.pdf")) == []
+
+
+def test_a_docx_zip_bomb_is_rejected_before_decompression(env, monkeypatch):
+    monkeypatch.setattr(resume_router, "MAX_DOCX_UNCOMPRESSED_BYTES", 100)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "word/document.xml",
+            b"<w:document>" + (b"A" * 1000) + b"</w:document>",
+        )
+    response = _upload_named(
+        env,
+        "cv.docx",
+        buffer.getvalue(),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    assert response.status_code == 400, response.text
+    assert "expands" in response.json()["detail"]
+
+
+def test_a_structurally_valid_docx_is_accepted(env):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            b"<w:document><w:body><w:p><w:r><w:t>Python</w:t></w:r></w:p>"
+            b"</w:body></w:document>",
+        )
+    response = _upload_named(
+        env,
+        "cv.docx",
+        buffer.getvalue(),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ok"
+
+
+def test_txt_must_be_valid_utf8(env):
+    _as(env, STUDENT_A)
+    response = _upload_named(env, "cv.txt", b"\xff\xfeA")
+    assert response.status_code == 400, response.text
+    assert "UTF-8" in response.json()["detail"]
+
+
+def test_reupload_with_a_new_filename_deletes_the_superseded_object(env):
+    _as(env, STUDENT_A)
+    first = _upload_named(env, "old.pdf", PDF_BYTES)
+    assert first.status_code == 200, first.text
+    applicant_id = first.json()["applicant_id"]
+
+    second = _upload_named(env, "new.pdf", PDF_BYTES + b" ")
+    assert second.status_code == 200, second.text
+    assert second.json()["applicant_id"] == applicant_id
+
+    directory = env["storage_root"] / "resumes" / applicant_id
+    assert not (directory / "old.pdf").exists(), "superseded resume object must be pruned"
+    assert (directory / "new.pdf").exists()

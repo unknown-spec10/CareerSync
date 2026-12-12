@@ -10,8 +10,8 @@ Reused as-is from the existing codebase:
 - extract_numeric_snippets (below), extended by
   extract_numeric_snippets_ext with extra GPA / JEE / duration patterns.
 - SimpleNumericValidator.normalize_cgpa (validators_numeric.py) for grades.
-- The canonical skill taxonomy file (resume/skill_taxonomy.json, built by
-  skill_taxonomy_builder.py) + rapidfuzz WRatio matching at
+- The canonical skill taxonomy file (resume/skill_taxonomy.json, enriched by
+  app/tasks/skill_taxonomy.py) + rapidfuzz WRatio matching at
   SKILL_FUZZY_THRESHOLD - the same offline fuzzy pass used by the parser.
 - Project word-boundary convention: names >= 3 chars match on \\b boundaries,
   shorter ones require exact match.
@@ -22,7 +22,8 @@ Public API:
     extract_experience(experience_section)    -> {"experience": [...]}
     extract_projects(projects_section)        -> {"projects": [...]}
     extract_skills(skills_section, fallback_text="") -> {"skills": [...]}
-    extract_extras(certifications_section, extras_section) -> dict
+    extract_extras(certifications_section, extras_section, summary_section="") -> dict
+    extract_summary(raw_text)                 -> str
     extract_numeric_snippets_ext(text)        -> dict
 """
 
@@ -637,8 +638,52 @@ _LANGUAGE_LIST = ("english", "hindi", "bengali", "tamil", "telugu", "marathi",
                   "tamil", "odia", "assamese")
 
 
-def extract_extras(certifications_section: str, extras_section: str) -> dict:
+_SUMMARY_HEADER_RE = re.compile(
+    r"^\s*[-*\u2022#]*\s*(?:professional\s+|career\s+)?"
+    r"(?:summary|profile|objective)\s*[:\-\u2013\u2014.]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def extract_summary(raw_text: str) -> str:
+    """Prose under a SUMMARY / PROFILE / OBJECTIVE header, up to the next section.
+
+    The segmenter folds those headers into its ``extras`` bucket alongside
+    awards and languages, so the summary text has to be isolated here. It is
+    returned as a plain string for ``normalized["summary"]`` — the ATS
+    completeness check reads that key and used to score every rule-parsed
+    resume as missing a summary.
+    """
+    from .segmenter import _normalize_header
+
+    lines: List[str] = []
+    collecting = False
+    for raw_line in (raw_text or "").split("\n"):
+        line = _strip_bullet(raw_line).strip()
+        if _SUMMARY_HEADER_RE.match(line):
+            collecting = True
+            continue
+        if not collecting:
+            continue
+        if not line:
+            if lines:
+                break
+            continue
+        if _normalize_header(raw_line) is not None:
+            break
+        lines.append(line)
+    return " ".join(lines).strip()
+
+
+def extract_extras(certifications_section: str, extras_section: str,
+                   summary_section: str = "") -> dict:
     certs, awards, pubs, volunteer, langs = [], [], [], [], []
+    summary_parts = [
+        part for part in (_strip_bullet(line).strip()
+                          for line in (summary_section or "").split("\n"))
+        if part
+    ]
+    inferred_summary: List[str] = []
     for line in (certifications_section or "").split("\n"):
         line = _strip_bullet(line)
         # Certification signal gate: bullets without a cert word or known
@@ -674,9 +719,19 @@ def extract_extras(certifications_section: str, extras_section: str) -> dict:
             if found and len(clean.split()) <= 6:
                 langs.extend(L.title() for L in found
                              if L.title() not in langs)
+            elif (not summary_parts and len(clean.split()) >= 5
+                  and not re.search(r"\b(?:19|20)\d{2}\b", clean)):
+                # Direct callers pass the segmenter's `extras` bucket, where a
+                # SUMMARY/OBJECTIVE block lives without its header. Keep that
+                # prose available instead of scoring it as a missing section;
+                # dated achievement bullets are not a professional summary.
+                inferred_summary.append(clean)
+    if not summary_parts:
+        summary_parts = inferred_summary
     return {"certifications": certs, "awards": awards,
             "languages_spoken": langs, "publications": pubs,
-            "volunteer": volunteer}
+            "volunteer": volunteer,
+            "summary": " ".join(summary_parts).strip()}
 
 
 def _year(text: str) -> Optional[str]:

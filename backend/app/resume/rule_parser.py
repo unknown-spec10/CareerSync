@@ -33,13 +33,13 @@ Public API (mirrors ResumeParserService result shape):
     result = parser.run_parse(applicant_root, applicant_id)
 """
 
-import datetime as dt
 import json
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from ..config import (
+    MAX_TEXT_RESUME_CHARS,
     PARSE_STATUS_ACCEPTED,
     PARSE_STATUS_FAILED,
     PARSE_STATUS_PENDING_REVIEW,
@@ -53,8 +53,14 @@ from .extractors import (
     extract_numeric_snippets_ext,
     extract_projects,
     extract_skills,
+    extract_summary,
 )
-from .ingest import IngestResult, ingest_resume
+from .ingest import (
+    IngestResult,
+    ResumeTextTooLarge,
+    ingest_resume,
+    read_text_resume_capped,
+)
 from .segmenter import split_sections
 
 logger = logging.getLogger(__name__)
@@ -64,27 +70,41 @@ RULE_AUTO_ACCEPT_THRESHOLD = 0.75
 RULE_REVIEW_THRESHOLD = 0.50
 OCR_BLEND_WEIGHT = 0.15
 
+# The upload writes these beside the resume; the applicant directory is shared with
+# marksheets and with earlier uploads that nothing deletes, so "first parseable file"
+# is not the current resume.
+METADATA_FILE_NAME = "metadata.json"
+PARSEABLE_SUFFIXES = (".pdf", ".docx", ".doc", ".txt",
+                      ".png", ".jpg", ".jpeg")
+# Matched against the alphanumeric-only lowercased name: `10th_marksheet.pdf`,
+# `marks-card.pdf` and `Marksheet_1.pdf` are all marksheets, never the resume.
+AUXILIARY_NAME_TOKENS = ("marksheet", "markscard")
 
-# Unrecognized skills feed taxonomy growth: a log line plus a durable
-# JSONL review queue (resume/unrecognized_skills_review.jsonl) for later
-# curation. No DB tables; writes are best-effort and never fail a parse.
-_UNRECOGNIZED_REVIEW_PATH = (
-    Path(__file__).resolve().parent / "unrecognized_skills_review.jsonl")
+# In-engine guard for direct callers (golden scripts, offline jobs) that bypass
+# the upload/dispatch HTTP guards. Only whole-text reads are bounded here: PDFs
+# are page-bounded and DOCX is bounded by MAX_DOCX_UNCOMPRESSED_BYTES in ingest.
+TEXT_TOO_LARGE_FLAG = "text_resume_too_large"
+_TEXT_READ_SUFFIXES = {".txt", ".doc"}
 
 
-def _queue_unrecognized_for_review(applicant_id: str,
-                                   skills: List[str]) -> None:
-    """Append unrecognized skill names to the JSONL review queue."""
-    if not skills:
-        return
-    try:
-        record = {"ts": dt.datetime.now(dt.timezone.utc).isoformat(),
-                  "applicant_id": applicant_id,
-                  "skills": sorted(set(skills))}
-        with open(_UNRECOGNIZED_REVIEW_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
-    except Exception as e:
-        logger.warning(f"rule_parser: review-queue write failed: {e}")
+def _basename(storage_path: object) -> Optional[str]:
+    """File name from a storage path or GCS key, in either separator style."""
+    if not isinstance(storage_path, str) or not storage_path.strip():
+        return None
+    return Path(storage_path.replace("\\", "/")).name or None
+
+
+def _is_auxiliary(name: str) -> bool:
+    """True for the non-resume files that share an applicant's directory."""
+    compact = "".join(ch for ch in name.lower() if ch.isalnum())
+    return any(token in compact for token in AUXILIARY_NAME_TOKENS)
+
+
+
+# Unrecognized skills feed taxonomy growth: the parser logs them and returns
+# them in ``result["unrecognized_skills"]``. The persistence layer
+# (``uploads.persist_parse_result``) writes the durable queue row, so the
+# offline parser never imports the database.
 
 
 def _count_words(text: str) -> int:
@@ -98,9 +118,33 @@ class RuleBasedParserService:
         self.scorer = ConfidenceScorer()
         self._last_path: str = ""
 
+    # ── in-engine input guard ─────────────────────────────────
+    @staticmethod
+    def _oversized_text_chars(resume_path: str) -> Optional[int]:
+        """Decoded character count over the cap, or None for a safe/PDF input."""
+        if Path(resume_path).suffix.lower() not in _TEXT_READ_SUFFIXES:
+            return None
+        try:
+            read_text_resume_capped(Path(resume_path))
+        except ResumeTextTooLarge as exc:
+            return exc.chars
+        return None
+
+    @staticmethod
+    def _fail_oversized(result: dict, chars: int) -> dict:
+        """Return the standard failed shape for an oversized text resume."""
+        result["flags"].append(
+            f"{TEXT_TOO_LARGE_FLAG}:{chars}>{MAX_TEXT_RESUME_CHARS}"
+        )
+        result["parse_status"] = PARSE_STATUS_FAILED
+        logger.warning(
+            "rule_parser: refusing oversized text resume (%d chars, limit %d)",
+            chars, MAX_TEXT_RESUME_CHARS,
+        )
+        return result
+
     # ── primary pipeline ──────────────────────────────────────
-    def run_parse(self, applicant_root: str, applicant_id: str,
-                  db_session=None) -> dict:
+    def run_parse(self, applicant_root: str, applicant_id: str) -> dict:
         result: dict = {
             "applicant_id": applicant_id,
             "normalized": {},
@@ -123,8 +167,20 @@ class RuleBasedParserService:
             return result
         self._last_path = resume_path
 
-        # Stage 1: ingest (deterministic; no LLM).
-        ingested = ingest_resume(resume_path)
+        # Stage 0 (pre-flight): refuse an oversized text resume *before* any
+        # segmentation, fuzzy skill matching or scoring can monopolise the
+        # single worker. Uploads are guarded in the router/dispatch layer;
+        # direct engine callers land here instead.
+        oversized = self._oversized_text_chars(resume_path)
+        if oversized is not None:
+            return self._fail_oversized(result, oversized)
+
+        # Stage 1: ingest (deterministic; no LLM). The catch covers a file
+        # swapped between the pre-flight check and the read.
+        try:
+            ingested = ingest_resume(resume_path)
+        except ResumeTextTooLarge as exc:
+            return self._fail_oversized(result, exc.chars)
         result["resume_type"] = ingested.resume_type.value
         result["flags"].extend(ingested.flags)
 
@@ -147,7 +203,10 @@ class RuleBasedParserService:
         experience = extract_experience(sections["experience"])
         skills = extract_skills(sections["skills"], fallback_text=raw_text)
         projects = extract_projects(sections["projects"])
-        extras = extract_extras(sections["certifications"], sections["extras"])
+        summary = extract_summary(raw_text)
+        extras = extract_extras(
+            sections["certifications"], sections["extras"], summary
+        )
 
         # Stage 4: score with the existing scorer; blend OCR confidence.
         word_count = _count_words(raw_text)
@@ -173,6 +232,7 @@ class RuleBasedParserService:
         # Stage 5: merge + numeric snippets.
         normalized = {
             "personal": contact,
+            "summary": extras["summary"],
             "education": education["education"],
             "experience": experience["experience"],
             "skills": skills["skills"],
@@ -193,8 +253,6 @@ class RuleBasedParserService:
                 "rule_parser: %d unrecognized skills for %s: %s",
                 len(result["unrecognized_skills"]), applicant_id,
                 ", ".join(result["unrecognized_skills"][:20]))
-            _queue_unrecognized_for_review(applicant_id,
-                                           result["unrecognized_skills"])
 
         # Stage 6: state machine with retuned thresholds.
         parse_status, needs_review = self._state_machine(
@@ -205,12 +263,58 @@ class RuleBasedParserService:
 
     # ── helpers ───────────────────────────────────────────────
     def _find_resume_file(self, p: Path) -> Optional[str]:
-        for f in p.glob("*"):
-            if f.suffix.lower() in (".pdf", ".docx", ".doc", ".txt",
-                                    ".png", ".jpg", ".jpeg") \
-                    and "metadata.json" not in f.name:
-                return str(f)
+        """The resume this parse must read, or ``None`` when the directory has none.
+
+        ``uploads.store_upload`` writes ``metadata.json`` next to the files and names
+        the current upload in ``resume_file``; that pointer is authoritative because
+        the directory keeps earlier uploads (nothing deletes them) and marksheets.
+        Without a usable pointer — a folder from before the sidecar existed, or a file
+        that has since moved — the newest parseable file wins, so the choice cannot
+        depend on directory order. Marksheets are never candidates either way.
+        """
+        if not p.is_dir():
+            return None
+        pointed = self._pointed_resume(p)
+        if pointed:
+            return pointed
+        return self._newest_parseable(p)
+
+    def _pointed_resume(self, p: Path) -> Optional[str]:
+        """The parseable file ``metadata.json`` points at, if it is still there."""
+        meta_path = p / METADATA_FILE_NAME
+        if not meta_path.is_file():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("rule_parser: ignoring unreadable %s", meta_path)
+            return None
+        name = _basename(meta.get("resume_file") if isinstance(meta, dict) else None)
+        if not name or _is_auxiliary(name):
+            return None
+        candidate = p / name
+        if candidate.is_file() and candidate.suffix.lower() in PARSEABLE_SUFFIXES:
+            return str(candidate)
         return None
+
+    def _newest_parseable(self, p: Path) -> Optional[str]:
+        """Legacy fallback: the newest parseable, non-auxiliary file, ties by name."""
+        candidates: List[Tuple[float, str, Path]] = []
+        for entry in p.iterdir():
+            if entry.suffix.lower() not in PARSEABLE_SUFFIXES:
+                continue
+            if _is_auxiliary(entry.name):
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                candidates.append((entry.stat().st_mtime, entry.name, entry))
+            except OSError:
+                continue
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return str(candidates[0][2])
 
     def _needs_ocr(self, ingested: IngestResult) -> bool:
         ext = Path(self._last_path).suffix.lower()

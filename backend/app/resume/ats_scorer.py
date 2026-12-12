@@ -1,15 +1,41 @@
+import logging
 import re
 from collections import Counter
+from typing import Any, Tuple
+
 from sqlalchemy.orm import Session
 
 from . import profile_view
 from ..core.time import utcnow
+
+logger = logging.getLogger(__name__)
 
 
 # Per-engine cache for the market baseline: (engine id, limit) -> (monotonic time, skills).
 # Purely an optimisation — losing it on a cold start costs one query, nothing else.
 _MARKET_SKILL_CACHE: dict = {}
 _MARKET_SKILL_TTL_SECONDS = 600
+
+
+def _as_text(value: Any) -> str:
+    """Coerce a parsed field to text.
+
+    The parser writes free text in more than one shape: ``experience[].responsibilities`` is
+    a list of bullet strings (``extractors.py``), while older records and fixtures use a plain
+    string. Treating a list as prose raised ``AttributeError: 'list' object has no attribute
+    'split'`` inside the scorecard, so every field the scorer reads as text goes through this.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        parts = value.values()
+    elif isinstance(value, (list, tuple)):
+        parts = value
+    else:
+        return str(value)
+    return " ".join(part for part in (_as_text(item).strip() for item in parts) if part)
 
 
 def _experience_text(entry: dict) -> str:
@@ -21,14 +47,46 @@ def _experience_text(entry: dict) -> str:
     """
     if not isinstance(entry, dict):
         return ""
-    return entry.get("responsibilities") or entry.get("description") or ""
+    return _as_text(entry.get("responsibilities")) or _as_text(entry.get("description"))
 
 
 def _project_link(entry: dict) -> str:
     """Return a project's link from whichever key the producer used (``url`` or ``link``)."""
     if not isinstance(entry, dict):
         return ""
-    return entry.get("url") or entry.get("link") or ""
+    return _as_text(entry.get("url")) or _as_text(entry.get("link"))
+
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+# A bullet is a line-leading token, not a hyphen anywhere in prose: "post-mortem"
+# is a word, not a list item. Multiline descriptions must be scanned line by line.
+_BULLET_LINE_RE = re.compile(r"^\s*[-•*▪◦]\s")
+
+
+def _tokens(text: str) -> Tuple[str, ...]:
+    """Normalized word tokens: punctuation separates, it never joins words."""
+    return tuple(_WORD_RE.findall(str(text or "").lower()))
+
+
+def _keyword_matches(required: str, candidate: str) -> bool:
+    """Word-boundary skill equality, replacing a bare bidirectional substring test.
+
+    ``go in "django"`` used to score a Django resume as knowing Go (and
+    ``git`` matched ``digit``). Compare normalized tokens instead: exact
+    equality, a multi-word phrase appearing as a complete token run, or an
+    exact single token of at least four characters. Short tokens never match
+    as a fragment of a longer word.
+    """
+    req = _tokens(required)
+    cand = _tokens(candidate)
+    if not req or not cand:
+        return False
+    if req == cand:
+        return True
+    if len(req) > 1:
+        width = len(req)
+        return any(cand[i:i + width] == req for i in range(len(cand) - width + 1))
+    return len(req[0]) >= 4 and req[0] in cand
 
 
 def _market_top_skills(db: Session, limit: int = 20) -> list:
@@ -134,7 +192,13 @@ def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Ses
         # every dashboard load.
         try:
             target_skills = _market_top_skills(db)
-        except Exception:
+        except Exception as exc:
+            # A database failure is not an empty market: say so, then use the
+            # static fallback below. Swallowing it silently made a broken query
+            # indistinguishable from a healthy one with no jobs.
+            logger.warning(
+                "Market baseline query failed; using static fallback skills: %s", exc
+            )
             target_skills = []
 
     # Fallback default canonical list if no job or market database skills exist
@@ -146,9 +210,10 @@ def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Ses
 
     for req in target_skills:
         matched = False
-        # Keyword matching (supports exact and substring matching for robust normalization)
+        # Compare normalized word tokens on boundaries, never bare substrings:
+        # "go" must not match "django", nor "git" match "digital logic".
         for cand in resume_skills_set:
-            if req == cand or req in cand or cand in req:
+            if _keyword_matches(req, cand):
                 matched = True
                 matched_skills.append(req)
                 break
@@ -228,10 +293,13 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
     
     for exp in exp_list:
         desc = _experience_text(exp)
-        # Check if description uses common list bullet characters
-        if any(char in desc for char in ("•", "-", "*", "▪", "◦")):
+        # Only a line-leading token is a bullet. A substring search credited
+        # hyphenated words ("post-mortem") as bullets, so a dense paragraph could
+        # score 100 formatting instead of 80.
+        entry_has_bullets = any(_BULLET_LINE_RE.match(line) for line in desc.splitlines())
+        if entry_has_bullets:
             has_bullets = True
-        if len(desc.split()) > 100 and not any(char in desc for char in ("•", "-", "*")):
+        if len(desc.split()) > 100 and not entry_has_bullets:
             has_long_blocks = True
 
     if has_long_blocks:
@@ -244,8 +312,8 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
     # Heuristic 2: Standard dates formatting
     has_proper_dates = True
     for exp in exp_list:
-        start = str(exp.get("start_date") or "")
-        end = str(exp.get("end_date") or "")
+        start = _as_text(exp.get("start_date"))
+        end = _as_text(exp.get("end_date"))
         if not re.search(r'\b(?:19|20)\d{2}\b', start) and not re.search(r'\b(?:19|20)\d{2}\b', end):
             has_proper_dates = False
             break
@@ -328,17 +396,18 @@ def _calculate_contact_info(parsed_data: dict) -> tuple:
     else:
         suggestions.append("State your location (City, State) to clear up any relocations query.")
 
-    # Socials/Portfolio (GitHub or LinkedIn)
-    social_keywords = ["github.com", "linkedin.com", "portfolio", "git", "linkedin", "github"]
-    has_social = False
-    
-    # Scan personal info and summary for social keywords
-    personal_str = str(personal).lower()
-    summary_str = str(parsed_data.get("summary", "")).lower()
-    
-    if any(keyword in personal_str or keyword in summary_str for keyword in social_keywords):
-        has_social = True
-        
+    # Socials/Portfolio (GitHub or LinkedIn). A bare "git" substring matched
+    # "digital"/"legitimate" and awarded 20 points for no profile at all.
+    # Prefer the parser's explicit fields, then real domain names in prose.
+    social_fields = ("github_url", "linkedin_url", "portfolio_url")
+    has_social = any(_as_text(personal.get(field)).strip() for field in social_fields)
+    if not has_social:
+        prose = (str(personal) + " " + str(parsed_data.get("summary", ""))).lower()
+        has_social = bool(
+            re.search(r"\b(?:github\.com|linkedin\.com)\b", prose)
+            or re.search(r"\bportfolio\b", prose)
+        )
+
     if has_social:
         points += 20
     else:

@@ -66,7 +66,7 @@ def test_accessors_tolerate_missing_and_wrong_types():
     assert profile_view.skills({}) == []
     assert profile_view.experience({"experience": "not-a-list"}) == []
     assert profile_view.normalized_of(None) == {}
-    assert profile_view.target_role(None) == ""
+    assert profile_view.target_role(None) == "General"
     assert profile_view.years_experience(None) == 0.0
     assert profile_view.experience_level(None) == "junior"
 
@@ -89,7 +89,9 @@ def test_target_role_falls_back_to_the_most_recent_title():
         _role(company="New", title="Senior Backend Engineer"),
         _role(company="Old", title="Junior Developer"),
     ])
-    assert profile_view.target_role(record) == "Senior Backend Engineer"
+    # Roles are classified into the closed taxonomy; the employer/title text is
+    # never returned to a prompt builder.
+    assert profile_view.target_role(record) == "Backend Developer"
 
 
 def test_an_explicit_target_role_wins():
@@ -97,8 +99,8 @@ def test_an_explicit_target_role_wins():
     assert profile_view.target_role(record) == "Data Scientist"
 
 
-def test_target_role_is_empty_when_nothing_is_known():
-    assert profile_view.target_role(_record()) == ""
+def test_target_role_defaults_to_general_when_nothing_is_known():
+    assert profile_view.target_role(_record()) == "General"
 
 
 # --------------------------------------------------------------- experience years
@@ -162,23 +164,23 @@ def test_summary_fields_bundles_everything_prompt_builders_ask_for():
     )
     fields = profile_view.summary_fields(record)
     assert fields["name"] == "Ada Lovelace"
-    assert fields["target_role"] == "Backend Engineer"
+    assert fields["target_role"] == "Backend Developer"
     assert fields["skills"] == ["Python"]
     assert fields["projects"] == ["Compiler"]
     assert fields["work_experience"] == ["Acme — Backend Engineer"]
     assert fields["experience_level"] == "senior"
 
 
-def test_session_context_uses_the_accessor():
-    """`build_session_context` is the interview prompt's input; it must not guess keys."""
-    from app.interview.generator import build_session_context
-
+def test_summary_fields_is_the_prompt_context_shape():
+    """`summary_fields` is the prompt builders' input (AI Guru, learning);
+    it must read the accessor, not guess keys. (The retired interview
+    session-context builder used the same accessor; this pins the survivor.)"""
     record = _record(experience=[_role(company="Acme", title="Platform Engineer")],
                      projects=[{"name": "Compiler"}])
 
-    context = build_session_context({"normalized": record})
+    context = profile_view.summary_fields(record)
 
-    assert context["target_role"] == "Platform Engineer"
+    assert context["target_role"] == "General"  # "Platform Engineer" is outside the taxonomy
     assert context["experience_years"] == 5.0
     assert context["projects"] == ["Compiler"]
     assert context["work_experience"] == ["Acme — Platform Engineer"]

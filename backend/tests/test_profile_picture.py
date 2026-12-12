@@ -132,6 +132,55 @@ def test_upload_profile_picture_too_large(client):
 
 
 @patch("app.core.storage.get_storage_client")
+def test_upload_replaces_old_avatar_after_a_successful_upload(
+    mock_get_storage, client, db_session
+):
+    """The old object is deleted last: a failed delete is only a warning."""
+    storage = MagicMock()
+    mock_get_storage.return_value = storage
+    user = db_session.query(User).filter(User.id == 999).first()
+    user.profile_picture_url = "avatars/999/old.png"
+    db_session.commit()
+    storage.delete_file.side_effect = OSError("bucket unavailable")
+
+    content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    response = client.post(
+        "/api/auth/profile/picture",
+        files={"file": ("new.png", io.BytesIO(content), "image/png")},
+    )
+
+    assert response.status_code == 200, response.text
+    db_session.refresh(user)
+    assert user.profile_picture_url == "avatars/999/new.png"
+    storage.upload_fileobj.assert_called_once()
+    storage.delete_file.assert_called_once_with("avatars/999/old.png")
+    calls = [name for name, _args, _kwargs in storage.method_calls]
+    assert calls.index("upload_fileobj") < calls.index("delete_file")
+
+
+@patch("app.core.storage.get_storage_client")
+def test_failed_upload_keeps_the_existing_avatar(mock_get_storage, client, db_session):
+    """A rejected replacement must leave the old image in place and referenced."""
+    storage = MagicMock()
+    mock_get_storage.return_value = storage
+    user = db_session.query(User).filter(User.id == 999).first()
+    user.profile_picture_url = "avatars/999/old.png"
+    db_session.commit()
+    storage.upload_fileobj.side_effect = OSError("write failed")
+
+    content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    response = client.post(
+        "/api/auth/profile/picture",
+        files={"file": ("new.png", io.BytesIO(content), "image/png")},
+    )
+
+    assert response.status_code == 500
+    db_session.refresh(user)
+    assert user.profile_picture_url == "avatars/999/old.png"
+    storage.delete_file.assert_not_called()
+
+
+@patch("app.core.storage.get_storage_client")
 def test_delete_profile_picture_success(mock_get_storage, client, db_session):
     mock_storage = MagicMock()
     mock_get_storage.return_value = mock_storage

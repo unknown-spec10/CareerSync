@@ -103,6 +103,45 @@ def test_detection_fallback_on_exception(mock_pdfplumber):
     assert resume_type == ResumeType.TEXT  # safe fallback
 
 
+def _write_docx(tmp_path, xml: bytes) -> str:
+    """A minimal DOCX whose only part is the supplied document.xml."""
+    import zipfile
+
+    path = tmp_path / "document.docx"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", xml)
+    return str(path)
+
+
+def test_docx_with_a_dtd_or_entity_is_refused(tmp_path):
+    """Uploads are untrusted: reject <!DOCTYPE/< !ENTITY before ElementTree parses."""
+    # ElementTree expands internal entities; without the guard this exact
+    # payload would surface ENTITY_EXPANDED as resume text.
+    malicious = (
+        b'<?xml version="1.0"?>'
+        b'<!DOCTYPE w:document [<!ENTITY xxe "ENTITY_EXPANDED">]>'
+        b'<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>&xxe;</w:t>'
+        b'</w:r></w:p></w:body></w:document>'
+    )
+    from app.resume.file_type_router import FileTypeRouter
+
+    text, _resume_type = FileTypeRouter().extract(_write_docx(tmp_path, malicious))
+    assert text == ""
+    assert "ENTITY_EXPANDED" not in text
+
+
+def test_benign_docx_still_extracts_its_text(tmp_path):
+    from app.resume.file_type_router import FileTypeRouter
+
+    benign = (
+        b'<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p>'
+        b'<w:r><w:t>Hello from a docx</w:t></w:r></w:p></w:body></w:document>'
+    )
+    text, resume_type = FileTypeRouter().extract(_write_docx(tmp_path, benign))
+    assert "Hello from a docx" in text
+    assert resume_type.value == "text"
+
+
 def test_non_pdf_txt_extension():
     """TXT files skip routing and return TEXT type without reading PDF."""
     import tempfile, os

@@ -34,7 +34,13 @@ class ResumeParserService(RuleBasedParserService, ParserService):
         applicant_id: str,
         db_session=None,
     ) -> dict:
-        """Thread off the CPU-bound deterministic pipeline; never blocks the loop."""
+        """Thread off the CPU-bound deterministic pipeline; never blocks the loop.
+
+        ``db_session`` is kept in the facade signature because callers (the parse
+        task, the sync route, tests) pass it, but the deterministic engine needs no
+        session: the parser is offline and ``run_parse`` owns no writes. It is
+        deliberately not forwarded — the engine's ``run_parse`` takes no session.
+        """
         return await asyncio.to_thread(
-            self.run_parse, applicant_root, applicant_id, db_session
+            self.run_parse, applicant_root, applicant_id
         )

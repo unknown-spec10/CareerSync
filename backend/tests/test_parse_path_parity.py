@@ -35,6 +35,7 @@ from app import embedding_tasks  # noqa: E402
 from app.config import (  # noqa: E402
     CREDIT_CONFIG,
     PARSE_STATUS_ACCEPTED,
+    PARSE_STATUS_FAILED,
     PARSE_STATUS_PENDING_REVIEW,
     settings,
 )
@@ -179,15 +180,15 @@ def _make_resume_dir(tmp_path, applicant_id: str) -> str:
     return str(directory)
 
 
-def _make_request() -> Request:
+def _make_request(path: str = "/api/upload/resume") -> Request:
     return Request(
         {
             "type": "http",
             "http_version": "1.1",
             "method": "POST",
             "scheme": "http",
-            "path": "/api/upload/resume",
-            "raw_path": b"/api/upload/resume",
+            "path": path,
+            "raw_path": path.encode(),
             "query_string": b"",
             "root_path": "",
             "headers": [],
@@ -220,7 +221,8 @@ def test_both_paths_persist_identical_state_for_pending_review(
     response = asyncio.run(
         resume_router.parse_applicant(
             sync_id,
-            BackgroundTasks(),
+            request=_make_request(f"/parse/{sync_id}"),
+            background_tasks=BackgroundTasks(),
             sync=True,
             db=db,
             current_user=second_owner,
@@ -230,6 +232,7 @@ def test_both_paths_persist_identical_state_for_pending_review(
     assert response.status_code == 200
     assert body["db_applicant_id"] == sync_applicant.id
     assert body["parse_status"] == PARSE_STATUS_PENDING_REVIEW
+    assert body["status"] == PARSE_STATUS_PENDING_REVIEW
     assert body["normalized"] == canned["normalized"]
     # A review-mode parse must not claim to have generated recommendations.
     assert "auto_recommendations_generated" not in body
@@ -289,14 +292,16 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
     )
     monkeypatch.setattr(
         embedding_tasks,
-        "generate_resume_embedding_task",
-        lambda applicant_id: calls.append(("embedding", applicant_id)),
-    )
-    monkeypatch.setattr(
-        embedding_tasks,
         "generate_recommendations_task",
         lambda _result, applicant_id: calls.append(("recommendations", applicant_id)),
     )
+
+    def _must_not_run(applicant_id):
+        raise AssertionError(
+            "generate_resume_embedding_task delegates to ensure_applicant_embeddings"
+        )
+
+    monkeypatch.setattr(embedding_tasks, "generate_resume_embedding_task", _must_not_run)
 
     sync_id = "app_accepted_sync"
     applicant = _add_applicant(db, sync_id)
@@ -305,7 +310,8 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
     response = asyncio.run(
         resume_router.parse_applicant(
             sync_id,
-            BackgroundTasks(),
+            request=_make_request(f"/parse/{sync_id}"),
+            background_tasks=BackgroundTasks(),
             sync=True,
             db=db,
             current_user=owner,
@@ -315,10 +321,10 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
 
     assert response.status_code == 200
     assert body["db_applicant_id"] == applicant.id
+    assert body["status"] == PARSE_STATUS_ACCEPTED
     assert body["auto_recommendations_generated"] == "generated"
     assert calls == [
         ("precompute", applicant.id),
-        ("embedding", applicant.id),
         ("recommendations", applicant.id),
     ]
 
@@ -327,6 +333,47 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
         db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).count()
         == 0
     )
+
+
+def test_sync_parse_failure_response_carries_a_failed_status(
+    db, owner, monkeypatch, tmp_path
+):
+    """A sync failure answers 200 with `{ok: false, reason}` and must also say `failed`.
+
+    The client distinguishes "queued" from a finished parse by the top-level `status`; a
+    body without one read as a success.
+    """
+    sync_id = "app_sync_failure_contract"
+    _add_applicant(db, sync_id)
+    _make_resume_dir(tmp_path, sync_id)
+
+    # The route imports the task by module attribute at call time, so this is what it runs.
+    monkeypatch.setattr(
+        embedding_tasks,
+        "parse_resume_task",
+        lambda _applicant_id, _applicant_dir: {
+            "ok": False,
+            "reason": "applicant_dir_not_found",
+            "applicant_id": sync_id,
+        },
+    )
+
+    response = asyncio.run(
+        resume_router.parse_applicant(
+            sync_id,
+            request=_make_request(f"/parse/{sync_id}"),
+            background_tasks=BackgroundTasks(),
+            sync=True,
+            db=db,
+            current_user=owner,
+        )
+    )
+    body = json.loads(response.body)
+
+    assert response.status_code == 200
+    assert body["ok"] is False
+    assert body["reason"] == "applicant_dir_not_found"
+    assert body["status"] == PARSE_STATUS_FAILED
 
 
 def test_upload_creates_the_credit_account_from_config(db, owner, monkeypatch, tmp_path):

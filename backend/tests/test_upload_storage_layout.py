@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from starlette.requests import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -70,6 +71,23 @@ def env(monkeypatch, tmp_path):
         Base.metadata.drop_all(bind=engine)
 
 
+def _parse_request(applicant_id: str) -> Request:
+    path = f"/parse/{applicant_id}"
+    return Request({
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    })
+
+
 def test_canonical_directory_wins_over_the_legacy_one(env):
     canonical = env["root"] / "resumes" / APPLICANT_KEY
     legacy = env["root"] / APPLICANT_KEY
@@ -99,6 +117,7 @@ def test_parse_route_maps_missing_storage_to_its_historical_404(env):
         asyncio.run(
             resume_router.parse_applicant(
                 APPLICANT_KEY,
+                request=_parse_request(APPLICANT_KEY),
                 background_tasks=None,
                 sync=True,
                 db=env["db"],
@@ -146,6 +165,7 @@ def test_parse_route_hands_the_resolved_legacy_layout_to_the_pipeline(env, monke
     response = asyncio.run(
         resume_router.parse_applicant(
             APPLICANT_KEY,
+            request=_parse_request(APPLICANT_KEY),
             background_tasks=None,
             sync=True,
             db=env["db"],

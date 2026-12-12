@@ -19,6 +19,7 @@ Public API:
 
 import logging
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -27,11 +28,23 @@ import numpy as np
 from pdf2image import convert_from_path  # type: ignore
 from PIL import Image
 
+from ..config import MAX_OCR_PAGES
 from ..core.interfaces import OCRService
 
 logger = logging.getLogger(__name__)
 
 OCR_DPI = 300
+
+# A 300 DPI A4 page is roughly 25 MB as an RGB buffer once pdf2image and the
+# preprocessing copy both exist. A 40-page scan rendered in one go is what turned a
+# 2 GiB Cloud Run container into an OOM kill, so at most MAX_OCR_PAGES (config.py)
+# pages are OCR'd per document and each page is rendered, used and released on its own.
+
+# Two scans at a time. A third concurrent upload waits here instead of allocating a
+# second and third page buffer; the semaphore is process-wide because the memory is.
+OCR_CONCURRENCY = 2
+_OCR_SEMAPHORE = threading.Semaphore(OCR_CONCURRENCY)
+
 _TESSERACT_FALLBACK_CONFIDENCE = 0.5
 
 
@@ -44,7 +57,8 @@ class TesseractOCR(OCRService):
             raise RuntimeError(f"Tesseract OCR failed: {e}") from e
 
     def ocr_pdf_pages(self, path: str) -> Dict[int, str]:
-        pages = convert_from_path(path)
+        # Same cap as the primary path: 300 DPI page images are the memory risk.
+        pages = convert_from_path(path, first_page=1, last_page=MAX_OCR_PAGES)
         ocr_text = {}
         for i, page in enumerate(pages, start=1):
             tmp = Path(path).parent / f"_tmp_page_{i}.png"
@@ -156,30 +170,73 @@ def ocr_image_file(image_path: str) -> Tuple[str, float, str]:
 def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OCRResult:
     """
     Render the requested PDF pages at 300 DPI and OCR them.
-    page_nos: 1-based page numbers (None = all pages). Failed pages are
-    skipped with a warning, never raised — caller decides what is fatal.
+
+    page_nos: 1-based page numbers (None = the first ``MAX_OCR_PAGES`` pages). At most
+    ``MAX_OCR_PAGES`` pages are processed, one rendered frame at a time, and the whole
+    loop holds one ``_OCR_SEMAPHORE`` slot so concurrent scanned uploads queue instead
+    of multiplying page buffers. Failed pages are skipped with a warning, never
+    raised — caller decides what is fatal.
     """
     result = OCRResult()
-    try:
-        images = convert_from_path(pdf_path, dpi=OCR_DPI)
-    except Exception as e:
-        logger.error(f"preprocess_ocr: render failed for {pdf_path}: {e}")
-        return result
-    targets = page_nos or list(range(1, len(images) + 1))
-    for page_no in targets:
-        if page_no < 1 or page_no > len(images):
-            continue
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-            images[page_no - 1].save(tmp.name, "PNG")
-            tmp_path = tmp.name
-        try:
-            text, conf, engine = ocr_image_file(tmp_path)
-        finally:
-            Path(tmp_path).unlink(missing_ok=True)
-        result.pages[page_no] = OCRPageResult(
-            page_no=page_no, text=text,
-            confidence=round(conf, 4), engine=engine,
+
+    targets = list(page_nos) if page_nos else list(range(1, MAX_OCR_PAGES + 1))
+    if len(targets) > MAX_OCR_PAGES:
+        logger.warning(
+            "preprocess_ocr: %s requested page(s); capping at %d.",
+            len(targets), MAX_OCR_PAGES,
         )
+        targets = targets[:MAX_OCR_PAGES]
+
+    with _OCR_SEMAPHORE:
+        for page_no in targets:
+            if page_no < 1:
+                continue
+            # Render exactly one page. `convert_from_path` renders the whole document
+            # unless a range is given, which is how a long scan used to hold every
+            # frame in memory at 300 DPI simultaneously.
+            try:
+                images = convert_from_path(
+                    pdf_path, dpi=OCR_DPI, first_page=page_no, last_page=page_no,
+                )
+            except Exception as e:
+                logger.warning(
+                    "preprocess_ocr: page %s render failed for %s: %s",
+                    page_no, pdf_path, e,
+                )
+                continue
+
+            if not images:
+                logger.warning(
+                    "preprocess_ocr: page %s is past the end of %s; skipping.",
+                    page_no, pdf_path,
+                )
+                continue
+
+            image = images[0]
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+                    image.save(tmp.name, "PNG")
+                    tmp_path = tmp.name
+                text, conf, engine = ocr_image_file(tmp_path)
+            except Exception as e:
+                logger.warning(
+                    "preprocess_ocr: page %s OCR failed for %s: %s",
+                    page_no, pdf_path, e,
+                )
+                continue
+            finally:
+                if tmp_path:
+                    Path(tmp_path).unlink(missing_ok=True)
+                # Release the rendered frame before the next page is rendered.
+                image.close()
+                images.clear()
+
+            result.pages[page_no] = OCRPageResult(
+                page_no=page_no, text=text,
+                confidence=round(conf, 4), engine=engine,
+            )
+
     confs = [p.confidence for p in result.pages.values() if p.text.strip()]
     result.mean_confidence = round(sum(confs) / len(confs), 4) if confs else 0.0
     logger.info(

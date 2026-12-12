@@ -71,6 +71,22 @@ def fixture_client(db_session):
     app.dependency_overrides.clear()
 
 
+def _read_persisted_profile():
+    """Read through a brand-new session, the way the next HTTP request would.
+
+    The request override yields the fixture's session, so a query on that same
+    object would still see an uncommitted write. A fresh session is the only
+    honest check that the handler actually committed.
+    """
+    fresh = TestingSessionLocal()
+    try:
+        user = fresh.query(User).filter(User.id == 1001).one()
+        applicant = fresh.query(Applicant).filter(Applicant.user_id == 1001).one()
+        return user.name, user.phone, applicant.location_city
+    finally:
+        fresh.close()
+
+
 def test_update_profile_name_only_still_works(client, db_session):
     """Backward compat: legacy {"name": ...} clients keep working."""
     response = client.patch("/api/auth/profile", json={"name": "New Name"})
@@ -96,3 +112,26 @@ def test_update_profile_omitted_fields_untouched(client, db_session):
     user = db_session.query(User).filter(User.id == 1001).first()
     assert user.phone == "+919999999999"
     assert user.name == "Old Name"
+
+
+def test_update_profile_is_committed_not_just_visible_in_the_request_session(
+    client, db_session
+):
+    """A handler with ``db.commit()`` removed must fail this test.
+
+    Closing the request session is what production ``get_db`` does after the
+    response: anything left uncommitted is rolled back. Replaying that teardown
+    on the shared override session before reading through a fresh one removes
+    the false confidence the shared-session override otherwise gives.
+    """
+    response = client.patch(
+        "/api/auth/profile",
+        json={
+            "name": "Committed Name",
+            "phone": "+911111111111",
+            "location": "Chennai",
+        },
+    )
+    assert response.status_code == 200
+    db_session.rollback()  # simulate the production request session closing
+    assert _read_persisted_profile() == ("Committed Name", "+911111111111", "Chennai")

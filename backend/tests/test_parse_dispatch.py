@@ -18,6 +18,7 @@ so the patch is what it sees.
 from __future__ import annotations
 
 import contextlib
+import json
 import sys
 from pathlib import Path
 
@@ -34,7 +35,7 @@ import app.core.storage as storage_module  # noqa: E402
 import app.embedding_tasks as embedding_tasks  # noqa: E402
 import app.recommendation.precompute as precompute_module  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
-from app.config import settings  # noqa: E402
+from app.config import MAX_TEXT_RESUME_CHARS, settings  # noqa: E402
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -49,7 +50,11 @@ from app.db import (  # noqa: E402
 from app.main import app, get_db  # noqa: E402
 from app.resume.parse_service import ResumeParserService  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
-from app.tasks.dispatch import dispatch_parse_task  # noqa: E402
+from app.tasks.dispatch import (  # noqa: E402
+    ParseInputTooLarge,
+    dispatch_parse_task,
+    text_resume_over_limit,
+)
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -99,6 +104,70 @@ def test_dispatch_queues_the_parse_task_on_real_background_tasks():
     assert task.args == ("app_queued", "/tmp/app_queued")
 
 
+def _stored_text_resume(tmp_path: Path, text: str, name: str = "cv.txt") -> str:
+    """An applicant directory with a metadata pointer to one text resume."""
+    directory = tmp_path / "applicant"
+    directory.mkdir()
+    (directory / name).write_text(text, encoding="utf-8")
+    (directory / "metadata.json").write_text(
+        json.dumps({"resume_file": f"resumes/app_stored/{name}"}), encoding="utf-8"
+    )
+    return str(directory)
+
+
+def test_dispatch_refuses_an_oversized_stored_text_resume(tmp_path):
+    """A file past the cap is never queued, so the worker cannot be wedged by it."""
+    applicant_dir = _stored_text_resume(tmp_path, "x" * (MAX_TEXT_RESUME_CHARS + 1))
+    background_tasks = BackgroundTasks()
+
+    with pytest.raises(ParseInputTooLarge, match="parse limit"):
+        dispatch_parse_task("app_stored", applicant_dir, background_tasks)
+
+    assert background_tasks.tasks == []
+
+
+def test_dispatch_queues_a_small_stored_text_resume(tmp_path):
+    applicant_dir = _stored_text_resume(tmp_path, "Grace Hopper\nPython, COBOL\n")
+    background_tasks = BackgroundTasks()
+
+    task_id = dispatch_parse_task("app_stored", applicant_dir, background_tasks)
+
+    assert task_id == "app_stored"
+    assert len(background_tasks.tasks) == 1
+    assert background_tasks.tasks[0].func is embedding_tasks.parse_resume_task
+    assert background_tasks.tasks[0].args == ("app_stored", applicant_dir)
+
+
+def test_dispatch_follows_the_pointer_past_a_stale_oversized_file(tmp_path):
+    """Old uploads are never deleted; only the pointed file decides the input size."""
+    directory = tmp_path / "applicant"
+    directory.mkdir()
+    (directory / "old-huge.txt").write_text("x" * (MAX_TEXT_RESUME_CHARS + 1), encoding="utf-8")
+    (directory / "cv.pdf").write_bytes(b"%PDF-1.4\n")
+    (directory / "metadata.json").write_text(
+        json.dumps({"resume_file": r"C:\resumes\app_stored\cv.pdf"}), encoding="utf-8"
+    )
+
+    assert text_resume_over_limit(str(directory)) is None
+    background_tasks = BackgroundTasks()
+    dispatch_parse_task("app_stored", str(directory), background_tasks)
+    assert len(background_tasks.tasks) == 1
+
+
+def test_a_legacy_directory_without_a_pointer_is_checked(tmp_path):
+    directory = tmp_path / "legacy"
+    directory.mkdir()
+    (directory / "legacy.txt").write_text("x" * (MAX_TEXT_RESUME_CHARS + 1), encoding="utf-8")
+
+    assert text_resume_over_limit(str(directory)) == MAX_TEXT_RESUME_CHARS + 1
+
+
+def test_the_stored_guard_counts_multi_byte_characters(tmp_path):
+    applicant_dir = _stored_text_resume(tmp_path, "é" * (MAX_TEXT_RESUME_CHARS + 1))
+
+    assert text_resume_over_limit(applicant_dir) == MAX_TEXT_RESUME_CHARS + 1
+
+
 # ------------------------------------------------------------------ parse_resume_task
 
 
@@ -129,9 +198,11 @@ def parse_env(monkeypatch, tmp_path):
         calls["precompute"].append((applicant_obj.id, session is not None))
         return {"skills": "skipped", "document": "skipped"}
 
-    def fake_generate_embedding(applicant_db_id_arg):
-        calls["embedding"].append(applicant_db_id_arg)
-        return {"ok": True, "status": "skipped", "applicant_id": applicant_db_id_arg}
+    def _must_not_run(applicant_db_id_arg):
+        raise AssertionError(
+            "generate_resume_embedding_task delegates to ensure_applicant_embeddings; "
+            "calling both writes the same two variants twice"
+        )
 
     def fake_generate_recommendations(embedding_result, applicant_db_id_arg):
         calls["recommendations"].append((embedding_result, applicant_db_id_arg))
@@ -145,7 +216,7 @@ def parse_env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         precompute_module, "ensure_applicant_embeddings", fake_ensure_applicant_embeddings
     )
-    monkeypatch.setattr(embedding_tasks, "generate_resume_embedding_task", fake_generate_embedding)
+    monkeypatch.setattr(embedding_tasks, "generate_resume_embedding_task", _must_not_run)
     monkeypatch.setattr(
         embedding_tasks, "generate_recommendations_task", fake_generate_recommendations
     )
@@ -204,8 +275,11 @@ def test_parse_resume_task_persists_an_accepted_record(parse_env):
     finally:
         db.close()
 
-    # AUTO_ACCEPT chains embedding -> recommendations (both patched, order matters).
-    assert parse_env["calls"]["embedding"] == [db_applicant_id]
+    # AUTO_ACCEPT embeds once (through the precompute owner) and then recommends.
+    # `generate_resume_embedding_task` is not called: it delegates to the same
+    # precompute, so the old chain wrote both variants twice.
+    assert parse_env["calls"]["embedding"] == []
+    assert len(parse_env["calls"]["precompute"]) == 2  # local_directory + embed
     assert [entry[1] for entry in parse_env["calls"]["recommendations"]] == [db_applicant_id]
 
 

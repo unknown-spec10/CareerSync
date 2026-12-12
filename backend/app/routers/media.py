@@ -5,20 +5,25 @@ storage bucket also holds resumes and must stay private. The route resolves the
 stored object key, streams the bytes, and answers with a generated placeholder
 when the object is missing — a broken image is never the user's problem.
 
+The route is public: the SPA puts its URL straight into an ``<img>`` tag, which
+cannot send a bearer header. Only ``avatars/<user_id>/…`` keys resolve here;
+every other storage read stays authenticated.
+
 Stored values may be legacy absolute URLs (``https://storage.googleapis.com/…``
 or a retired S3 host); only the part from ``avatars/`` onwards is used, so a
 bucket migration can never break an existing row.
 """
 
 import mimetypes
+from pathlib import Path
 from typing import Optional
+from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
-from ..auth import get_current_user
 from ..config import settings
 from ..core.storage import get_storage_client
 from ..db import User
@@ -33,6 +38,10 @@ def avatar_public_url(user_id: int) -> str:
 
 
 _AVATAR_MARKER = "avatars/"
+# The upload gate accepts these types. The same allowlist is applied on the read
+# side because a legacy row (or a direct bucket write) may point at any object.
+_AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+_AVATAR_MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 _DEFAULT_COLOURS = (
     "#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444",
     "#8b5cf6", "#14b8a6", "#f472b6",
@@ -61,6 +70,8 @@ def avatar_object_key(stored: str, user_id: int) -> str:
     value = value.strip("/")
     if not value.startswith(f"avatars/{user_id}/"):
         return ""
+    if Path(value).suffix.lower() not in _AVATAR_SUFFIXES:
+        return ""
     return value
 
 
@@ -74,9 +85,11 @@ def _initials(user: User) -> str:
     return (parts[0][0] + parts[-1][0]).upper()
 
 
-def _placeholder_svg(user: User) -> bytes:
-    colour = _DEFAULT_COLOURS[user.id % len(_DEFAULT_COLOURS)]
-    initials = _initials(user)
+def _placeholder_svg_for(user_id: int, initials: str) -> bytes:
+    colour = _DEFAULT_COLOURS[user_id % len(_DEFAULT_COLOURS)]
+    # A display name is user-controlled and lands inside XML text. Escape it: a
+    # name containing '<' or '&' must not turn the placeholder into invalid SVG.
+    initials = escape(initials)
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">'
         f'<rect width="160" height="160" rx="80" fill="{colour}"/>'
@@ -88,16 +101,35 @@ def _placeholder_svg(user: User) -> bytes:
     return svg.encode("utf-8")
 
 
+def _placeholder_svg(user: User) -> bytes:
+    return _placeholder_svg_for(user.id, _initials(user))
+
+
+def _neutral_placeholder_svg() -> bytes:
+    """Placeholder for an unknown id, so this public route cannot enumerate users.
+
+    A 404 for unknown ids and a 200 SVG for known users with no avatar turned the
+    endpoint into an existence oracle. Both cases now answer the same shape.
+    """
+    return _placeholder_svg_for(0, "?")
+
+
 @router.get("/api/media/avatar/{user_id}")
 def get_avatar(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
 ):
-    """Stream a user's avatar (auth required; the bucket stays private)."""
+    """Stream a user's avatar (public; only this user's avatar key is reachable)."""
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
+        return Response(
+            content=_neutral_placeholder_svg(),
+            media_type="image/svg+xml",
+            headers={
+                "Cache-Control": "public, max-age=60",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     key = (
         avatar_object_key(user.profile_picture_url, user.id)
@@ -111,7 +143,14 @@ def get_avatar(
     except Exception:
         signed = None
     if signed:
-        return RedirectResponse(url=signed, status_code=302, headers={"Cache-Control": "private, max-age=600"})
+        return RedirectResponse(
+            url=signed,
+            status_code=302,
+            headers={
+                "Cache-Control": "private, max-age=600",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     data: Optional[bytes] = None
     try:
@@ -123,12 +162,29 @@ def get_avatar(
         return Response(
             content=_placeholder_svg(user),
             media_type="image/svg+xml",
-            headers={"Cache-Control": "public, max-age=60"},
+            headers={
+                "Cache-Control": "public, max-age=60",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
-    media_type = mimetypes.guess_type(key)[0] or "image/jpeg"
+    media_type = mimetypes.guess_type(key)[0] or ""
+    if media_type not in _AVATAR_MEDIA_TYPES:
+        # A legacy row or direct bucket write bypassed the upload gate; serve the
+        # generated placeholder rather than an unexpected (possibly active) type.
+        return Response(
+            content=_placeholder_svg(user),
+            media_type="image/svg+xml",
+            headers={
+                "Cache-Control": "public, max-age=60",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={
+            "Cache-Control": "public, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

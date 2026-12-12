@@ -12,8 +12,11 @@ from ..config import (
     settings,
     ALLOWED_EXTENSIONS,
     MAX_FILE_SIZE_MB,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_TEXT_RESUME_CHARS,
     API_MESSAGES,
     PARSE_STATUS_ACCEPTED,
+    PARSE_STATUS_FAILED,
 )
 from ..auth import (
     get_current_user,
@@ -26,7 +29,9 @@ from ..resume.uploads import (
 )
 from pathlib import Path
 import asyncio
+import io
 import logging
+import zipfile
 from .deps import (
     resolve_applicant,
     authorize_applicant_access,
@@ -38,6 +43,65 @@ from .deps import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _sniff_resume(content: bytes, extension: str) -> Optional[str]:
+    """Reject bytes that do not match the extension, before anything is stored.
+
+    Extension-only validation accepts a renamed executable. PDF and DOCX have
+    cheap structural signatures; DOCX is a ZIP, so its declared uncompressed
+    sizes are checked before the parser ever expands ``word/document.xml``.
+    Returns a human-readable reason, or ``None`` when the content is acceptable.
+    """
+    if extension == ".pdf":
+        if not content.startswith(b"%PDF-"):
+            return "not a PDF (missing %PDF- header)"
+        return None
+
+    if extension == ".docx":
+        if not content.startswith(b"PK\x03\x04"):
+            return "not a DOCX (missing ZIP header)"
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                try:
+                    document = archive.getinfo("word/document.xml")
+                except KeyError:
+                    return "DOCX has no word/document.xml"
+                if document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    return (
+                        f"DOCX document.xml expands to {document.file_size} bytes "
+                        f"(limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
+                    )
+                total = sum(info.file_size for info in archive.infolist())
+                if total > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    return (
+                        f"DOCX parts expand to {total} bytes "
+                        f"(limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
+                    )
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            return "invalid DOCX archive"
+        return None
+
+    if extension == ".txt":
+        if b"\x00" in content:
+            return "TXT contains NUL bytes"
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return "TXT is not valid UTF-8"
+        # The byte cap alone is not enough: a 4 MB plain-text resume decodes to
+        # millions of characters, and the offline parser reads the whole file
+        # through regex and fuzzy matching. Reject here, before any storage row
+        # or parse task exists. Count characters (not bytes) so ordinary UTF-8
+        # resumes are not penalised for multi-byte characters.
+        if len(text) > MAX_TEXT_RESUME_CHARS:
+            return (
+                f"TXT has {len(text)} characters "
+                f"(limit {MAX_TEXT_RESUME_CHARS})"
+            )
+        return None
+
+    return "unsupported extension"
 
 
 @router.post("/upload")
@@ -60,7 +124,7 @@ async def upload_resume(
     logger.info(f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}")
 
     # Apply rate limiting (5 uploads per 5 min)
-    rate_limit(request, max_requests=5, window=300)
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
 
     # Pre-storage validation stays here: it reads the request's UploadFile objects and
     # must reject before anything is written. Everything after this point — storage,
@@ -78,9 +142,31 @@ async def upload_resume(
 
     await validate_file_size(resume, MAX_FILE_SIZE_MB)
 
+    # Magic-byte/structure check: an extension is not trustworthy. The bytes are
+    # read once here and the cursor reset, because store_upload reads them again
+    # to hash and write them.
+    content = await resume.read()
+    rejection = _sniff_resume(content, file_ext)
+    if rejection:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
+        )
+    await resume.seek(0)
+
     if marksheets:
         for marksheet in marksheets:
             await validate_file_size(marksheet, MAX_FILE_SIZE_MB)
+            marksheet_ext = Path(marksheet.filename or "").suffix.lower()
+            if marksheet_ext in ALLOWED_EXTENSIONS:
+                marksheet_content = await marksheet.read()
+                rejection = _sniff_resume(marksheet_content, marksheet_ext)
+                if rejection:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
+                    )
+                await marksheet.seek(0)
 
     try:
         stored = await store_upload(
@@ -120,6 +206,7 @@ async def upload_resume(
 @router.post("/parse/{applicant_id}")
 async def parse_applicant(
     applicant_id: str,
+    request: Request,
     background_tasks: BackgroundTasks,
     sync: bool = False,
     db: Session = Depends(get_db),
@@ -135,6 +222,13 @@ async def parse_applicant(
     # The lookup is by the external applicant id only — `resolve_applicant` would
     # also accept the numeric db_id, which this route has always rejected.
     owner = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
+    if owner is None:
+        # A row that does not exist is a 404, not an ownership denial. The
+        # authorizer sees ``None`` as "no owner" and answers 403, which told a
+        # caller probing ids that something was there to be denied.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found"
+        )
     try:
         authorize_applicant_access(db, current_user, owner, employer_scoped=False)
     except HTTPException:
@@ -147,6 +241,12 @@ async def parse_applicant(
             ),
         )
 
+    # The parse is the expensive operation this route starts (page rendering at 300 DPI,
+    # OCR, skill matching); without a throttle one authenticated student can loop it.
+    # Same 5 / 300 s budget as /upload. Counted after the ownership check, so a 401 or
+    # 403 answer keeps its meaning and does not consume a caller's allowance.
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
     try:
         applicant_dir_str = resolve_applicant_dir(applicant_id, DATA_ROOT)
     except ApplicantStorageMissing as exc:
@@ -154,6 +254,22 @@ async def parse_applicant(
         # authorised above, so a missing directory keeps this route's historical
         # 404 body rather than surfacing a storage internals detail.
         raise HTTPException(status_code=404, detail="applicant_id not found") from exc
+
+    from ..tasks.dispatch import ParseInputTooLarge, text_resume_over_limit
+
+    # Both the queued and the inline path must refuse a stored text resume that
+    # is too large to parse safely. The upload gate rejects new ones; this is
+    # the guard for a file that predates it (or was written by another caller).
+    # Without it an explicit re-parse could still wedge this single instance.
+    oversized_chars = text_resume_over_limit(applicant_dir_str)
+    if oversized_chars is not None:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Resume text has {oversized_chars} characters "
+                f"(limit {MAX_TEXT_RESUME_CHARS}). Upload a shorter resume."
+            ),
+        )
 
     # Async-first parsing: queue worker task and return immediately.
     # Use ?sync=true to force in-process parsing for debugging/rollback.
@@ -170,6 +286,10 @@ async def parse_applicant(
                     "message": "Parse job queued.",
                 }
             )
+        except ParseInputTooLarge as exc:
+            # A size refusal is not a dispatch failure: falling back to a sync
+            # parse here would run the same unbounded work inside the request.
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         except Exception as e:
             logger.warning("Failed to queue parse task for %s: %s", applicant_id, e)
             logger.warning("Falling back to sync parse for %s", applicant_id)
@@ -186,13 +306,15 @@ async def parse_applicant(
 
     if not outcome.get("ok"):
         # applicant_not_found / applicant_dir_not_found are reported, not raised; the
-        # endpoint keeps its historical 200-with-JSON answer for those.
+        # endpoint keeps its historical 200-with-JSON answer for those. The top-level
+        # `status` is what the client keys off ("queued" vs a finished parse): without it
+        # a failed parse body read as a success.
         logger.warning(
             "Sync parse for %s did not persist: %s",
             applicant_id,
             outcome.get("reason"),
         )
-        return JSONResponse(outcome)
+        return JSONResponse({**outcome, "status": PARSE_STATUS_FAILED})
 
     db_applicant_id = outcome.get("db_applicant_id")
 
@@ -206,6 +328,9 @@ async def parse_applicant(
     )
     result = dict(llm_record.raw_llm_output or {}) if llm_record is not None else {}
     result['db_applicant_id'] = db_applicant_id
+    # The parse status, repeated at the top level so one field tells the client what
+    # happened; `parse_status` inside the body is the parser's own key and stays as is.
+    result['status'] = outcome.get("status")
 
     if outcome.get("status") == PARSE_STATUS_ACCEPTED:
         # Generated inline by the pipeline, instead of a BackgroundTask that Cloud Run

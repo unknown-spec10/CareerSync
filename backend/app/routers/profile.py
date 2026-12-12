@@ -1,6 +1,6 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends, Body, status, Query
+from fastapi import APIRouter, HTTPException, Depends, Body, status, Query, Request
 from fastapi.responses import RedirectResponse, FileResponse
 from sqlalchemy.orm import Session
 from ..api_deps import get_db
@@ -13,13 +13,13 @@ from ..db import (
     Upload,
     User,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
 from typing import Optional
 from ..config import settings
 from ..auth import (
     get_current_user,
-    get_current_user_optional,
+    get_current_user_allow_preview,
     require_role,
     decode_access_token,
 )
@@ -171,10 +171,17 @@ async def get_student_resume_scorecard(
     job_skills = None
     target_job_title = "General Market Demand"
     if job_id:
-        job = db.query(Job).filter(Job.id == job_id).first()
-        if job:
-            job_skills = job.required_skills or []
-            target_job_title = job.title
+        # A scorecard must not leak the skill set of a hidden job. Use the one
+        # sanctioned visibility predicate (approved **and** unexpired) rather
+        # than a bare id lookup: a pending or expired job answers 404 exactly
+        # like the job detail and apply routes do.
+        job = db.query(Job).filter(
+            Job.id == job_id, *active_job_criteria(utcnow())
+        ).first()
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found or not available")
+        job_skills = job.required_skills or []
+        target_job_title = job.title
 
     result = score_resume(parsed_data=normalized, job_skills=job_skills, db=db)
     result["target_job_title"] = target_job_title
@@ -204,8 +211,10 @@ async def mint_resume_preview_token(
 
 @router.get("/api/student/resume/preview")
 async def preview_resume(
+    request: Request,
     token: Optional[str] = Query(None),
-    current_user = Depends(get_current_user_optional),
+    download: bool = Query(False),
+    current_user = Depends(get_current_user_allow_preview),
     db: Session = Depends(get_db)
 ):
     """Get a preview of the student's uploaded resume (GCS redirect or local file response)
@@ -221,6 +230,11 @@ async def preview_resume(
     from ..auth import decode_access_token
 
     # Authenticate: either via Bearer header or via a preview-scoped ?token=.
+    # A download is a Bearer-only action: a purpose-bound preview token is for
+    # embedding in an <iframe>, not for pulling a private resume from a URL.
+    if download and token and not current_user:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
     user = current_user
     if not user and token:
         try:
@@ -243,9 +257,14 @@ async def preview_resume(
         except HTTPException:
             raise
         except Exception as exc:
-            # A token that fails to decode or lookup is an anonymous caller, not a bug —
-            # but it must not vanish silently: log once at debug with the reason.
-            logger.debug("Preview token rejected for %s: %s", request.url.path, exc)
+            # A signed-but-malformed grant (e.g. a non-integer `sub`) is an
+            # anonymous caller, not a server bug: log the reason and fall
+            # through to the 401 below. The path comes from the injected
+            # Request — the old bare `request` name raised NameError here and
+            # turned a bad token into a 500.
+            logger.debug(
+                "Preview token rejected on %s: %s", request.url.path, exc
+            )
             
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -303,7 +322,10 @@ async def preview_resume(
         elif suffix == ".txt":
             media_type = "text/plain"
             
-        return FileResponse(path=str(local_path), media_type=media_type, headers={"Content-Disposition": "inline"})
+        disposition = "attachment" if download else "inline"
+        filename = Path(upload.storage_path).name or "resume"
+        header = f'{disposition}; filename="{filename}"' if download else disposition
+        return FileResponse(path=str(local_path), media_type=media_type, headers={"Content-Disposition": header})
 
 
 # ============================================================
@@ -393,7 +415,16 @@ async def update_student_job_application_status(
     if status in ['accepted', 'rejected'] and old_status != 'offered':
          # The request is well-formed but conflicts with the row's current state.
          raise HTTPException(status_code=409, detail="Can only accept or decline when an offer is active")
-         
+
+    # An accepted/rejected offer is terminal: it cannot be withdrawn. Without
+    # this guard a student could undo a decision the employer has already
+    # acted on. The conflict is about the row's state, so it is a 409.
+    if status == 'withdrawn' and old_status in ('accepted', 'rejected'):
+         raise HTTPException(
+             status_code=409,
+             detail="Cannot withdraw an application that is already accepted or rejected",
+         )
+
     application.status = status  # type: ignore
     application.updated_at = utcnow()  # type: ignore
     db.commit()

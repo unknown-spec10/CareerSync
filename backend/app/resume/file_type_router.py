@@ -77,9 +77,14 @@ def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
 
 def _extract_docx_text(path: str) -> str:
     """Extract visible text from a .docx file without external dependencies."""
+    # Keep the router -> ingest edge lazy: the module-level import would make
+    # both parsers import each other at module scope.
+    from .ingest import reject_unsafe_docx_xml
+
     try:
         with zipfile.ZipFile(path) as zf:
             xml_bytes = zf.read("word/document.xml")
+        reject_unsafe_docx_xml(xml_bytes)
         root = ET.fromstring(xml_bytes)
         texts = [node.text for node in root.iter() if node.tag.endswith("}t") and node.text]
         return "\n".join(texts)
