@@ -24,12 +24,14 @@ describe('Debrief', () => {
     expect(screen.getByText('Rate Limiter')).toBeInTheDocument()
     expect(screen.getByText('Solid sliding-window formulation.')).toBeInTheDocument()
     expect(screen.getByText('Problem Solving')).toBeInTheDocument()
-    expect(screen.getByText('4.0/5')).toBeInTheDocument()
+    // Score renders as `4.0` + muted ` / 5` in nested spans, so match the
+    // direct text node rather than the combined string.
+    expect(screen.getByText('4.0')).toBeInTheDocument()
     // Overall hero score: mean(4/5, 3.5/5, 5/5, 2/5) = 72.5% rounds to 73%.
     expect(screen.getByText('73%')).toBeInTheDocument()
     expect(screen.getByText('Overall score')).toBeInTheDocument()
-    // The weakest rubric (AI Collaboration, 2/5) is flagged as the focus area.
-    expect(screen.getByText(/Focus area/)).toBeInTheDocument()
+    // The weakest rubric (AI Collaboration, 2/5) is flagged in the stylized design.
+    expect(screen.getByText(/Weakest area/)).toBeInTheDocument()
     expect(screen.getByText('AI Collaboration')).toBeInTheDocument()
     expect(screen.getByText('Pasted the eviction helper')).toBeInTheDocument()
     expect(screen.getByText(/Verify AI snippets/)).toBeInTheDocument()

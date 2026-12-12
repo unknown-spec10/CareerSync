@@ -64,12 +64,18 @@ export default function InterviewResultsPage() {
     return <Evaluating sid={sessionId} onReady={onReady} />
   }
 
-  // Closing actions per the Stitch debrief design: one filled primary
-  // (create/open the learning path), everything else quiet text.
+  // Actions per the stylized debrief design: AI Guru rides in the top pill
+  // row; the closing row carries one filled primary (create/open path).
   const primaryActionClass =
-    'inline-flex items-center justify-center gap-xs px-lg py-md rounded-md bg-primary text-white font-body text-body font-medium hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas transition-opacity disabled:opacity-60'
-  const quietActionClass =
-    'inline-flex items-center justify-center gap-xs py-xs font-body text-body text-ink-muted hover:text-primary transition-colors rounded-sm'
+    'inline-flex items-center justify-center gap-xs px-lg py-sm rounded-lg bg-primary text-white font-body text-body font-semibold hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-raised transition-opacity disabled:opacity-60'
+  const topActions = (
+    <Link
+      to="/student/ai-guru"
+      className="inline-flex items-center justify-center gap-xs px-3 py-1.5 rounded-full border border-hairline font-body text-caption text-ink-muted hover:text-ink hover:border-hairline-strong transition-colors"
+    >
+      AI Guru Profile
+    </Link>
+  )
   const footerActions = (
     <>
       {learningPathId ? (
@@ -86,9 +92,6 @@ export default function InterviewResultsPage() {
           {learningBusy ? 'Creating…' : 'Create Learning Path'}
         </button>
       )}
-      <Link to="/student/ai-guru" className={quietActionClass}>
-        AI Guru Profile
-      </Link>
       {learningError && (
         <span role="alert" className="w-full font-body text-body text-error">
           {learningError}
@@ -103,6 +106,7 @@ export default function InterviewResultsPage() {
       debrief={debrief}
       onNewMock={() => navigate('/dashboard/interview')}
       footerActions={footerActions}
+      topActions={topActions}
     />
   )
 }

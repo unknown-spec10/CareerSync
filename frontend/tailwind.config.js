@@ -79,8 +79,11 @@ module.exports = {
         "stack": "1.5rem"
       },
       fontFamily: {
-        // index.html loads exactly these two families.
+        // index.html loads exactly these families. `editorial` (Playfair
+        // Display) is scoped to the debrief page title, per its Stitch design;
+        // everything else uses the app pairing below.
         "display": ["Hanken Grotesk", "Inter", "sans-serif"],
+        "editorial": ['"Playfair Display"', "Georgia", "serif"],
         "body": ["Inter", "sans-serif"],
         "mono": ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
       },
