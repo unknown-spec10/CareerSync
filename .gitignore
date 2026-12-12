@@ -110,3 +110,20 @@ deploy/cloudrun/.generated/
 
 # Local OpenCode project skills (personal, not shared)
 .opencode/
+
+# --- Public-repo safety net: credentials and edit backups never belong in git ---
+# (`.env` and `.env.*` are already covered above; these close the remaining gaps.)
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite3
+.streamlit/secrets.toml
+.aws/
+.ssh/
+*.bak
+*.bak-*
+*.orig
+*.rej
+*~
+
