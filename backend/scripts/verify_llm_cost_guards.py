@@ -1,12 +1,24 @@
-"""Deterministic verification of the three LLM-cost fixes (no network needed).
+"""Deterministic verification of the LLM-cost guards (no network needed).
 
-Run inside the backend container:  python /tmp/verify_llm_fixes.py
+Run with the backend on the path, from ``backend/``:
+
+    python scripts/verify_llm_cost_guards.py
+
+Checks, in order:
+
+  1. every entry outside the top N gets the deterministic offline sentence, so no
+     NULL explanation is persisted and no post-insert retry exists;
+  2. the top N reuses a cached v2 explanation and makes exactly one call when it
+     is missing;
+  3. employer-side analysis is not generated on the refresh path (unused by this
+     profile) and a cached non-fallback analysis is carried forward;
+  4. the daily LLM budget raises past its limit and 0 means unlimited.
 """
-
 import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "/app")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -19,7 +31,7 @@ Session = sessionmaker(bind=engine)
 db = Session()
 
 from app.db import Applicant, Job, JobRecommendation  # noqa: E402
-from app.recommendation import persistence, ranking, reranking  # noqa: E402
+from app.recommendation import reranking  # noqa: E402
 
 results = []
 
@@ -66,16 +78,26 @@ def fake_explanation(applicant, job, breakdown, db=None):
 
 reranking.generate_employer_match_analysis = fake_analysis
 reranking.generate_explanation = fake_explanation
-ranking.generate_explanation = fake_explanation
-# The bounded null-explanation retry now lives in recommendation/persistence.py.
-persistence.generate_explanation = fake_explanation
 
-# ------------------------------------------------- 1. cached analysis reuse
+# ------------------------------------------------ 1. no NULLs outside top N
+calls["explanation"] = calls["analysis"] = 0
+entries = [dict(ENTRY), dict(ENTRY)]
+out = reranking.attach_explanations(applicant, entries, db, top_n=1)
+check("top-1 buys one explanation", calls["explanation"] == 1, f"calls={calls['explanation']}")
+check("entry 2 gets deterministic text", bool(out[1]["explanation"]), str(out[1]["explanation"]))
+check("entry 2 is marked offline", out[1]["explanation_source"] == "offline_fallback",
+      str(out[1]["explanation_source"]))
+check("no NULL explanation remains", all(e["explanation"] for e in out))
+check("no employer analysis on the refresh path", calls["analysis"] == 0, f"calls={calls['analysis']}")
+
+# ------------------------------------------------ 2. cached explanation reuse
+db.query(JobRecommendation).delete()
+db.commit()
 rec = JobRecommendation(
     applicant_id=1,
     job_id=101,
     score=90.0,
-    score_breakdown={"skills_score": 0.8},
+    score_breakdown={"explanation_source": "opencode"},
     explanation="cached explanation",
     explain={
         "employer_reasons": "cached reasons",
@@ -84,68 +106,37 @@ rec = JobRecommendation(
     },
     engine_version="v2",
     is_fallback=False,
-    computed_at=utcnow(),
+    computed_at=None,
 )
 db.add(rec)
 db.commit()
 
-calls["analysis"] = calls["explanation"] = 0
+calls["explanation"] = calls["analysis"] = 0
 out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5)
-check("cached analysis: no LLM call", calls["analysis"] == 0, f"calls={calls['analysis']}")
-check("cached analysis: no explanation call", calls["explanation"] == 0, f"calls={calls['explanation']}")
-check(
-    "cached analysis: text reused",
-    out[0]["explain_compat"]["employer_reasons"] == "cached reasons",
-    str(out[0]["explain_compat"].get("employer_reasons")),
-)
+check("cached explanation: no call", calls["explanation"] == 0, f"calls={calls['explanation']}")
+check("cached explanation reused", out[0]["explanation"] == "cached explanation")
+check("cached analysis carried forward", out[0]["explain_compat"]["employer_reasons"] == "cached reasons")
+check("cached analysis is not re-bought", calls["analysis"] == 0, f"calls={calls['analysis']}")
 
-# --------------------------------------- 2. fallback rows are NOT cache hits
-rec.is_fallback = True
-db.commit()
-calls["analysis"] = 0
-reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5)
-check("fallback row regenerates analysis", calls["analysis"] == 1, f"calls={calls['analysis']}")
-
-# ------------------------------------------------- 3. retry cap on null rows
+# ------------------------------------------------ 3. digest never makes a call
 db.query(JobRecommendation).delete()
 db.commit()
-rec2 = JobRecommendation(
-    applicant_id=1,
-    job_id=101,
-    score=80.0,
-    score_breakdown={"explanation_attempts": persistence.MAX_EXPLANATION_ATTEMPTS},
-    explanation=None,
-    engine_version="v2",
-    computed_at=utcnow(),
-)
-db.add(rec2)
-db.commit()
-
-calls["explanation"] = 0
-persistence.retry_null_explanations(1, db, limit=5)
-check("exhausted row is skipped", calls["explanation"] == 0, f"calls={calls['explanation']}")
-
-rec2.score_breakdown = {"explanation_attempts": 0}
-db.commit()
-calls["explanation"] = 0
-persistence.retry_null_explanations(1, db, limit=5)
-db.refresh(rec2)
-check("first attempt runs", calls["explanation"] == 1, f"calls={calls['explanation']}")
-check(
-    "attempt counter incremented",
-    int(rec2.score_breakdown.get("explanation_attempts")) == 1,
-    str(rec2.score_breakdown.get("explanation_attempts")),
-)
+calls["explanation"] = calls["analysis"] = 0
+out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5, lightweight=True)
+check("digest buys no explanation", calls["explanation"] == 0, f"calls={calls['explanation']}")
+check("digest text is offline", out[0]["explanation_source"] == "offline_fallback")
 
 # ------------------------------------------------------ 4. daily call budget
 from app.config import settings  # noqa: E402
-from app.core import llm_router  # noqa: E402
-from app.core.time import utcnow
+from app.core import llm_budget, llm_router  # noqa: E402
+from app.db.rate_limit import LlmCallBudget  # noqa: E402
+
+# The script's private engine stands in for the app's SessionLocal.
+llm_budget.SessionLocal = Session
+db.query(LlmCallBudget).delete()
+db.commit()
 
 settings.LLM_MAX_CALLS_PER_DAY = 2
-llm_router._budget_day = None
-llm_router._budget_calls = 0
-
 ok_calls = 0
 try:
     for _ in range(2):
@@ -157,8 +148,6 @@ except llm_router.LLMCallBudgetExceeded:
     check("budget raises past the limit", ok_calls == 2, f"allowed={ok_calls}")
 
 settings.LLM_MAX_CALLS_PER_DAY = 0
-llm_router._budget_day = None
-llm_router._budget_calls = 0
 try:
     for _ in range(50):
         llm_router._consume_call_budget()

@@ -38,9 +38,6 @@ ALLOWED = {
         "writes `normalized`; its section names come from the segmenter and its own "
         "extractors, not from a parsed record"
     ),
-    "interview/generator.py": (
-        "reads the session-context bundle it builds in the same function, not a parsed record"
-    ),
 }
 
 
@@ -176,8 +173,8 @@ def test_a_legacy_dict_shaped_section_reads_as_absent_instead_of_raising():
     """The Kaggle seed writes ``experience`` as a dict; consumers must degrade, not crash."""
     from types import SimpleNamespace
 
-    from app.embedding_tasks import _build_applicant_payload
     from app.recommendation.scorers.document_scorer import DocumentScorer
+    from app.resume import profile_view
 
     normalized = {
         "personal": {"name": "Kaggle Row"},
@@ -194,4 +191,6 @@ def test_a_legacy_dict_shaped_section_reads_as_absent_instead_of_raising():
 
     resume_text = DocumentScorer(embedder=None).build_resume_text(applicant)
     assert "0 years of experience" in resume_text
-    assert "experience: not_provided" in _build_applicant_payload(applicant, normalized)
+    # The applicant embedding payload is built from these same accessors.
+    assert profile_view.experience(normalized) == []
+    assert profile_view.education(normalized) == []

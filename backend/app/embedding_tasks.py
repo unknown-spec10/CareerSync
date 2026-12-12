@@ -17,7 +17,6 @@ from typing import Any, Dict, List, Optional, cast
 from .config import settings
 from .core.semantic_matching import SemanticMatcher
 from .db import Applicant, Job, LLMParsedRecord, SessionLocal
-from .resume import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -203,12 +202,12 @@ def generate_recommendations_task(
     db = SessionLocal()
     try:
         rec_result = facade_get_recommendations(applicant_db_id, db, purpose="jobs")
-        job_recs = rec_result.get("job_recommendations", [])
+        job_count = rec_result.get("total", 0)
         return {
             "ok": True,
             "applicant_id": applicant_db_id,
             "status": "recommendations_generated",
-            "job_recommendations": len(job_recs),
+            "job_recommendations": job_count,
             "embedding_result": embedding_result,
         }
     finally:
@@ -217,6 +216,22 @@ def generate_recommendations_task(
 
 def _hash_payload(payload: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _applicant_variant_hashes(db, applicant_db_id: int) -> Dict[str, Optional[str]]:
+    """Map stored ``embedding_model`` label → ``source_hash`` for one applicant.
+
+    Used to tell an actual rewrite from a cache hit, since the precompute owner reports
+    "updated" for both.
+    """
+    from .db import ApplicantEmbedding
+
+    rows = (
+        db.query(ApplicantEmbedding.embedding_model, ApplicantEmbedding.source_hash)
+        .filter(ApplicantEmbedding.applicant_id == applicant_db_id)
+        .all()
+    )
+    return {label: source_hash for label, source_hash in rows}
 
 
 def _normalize_skill_names(skills: List[Any]) -> List[str]:
@@ -245,33 +260,6 @@ def _build_job_payload(job: Job) -> str:
             f"min_experience_years: {job.min_experience_years if job.min_experience_years is not None else 0}",
             f"work_type: {job.work_type or 'unknown'}",
             f"location: {location if location else 'unknown'}",
-        ]
-    )
-
-
-def _build_applicant_payload(applicant: Applicant, normalized: Dict[str, Any]) -> str:
-    skills = profile_view.skills(normalized)[:30]
-
-    roles: List[str] = []
-    for item in profile_view.experience(normalized)[:3]:
-        if item.get("title"):
-            roles.append(str(item.get("title")))
-
-    degrees: List[str] = []
-    for item in profile_view.education(normalized)[:2]:
-        degree = item.get("degree")
-        field = item.get("field")
-        if degree and field:
-            degrees.append(f"{degree} in {field}")
-        elif degree:
-            degrees.append(str(degree))
-
-    return " | ".join(
-        [
-            f"skills: {', '.join(skills)}",
-            f"experience: {', '.join(roles) if roles else 'not_provided'}",
-            f"education: {', '.join(degrees) if degrees else 'not_provided'}",
-            f"location: {getattr(applicant, 'location_city', None) or 'unknown'}",
         ]
     )
 
@@ -329,8 +317,15 @@ def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
 
 
 def generate_resume_embedding_task(applicant_db_id: int) -> Dict[str, Any]:
-    """Generate and persist an applicant resume embedding asynchronously."""
-    from .db import ApplicantEmbedding
+    """Embed and persist the applicant's two cached variants, via the one owner.
+
+    ``applicant_embeddings.embedding_model`` is the cache variant ("document" /
+    "_skills"), so this task must not write a differently-labelled row: it used to
+    overwrite an arbitrary ``.first()`` row with ``settings.EMBEDDING_MODEL``, which
+    converted the skills vector into a second document vector. Delegating to
+    ``ensure_applicant_embeddings`` keeps one writer and one vocabulary.
+    """
+    from .recommendation.precompute import ensure_applicant_embeddings
 
     db = SessionLocal()
     try:
@@ -342,41 +337,28 @@ def generate_resume_embedding_task(applicant_db_id: int) -> Dict[str, Any]:
         if not parsed or not parsed.normalized:
             return {"ok": False, "reason": "parsed_record_not_found", "applicant_id": applicant_db_id}
 
-        payload = _build_applicant_payload(applicant, parsed.normalized)
-        payload_hash = _hash_payload(payload)
+        before = _applicant_variant_hashes(db, applicant_db_id)
+        status = ensure_applicant_embeddings(applicant, db)
+        after = _applicant_variant_hashes(db, applicant_db_id)
 
-        existing: Optional[ApplicantEmbedding] = db.query(ApplicantEmbedding).filter(ApplicantEmbedding.applicant_id == applicant_db_id).first()
-        if existing is not None and cast(str, existing.source_hash) == payload_hash:
-            return {"ok": True, "status": "skipped", "applicant_id": applicant_db_id}
-
-        matcher = SemanticMatcher()
-        vector, provider = matcher.embed_text(payload)
-        if vector is None:
-            raise RuntimeError("embedding_unavailable")
-
-        values = vector.tolist()
-        if existing is not None:
-            existing.embedding_vector = values
-            existing.embedding_provider = provider
-            existing.embedding_model = settings.EMBEDDING_MODEL
-            existing.source_hash = payload_hash
-        else:
-            db.add(
-                ApplicantEmbedding(
-                    applicant_id=applicant_db_id,
-                    embedding_vector=values,
-                    embedding_provider=provider,
-                    embedding_model=settings.EMBEDDING_MODEL,
-                    source_hash=payload_hash,
-                )
+        updated = before != after
+        if not updated and "failed" in status.values():
+            logger.warning(
+                "Applicant embedding task wrote nothing (db_id=%s, variants=%s)",
+                applicant_db_id,
+                status,
             )
-
-        db.commit()
+            return {
+                "ok": False,
+                "status": "failed",
+                "applicant_id": applicant_db_id,
+                "variants": status,
+            }
         return {
             "ok": True,
-            "status": "updated",
+            "status": "updated" if updated else "skipped",
             "applicant_id": applicant_db_id,
-            "provider": provider,
+            "variants": status,
         }
     finally:
         db.close()

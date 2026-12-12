@@ -5,15 +5,24 @@ Three guarantees are pinned here:
 * a fresh ``create_all`` database already carries the four uniqueness
   constraints the app depends on (``uploads`` applicant+hash,
   ``job_recommendations`` applicant+job, ``learning_paths`` source session,
-  ``applicants`` user) and the ``users.login_subject`` index Google login
-  filters on, instead of relying on the startup shim to add them later;
+  ``applicants`` user), the ``users.login_subject`` index Google login
+  filters on, and the credit ledger's ``(account_id, created_at)`` index,
+  instead of relying on the startup shim to add them later;
+* a fresh database does not carry the single-column ``applicant_id`` indexes
+  that a unique composite already covers, nor the two composites' redundant
+  twins (``idx_applicant_job``, ``ix_credit_transactions_account_id``), and the
+  shim drops them from a database that was built before they were retired;
+* a fresh ``learning_paths`` table already carries ``generation_source`` (NOT
+  NULL, default ``llm_generated``), so a template fallback is auditable without
+  relying on the shim or a migration on a new database;
 * ``ensure_schema_shims`` is idempotent and, on a database built by
   ``create_all``, a no-op: same index set before and after;
 * the three retired tables (``interview_schedules``, ``interview_feedbacks``,
   ``skill_assessments``) are gone from a fresh database and dropped by the shim
-  on an existing one, so a replica converges to the same 26-table schema;
-* the eleven settings the audit flagged as inert are gone from ``Settings`` —
-  except ``SEMANTIC_SIMILARITY_THRESHOLD``, which a probe genuinely reads.
+  on an existing one, so a replica converges to the same 26-table pre-Alembic
+  baseline (the queue table is added by migration ``0003``);
+* the eleven settings the audit flagged as inert are gone from ``Settings``,
+  including ``SEMANTIC_SIMILARITY_THRESHOLD``, whose only reader was a probe.
 
 Every test owns a private in-memory engine. ``app.db.SessionLocal`` is the
 running app's connection and is never touched.
@@ -43,12 +52,9 @@ DELETED_SETTINGS = (
     "MAX_SUMMARY_SENTENCES",
     "MAX_UNKNOWN_SKILLS",
     "SEMANTIC_MATCHING_ENABLED",
+    "SEMANTIC_SIMILARITY_THRESHOLD",
     "SKILL_SEMANTIC_THRESHOLD",
 )
-
-# Deliberately NOT in the deleted list: backend/tests/probe_semantic_indexing_strategy.py
-# reads it as its --threshold default. Delete the reader first, then this field.
-KEPT_SETTING_WITH_A_READER = "SEMANTIC_SIMILARITY_THRESHOLD"
 
 # table -> index name that every path must produce.
 REQUIRED_INDEXES = {
@@ -57,6 +63,34 @@ REQUIRED_INDEXES = {
     "learning_paths": "uq_learning_paths_source_session_id",
     "users": "ix_users_login_subject",
     "applicants": "uq_applicants_user_id",
+    "credit_transactions": "ix_credit_transactions_account_created",
+}
+
+# Single-column applicant_id indexes retired because a unique composite already
+# starts with applicant_id and serves every applicant-only lookup. Their
+# replacement is the composite, so the old name must never come back.
+RETIRED_APPLICANT_INDEXES = {
+    "uploads": "ix_uploads_applicant_id",
+    "job_recommendations": "ix_job_recommendations_applicant_id",
+    "job_applications": "ix_job_applications_applicant_id",
+    "applicant_embeddings": "ix_applicant_embeddings_applicant_id",
+}
+
+# Two more indexes a composite already covers exactly: ``idx_applicant_job`` is a plain
+# copy of the unique (applicant_id, job_id) index, and ``ix_credit_transactions_account_id``
+# is the first column of (account_id, created_at). The ``keeper`` must survive the drop and
+# must still lead with the retired index's columns, or the drop loses a lookup path.
+RETIRED_COVERED_INDEXES = {
+    "job_recommendations": {
+        "name": "idx_applicant_job",
+        "columns": ["applicant_id", "job_id"],
+        "keeper": "uq_job_recommendations_applicant_job",
+    },
+    "credit_transactions": {
+        "name": "ix_credit_transactions_account_id",
+        "columns": ["account_id"],
+        "keeper": "ix_credit_transactions_account_created",
+    },
 }
 
 UNIQUE_INDEXES = {
@@ -103,6 +137,22 @@ def _index_rows(engine, table: str) -> dict[str, int]:
     return {row[1]: row[2] for row in rows}
 
 
+def _index_columns(engine, index_name: str) -> list[str]:
+    """Column names of one index, in index order."""
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"PRAGMA index_info('{index_name}')")).all()
+    return [row[2] for row in rows]
+
+
+def _unique_applicant_prefix_indexes(engine, table: str) -> list[str]:
+    """Unique indexes on ``table`` whose first column is applicant_id."""
+    return [
+        name
+        for name, unique in _index_rows(engine, table).items()
+        if unique and _index_columns(engine, name)[:1] == ["applicant_id"]
+    ]
+
+
 def _all_indexes(engine) -> set[tuple[str, str]]:
     with engine.connect() as connection:
         rows = connection.execute(
@@ -120,6 +170,19 @@ def _table_names(engine) -> set[str]:
     return {row[0] for row in rows}
 
 
+def _table_columns(engine, table: str) -> set[str]:
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"PRAGMA table_info('{table}')")).all()
+    return {row[1] for row in rows}
+
+
+def _table_column_info(engine, table: str, column: str) -> tuple:
+    """One PRAGMA table_info row: (cid, name, type, notnull, default, pk)."""
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"PRAGMA table_info('{table}')")).all()
+    return next(row for row in rows if row[1] == column)
+
+
 # --------------------------------------------------------------- create_all
 
 
@@ -135,6 +198,44 @@ def test_create_all_creates_the_uniqueness_guarantees(fresh_engine):
     for table, index_name in UNIQUE_INDEXES.items():
         assert _index_rows(fresh_engine, table)[index_name] == 1, (
             f"{index_name} exists but is not UNIQUE"
+        )
+
+
+def test_create_all_records_generation_source_on_learning_paths(fresh_engine):
+    """The provenance column is part of the fresh table shape, not a shim extra."""
+    column = _table_column_info(fresh_engine, "learning_paths", "generation_source")
+    assert column[2].upper() == "VARCHAR(32)"
+    assert column[3] == 1  # NOT NULL
+    assert "llm_generated" in str(column[4])
+
+    with fresh_engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')"
+        ))
+        assert connection.execute(
+            text("SELECT generation_source FROM learning_paths")
+        ).scalar() == "llm_generated"
+
+
+def test_create_all_does_not_create_retired_applicant_indexes(fresh_engine):
+    for table, index_name in RETIRED_APPLICANT_INDEXES.items():
+        assert index_name not in _index_rows(fresh_engine, table), (
+            f"{index_name} is redundant: a unique {table} index already starts "
+            "with applicant_id, so the single-column index adds write "
+            "amplification only"
+        )
+
+
+def test_create_all_does_not_create_retired_covered_indexes(fresh_engine):
+    for table, spec in RETIRED_COVERED_INDEXES.items():
+        indexes = _index_rows(fresh_engine, table)
+        assert spec["name"] not in indexes, (
+            f"{spec['name']} duplicates {spec['keeper']}; a fresh database must not "
+            "carry both"
+        )
+        assert spec["keeper"] in indexes, (
+            f"{spec['keeper']} is the only index serving {table}'s {spec['columns']} "
+            "lookups and must exist"
         )
 
 
@@ -230,6 +331,109 @@ def test_shim_repairs_a_database_that_predates_the_indexes(fresh_engine):
         )
 
 
+def test_shim_adds_the_learning_path_soft_delete_columns():
+    """A database created before soft delete moved onto the row must converge.
+
+    The demo profile has no migration tool, so this ALTER pair is the migration.
+    The table is built by hand with only the pre-change columns; the other shim
+    statements fail harmlessly because their tables are absent.
+    """
+    engine = _private_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE TABLE learning_paths ("
+                "id INTEGER PRIMARY KEY, skill_gaps JSON)"
+            ))
+
+        assert not {"is_deleted", "deleted_at"} & _table_columns(engine, "learning_paths")
+
+        ensure_schema_shims(engine)
+
+        assert {"is_deleted", "deleted_at"} <= _table_columns(engine, "learning_paths")
+        assert "ix_learning_paths_is_deleted" in _index_rows(engine, "learning_paths")
+    finally:
+        engine.dispose()
+
+
+def test_shim_drops_retired_applicant_indexes_and_keeps_the_composite(fresh_engine):
+    """A database built before the retirement must converge, not lose its lookup path."""
+    for table, index_name in RETIRED_APPLICANT_INDEXES.items():
+        if index_name not in _index_rows(fresh_engine, table):
+            with fresh_engine.begin() as connection:
+                connection.execute(text(
+                    f"CREATE INDEX {index_name} ON {table} (applicant_id)"
+                ))
+    for table, index_name in RETIRED_APPLICANT_INDEXES.items():
+        assert index_name in _index_rows(fresh_engine, table)
+
+    ensure_schema_shims(fresh_engine)
+
+    for table, index_name in RETIRED_APPLICANT_INDEXES.items():
+        assert index_name not in _index_rows(fresh_engine, table), (
+            f"the shim must drop {index_name} from an existing database"
+        )
+        assert _unique_applicant_prefix_indexes(fresh_engine, table), (
+            f"dropping {index_name} left {table} with no applicant_id index at all"
+        )
+
+
+def test_shim_drops_retired_covered_indexes_and_keeps_the_composite(fresh_engine):
+    """A database carrying the duplicates must converge on the composite alone."""
+    with fresh_engine.begin() as connection:
+        for table, spec in RETIRED_COVERED_INDEXES.items():
+            assert spec["name"] not in _index_rows(fresh_engine, table)
+            connection.execute(text(
+                f"CREATE INDEX {spec['name']} ON {table} "
+                f"({', '.join(spec['columns'])})"
+            ))
+    for table, spec in RETIRED_COVERED_INDEXES.items():
+        assert spec["name"] in _index_rows(fresh_engine, table)
+
+    ensure_schema_shims(fresh_engine)
+
+    for table, spec in RETIRED_COVERED_INDEXES.items():
+        assert spec["name"] not in _index_rows(fresh_engine, table), (
+            f"the shim must drop {spec['name']} from an existing database"
+        )
+        assert spec["keeper"] in _index_rows(fresh_engine, table), (
+            f"dropping {spec['name']} left {table} without {spec['keeper']}"
+        )
+        assert _index_columns(fresh_engine, spec["keeper"])[:len(spec["columns"])] == (
+            spec["columns"]
+        ), (
+            f"{spec['keeper']} no longer leads with {spec['columns']}; the index the "
+            f"shim just dropped has no replacement"
+        )
+
+
+def test_the_composites_serve_the_dropped_indexes_lookups(fresh_engine):
+    """No table scan and no temp B-tree: SQLite reaches the composite on its own.
+
+    These are the four reads the retired indexes could have served, written as the app
+    writes them (applicant-only page, one recommendation, ledger page, ledger count).
+    """
+    plans = {
+        "SELECT id FROM job_recommendations WHERE applicant_id = 1":
+            "uq_job_recommendations_applicant_job",
+        "SELECT id FROM job_recommendations WHERE applicant_id = 1 AND job_id = 1":
+            "uq_job_recommendations_applicant_job",
+        "SELECT COUNT(*) FROM credit_transactions WHERE account_id = 1":
+            "ix_credit_transactions_account_created",
+        "SELECT id FROM credit_transactions WHERE account_id = 1 "
+        "ORDER BY created_at DESC LIMIT 5":
+            "ix_credit_transactions_account_created",
+    }
+    with fresh_engine.connect() as connection:
+        for query, needle in plans.items():
+            details = [
+                row[-1] for row in connection.execute(text("EXPLAIN QUERY PLAN " + query))
+            ]
+            assert any(needle in detail for detail in details), (query, details)
+            assert not any("SCAN" in detail for detail in details), (query, details)
+            assert not any("TEMP B-TREE" in detail for detail in details), (query, details)
+
+
 # --------------------------------------------------------------- retired tables
 
 
@@ -285,7 +489,3 @@ def test_deleted_settings_are_not_declared():
     )
     for name in DELETED_SETTINGS:
         assert not hasattr(settings, name), f"settings.{name} is still reachable"
-
-
-def test_the_one_setting_with_a_reader_is_kept():
-    assert KEPT_SETTING_WITH_A_READER in Settings.model_fields

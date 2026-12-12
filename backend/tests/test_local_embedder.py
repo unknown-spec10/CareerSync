@@ -2,19 +2,28 @@
 
 Covers: vector shape/provider, determinism, empty-input error, semantic
 signal vs unrelated text, legacy 1536-dim cache invalidation, in-memory
-cache reuse, dim-mismatch cosine guard, precompute wiring, and end-to-end
-ranking without the TF-IDF fallback flag.
+cache reuse, dim-mismatch cosine guard, precompute wiring, end-to-end
+ranking without the TF-IDF fallback flag, and the applicant cache's variant
+key (``applicant_embeddings.embedding_model``).
 """
+import datetime
+import hashlib
 import sys
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.db import Applicant, JobEmbedding  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.core.time import utcnow  # noqa: E402
+from app.db import Applicant, Base, JobEmbedding  # noqa: E402
 from app.db import ApplicantEmbedding, LLMParsedRecord  # noqa: E402
 from app.recommendation.embedder import (  # noqa: E402
     EMBEDDING_DIM,
@@ -243,7 +252,10 @@ def test_ranking_uses_local_model_without_fallback():
     assert breakdown["embedding_fallback"] is False
     assert breakdown["semantic_skill_score"] is not None
     assert breakdown["semantic_skill_score"] > 0.5
+    # A real local-encoder document match, not a placeholder: pin a concrete
+    # range so a silent fallback to 0/None can no longer satisfy this test.
     assert breakdown["doc_similarity"] is not None
+    assert 0.5 < breakdown["doc_similarity"] <= 1.0
 
 
 def test_single_shared_encoder_is_the_only_embedding_path():
@@ -301,3 +313,196 @@ def test_embedding_parity_with_pre_onnx_reference_vectors():
     assert compared >= 10
     assert worst_cos >= 0.9999, f"worst cosine {worst_cos:.9f}"
     assert worst_delta <= 1e-4, f"worst element delta {worst_delta:.2e}"
+
+
+# ---------------------------------------------------------------------------
+# applicant_embeddings: embedding_model is the cache variant, and one owner writes it
+# ---------------------------------------------------------------------------
+
+APPLICANT_PROFILE = {
+    "personal": {"name": "Variant Candidate", "location": "Pune, MH"},
+    "skills": [{"name": "Python"}, {"name": "Django"}],
+    "experience": [{"title": "Backend Intern", "company": "Acme"}],
+    "education": [{"degree": "B.Tech", "field": "CSE"}],
+}
+
+
+def _fake_embed(self, text: str, instruction: str | None = None) -> list[float]:
+    """Deterministic 384-dim vector: no ONNX session, no weights, no network."""
+    seed = hashlib.sha256(f"{instruction or ''}|{text}".encode("utf-8")).digest()
+    return [byte / 255.0 for byte in (seed * 12)[:EMBEDDING_DIM]]
+
+
+@pytest.fixture(name="variant_db")
+def fixture_variant_db(monkeypatch):
+    """Private in-memory SQLite shared by every session the code opens.
+
+    These rows carry a unique ``(applicant_id, embedding_model)`` constraint, so the
+    variant key needs real SQL: a MagicMock session cannot fail the way a second writer
+    label does.
+    """
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    monkeypatch.setattr(Embedder, "embed", _fake_embed)
+    session = factory()
+    try:
+        yield SimpleNamespace(session=session, factory=factory)
+    finally:
+        session.close()
+        Base.metadata.drop_all(bind=engine)
+
+
+def _seed_parsed_applicant(db, applicant_id: str = "app_variants") -> Applicant:
+    applicant = Applicant(applicant_id=applicant_id, display_name="Variant Candidate")
+    db.add(applicant)
+    db.flush()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized=APPLICANT_PROFILE,
+        )
+    )
+    db.commit()
+    return applicant
+
+
+def _variant_rows(factory, applicant_id: int) -> list:
+    """Every stored ``embedding_model`` label for one applicant."""
+    with factory() as db:
+        return [
+            row.embedding_model
+            for row in db.query(ApplicantEmbedding)
+            .filter(ApplicantEmbedding.applicant_id == applicant_id)
+            .all()
+        ]
+
+
+def test_precompute_writes_exactly_the_two_variant_rows(variant_db):
+    from app.recommendation.precompute import ensure_applicant_embeddings
+
+    applicant = _seed_parsed_applicant(variant_db.session)
+    status = ensure_applicant_embeddings(applicant, variant_db.session)
+    assert status == {"skills": "updated", "document": "updated"}
+    assert sorted(_variant_rows(variant_db.factory, applicant.id)) == ["_skills", "document"]
+
+    # A second run reads the same two rows back; it never appends a third.
+    ensure_applicant_embeddings(applicant, variant_db.session)
+    assert sorted(_variant_rows(variant_db.factory, applicant.id)) == ["_skills", "document"]
+
+
+def test_precompute_drops_rows_labelled_with_a_model_name(variant_db):
+    """The old applicant writer stored ``settings.EMBEDDING_MODEL`` in the variant column."""
+    from app.recommendation.precompute import ensure_applicant_embeddings
+
+    applicant = _seed_parsed_applicant(variant_db.session)
+    variant_db.session.add(
+        ApplicantEmbedding(
+            applicant_id=applicant.id,
+            embedding_vector=[0.5] * EMBEDDING_DIM,
+            embedding_provider="local",
+            embedding_model=settings.EMBEDDING_MODEL,
+            source_hash="legacy-model-label",
+        )
+    )
+    variant_db.session.commit()
+
+    ensure_applicant_embeddings(applicant, variant_db.session)
+
+    assert sorted(_variant_rows(variant_db.factory, applicant.id)) == ["_skills", "document"]
+
+
+def test_resume_embedding_task_delegates_to_the_variant_owner(variant_db, monkeypatch):
+    """The task must not write its own row: one owner, one variant vocabulary."""
+    import app.embedding_tasks as embedding_tasks
+
+    applicant = _seed_parsed_applicant(variant_db.session)
+    monkeypatch.setattr(embedding_tasks, "SessionLocal", variant_db.factory)
+
+    result = embedding_tasks.generate_resume_embedding_task(applicant.id)
+
+    assert result["ok"] is True
+    assert result["status"] == "updated"
+    assert result["applicant_id"] == applicant.id
+    labels = _variant_rows(variant_db.factory, applicant.id)
+    assert sorted(labels) == ["_skills", "document"]
+    assert settings.EMBEDDING_MODEL not in labels
+
+    again = embedding_tasks.generate_resume_embedding_task(applicant.id)
+    assert again["ok"] is True
+    assert again["status"] == "skipped"
+    assert sorted(_variant_rows(variant_db.factory, applicant.id)) == ["_skills", "document"]
+
+
+def test_resume_embedding_task_keeps_the_parsed_record_guard(variant_db, monkeypatch):
+    import app.embedding_tasks as embedding_tasks
+
+    applicant = Applicant(applicant_id="app_unparsed", display_name="Unparsed")
+    variant_db.session.add(applicant)
+    variant_db.session.commit()
+    monkeypatch.setattr(embedding_tasks, "SessionLocal", variant_db.factory)
+
+    assert embedding_tasks.generate_resume_embedding_task(applicant.id) == {
+        "ok": False,
+        "reason": "parsed_record_not_found",
+        "applicant_id": applicant.id,
+    }
+    assert _variant_rows(variant_db.factory, applicant.id) == []
+
+
+def test_cached_raw_read_returns_the_requested_variant(variant_db):
+    applicant = _seed_parsed_applicant(variant_db.session)
+    db = variant_db.session
+    embedder = Embedder(db)
+    document = embedder.get_applicant_embedding(
+        applicant=applicant, text="resume summary text", suffix=""
+    )
+    skills = embedder.get_applicant_embedding(
+        applicant=applicant, text="Python, Django", suffix="_skills"
+    )
+    assert document != skills
+
+    # Make the skills row the newest one: a latest-row read would answer with it.
+    skills_row = (
+        db.query(ApplicantEmbedding)
+        .filter(
+            ApplicantEmbedding.applicant_id == applicant.id,
+            ApplicantEmbedding.embedding_model == "_skills",
+        )
+        .one()
+    )
+    skills_row.updated_at = utcnow() + datetime.timedelta(hours=1)
+    db.commit()
+
+    reader = Embedder(db)
+    assert reader.get_cached_applicant_embedding_raw(applicant.id) == pytest.approx(document)
+    assert reader.get_cached_applicant_embedding_raw(
+        applicant.id, variant="_skills"
+    ) == pytest.approx(skills)
+
+
+def test_offline_explanation_does_not_read_the_applicant_vector():
+    """The offline explanation is string matching; the stored vector never fed it."""
+    from app.recommendation.explainer import _offline_explanation_with_embeddings
+
+    applicant = MagicMock(spec=Applicant)
+    applicant.id = 5
+    parsed = MagicMock(spec=LLMParsedRecord)
+    parsed.normalized = {"skills": [{"name": "Python"}]}
+    applicant.parsed_record = parsed
+
+    job = MagicMock()
+    job.required_skills = [{"name": "Python"}, {"name": "React"}]
+
+    session = MagicMock()
+    session.query.side_effect = AssertionError("offline explanation queried the database")
+
+    text = _offline_explanation_with_embeddings(applicant, job, db=session)
+
+    session.query.assert_not_called()
+    assert "Python" in text and "React" in text

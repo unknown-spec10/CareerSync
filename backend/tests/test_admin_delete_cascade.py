@@ -7,10 +7,16 @@ recommendation for those jobs. The endpoint's docstring promised a 409 in exactl
 but the only guard was `except IntegrityError`, which the ORM cascade never triggers.
 
 Now the ORM cascade is gone and the endpoint refuses while the employer still owns listings.
+It also refuses while an applicant still owns any applicant-owned row (applications,
+recommendations, uploads, interviews, learning paths, parsed records, embeddings, feedback,
+reviews and credit rows) or audit entries; only an explicit `force=true` performs that
+cascade, and the tests below pin that the default delete leaves every row intact. A schema
+walk over `Base.metadata` keeps the list in step with future foreign keys.
 """
 from __future__ import annotations
 
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -23,13 +29,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
+from app.core.time import utcnow  # noqa: E402
 from app.db import (  # noqa: E402
     Applicant,
+    ApplicantEmbedding,
+    AuditLog,
     Base,
+    CreditAccount,
+    CreditTransaction,
+    CreditUsageStats,
     Employer,
+    HumanReview,
+    InterviewSession,
     Job,
     JobApplication,
+    JobRecommendation,
+    LearningPath,
+    LiveProblem,
+    LiveSession,
+    LLMParsedRecord,
+    Upload,
     User,
+    UserFeedback,
+)
+from app.routers.admin import (  # noqa: E402
+    _DEPENDENT_TABLES,
+    _DIRECT_FK_EXCLUSIONS,
 )
 
 ADMIN_ID = 1
@@ -124,8 +149,34 @@ def test_deleting_an_employer_without_jobs_succeeds(env):
     assert db.query(User).filter(User.id == EMPLOYER_USER_ID).first() is None
 
 
+def test_force_delete_does_not_cascade_an_employers_jobs(env):
+    """force=true unblocks applicant-owned rows, never another user's job data."""
+    db = env["db"]
+    recommendation = JobRecommendation(
+        applicant_id=env["applicant"].id, job_id=env["job"].id, score=82.0
+    )
+    db.add(recommendation)
+    db.commit()
+    db.refresh(recommendation)
+
+    response = env["client"].delete(
+        f"/api/admin/users/{EMPLOYER_USER_ID}", params={"force": "true"}
+    )
+
+    assert response.status_code == 409, response.text
+    assert "job listing" in response.json()["detail"]
+    assert db.query(User).filter(User.id == EMPLOYER_USER_ID).first() is not None
+    assert db.query(Job).filter(Job.id == env["job"].id).first() is not None
+    assert db.query(JobApplication).filter(
+        JobApplication.job_id == env["job"].id
+    ).first() is not None, "an applicant's application was cascaded away"
+    assert db.query(JobRecommendation).filter(
+        JobRecommendation.id == recommendation.id
+    ).first() is not None, "an applicant's recommendation was cascaded away"
+
+
 def test_deleting_a_student_without_other_rows_succeeds(env):
-    """The guard is employer-specific; it must not block ordinary accounts."""
+    """The guards are row-specific; they must not block ordinary accounts."""
     db = env["db"]
     db.query(JobApplication).filter(JobApplication.applicant_id == env["applicant"].id).delete()
     db.query(Applicant).filter(Applicant.id == env["applicant"].id).delete()
@@ -133,3 +184,242 @@ def test_deleting_a_student_without_other_rows_succeeds(env):
 
     response = env["client"].delete(f"/api/admin/users/{STUDENT_ID}")
     assert response.status_code == 200, response.text
+    assert db.query(User).filter(User.id == STUDENT_ID).first() is None, (
+        "the account was reported deleted but the user row survived"
+    )
+
+
+def _seed_student_activity(env):
+    """Give the seeded student one row in every dependent table the route names."""
+    db = env["db"]
+    applicant_id = env["applicant"].id
+    job_id = env["job"].id
+
+    db.add_all([
+        JobRecommendation(applicant_id=applicant_id, job_id=job_id, score=82.0),
+        Upload(applicant_id=applicant_id, file_name="cv.pdf", file_type="resume",
+               storage_path="uploads/cv.pdf", file_hash="hash-cascade"),
+        InterviewSession(applicant_id=applicant_id, interview_type="technical",
+                         difficulty="medium", total_questions=5),
+        LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"),
+        LiveSession(applicant_id=applicant_id, problem_id="rate-limiter",
+                    status="ready", overall_score=0.5),
+        LearningPath(applicant_id=applicant_id, job_id=job_id,
+                     skill_gaps={"python": "weak"}),
+        LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}),
+        ApplicantEmbedding(applicant_id=applicant_id),
+        UserFeedback(applicant_id=applicant_id, job_id=job_id, action_type="click"),
+        HumanReview(applicant_id=applicant_id, reviewer_id=STUDENT_ID, field="name"),
+        AuditLog(action="job_application_submitted", target_type="JobApplication",
+                 target_id=1, user_id=STUDENT_ID, details={}),
+    ])
+    db.commit()
+
+    account = CreditAccount(applicant_id=applicant_id,
+                            next_refill_at=utcnow() + timedelta(days=7))
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    db.add_all([
+        CreditTransaction(account_id=account.id, transaction_type="bonus", amount=10,
+                          balance_after=70),
+        CreditUsageStats(account_id=account.id),
+    ])
+    db.commit()
+
+    return {
+        "applications": 1,
+        "recommendations": 1,
+        "uploads": 1,
+        "interviews": 1,
+        "live_interviews": 1,
+        "learning_paths": 1,
+        "parsed_records": 1,
+        "applicant_embeddings": 1,
+        "user_feedback": 1,
+        "human_reviews": 1,
+        "credit_accounts": 1,
+        "credit_transactions": 1,
+        "credit_usage_stats": 1,
+        "audit_entries": 1,
+    }
+
+
+def _dependent_counts(db, applicant_id, user_id):
+    account_ids = [
+        row.id for row in db.query(CreditAccount).filter(
+            CreditAccount.applicant_id == applicant_id
+        )
+    ]
+    return {
+        "applications": db.query(JobApplication).filter(
+            JobApplication.applicant_id == applicant_id
+        ).count(),
+        "recommendations": db.query(JobRecommendation).filter(
+            JobRecommendation.applicant_id == applicant_id
+        ).count(),
+        "uploads": db.query(Upload).filter(Upload.applicant_id == applicant_id).count(),
+        "interviews": db.query(InterviewSession).filter(
+            InterviewSession.applicant_id == applicant_id
+        ).count(),
+        "live_interviews": db.query(LiveSession).filter(
+            LiveSession.applicant_id == applicant_id
+        ).count(),
+        "learning_paths": db.query(LearningPath).filter(
+            LearningPath.applicant_id == applicant_id
+        ).count(),
+        "parsed_records": db.query(LLMParsedRecord).filter(
+            LLMParsedRecord.applicant_id == applicant_id
+        ).count(),
+        "applicant_embeddings": db.query(ApplicantEmbedding).filter(
+            ApplicantEmbedding.applicant_id == applicant_id
+        ).count(),
+        "user_feedback": db.query(UserFeedback).filter(
+            UserFeedback.applicant_id == applicant_id
+        ).count(),
+        "human_reviews": db.query(HumanReview).filter(
+            HumanReview.applicant_id == applicant_id
+        ).count(),
+        "credit_accounts": len(account_ids),
+        "credit_transactions": db.query(CreditTransaction).filter(
+            CreditTransaction.account_id.in_(account_ids)
+        ).count() if account_ids else 0,
+        "credit_usage_stats": db.query(CreditUsageStats).filter(
+            CreditUsageStats.account_id.in_(account_ids)
+        ).count() if account_ids else 0,
+        "audit_entries": db.query(AuditLog).filter(AuditLog.user_id == user_id).count(),
+    }
+
+
+def test_deleting_a_student_with_dependent_rows_is_refused(env):
+    """The default delete must not cascade a student's applications and records."""
+    db = env["db"]
+    expected = _seed_student_activity(env)
+
+    response = env["client"].delete(f"/api/admin/users/{STUDENT_ID}")
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    for label in ("application", "recommendation", "upload", "interview", "learning path",
+                  "parsed resume record", "applicant embedding", "feedback entry",
+                  "human review", "credit account", "credit transaction",
+                  "credit usage stat", "audit entry"):
+        assert label in detail, (label, detail)
+    assert "force=true" in detail
+
+    # Nothing was deleted, and the refused request wrote no audit row.
+    assert db.query(User).filter(User.id == STUDENT_ID).first() is not None
+    assert db.query(Applicant).filter(Applicant.id == env["applicant"].id).first() is not None
+    assert _dependent_counts(db, env["applicant"].id, STUDENT_ID) == expected
+    assert db.query(AuditLog).filter(AuditLog.action == "admin_user_delete").count() == 0
+    assert db.query(JobApplication).filter(
+        JobApplication.job_id == env["job"].id
+    ).first() is not None, "the employer's application row was deleted"
+
+
+def test_forced_delete_removes_the_students_rows_but_not_the_employers_job(env):
+    """force=true is the explicit destructive path; it still spares other users."""
+    db = env["db"]
+    expected = _seed_student_activity(env)
+
+    # A second applicant's application to the same job must survive the cascade.
+    other = Applicant(applicant_id="app_other", display_name="Other")
+    db.add(other)
+    db.commit()
+    db.refresh(other)
+    other_application = JobApplication(applicant_id=other.id, job_id=env["job"].id)
+    db.add(other_application)
+    db.commit()
+
+    response = env["client"].delete(
+        f"/api/admin/users/{STUDENT_ID}", params={"force": "true"}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] == STUDENT_ID
+    assert body["removed"] == expected
+
+    assert db.query(User).filter(User.id == STUDENT_ID).first() is None
+    assert db.query(Applicant).filter(Applicant.id == env["applicant"].id).first() is None
+    assert _dependent_counts(db, env["applicant"].id, STUDENT_ID) == {
+        key: 0 for key in expected
+    }
+
+    # The employer's listing and the other applicant's application are untouched.
+    assert db.query(Job).filter(Job.id == env["job"].id).first() is not None
+    assert db.query(JobApplication).filter(
+        JobApplication.id == other_application.id
+    ).first() is not None
+    # The delete itself is audited against the admin, not the deleted student.
+    assert db.query(AuditLog).filter(AuditLog.action == "admin_user_delete").count() == 1
+
+
+def test_every_user_or_applicant_fk_table_is_accounted_for():
+    """Schema walk: a new FK to users.id/applicants.id cannot escape the precheck.
+
+    The handler used to list eight tables while the schema had more than a dozen
+    applicant/user-owned ones. Walking ``Base.metadata`` here makes a future model
+    with an unaccounted FK fail this suite instead of silently deleting rows and
+    reporting ``removed: {…all zero}``.
+    """
+    targets = {"users.id", "applicants.id"}
+    direct_tables = {
+        table.name
+        for table in Base.metadata.sorted_tables
+        for fk in table.foreign_keys
+        if fk.target_fullname in targets
+    }
+
+    counted = direct_tables & _DEPENDENT_TABLES
+    excluded = direct_tables & set(_DIRECT_FK_EXCLUSIONS)
+    assert direct_tables == counted | excluded, (
+        f"unaccounted FK tables: {sorted(direct_tables - counted - excluded)}; "
+        f"stale registry entries: {sorted((counted | excluded) ^ direct_tables)}"
+    )
+    assert not (set(_DIRECT_FK_EXCLUSIONS) - direct_tables), "a stale exclusion hides a real table"
+    assert all(_DIRECT_FK_EXCLUSIONS.values()), "every exclusion must say why it is not counted"
+    assert not (_DEPENDENT_TABLES - set(Base.metadata.tables)), "a counted table no longer exists"
+
+
+def test_hidden_dependent_tables_alone_block_and_are_removed_with_force(env):
+    """The four tables the original precheck missed must not permit a 200 delete."""
+    db = env["db"]
+    applicant_id = env["applicant"].id
+    job_id = env["job"].id
+    db.add_all([
+        LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}),
+        ApplicantEmbedding(applicant_id=applicant_id),
+        UserFeedback(applicant_id=applicant_id, job_id=job_id, action_type="click"),
+        HumanReview(applicant_id=applicant_id, reviewer_id=STUDENT_ID, field="name"),
+    ])
+    db.commit()
+
+    refused = env["client"].delete(f"/api/admin/users/{STUDENT_ID}")
+    assert refused.status_code == 409, refused.text
+    for label in ("parsed resume record", "applicant embedding", "feedback entry",
+                  "human review"):
+        assert label in refused.json()["detail"], (label, refused.text)
+
+    forced = env["client"].delete(
+        f"/api/admin/users/{STUDENT_ID}", params={"force": "true"}
+    )
+    assert forced.status_code == 200, forced.text
+    removed = forced.json()["removed"]
+    assert removed["parsed_records"] == 1
+    assert removed["applicant_embeddings"] == 1
+    assert removed["user_feedback"] == 1
+    assert removed["human_reviews"] == 1
+
+    assert db.query(LLMParsedRecord).filter(
+        LLMParsedRecord.applicant_id == applicant_id
+    ).count() == 0
+    assert db.query(ApplicantEmbedding).filter(
+        ApplicantEmbedding.applicant_id == applicant_id
+    ).count() == 0
+    assert db.query(UserFeedback).filter(
+        UserFeedback.applicant_id == applicant_id
+    ).count() == 0
+    assert db.query(HumanReview).filter(
+        HumanReview.applicant_id == applicant_id
+    ).count() == 0

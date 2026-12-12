@@ -4,7 +4,10 @@
 404 missing row, 409 state conflict, 429 throttled — and the audit found routes that
 disagreed with it. This module is the table that stops them drifting apart again:
 
-* ``POST /api/jobs/{job_id}/apply`` — missing profile 404 (was 400), duplicate 409 (was 400)
+* ``POST /api/jobs/{job_id}/apply`` — missing profile 404 (was 400), duplicate 409 (was 400);
+  a lost unique-index race answers the same 409 with one row left, not a 500
+* ``POST /api/live-interview/{id}/turn`` — a ready/abandoned session answers 409
+  (the retired written-flow answer case, converted at cutover)
 * ``PATCH /api/student/applications/{id}/status`` — missing profile 404 (was 403),
   illegal transition 409 (was 400); a malformed status value stays 400
 * ``POST /api/interview/generate-learning-path/{session_id}`` — the generator's
@@ -44,7 +47,8 @@ from app.db import (  # noqa: E402
     Base,
     CreditAccount,
     Employer,
-    InterviewSession,
+    LiveProblem,
+    LiveSession,
     Job,
     JobApplication,
     LearningPath,
@@ -157,13 +161,15 @@ def env():
     db.commit()
     db.refresh(application)
 
-    session = InterviewSession(
-        applicant_id=student.id, interview_type="technical", difficulty="medium",
-        total_questions=2, status="completed",
+    db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+    db.commit()
+    session = LiveSession(
+        applicant_id=student.id, problem_id="rate-limiter",
+        status="ready", overall_score=0.8, completed_at=utcnow(),
     )
-    other_session = InterviewSession(
-        applicant_id=other.id, interview_type="technical", difficulty="medium",
-        total_questions=2, status="completed",
+    other_session = LiveSession(
+        applicant_id=other.id, problem_id="rate-limiter",
+        status="ready", overall_score=0.8, completed_at=utcnow(),
     )
     db.add_all([session, other_session])
     db.commit()
@@ -241,6 +247,13 @@ def _status_cases(env):
         (
             "post", f"/api/jobs/{env['active_job'].id}/apply", STUDENT_ID,
             {"job_id": env["active_job"].id}, 409, "You have already applied to this job",
+        ),
+        # POST /api/live-interview/{id}/turn on a session that is no longer active
+        # (the live equivalent of the retired written-flow answer case)
+        (
+            "post", f"/api/live-interview/{env['session'].id}/turn", STUDENT_ID,
+            {"trigger": "USER_MESSAGE", "text": "Too late."},
+            409, "Live session is ready, not active.",
         ),
         # PATCH /api/student/applications/{application_id}/status
         (
@@ -358,6 +371,71 @@ def test_apply_success_is_200_and_writes_the_rows(env, monkeypatch):
     )
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "applied"
+
+
+def test_lost_apply_insert_race_returns_409_and_leaves_one_row(env, monkeypatch):
+    """The duplicate pre-check is not atomic; the unique index is the real guard.
+
+    A concurrent apply commits its row between our check and our insert, so the
+    losing insert raises ``IntegrityError``. The route must translate that into the
+    same 409 as the pre-check (and roll back), not let it escape as a 500.
+    """
+    db = env["db"]
+    original_add = db.add
+    winner = {}
+
+    def add_after_a_concurrent_winner(instance):
+        # The competing request wins at the exact instant the unique index exists
+        # to catch: after our duplicate check, before our commit.
+        if isinstance(instance, JobApplication) and "row" not in winner:
+            competing = JobApplication(
+                applicant_id=instance.applicant_id,
+                job_id=instance.job_id,
+                status="applied",
+            )
+            original_add(competing)
+            db.commit()
+            db.refresh(competing)
+            winner["row"] = competing
+        original_add(instance)
+
+    monkeypatch.setattr(db, "add", add_after_a_concurrent_winner)
+
+    # Observed as the client sees it: pre-fix this was an uncaught IntegrityError → 500.
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        f"/api/jobs/{env['other_job'].id}/apply",
+        json={"job_id": env["other_job"].id},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "You have already applied to this job"
+
+    rows = (
+        db.query(JobApplication)
+        .filter_by(applicant_id=env["student"].id, job_id=env["other_job"].id)
+        .all()
+    )
+    assert len(rows) == 1, "the losing insert must roll back, leaving the winner's row"
+    assert rows[0].id == winner["row"].id
+
+
+@pytest.mark.parametrize("terminal_status", ["accepted", "rejected"])
+def test_withdrawal_after_a_terminal_decision_is_409(env, terminal_status):
+    """An accepted/rejected offer is terminal and cannot be withdrawn."""
+    application = env["application"]
+    application.status = terminal_status
+    env["db"].commit()
+
+    response = _call(
+        env, "patch", f"/api/student/applications/{application.id}/status",
+        STUDENT_ID, "withdrawn",
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "Cannot withdraw an application that is already accepted or rejected"
+    )
+    env["db"].refresh(application)
+    assert application.status == terminal_status
 
 
 def test_application_status_legal_transition_is_200(env):

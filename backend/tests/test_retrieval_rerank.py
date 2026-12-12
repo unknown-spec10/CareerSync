@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.db import Applicant, LLMParsedRecord
-from app.recommendation import (
+from app.recommendation.service import (
     RecommendationService,
     get_recommendations as facade_get_recommendations,
 )
@@ -201,16 +201,15 @@ def test_facade_delegates_to_staged_pipeline():
                      "explanation_source": None}, 80.0)]
     with patch.object(service_module, "compute_ranked_for_applicant",
                       return_value=(applicant, ranked)), \
-         patch.object(service_module, "ensure_applicant_embeddings",
-                      return_value={"skills": "updated"}), \
          patch.object(service_module, "fetch_interview_score", return_value=None), \
          patch.object(service_module, "attach_explanations",
                       side_effect=lambda a, r, db, top_n, lightweight: r), \
          patch.object(service_module, "persist_recommendations",
                       return_value=[{"job_id": 1, "score": 80.0}]):
         result = service_module.get_recommendations(1, mock_db, purpose="digest")
-    assert len(result["job_recommendations"]) == 1
-    assert result["job_recommendations"][0]["job_id"] == 1
+    assert len(result["recommended"]) == 1
+    assert result["recommended"][0]["job_id"] == 1
+    assert "job_recommendations" not in result
 
 
 def test_legacy_service_name_still_works():
@@ -219,8 +218,8 @@ def test_legacy_service_name_still_works():
     assert isinstance(svc, service_module.RecommendationFacade)
     with patch.object(service_module, "compute_ranked_for_applicant",
                       return_value=(None, [])):
-        assert facade_get_recommendations(1, mock_db) == {"job_recommendations": []}
-        assert svc.get_recommendations(1) == {"job_recommendations": []}
+        assert facade_get_recommendations(1, mock_db)["recommended"] == []
+        assert svc.get_recommendations(1)["recommended"] == []
 
 
 def test_valid_purposes_contract():
@@ -232,3 +231,184 @@ def test_apply_diversity_cap_is_stable_noop_when_diverse():
     jobs = make_jobs()
     scored = [(j, {}, 90.0 - j.id) for j in jobs]
     assert apply_diversity_cap(scored) == scored
+
+
+# --------------------------------------------------------------- experience
+
+
+def _dated_applicant(experience):
+    app = MagicMock(spec=Applicant)
+    app.id = 1001
+    app.display_name = "Dated Candidate"
+    rec = MagicMock(spec=LLMParsedRecord)
+    rec.normalized = {
+        "personal": {"name": "Dated Candidate", "location": "Bengaluru, Karnataka"},
+        "skills": [{"name": "Python"}],
+        "experience": experience,
+        "education": [{"degree": "B.Tech", "cgpa": 8.0}],
+    }
+    app.parsed_record = rec
+    return app
+
+
+def test_experience_gate_uses_duration_not_entry_count():
+    """One six-year role must pass a five-year gate; four 3-month internships must not."""
+    senior = _dated_applicant([
+        {"title": "Backend Engineer", "start_date": "Jan 2018", "end_date": "Jan 2024"},
+    ])
+    intern = _dated_applicant([
+        {"title": "Intern", "start_date": "Jan 2024", "end_date": "Apr 2024"},
+        {"title": "Intern", "start_date": "May 2024", "end_date": "Aug 2024"},
+        {"title": "Intern", "start_date": "Sep 2024", "end_date": "Dec 2024"},
+        {"title": "Intern", "start_date": "Jan 2025", "end_date": "Apr 2025"},
+    ])
+    job = MockJob(50, "Senior Python Engineer", "Python", [{"name": "Python"}],
+                  work_type="remote", min_experience_years=5.0)
+
+    from app.resume.profile_view import summary_fields
+    assert summary_fields(senior)["effective_experience_years"] == 6.0
+    assert summary_fields(intern)["effective_experience_years"] == 1.0
+    assert passes_hard_filters(summary_fields(senior), job) is True
+    assert passes_hard_filters(summary_fields(intern), job) is False
+
+
+def test_undated_resume_keeps_the_one_year_per_role_fallback():
+    """No dates at all: the old estimate is preserved so golden fixtures do not move."""
+    undated = _dated_applicant([{"title": "Role A"}, {"title": "Role B"}])
+    from app.resume.profile_view import summary_fields
+
+    fields = summary_fields(undated)
+    assert fields["experience_years"] == 0.0
+    assert fields["effective_experience_years"] == 2.0
+
+
+# --------------------------------------------------------------- rerank math
+
+
+def test_rerank_has_no_stage_three_freshness_boost():
+    """Age is scored once, by TemporalScorer; reranking must not add a second boost."""
+    applicant = make_applicant(["Python"])
+    fresh = MockJob(1, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
+    stale = MockJob(2, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
+    fresh.created_at = utcnow()
+    stale.created_at = utcnow() - datetime.timedelta(days=90)
+    scored = [(fresh, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
+              (stale, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0)]
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+
+    out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
+    assert out[0]["score"] == out[1]["score"] == 60.0
+
+
+def test_digest_and_jobs_share_the_ranking_score():
+    """Digest is a presentation cut, not a different freshness contract."""
+    applicant = make_applicant(["Python"])
+    job = MockJob(1, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
+    scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0)]
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+
+    jobs = rerank_scored(applicant, scored, mock_db, purpose="jobs")
+    digest = rerank_scored(applicant, scored, mock_db, purpose="digest")
+    assert digest[0]["score"] == jobs[0]["score"]
+
+
+# --------------------------------------------------------------- persistence
+
+
+def test_digest_and_skill_gaps_never_persist(monkeypatch):
+    """Only the jobs run writes rows; digest/skill-gaps are served in memory."""
+    calls = []
+    applicant = make_applicant(["Python"])
+    ranked = [(make_jobs()[0], {"final_score": 0.8, "combined_skill_score": 0.7}, 80.0)]
+    monkeypatch.setattr(service_module, "compute_ranked_for_applicant",
+                        lambda *a, **k: (applicant, ranked))
+    monkeypatch.setattr(service_module, "fetch_interview_score", lambda *a, **k: None)
+    monkeypatch.setattr(service_module, "attach_explanations",
+                        lambda a, r, db, top_n, lightweight: r)
+    monkeypatch.setattr(service_module, "persist_recommendations",
+                        lambda *a, **k: calls.append("persist"))
+
+    service_module.get_recommendations(1, MagicMock(), purpose="digest")
+    service_module.get_recommendations(1, MagicMock(), purpose="skill_gaps")
+    assert calls == []
+
+    service_module.get_recommendations(1, MagicMock(), purpose="jobs")
+    assert calls == ["persist"]
+
+
+# --------------------------------------------------------------- explanations
+
+
+def _explanation_entry(job_id: int) -> dict:
+    job = make_jobs()[0]
+    job.id = job_id
+    return {
+        "job": job,
+        "breakdown": {"final_score": 0.6},
+        "score": 60.0,
+        "missing_skills": [],
+        "gap_signal": 0.0,
+    }
+
+
+def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypatch):
+    """No NULL explanation is persisted, and only the top N make a call."""
+    from app.recommendation import reranking as reranking_module
+
+    calls = []
+
+    def fake_explanation(applicant, job, breakdown, db=None):
+        calls.append(job.id)
+        return "LLM sentence", "opencode"
+
+    monkeypatch.setattr(reranking_module, "generate_explanation", fake_explanation)
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+    applicant = make_applicant(["Python"])
+    entries = [_explanation_entry(i) for i in range(1, 9)]
+
+    out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
+
+    assert calls == [1, 2, 3, 4, 5]
+    assert all(entry["explanation"] for entry in out)
+    assert out[5]["explanation_source"] == "offline_fallback"
+    assert out[5]["is_fallback"] is True
+    assert out[0]["explanation_source"] == "opencode"
+
+
+def test_attach_explanations_never_buys_employer_analysis(monkeypatch):
+    """Employer-side analysis is not consumed by this profile; the refresh must not buy it."""
+    from app.recommendation import reranking as reranking_module
+
+    monkeypatch.setattr(
+        reranking_module, "generate_explanation",
+        lambda *a, **k: ("LLM sentence", "opencode"),
+    )
+    # If the module tried to call it, this attribute would not exist after the import change.
+    assert not hasattr(reranking_module, "generate_employer_match_analysis")
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+    out = reranking_module.attach_explanations(
+        make_applicant(["Python"]), [_explanation_entry(1)], mock_db, top_n=5
+    )
+    assert out[0]["explain_compat"]["employer_reasons"] is None
+
+
+def test_digest_makes_no_llm_calls(monkeypatch):
+    from app.recommendation import reranking as reranking_module
+
+    calls = []
+    monkeypatch.setattr(
+        reranking_module, "generate_explanation",
+        lambda *a, **k: calls.append("call") or ("LLM", "opencode"),
+    )
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+    out = reranking_module.attach_explanations(
+        make_applicant(["Python"]), [_explanation_entry(1)], mock_db,
+        top_n=5, lightweight=True,
+    )
+    assert calls == []
+    assert out[0]["explanation"]

@@ -6,7 +6,7 @@ p = pathlib.Path(__file__).resolve().parents[1]
 if str(p) not in sys.path:
     sys.path.insert(0, str(p))
 
-from app.resume.skill_taxonomy_builder import SkillTaxonomyBuilder
+from app.tasks.skill_taxonomy import SkillTaxonomyBuilder
 from app.config import settings
 
 def main():

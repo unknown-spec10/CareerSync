@@ -2,8 +2,8 @@
 
 `docs/reference/status.md` used to list "whether every admin route enforces
 `require_role("admin")` on every code path" as unverified. This file verifies it the only way
-that counts: by calling every registered admin route as an anonymous caller and as a student,
-and asserting the guard fires before any handler logic runs.
+that counts: by calling every registered admin route as an anonymous caller, a student and an
+employer, and asserting the guard fires before any handler logic runs.
 
 Routes are enumerated from the router itself, so a new admin endpoint is covered
 automatically — no list to keep in sync.
@@ -23,11 +23,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
-from app.db import Base, User  # noqa: E402
+from app.db import Base, Employer, User  # noqa: E402
 from app.routers.admin import router as admin_router  # noqa: E402
 
 STUDENT_ID = 1
 ADMIN_ID = 2
+EMPLOYER_ID = 3
 VICTIM_ID = 99  # target for {user_id} / {job_id} paths
 
 engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
@@ -51,6 +52,23 @@ def _admin_routes():
 
 ADMIN_ROUTES = _admin_routes()
 
+# What an admin gets once past the guard with the empty body/path ids above.
+# Pinning exact codes (instead of "not 401/403") keeps a handler-level failure
+# from being mistaken for a successful pass through the role check.
+ADMIN_HANDLER_CODES = {
+    ("GET", "/api/admin/overview"): 200,
+    ("GET", "/api/admin/users"): 200,
+    ("PATCH", "/api/admin/users/99"): 422,
+    ("DELETE", "/api/admin/users/99"): 200,
+    ("GET", "/api/admin/jobs"): 200,
+    ("POST", "/api/admin/jobs/99/approve"): 404,
+    ("POST", "/api/admin/jobs/99/reject"): 404,
+    ("GET", "/api/admin/credits/transactions"): 200,
+    ("POST", "/api/admin/credits/adjust"): 422,
+    ("GET", "/api/admin/config"): 200,
+    ("GET", "/api/admin/audit-logs"): 200,
+}
+
 
 @pytest.fixture()
 def db_session():
@@ -63,7 +81,11 @@ def db_session():
              role="admin", name="Admin", is_active=True, is_verified=True),
         User(id=VICTIM_ID, email="victim@example.com", password_hash="x",
              role="student", name="Victim", is_active=True, is_verified=True),
+        User(id=EMPLOYER_ID, email="employer@example.com", password_hash="x",
+             role="employer", name="Employer", is_active=True, is_verified=True),
     ])
+    db.flush()
+    db.add(Employer(id=EMPLOYER_ID, user_id=EMPLOYER_ID, company_name="Acme"))
     db.commit()
     try:
         yield db
@@ -120,6 +142,9 @@ def _call(client, method, path):
 def test_admin_router_actually_has_routes():
     """Guard against this file silently passing because enumeration found nothing."""
     assert len(ADMIN_ROUTES) >= 11, ADMIN_ROUTES
+    assert set(ADMIN_ROUTES) == set(ADMIN_HANDLER_CODES), (
+        "a new admin route needs its expected post-guard code here"
+    )
 
 
 @pytest.mark.parametrize("method,path", ADMIN_ROUTES)
@@ -136,10 +161,19 @@ def test_admin_route_rejects_a_student(role_client, method, path):
 
 
 @pytest.mark.parametrize("method,path", ADMIN_ROUTES)
+def test_admin_route_rejects_an_employer(role_client, method, path):
+    """The employer role is a real signed-in role, not an anonymous caller."""
+    role_client.identity["user_id"] = EMPLOYER_ID
+    response = _call(role_client, method, path)
+    assert response.status_code == 403, f"{method} {path} -> {response.status_code}"
+
+
+@pytest.mark.parametrize("method,path", ADMIN_ROUTES)
 def test_admin_route_admits_an_admin(role_client, method, path):
-    """An admin must get past the guard — whatever the handler then answers."""
+    """An admin must get past the guard and reach the handler's exact answer."""
     role_client.identity["user_id"] = ADMIN_ID
     response = _call(role_client, method, path)
-    assert response.status_code not in (401, 403), (
-        f"{method} {path} -> {response.status_code}: admin was blocked"
+    expected = ADMIN_HANDLER_CODES[(method, path)]
+    assert response.status_code == expected, (
+        f"{method} {path} -> {response.status_code}, expected {expected}: {response.text}"
     )

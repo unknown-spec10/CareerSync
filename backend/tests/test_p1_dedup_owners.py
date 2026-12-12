@@ -25,17 +25,9 @@ from app.db import (  # noqa: E402
     Base,
     CreditAccount,
     CreditTransaction,
-    InterviewAnswer,
-    InterviewQuestion,
-    InterviewSession,
     JobRecommendation,
 )
 from app.email_verification import _send  # noqa: E402
-from app.interview import service as interview_service  # noqa: E402
-from app.interview.service import (  # noqa: E402
-    get_weak_skills,
-    get_weak_skills_for_sessions,
-)
 from app import email_verification  # noqa: E402
 from app.routers.media import (  # noqa: E402
     avatar_key,
@@ -239,43 +231,3 @@ def test_send_without_credentials_returns_false(monkeypatch):
 # ------------------------------------------------------------ P1-12 weak-skill owner
 
 
-def _seed_interview(db, applicant: Applicant) -> None:
-    db.add(InterviewSession(
-        id="s1", applicant_id=applicant.id, interview_type="technical",
-        difficulty="medium", total_questions=4,
-    ))
-    db.flush()
-    for index, (tag, score) in enumerate(
-        [("Python", 0.9), ("Python", 0.9), ("SQL", 0.2), ("React", 0.3)]
-    ):
-        question = InterviewQuestion(
-            id=f"q{index}", session_id="s1", order_index=index,
-            question_text=f"Question {index}", skill_tag=tag,
-            difficulty_level="medium",
-        )
-        db.add(question)
-        db.flush()
-        db.add(InterviewAnswer(
-            id=f"a{index}", session_id="s1", question_id=question.id,
-            answer_text="answer", score=score, status="evaluated",
-        ))
-    db.commit()
-
-
-def test_weak_skill_aggregation_is_one_config_driven_owner(db, monkeypatch):
-    applicant = _applicant(db, "weak")
-    _seed_interview(db, applicant)
-
-    # Single-session shape (results payload) and multi-session shape (history
-    # context) go through the same aggregation, weakest-first in question order.
-    assert get_weak_skills("s1", db) == ["SQL", "React"]
-    assert get_weak_skills_for_sessions(["s1"], db) == ["SQL", "React"]
-    assert get_weak_skills_for_sessions(["s1", "missing-session"], db) == ["SQL", "React"]
-    assert get_weak_skills_for_sessions([], db) == []
-
-    # Callers that want a shortlist wrap the owner rather than re-deriving it.
-    assert get_weak_skills_for_sessions(["s1"], db, limit=1) == ["SQL"]
-
-    # The threshold is the configured one, not a hardcoded 0.60.
-    monkeypatch.setitem(interview_service.INTERVIEW_CONFIG_V2, "WEAK_SKILL_THRESHOLD", 0.1)
-    assert get_weak_skills("s1", db) == []

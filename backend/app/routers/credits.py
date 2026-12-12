@@ -1,6 +1,6 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from ..api_deps import get_db
@@ -67,12 +67,19 @@ def get_credit_balance(
 
 @router.get("/api/credits/transactions", response_model=List[CreditTransactionResponse])
 def get_credit_transactions(
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
     current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Get credit transaction history.
+    Get credit transaction history, newest first.
+
+    ``limit`` is bounded (1–100, default 50) and ``skip`` is non-negative; FastAPI answers
+    422 otherwise. The default stays at 50 because ``TransactionHistoryPage`` fetches with no
+    parameters and totals the rows it receives — the ceiling is what was missing, not a page
+    size. A bare ``limit`` used to reach SQLite as ``LIMIT -1`` ("no limit"), so
+    ``?limit=-1`` serialised the entire ledger (5,000 rows / ~889 KB in the C12 fixture).
     """
     from ..db import CreditAccount, CreditTransaction
     
@@ -93,7 +100,7 @@ def get_credit_transactions(
     # Get transactions
     transactions = db.query(CreditTransaction).filter(
         CreditTransaction.account_id == account.id
-    ).order_by(desc(CreditTransaction.created_at)).limit(limit).all()
+    ).order_by(desc(CreditTransaction.created_at)).offset(skip).limit(limit).all()
     
     return [
         {
@@ -193,10 +200,14 @@ def downgrade_to_free(
     account.is_premium = False
     account.weekly_credit_limit = 60
     
-    # Cap credits at 60
+    # Cap credits at 60. The removed credits are lifetime spend, not a gift the
+    # user keeps: without booking them, admin `credits_spent` under-reports the burn
+    # and `current_credits == total_earned - total_spent` stops holding. The cap and
+    # the counter update commit as one unit below.
     if account.current_credits > 60:
         lost_amount = account.current_credits - 60
         account.current_credits = 60
+        account.total_spent = (getattr(account, 'total_spent', 0) or 0) + lost_amount
 
         # Log transaction. `transaction_type` must be one of the values the column's enum
         # actually declares (spend/refill/bonus/refund) — writing 'charge' only worked on

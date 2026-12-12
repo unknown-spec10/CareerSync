@@ -17,6 +17,7 @@ from ..deps import (
     _clear_code_attempts,
     _code_attempts_exceeded,
     _email_throttle_count,
+    EMAIL_THROTTLE_WINDOW_SECONDS,
 )
 from ...core.time import utcnow
 
@@ -49,14 +50,20 @@ async def verify_code(request: Request, payload: VerifyCodeRequest, db: Session 
 
     generic_error = HTTPException(status_code=400, detail="Invalid or expired verification code")
 
-    user = db.query(User).filter(User.email == payload.email).first()
+    # One normalised spelling per address for both the lookup and the counter.
+    email = payload.email.strip().lower()
+    verify_key = f"verify:{email}"
+
+    user = db.query(User).filter(User.email == email).first()
     if not user:
         raise generic_error
 
+    # A verified address answers the same generic 400 as an unknown one: a 200
+    # here was an account-existence oracle.
     if user.is_verified:  # type: ignore
-        return {"status": "success", "message": "Email already verified"}
+        raise generic_error
 
-    if _code_attempts_exceeded(db, f"verify:{payload.email.lower()}"):
+    if _code_attempts_exceeded(db, verify_key):
         # Lockout window reached — invalidate the code so a fresh resend is required.
         user.verification_token = None  # type: ignore
         user.verification_token_created_at = None  # type: ignore
@@ -77,13 +84,13 @@ async def verify_code(request: Request, payload: VerifyCodeRequest, db: Session 
     from hmac import compare_digest
     stored_code = str(stored).split('-', 1)[0]
     if not compare_digest(stored_code.strip(), str(payload.code).strip()):
-        _record_failed_code_attempt(db, f"verify:{payload.email.lower()}")
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     if is_code_expired(created_at, settings.VERIFICATION_CODE_TTL_MINUTES or 30):
         raise generic_error
 
-    _clear_code_attempts(db, f"verify:{payload.email.lower()}")
+    _clear_code_attempts(db, verify_key)
     user.is_verified = True  # type: ignore
     user.verification_token = None  # type: ignore
     user.verification_token_created_at = None  # type: ignore
@@ -114,15 +121,19 @@ async def resend_verification_email(request: Request, email: str = Body(..., emb
 
     generic_response = {"status": "success", "message": "If the email exists and is unverified, a new code has been sent"}
 
-    # Per-email throttle: max 3 resends per hour.
-    email_key = f"resend:{email.lower()}"
-    if _email_throttle_count(db, email_key) >= 3:
-        return generic_response
-    _record_failed_code_attempt(db, email_key)
+    email = email.strip().lower()
 
+    # Per-email throttle: max 3 resends per hour.
+    email_key = f"resend:{email}"
+    if _email_throttle_count(db, email_key) >= 3:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Try again later.",
+        )
     user = db.query(User).filter(User.email == email).first()
     if not user or getattr(user, 'is_verified', False):
-        # Uniform response — no account-existence oracle.
+        # Uniform response — no account-existence oracle, and no counter burned
+        # for an address that cannot receive a code.
         return generic_response
 
     # Generate new token/code depending on mode
@@ -140,10 +151,14 @@ async def resend_verification_email(request: Request, email: str = Body(..., emb
     )
 
     if not email_sent:
-        logger.warning(f"Verification email send failed for {email}")
-        # Uniform response even on failure (do not leak account state)
+        logger.warning("Verification email send failed for %s", email)
+        # Uniform response even on failure (do not leak account state), and no
+        # send means no cap consumption.
         return generic_response
 
-    # NOTE: the per-email counter is deliberately NOT cleared on success so
-    # the 3-resends-per-hour cap cannot be looped.
+    # Only a real delivery spends the hourly cap; the counter is deliberately
+    # never cleared on success so the 3-resends-per-hour cap cannot be looped.
+    _record_failed_code_attempt(
+        db, email_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+    )
     return generic_response

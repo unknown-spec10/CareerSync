@@ -1,21 +1,18 @@
 """
 Email verification utilities
 """
+import html as _html
 import smtplib
 import secrets
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timedelta
+from typing import Optional
 import logging
 from .config import settings
 from .core.time import utcnow
 
 logger = logging.getLogger(__name__)
-
-
-def generate_verification_token() -> str:
-    """Generate a secure random verification token"""
-    return secrets.token_urlsafe(32)
 
 
 def generate_verification_code(length: int = 6, digits_only: bool = True) -> str:
@@ -81,72 +78,11 @@ def _send(
         return False
 
 
-def send_verification_email(to_email: str, verification_token: str, user_name: str) -> bool:
-    """Send verification email via Gmail SMTP"""
-    # Create verification link
-    frontend_url = settings.FRONTEND_URL or "http://localhost:5173"
-    verification_link = f"{frontend_url}/verify-email?token={verification_token}"
-
-    # HTML email body
-    html = f"""
-    <html>
-        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                <h2 style="color: #6366f1;">Welcome to Career Guidance Platform!</h2>
-                <p>Hello {user_name},</p>
-                <p>Thank you for registering with Career Guidance. Please verify your email address to complete your registration.</p>
-                <div style="text-align: center; margin: 30px 0;">
-                    <a href="{verification_link}" 
-                       style="background-color: #6366f1; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;">
-                        Verify Email Address
-                    </a>
-                </div>
-                <p style="color: #666; font-size: 14px;">
-                    Or copy and paste this link in your browser:<br>
-                    <a href="{verification_link}" style="color: #6366f1;">{verification_link}</a>
-                </p>
-                <p style="color: #666; font-size: 14px;">
-                    This link will expire in 24 hours.
-                </p>
-                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
-                <p style="color: #999; font-size: 12px;">
-                    If you didn't create an account, please ignore this email.
-                </p>
-            </div>
-        </body>
-    </html>
-    """
-
-    # Plain text fallback
-    text = f"""
-    Welcome to Career Guidance Platform!
-
-    Hello {user_name},
-
-    Thank you for registering with Career Guidance. Please verify your email address by clicking the link below:
-
-    {verification_link}
-
-    This link will expire in 24 hours.
-
-    If you didn't create an account, please ignore this email.
-    """
-
-    if not _send(
-        'Verify Your Career Guidance Account',
-        html,
-        to_email=to_email,
-        text=text,
-        what="verification email",
-    ):
-        return False
-
-    logger.info("Verification email sent to %s", to_email)
-    return True
-
-
 def send_verification_code_email(to_email: str, code: str, user_name: str) -> bool:
     """Send a verification CODE email via Gmail SMTP."""
+    # Display names are stored raw (only <script> is blocked on write), so the
+    # name interpolated into HTML below must be escaped here, at the sink.
+    user_name = _html.escape(user_name)
     ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
 
     html = f"""
@@ -188,9 +124,16 @@ def send_verification_code_email(to_email: str, code: str, user_name: str) -> bo
     return True
 
 
-def send_password_reset_code_email(to_email: str, code: str, user_name: str) -> bool:
-    """Send a password reset CODE email via Gmail SMTP."""
-    ttl_min = settings.VERIFICATION_CODE_TTL_MINUTES or 30
+def send_password_reset_code_email(
+    to_email: str, code: str, user_name: str, ttl_minutes: Optional[int] = None
+) -> bool:
+    """Send a password reset CODE email via Gmail SMTP.
+
+    ``ttl_minutes`` is the TTL the caller actually stored with the code (10 by
+    default for resets), not the longer verification-code TTL.
+    """
+    user_name = _html.escape(user_name)  # stored raw; escape at the HTML sink
+    ttl_min = ttl_minutes or settings.PASSWORD_RESET_CODE_TTL_MINUTES or 10
 
     html = f"""
     <html>

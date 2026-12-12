@@ -5,9 +5,9 @@ Verifies, in one process against the throwaway SQLite schema:
            sentence without any deep-learning framework installed.
   Part 1 — loader:   one sentence embedded locally, persisted through
            Embedder.get_applicant_embedding (write), then re-loaded through
-           Embedder.get_cached_applicant_embedding_raw (load); plus the
-           legacy shapes (JSON list, vector text, ndarray, pgvector Vector,
-           garbage) all coerce without raising.
+           Embedder.get_cached_applicant_embedding_raw for the same variant
+           (load); plus the legacy shapes (JSON list, vector text, ndarray,
+           pgvector Vector, garbage) all coerce without raising.
 
 Usage (from app/, myenv active):
     $env:CI_SKIP_DB_VALIDATION="true"
@@ -71,11 +71,16 @@ written = embedder.get_applicant_embedding(
 check("applicant-embed-write", len(written) == EMBEDDING_DIM, f"dim={len(written)}")
 
 db.expire_all()  # force the load path to read from the DB, not the identity map
-loaded = embedder.get_cached_applicant_embedding_raw(applicant.id)
+loaded = embedder.get_cached_applicant_embedding_raw(applicant.id, variant="_skills")
 check(
     "applicant-embed-load",
     loaded is not None and np.allclose(loaded, written),
     f"round-trip dim={len(loaded) if loaded else None}",
+)
+check(
+    "applicant-embed-load-is-variant-scoped",
+    embedder.get_cached_applicant_embedding_raw(applicant.id) is None,
+    "the document variant is absent while only _skills is stored",
 )
 
 # --- Part 1: legacy shapes coerce without raising (prod stored JSON lists) ---

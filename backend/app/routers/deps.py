@@ -64,24 +64,6 @@ logger = logging.getLogger(__name__)
 # Background tasks are run natively using FastAPI BackgroundTasks.
 
 
-
-
-
-# Runtime circuit breaker for async embedding queueing.
-
-
-# If broker/backend is unavailable, disable enqueue attempts for this process.
-
-
-_EMBEDDING_QUEUE_DISABLED = False
-
-
-_EMBEDDING_BROKER_UNAVAILABLE_LOGGED = False
-
-
-
-
-
 rate_limiting_storage = defaultdict(list)
 
 # Failed verification/reset-code attempt tracking.
@@ -90,34 +72,41 @@ rate_limiting_storage = defaultdict(list)
 # which remains per-process and is only a soft DoS guard.
 MAX_CODE_ATTEMPTS = 5            # failed tries before the code is invalidated
 CODE_ATTEMPT_WINDOW_SECONDS = 900  # 15 minutes
+EMAIL_THROTTLE_WINDOW_SECONDS = 3600  # the per-address email cap is hourly
 
 
-def _prune_attempts(db: Session, key: str) -> None:
+def _prune_attempts(
+    db: Session, key: str, window_seconds: int = CODE_ATTEMPT_WINDOW_SECONDS
+) -> None:
     """Delete expired attempt rows for this key."""
     from ..db import SecurityAttempt
-    cutoff = utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
+    cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
     db.query(SecurityAttempt).filter(
         SecurityAttempt.attempt_key == key,
         SecurityAttempt.created_at < cutoff,
     ).delete(synchronize_session=False)
 
 
-def _count_attempts(db: Session, key: str) -> int:
+def _count_attempts(
+    db: Session, key: str, window_seconds: int = CODE_ATTEMPT_WINDOW_SECONDS
+) -> int:
     from ..db import SecurityAttempt
-    cutoff = utcnow() - dt.timedelta(seconds=CODE_ATTEMPT_WINDOW_SECONDS)
+    cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
     return db.query(SecurityAttempt).filter(
         SecurityAttempt.attempt_key == key,
         SecurityAttempt.created_at >= cutoff,
     ).count()
 
 
-def _record_failed_code_attempt(db: Session, key: str) -> int:
+def _record_failed_code_attempt(
+    db: Session, key: str, window_seconds: int = CODE_ATTEMPT_WINDOW_SECONDS
+) -> int:
     """Record a failed code attempt; returns the number of recent failures."""
     from ..db import SecurityAttempt
-    _prune_attempts(db, key)
+    _prune_attempts(db, key, window_seconds)
     db.add(SecurityAttempt(attempt_key=key))
     db.commit()
-    return _count_attempts(db, key)
+    return _count_attempts(db, key, window_seconds)
 
 
 def _clear_code_attempts(db: Session, key: str) -> None:
@@ -132,9 +121,15 @@ def _code_attempts_exceeded(db: Session, key: str) -> bool:
     return _count_attempts(db, key) >= MAX_CODE_ATTEMPTS
 
 
-def _email_throttle_count(db: Session, key: str) -> int:
-    """Recent throttle-counter value for email-send caps (forgot/resend)."""
-    return _count_attempts(db, key)
+def _email_throttle_count(
+    db: Session, key: str, window_seconds: int = EMAIL_THROTTLE_WINDOW_SECONDS
+) -> int:
+    """Recent throttle-counter value for email-send caps (forgot/resend).
+
+    The cap is per address per hour, so it uses its own window rather than the
+    15-minute code-attempt window.
+    """
+    return _count_attempts(db, key, window_seconds)
 
 
 def _mask(val: Optional[str], keep: int = 4) -> str:
@@ -181,6 +176,7 @@ def validate_env():
     secret = settings.SECRET_KEY or ""
     is_production = (
         os.environ.get("RENDER") is not None
+        or os.environ.get("K_SERVICE") is not None
         or getattr(settings, "APP_ENV", "development").lower() == "production"
     )
     if len(secret) < 32:
@@ -191,6 +187,30 @@ def validate_env():
             )
         else:
             warnings.append("SECRET_KEY should be at least 32 characters long")
+
+    # Production-only misconfigurations that look healthy on /health but break
+    # the first real request. The demo profile keeps SQLite; it does not keep a
+    # local upload directory or post-response work when running on Cloud Run.
+    if is_production:
+        cors = [
+            origin.strip()
+            for origin in (settings.CORS_ORIGINS or "").split(",")
+            if origin.strip()
+        ]
+        if "*" in cors:
+            errors.append("CORS_ORIGINS must not contain '*' in production")
+        if os.environ.get("K_SERVICE"):
+            if (settings.STORAGE_BACKEND or "local").lower() == "local":
+                errors.append(
+                    "STORAGE_BACKEND=local on Cloud Run: uploads land on the "
+                    "instance's ephemeral disk. Set STORAGE_BACKEND=gcs."
+                )
+            if settings.ASYNC_PARSE_ENABLED:
+                errors.append(
+                    "ASYNC_PARSE_ENABLED must be false on Cloud Run: CPU is "
+                    "throttled once the response is sent, so queued parsing "
+                    "never finishes. Parse inline or via POST /parse."
+                )
 
     # Chat provider (opencode/DeepSeek serves all chat/explanation workloads).
     # Warn if no chat credentials are configured, since LLM features will
@@ -238,11 +258,45 @@ def validate_env():
     logger.info("✓ Environment validation passed")
 
 
-def rate_limit(request: Request, max_requests: int = 5, window: int = 60) -> bool:
-    """Simple rate limiting middleware"""
-    client_ip = request.client.host if request.client else "unknown"
+def _client_ip(request: Request) -> str:
+    """The rightmost untrusted X-Forwarded-For address, or the socket peer.
+
+    ``request.client.host`` behind Cloud Run's front end is not reliably the
+    visitor; keying limits on it can bucket every user together (or rate-limit
+    the proxy). A client can append entries on the left, so only the entries
+    added by our own trusted hops may be stripped from the right.
+    """
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if not parts:
+        return request.client.host if request.client else "unknown"
+
+    try:
+        hops = max(0, int(settings.TRUSTED_PROXY_HOPS))
+    except (TypeError, ValueError):
+        hops = 1
+    if hops == 0:
+        return parts[-1]
+    index = len(parts) - hops - 1
+    return parts[index] if index >= 0 else parts[0]
+
+
+def rate_limit(
+    request: Request,
+    max_requests: int = 5,
+    window: int = 60,
+    *,
+    key: Optional[str] = None,
+) -> bool:
+    """Per-identity, per-path soft throttle.
+
+    Authenticated callers pass ``key=f"user:{id}"``; the unauthenticated auth
+    routes fall back to the client IP. It is in-process by design: one Cloud Run
+    instance is a correctness constraint for this SQLite profile.
+    """
+    identity = key or _client_ip(request)
     endpoint = request.url.path
-    key = f"{client_ip}:{endpoint}"
+    key = f"{identity}:{endpoint}"
     
     current_time = time()
     # Clean old requests outside the window

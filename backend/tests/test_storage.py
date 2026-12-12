@@ -113,6 +113,42 @@ def test_gcs_file_storage_lifecycle(mock_gcs_client_cls):
         mock_blob.delete.assert_called_once()
 
 
+def test_local_upload_rejects_parent_traversal_and_leaves_parent_untouched(tmp_path):
+    """A direct storage test: the confinement check must run before any write."""
+    root = tmp_path / "storage"
+    root.mkdir()
+    outside = tmp_path / "escape.txt"
+    outside.write_text("untouched")
+    storage = LocalFileStorage(base_path=str(root))
+
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        storage.upload_fileobj(io.BytesIO(b"escaped"), "../escape.txt")
+
+    assert outside.read_text() == "untouched"
+    assert not (root / "escape.txt").exists()
+
+
+@patch("google.cloud.storage.Client")
+def test_gcs_upload_uses_exact_key_and_guessed_content_type(mock_gcs_client_cls):
+    from app.core.storage import GCSFileStorage
+
+    bucket = MagicMock()
+    mock_gcs_client_cls.return_value.bucket.return_value = bucket
+    blob = MagicMock()
+    bucket.blob.return_value = blob
+
+    with patch.object(settings, "STORAGE_BACKEND", "gcs"), \
+         patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"):
+        storage = GCSFileStorage()
+        key = "avatars/17/me.png"
+        payload = b"png-bytes"
+        assert storage.upload_fileobj(io.BytesIO(payload), key) == key
+
+    bucket.blob.assert_called_once_with(key)
+    assert blob.content_type == "image/png"
+    assert blob.upload_from_file.call_args.args[0].read() == payload
+
+
 @patch("google.cloud.storage.Client")
 def test_get_local_directory_gcs(mock_gcs_client_cls):
     from app.core.storage import GCSFileStorage

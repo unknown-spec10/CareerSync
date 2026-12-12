@@ -24,8 +24,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.config import settings
 from app.core.semantic_matching import SemanticMatcher
+
+# The probe's own default; it used to come from Settings.SEMANTIC_SIMILARITY_THRESHOLD,
+# which nothing else read. The live matcher carries the same 0.70 default inline
+# (app/core/semantic_matching.py), so this is a diagnostic knob, not configuration.
+SEMANTIC_SIMILARITY_THRESHOLD = 0.70
 
 
 def parse_required_skills(raw_required_skills: str) -> List[str]:
@@ -152,8 +156,8 @@ def main() -> int:
     parser.add_argument(
         "--threshold",
         type=float,
-        default=settings.SEMANTIC_SIMILARITY_THRESHOLD,
-        help="Semantic threshold override (default from settings)",
+        default=SEMANTIC_SIMILARITY_THRESHOLD,
+        help="Semantic threshold override (default 0.70, the matcher's own cosine cutoff)",
     )
 
     args = parser.parse_args()

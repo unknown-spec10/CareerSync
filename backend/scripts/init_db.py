@@ -2,14 +2,15 @@ import sys, pathlib
 p = pathlib.Path(__file__).resolve().parents[1]
 if str(p) not in sys.path:
     sys.path.insert(0, str(p))
-from app.db import init_db, engine
+from app.db import engine
+from app.db.alembic_bootstrap import bootstrap
 
 if __name__ == "__main__":
     print("=" * 70)
     print("WARNING: DESTRUCTIVE SCRIPT — DEV/CI USE ONLY")
     print("This script DROPS THE ENTIRE public schema (all data is lost).")
     print("For real databases use the migration workflow instead:")
-    print("    alembic upgrade head      (from app/)")
+    print("    alembic upgrade head      (from backend/)")
     print("=" * 70)
 
     # Mask password in DSN output if not already masked
@@ -38,5 +39,5 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"WARNING: Could not clean public schema or enable pgvector: {e}")
         
-    init_db()
-    print("DB tables created (if not existing).")
+    head = bootstrap()
+    print(f"DB schema at Alembic head {head}.")

@@ -74,6 +74,14 @@ class Job(Base):
     applications: Mapped[List['JobApplication']] = relationship('JobApplication', back_populates='job', cascade='all, delete-orphan')
     learning_paths: Mapped[List['LearningPath']] = relationship('LearningPath', back_populates='job', cascade='all, delete-orphan')
 
+    __table_args__ = (
+        # ``/api/jobs`` filters on status and orders by created_at. The single-column
+        # status index forced SQLite to sort the whole approved set into a temp B-tree;
+        # this composite serves the filter and the order (13.9 ms -> 0.12 ms at 5,000
+        # rows). The shim below creates the same name in databases that predate it.
+        Index('ix_jobs_status_created_at', 'status', 'created_at'),
+    )
+
 
 class JobMetadata(Base):
     """Job enrichment + embeddings"""
@@ -93,7 +101,7 @@ class JobRecommendation(Base):
     __tablename__ = 'job_recommendations'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
+    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
     score: Mapped[Optional[float]] = mapped_column(Float)
     explain: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Structured explanation
@@ -119,10 +127,12 @@ class JobRecommendation(Base):
     job: Mapped[Optional['Job']] = relationship('Job', back_populates='recommendations')
 
     __table_args__ = (
-        Index('idx_applicant_job', 'applicant_id', 'job_id'),
         # One row per (applicant, job). Declared here so a fresh create_all database
         # enforces it; the name must match ensure_schema_shims()'s CREATE UNIQUE INDEX
         # ... IF NOT EXISTS, which repairs databases created before this declaration.
+        # It starts with applicant_id, so applicant-only lookups use it too; the
+        # retired single-column index and the plain idx_applicant_job duplicate added
+        # write amplification only (the shim drops the latter from existing databases).
         Index('uq_job_recommendations_applicant_job', 'applicant_id', 'job_id',
               unique=True),
     )
@@ -147,7 +157,7 @@ class JobApplication(Base):
     __tablename__ = 'job_applications'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
+    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
     cover_letter: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[Optional[str]] = mapped_column(
@@ -165,6 +175,8 @@ class JobApplication(Base):
     job: Mapped[Optional['Job']] = relationship('Job', back_populates='applications')
 
     __table_args__ = (
+        # Starts with applicant_id, so applicant-only lookups use it too; the
+        # retired single-column index added write amplification only.
         UniqueConstraint('applicant_id', 'job_id', name='uq_applicant_job_application'),
         Index('idx_job_status', 'job_id', 'status'),
     )

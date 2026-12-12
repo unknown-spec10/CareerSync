@@ -1,6 +1,6 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from ..api_deps import get_db
@@ -31,9 +31,9 @@ router = APIRouter()
 # ============================================================
 
 @router.get("/api/jobs")
-async def get_jobs(
-    skip: int = 0,
-    limit: int = 20,
+def get_jobs(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     location: Optional[str] = None,
     q: Optional[str] = None,
     work_type: Optional[str] = None,
@@ -42,6 +42,10 @@ async def get_jobs(
     db: Session = Depends(get_db)
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
+
+    Plain ``def`` on purpose: the body is synchronous SQLAlchemy work. Starlette
+    runs it in the threadpool, so a pool checkout can never freeze the event loop
+    (the 20-request deadlock: 15 held connections, five 30 s checkouts on the loop).
 
     ``sort`` is one of ``recent`` (the documented default), ``relevance`` or
     ``title``. The former ``popular`` option is gone: it ordered by
@@ -105,7 +109,7 @@ async def get_jobs(
     }
     base_query = base_query.order_by(sort_orders.get(sort or '', sort_orders['recent']))
         
-    total_count = base_query.count()
+    total_count = base_query.order_by(None).count()
     results = base_query.offset(skip).limit(limit).all()
     
     jobs_list = []
@@ -135,8 +139,11 @@ async def get_jobs(
 
 
 @router.get("/api/job/{job_id}")
-async def get_job_details(job_id: int, db: Session = Depends(get_db)):
+def get_job_details(job_id: int, db: Session = Depends(get_db)):
     """Get detailed job information.
+
+    Plain ``def`` for the same reason as :func:`get_jobs`: the body is sync SQLAlchemy
+    and belongs in the threadpool, not on the event loop.
 
     Public: returns details for approved jobs.
     Employers: may view their own jobs (including pending/rejected) via the employer dashboard endpoints.

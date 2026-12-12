@@ -1,9 +1,11 @@
 """Drain the unrecognised-skills curation queue into the skill taxonomy.
 
-The parser appends every skill it cannot match to ``unrecognized_skills_review.jsonl``
-(best-effort, one JSON line per parse). Expanding those into the taxonomy needs outbound
-Google Custom Search calls, so it does not run in the request path: Cloud Run throttles CPU
-once a response is sent, and a fire-and-forget thread is frozen before it finishes.
+``persist_parse_result`` records every skill the parser could not match in the
+``unrecognized_skills_queue`` table, keyed by the normalized skill and counting
+how often it was seen. Expanding those into the taxonomy needs outbound Google
+Custom Search calls, so it does not run in the request path: Cloud Run throttles
+CPU once a response is sent, and a fire-and-forget thread is frozen before it
+finishes.
 
 Run this offline, from ``backend/``, with ``GOOGLE_API_KEY`` and
 ``GOOGLE_SEARCH_ENGINE_ID`` set::
@@ -11,52 +13,34 @@ Run this offline, from ``backend/``, with ``GOOGLE_API_KEY`` and
     python scripts/expand_unrecognized_skills.py            # dry run: report only
     python scripts/expand_unrecognized_skills.py --apply    # write taxonomy + canonical_skills
 
-The queue file is append-only and is not truncated; already-mapped skills are skipped by the
-builder, so running this repeatedly is safe.
+The queue rows are kept (the count is useful); already-mapped skills are skipped
+by the builder, so running this repeatedly is safe.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
-from pathlib import Path
 from typing import List
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.background_tasks import expand_unrecognized_skills  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.db import SessionLocal, UnrecognizedSkillQueue  # noqa: E402
 
 
-def _queue_path() -> Path:
-    """The curation queue the parser writes to (next to the taxonomy)."""
-    taxonomy = Path(settings.SKILL_TAXONOMY_PATH)
-    return taxonomy.parent / "unrecognized_skills_review.jsonl"
-
-
-def read_queue(path: Path) -> List[str]:
-    """Return the distinct skill names recorded in the queue, in first-seen order."""
-    if not path.exists():
-        return []
-    seen: dict[str, None] = {}
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a partial final line is normal on a kill
-            skills = record.get("skills") or record.get("unrecognized_skills") or []
-            if isinstance(skills, str):
-                skills = [skills]
-            for skill in skills:
-                name = str(skill).strip()
-                if name:
-                    seen.setdefault(name, None)
-    return list(seen)
+def read_queue(db) -> List[str]:
+    """Return the distinct normalized skills, in first-seen order."""
+    rows = (
+        db.query(UnrecognizedSkillQueue)
+        .order_by(
+            UnrecognizedSkillQueue.first_seen_at,
+            UnrecognizedSkillQueue.skill_normalized,
+        )
+        .all()
+    )
+    return [row.skill_normalized for row in rows]
 
 
 def main() -> int:
@@ -67,13 +51,16 @@ def main() -> int:
                         help="max skills to process in one run (default 50)")
     args = parser.parse_args()
 
-    path = _queue_path()
-    skills = read_queue(path)
+    db = SessionLocal()
+    try:
+        skills = read_queue(db)
+    finally:
+        db.close()
     if not skills:
-        print(f"queue is empty or missing: {path}")
+        print("unrecognized_skills_queue is empty")
         return 0
 
-    print(f"queue: {path}")
+    print("queue: unrecognized_skills_queue")
     print(f"distinct unrecognised skills: {len(skills)}")
     for name in skills[:args.limit]:
         print(f"  - {name}")

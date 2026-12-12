@@ -58,9 +58,25 @@ class RateLimiter:
         try:
             from ..config import settings
 
-            return bool(settings.RATE_LIMIT_DB_BACKED)
+            if not bool(settings.RATE_LIMIT_DB_BACKED):
+                return False
+            # ``SELECT ... FOR UPDATE`` is a no-op on SQLite. Two sessions can
+            # read the same last_call_at and both claim the slot, so the DB path
+            # is unsafe there. Detect the dialect actually bound to the session
+            # factory (not just the configured backend) and fall back to the
+            # in-process lock. An unfamiliar/mocked factory is still tried: its
+            # failure degrades to in-process state in ``_run_locked``.
+            from ..db import helpers
+
+            factory = getattr(helpers, "SessionLocal", None)
+            kw = getattr(factory, "kw", {}) or {}
+            bind = kw.get("bind")
+            dialect = getattr(getattr(bind, "dialect", None), "name", None)
+            if dialect == "sqlite":
+                return False
+            return True
         except Exception:
-            return False
+            return True
 
     def _select_for_update(self, db, model):
         return db.query(model).filter(model.name == self.name).with_for_update().first()

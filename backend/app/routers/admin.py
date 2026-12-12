@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
 from ..auth import require_role
+from ..db.helpers import latest_applicant_for_user
 from ..db import (
     Applicant,
     ApplicantEmbedding,
@@ -202,11 +203,14 @@ def _write_audit(
     *,
     commit: bool = True,
 ) -> None:
-    """Insert an AuditLog row; never fails the admin write it describes.
+    """Insert an AuditLog row for an admin write.
 
-    ``commit=False`` stages the row for a caller that is already inside a
-    transaction it owns (the credit adjustment endpoint), so the audited change
-    and its audit row commit — or roll back — together.
+    Every privileged write stages its audit row with ``commit=False`` and owns a
+    single ``db.commit()`` for both the write and the log. An audit failure
+    therefore rolls the write back instead of leaving an unaudited change. The
+    default ``commit=True`` is retained for callers with nothing else to commit;
+    in that mode a failed audit log is swallowed so it cannot fail the write it
+    merely describes.
     """
     db.add(
         AuditLog(
@@ -229,8 +233,17 @@ def _write_audit(
             pass
 
 
-def _user_dict(user: User) -> dict:
+def _user_dict(user: User, db: Optional[Session] = None) -> dict:
     created = getattr(user, "created_at", None)
+    # The admin drawer needs the integer applicant id to grant a first balance
+    # to a user who has no credit transaction yet. There is no ledger row to
+    # derive it from in that case, so expose the same resolved id every other
+    # "this user's applicant" caller uses. Only the current page (<=100 rows)
+    # is resolved, and the resolver is the single source of truth for duplicates.
+    applicant_id = None
+    if db is not None:
+        applicant = latest_applicant_for_user(db, user.id)
+        applicant_id = applicant.id if applicant is not None else None
     return {
         "id": user.id,
         "email": user.email,
@@ -238,8 +251,18 @@ def _user_dict(user: User) -> dict:
         "role": user.role,
         "is_active": getattr(user, "is_active", True),
         "is_verified": getattr(user, "is_verified", False),
+        "applicant_id": applicant_id,
         "created_at": created.isoformat() if created else None,
     }
+
+
+def _escape_like(value: str) -> str:
+    """Make a literal LIKE/ILIKE substring out of user-supplied text.
+
+    ``%`` and ``_`` are wildcards to SQL, so a search for "%" must match only
+    addresses that actually contain that character — not every account.
+    """
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 # ============================================================
@@ -350,11 +373,17 @@ async def admin_list_users(
     skip, limit = _clamp_pagination(skip, limit)
     query = db.query(User)
     if search:
-        pattern = f"%{search.strip()}%"
-        query = query.filter(or_(User.email.ilike(pattern), User.name.ilike(pattern)))
+        pattern = f"%{_escape_like(search.strip())}%"
+        # Explicit escape char: the search text is data, not a wildcard pattern.
+        query = query.filter(
+            or_(
+                User.email.ilike(pattern, escape="\\"),
+                User.name.ilike(pattern, escape="\\"),
+            )
+        )
     total = query.count()
     users = query.order_by(desc(User.id)).offset(skip).limit(limit).all()
-    return {"users": [_user_dict(u) for u in users], "total": total}
+    return {"users": [_user_dict(u, db) for u in users], "total": total}
 
 
 @router.patch("/api/admin/users/{user_id}")
@@ -375,10 +404,12 @@ async def admin_update_user(
             detail="Cannot deactivate your own account",
         )
     old_value = bool(getattr(user, "is_active", True))
+    new_value = bool(payload.is_active)
+    if old_value == new_value:
+        # Nothing changed: an audit row claiming an update would be a lie, and
+        # the extra commit is pointless. Return the current state untouched.
+        return _user_dict(user)
     setattr(user, "is_active", payload.is_active)
-    db.commit()
-    db.refresh(user)
-    logger.info(f"Admin {current_user.email} set user {user.id} is_active={payload.is_active}")
     _write_audit(
         db,
         action="admin_user_active_update",
@@ -386,7 +417,15 @@ async def admin_update_user(
         target_id=user.id,
         user_id=current_user.id,
         details={"old_is_active": old_value, "new_is_active": bool(payload.is_active)},
+        commit=False,
     )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(user)
+    logger.info(f"Admin {current_user.email} set user {user.id} is_active={payload.is_active}")
     return _user_dict(user)
 
 
@@ -557,8 +596,10 @@ def _transition_job_from_pending(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if getattr(job, "status", None) != "pending":
+        # A well-formed request that conflicts with the row's current state is a 409
+        # per the AGENTS.md contract (400 is for a malformed request).
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_409_CONFLICT,
             detail=f"Job is not pending (current status: {getattr(job, 'status', None)})",
         )
     job.status = new_status  # type: ignore[assignment]
@@ -566,9 +607,6 @@ def _transition_job_from_pending(
         job.rejection_reason = reason  # type: ignore[assignment]
     job.reviewed_by = admin_user.id  # type: ignore[assignment]
     job.reviewed_at = utcnow()  # type: ignore[assignment]
-    db.commit()
-    db.refresh(job)
-    logger.info(f"Admin {admin_user.email} set job {job_id} status={new_status}")
     _write_audit(
         db,
         action=f"admin_job_{new_status}",
@@ -576,7 +614,15 @@ def _transition_job_from_pending(
         target_id=job_id,
         user_id=admin_user.id,
         details={"new_status": new_status, "reason": reason},
+        commit=False,
     )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(job)
+    logger.info(f"Admin {admin_user.email} set job {job_id} status={new_status}")
     return job
 
 
@@ -673,7 +719,22 @@ async def admin_adjust_credits(
 
     service = CreditService(db)
     account = service.get_or_create_account(applicant.id)
-    if (getattr(account, "current_credits", 0) or 0) + payload.amount < 0:
+    # A read of `account.current_credits` is advisory: another request can spend
+    # between the read and the write, and add_bonus_credits applies a signed
+    # delta with an unconditional UPDATE. Lock the row with a no-op UPDATE whose
+    # WHERE clause is the balance floor, then apply the delta under that lock.
+    # rowcount 0 means the floor was crossed in the database, not in a stale ORM
+    # object, and is a malformed adjustment (400).
+    locked = (
+        db.query(CreditAccount)
+        .filter(
+            CreditAccount.id == account.id,
+            func.coalesce(CreditAccount.current_credits, 0) + payload.amount >= 0,
+        )
+        .update({CreditAccount.id: CreditAccount.id}, synchronize_session=False)
+    )
+    if not locked:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Adjustment would make the balance negative",

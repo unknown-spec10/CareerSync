@@ -299,6 +299,54 @@ def test_scorecard_scores_the_parsed_record(env):
     assert targeted_body["breakdown"]["keyword_match"] == 100
 
 
+def test_scorecard_404s_for_a_job_the_public_cannot_see(env):
+    """``?job_id=`` uses active_job_criteria, never a bare id lookup.
+
+    A pending or expired job's required skills must not leak through the
+    scorecard of a student who guessed the id — the detail and apply routes
+    already hide those jobs.
+    """
+    db = env["db"]
+    employer_id = env["target_job"].employer_id
+    pending = _job(db, employer_id, "Hidden Pending",
+                   skills=[{"name": "SecretSkill"}], status="pending")
+    expired = _job(db, employer_id, "Hidden Expired",
+                   skills=[{"name": "SecretSkill"}])
+    expired.expires_at = utcnow() - dt.timedelta(days=1)
+    db.commit()
+
+    for job in (pending, expired):
+        response = env["client"].get(
+            "/api/student/resume/scorecard", params={"job_id": job.id}
+        )
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "Job not found or not available"
+
+
+def test_scorecard_accepts_list_valued_experience_descriptions(env):
+    """The parser writes bullets as a list; the route must normalise, not 500."""
+    db = env["db"]
+    record = (
+        db.query(LLMParsedRecord)
+        .filter(LLMParsedRecord.applicant_id == env["applicant"].id)
+        .first()
+    )
+    normalized = dict(record.normalized)
+    normalized["experience"] = [{
+        "company": "Acme",
+        "title": "Engineer",
+        "start_date": "2021",
+        "end_date": "2023",
+        "responsibilities": ["Built the API serving 20000 users", "cut latency 40%"],
+    }]
+    record.normalized = normalized
+    db.commit()
+
+    response = env["client"].get("/api/student/resume/scorecard")
+    assert response.status_code == 200, response.text
+    assert response.json()["breakdown"]["experience_depth"] == 100
+
+
 def test_scorecard_404s_without_a_parsed_record(env):
     db = env["db"]
     db.query(LLMParsedRecord).filter(
@@ -426,7 +474,7 @@ class _FakeRecommendationService:
 
     def get_recommendations(self, applicant_id: int):
         type(self).calls.append(applicant_id)
-        return {"job_recommendations": [{"id": 1}, {"id": 2}]}
+        return {"total": 2, "recommended": [{"id": 1}, {"id": 2}], "more_matches": []}
 
 
 def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
@@ -467,14 +515,49 @@ def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     account = db.query(CreditAccount).filter_by(applicant_id=applicant_id).one()
     assert account.current_credits == 37
     assert account.total_spent == 15
-    # The route clears stale rows before regenerating.
-    assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 0
+    # The route itself no longer clears rows: the stand-in persisted nothing, so the
+    # pre-existing row survives. Replacing it is `persist_recommendations`' job.
+    assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 1
     charge = db.query(CreditTransaction).filter_by(
         account_id=account.id, activity_type="recommendation_refresh"
     ).one()
     assert charge.transaction_type == "spend"
     assert charge.amount == -5
     assert charge.balance_after == 37
+
+
+class _EmptyRecommendationService:
+    """A legitimate no-candidate result: success, nothing persisted."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def get_recommendations(self, applicant_id: int):
+        return {"total": 0, "recommended": [], "more_matches": []}
+
+
+def test_an_empty_generation_keeps_the_previous_recommendations(env, monkeypatch):
+    """C4: a non-error refresh that finds nothing must not empty the user's list.
+
+    The old route committed a delete before generating; a no-candidate run then
+    answered 200 with zero rows and the previous list was gone. Generation now
+    replaces rows only when it persists something, so a no-op keeps them.
+    """
+    monkeypatch.setattr(
+        reco_service_module, "RecommendationService", _EmptyRecommendationService
+    )
+    db = env["db"]
+    applicant_id = env["applicant"].id
+
+    response = env["client"].post(
+        f"/api/applicant/{applicant_id}/generate-recommendations",
+        params={"bypass_cooldown": "true"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["job_recommendations_count"] == 0
+    db.expire_all()
+    assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 1
 
 
 # ------------------------------------------------------------------ verify-email
@@ -537,3 +620,12 @@ def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env):
     assert removed.balance_after == 60
     assert removed.activity_type == "admin_adjustment"
     assert removed.description == "Downgraded to Free: credits above 60 removed"
+
+
+def test_request_id_is_propagated_or_minted():
+    client = TestClient(app)
+    supplied = client.get("/health", headers={"X-Request-ID": "correlation-123"})
+    assert supplied.headers["X-Request-ID"] == "correlation-123"
+
+    minted = client.get("/health")
+    assert len(minted.headers["X-Request-ID"]) == 32

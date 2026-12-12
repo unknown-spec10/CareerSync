@@ -3,9 +3,10 @@ fastapi>=0.122.0
 uvicorn[standard]>=0.38.0
 python-multipart>=0.0.20
 
-# Database (SQLite demo profile: no psycopg2, no alembic, no pgvector —
-# the schema comes from the SQLAlchemy models and embeddings are JSON)
+# Database (SQLite demo profile: no psycopg2, no pgvector - embeddings are JSON).
+# Alembic owns the schema; create_all remains test/script scaffolding only.
 sqlalchemy>=2.0.44
+alembic>=1.13,<2
 
 # HTTP & API
 requests>=2.32.5

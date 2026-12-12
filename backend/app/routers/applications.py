@@ -1,6 +1,7 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..api_deps import get_db
 from ..db import (
@@ -30,13 +31,21 @@ router = APIRouter()
 # ============================================================
 
 @router.post("/api/jobs/{job_id}/apply", response_model=JobApplicationResponse)
-async def apply_to_job(
+def apply_to_job(
     job_id: int,
     application_data: JobApplicationCreate,
     current_user = Depends(require_role("student")),
     db: Session = Depends(get_db)
 ):
-    """Student applies to a job"""
+    """Student applies to a job.
+
+    Deliberately a synchronous handler: the recommendation pre-compute below can call
+    the explanation provider (two 6s-timeout calls), and an ``async def`` with no
+    ``await`` would run that work on the event loop, blocking every concurrent
+    request. Starlette offloads a plain ``def`` to its threadpool. The request
+    session stays on one sequential path, so it is not passed to
+    ``asyncio.to_thread`` (SQLAlchemy sessions must not be used concurrently).
+    """
 
     from ..db import Job, JobApplication
 
@@ -84,7 +93,14 @@ async def apply_to_job(
     )
     db.add(feedback)
     
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The pre-check above is not atomic: two concurrent applies can both pass it and
+        # race the unique index (uq_applicant_job_application). The loser must answer the
+        # same 409 as the common path instead of letting the IntegrityError escape as 500.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You have already applied to this job")
     db.refresh(application)
 
     # Pre-compute recommendation for immediate employer dashboard visibility.

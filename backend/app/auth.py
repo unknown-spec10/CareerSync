@@ -1,16 +1,23 @@
 """Authentication and authorization utilities."""
+import inspect
 import logging
 import os
 import secrets
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.orm import Session
+from .api_deps import get_db
 from .config import settings
+from .core.logging_config import user_id_ctx
 from .core.time import utcnow
+
+if TYPE_CHECKING:  # the ORM package is imported lazily below (it builds the engine)
+    from .db import User
 
 logger = logging.getLogger(__name__)
 
@@ -42,34 +49,86 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
 _optional_bearer = HTTPBearer(auto_error=False)
 
 
-async def get_current_user_optional(creds: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer)):
-    """Optional current user dependency. Returns user object if a valid Bearer token is provided, else None."""
-    from .db import User, SessionLocal
+async def _resolve_optional_user(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials],
+    db: Session,
+    allow_purpose: Optional[str] = None,
+):
+    """Resolve an optional Bearer identity using the request's own session.
+
+    ``allow_purpose`` is the only way a purpose-scoped token can be accepted;
+    by default even a correctly signed preview token is anonymous. Missing,
+    unreadable or revoked credentials keep the historical ``None`` result, but
+    a database/programming failure is logged and re-raised: "no credentials"
+    and "the credential store is broken" are not the same answer.
+    """
+    from .db import User
+
     if creds is None:
         return None
-    token = creds.credentials
-    db = SessionLocal()
+
     try:
-        payload = decode_access_token(token)
+        payload = decode_access_token(creds.credentials)
+        purpose = payload.get("purpose")
+        if purpose is not None and purpose != allow_purpose:
+            return None
         user_id_raw = payload.get("sub")
         if user_id_raw is None:
             return None
         user_id = int(user_id_raw)
+    except HTTPException:
+        return None  # decode_access_token's 401: malformed/expired credential
+    except (TypeError, ValueError):
+        return None  # unusable ``sub`` is just a bad credential
+
+    # Deliberately separated from the credential checks: a failed lookup is
+    # logged and re-raised, not silently reported as an anonymous caller.
+    try:
         user = db.query(User).filter(User.id == user_id).first()
-        if user is None:
-            return None
-        if not getattr(user, "is_active", True):
-            return None
-        if user is not None and _token_is_revoked(payload, user):
-            return None
-        return user
-    except Exception:
+        revoked = _token_is_revoked(payload, user) if user is not None else False
+    except Exception as exc:
+        logger.error("Optional auth user lookup failed: %s", type(exc).__name__)
+        raise
+    if user is None or not getattr(user, "is_active", True):
         return None
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+    if revoked:
+        return None
+    user_id_ctx.set(str(user.id))
+    request.state.user_id = str(user.id)
+    return user
+
+
+async def get_current_user_optional(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+    allow_purpose: Optional[str] = None,
+):
+    """Optional user: ``None`` for anonymous or unusable Bearer credentials."""
+    return await _resolve_optional_user(request, creds, db, allow_purpose)
+
+
+# FastAPI must not see ``allow_purpose``: as a query parameter it would let any
+# caller opt a preview token into every route that uses this dependency. Keep
+# the Python signature (direct callers may pass it) but pin the signature FastAPI
+# introspects to the three injectable parameters only.
+get_current_user_optional.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    [
+        param
+        for param in inspect.signature(get_current_user_optional).parameters.values()
+        if param.name != "allow_purpose"
+    ]
+)
+
+
+async def get_current_user_allow_preview(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+):
+    """Optional user for the preview route, which also accepts preview tokens."""
+    return await _resolve_optional_user(request, creds, db, "resume_preview")
 
 # JWT settings from config/env.
 # NOTE: SECRET_KEY is resolved lazily via _active_secret_key() (never the
@@ -195,46 +254,85 @@ def decode_access_token(token: str) -> dict:
         )
 
 
-async def get_current_user(token: str = Depends(oauth2_scheme)):
+def _active_user(
+    db: Session, token: str, allow_purpose: Optional[str] = None
+) -> "User":
+    """Resolve a bearer token to an active, non-revoked user on ``db``.
+
+    The 401/403 answers are the ones :func:`get_current_user` has always sent: an
+    unreadable token or an unknown ``sub`` is 401, a deactivated account is 403, and
+    a token predating the last password change is 401. Purpose-scoped tokens (the
+    5-minute resume-preview grant exposed in a URL) are refused here unless the
+    caller explicitly opts into that purpose.
+    """
+    from .db import User
+
+    payload = decode_access_token(token)
+    purpose = payload.get("purpose")
+    if purpose is not None and purpose != allow_purpose:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+        )
+    user_id_raw = payload.get("sub")
+    if user_id_raw is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+        )
+
+    user_id = int(user_id_raw)
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+        )
+    if not getattr(user, "is_active", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated",
+        )
+    if _token_is_revoked(payload, user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired due to a password change. Please log in again.",
+        )
+    return user
+
+
+async def get_current_user(
+    request: Request,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+):
     """Get the current authenticated user.
 
     Revocation: tokens issued before the account's most recent password
     change/reset are rejected, so a stolen token dies with the credential.
+
+    The lookup runs on the request's ``Depends(get_db)`` session: one session and one
+    ``SELECT users`` per authenticated request, not a second ``SessionLocal`` on top of
+    the route's. The session is closed once the row is read — what this dependency
+    always did to the session it owned — which keeps two properties:
+
+    * the caller gets the same detached ``User`` with every column loaded (routes that
+      mutate the row still re-read it with ``get_user_or_404(db, ...)``); and
+    * a streaming route (hint/feedback/skill-gap take no ``db``) cannot pin the
+      request's pooled connection for the life of the SSE response. A closed
+      ``Session`` re-checks-out a connection on its next use, so a route's own
+      queries are unaffected.
     """
-    from .db import User, SessionLocal
-    db = SessionLocal()
-    close_db = True
-
     try:
-        payload = decode_access_token(token)
-        user_id_raw = payload.get("sub")
-        if user_id_raw is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials",
-            )
-
-        user_id = int(user_id_raw)
-        user = db.query(User).filter(User.id == user_id).first()
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found",
-            )
-        if not getattr(user, "is_active", True):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is deactivated",
-            )
-        if _token_is_revoked(payload, user):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session expired due to a password change. Please log in again.",
-            )
+        user = _active_user(db, token)
+        user_id_ctx.set(str(user.id))
+        # BaseHTTPMiddleware's call_next runs the route in a child task, so a
+        # contextvar set here is not visible to the middleware's finally block.
+        # The scope's State object is shared; the access log reads this.
+        request.state.user_id = str(user.id)
         return user
     finally:
-        if close_db:
-            db.close()
+        db.close()
 
 
 def require_role(*allowed_roles: str):

@@ -1,0 +1,298 @@
+"""Alembic baseline, bootstrap and schema-parity tests.
+
+The demo ships a baked SQLite file and Litestream replicas that predate Alembic.
+They contain all 26 tables but no ``alembic_version`` row, so the bootstrap is as
+important as the migration itself:
+
+* a blank database runs ``upgrade head``;
+* a legacy ``create_all`` database is converged once and stamped, preserving rows;
+* a partial/foreign database is refused, not silently stamped;
+* a stamped database is a no-op;
+* every migration's table/column/index shape matches ``Base.metadata``.
+
+The migration is exercised in a subprocess so the app's module-level engine and
+the test process's ``CI_SKIP_DB_VALIDATION`` stub cannot leak into it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+
+BACKEND = Path(__file__).resolve().parents[1]
+VERSIONS = BACKEND / "alembic" / "versions"
+
+from app.db import Base, User  # noqa: E402
+from app.db.schema_version import SCHEMA_BASELINE_TABLES, SCHEMA_HEAD  # noqa: E402
+
+SECRET = "test_secret_key_at_least_32_characters_long_for_signing_jwt"
+
+
+def _env(db_path: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update({
+        "DB_BACKEND": "sqlite",
+        "SQLITE_PATH": str(db_path),
+        "CI_SKIP_DB_VALIDATION": "true",
+        "SECRET_KEY": SECRET,
+        "PYTHONPATH": str(BACKEND),
+    })
+    # A caller's Postgres DSN must not win over the explicit SQLite path.
+    env.pop("PG_DSN", None)
+    env.pop("DATABASE_URL", None)
+    return env
+
+
+def _run(db_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, *args],
+        cwd=BACKEND,
+        env=_env(db_path),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def _bootstrap(db_path: Path) -> subprocess.CompletedProcess[str]:
+    return _run(db_path, "-m", "app.db.alembic_bootstrap")
+
+
+def _upgrade(db_path: Path) -> subprocess.CompletedProcess[str]:
+    return _run(
+        db_path,
+        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "head",
+    )
+
+
+def _snapshot(engine) -> dict:
+    """Tables, columns and named indexes, excluding Alembic's bookkeeping table."""
+    insp = inspect(engine)
+    out = {}
+    for table in insp.get_table_names():
+        if table == "alembic_version":
+            continue
+        out[table] = {
+            "columns": {
+                c["name"]: (str(c["type"]), bool(c["nullable"]), bool(c["primary_key"]))
+                for c in insp.get_columns(table)
+            },
+            "indexes": {
+                i["name"]: (bool(i["unique"]), tuple(i["column_names"]))
+                for i in insp.get_indexes(table)
+                if i.get("name")
+            },
+        }
+    return out
+
+
+def _version(engine) -> str | None:
+    with engine.connect() as connection:
+        if not inspect(engine).has_table("alembic_version"):
+            return None
+        return connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar()
+
+
+def test_schema_head_matches_the_latest_revision_file():
+    """A drift between SCHEMA_HEAD and the migration dir is a startup outage."""
+    revisions = {}
+    for path in VERSIONS.glob("*.py"):
+        if path.name == "__init__.py":
+            continue
+        source = path.read_text(encoding="utf-8")
+        revision = re.search(r"^revision(?:: str)? = ['\"]([^'\"]+)['\"]", source, re.M)
+        down = re.search(r"^down_revision[^=]*= (?:None|['\"]([^'\"]+)['\"])", source, re.M)
+        if revision:
+            revisions[revision.group(1)] = down.group(1) if down and down.group(1) else None
+
+    referenced = {down for down in revisions.values() if down}
+    heads = set(revisions) - referenced
+    assert len(heads) == 1, f"expected exactly one migration head, got {heads}"
+    assert heads == {SCHEMA_HEAD}, (
+        f"SCHEMA_HEAD={SCHEMA_HEAD!r} but the migration head is {heads.pop()!r}; "
+        "update app/db/schema_version.py"
+    )
+
+
+def test_baseline_table_set_matches_the_initial_migration():
+    """The bootstrap refuses a partial legacy DB against this exact list."""
+    source = (VERSIONS / "0001_initial_schema.py").read_text(encoding="utf-8")
+    created = set(re.findall(r"op\.create_table\('([^']+)'", source))
+    assert created == set(SCHEMA_BASELINE_TABLES)
+
+
+def test_blank_database_upgrades_to_head(tmp_path):
+    db_path = tmp_path / "blank.db"
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        assert len(inspect(engine).get_table_names()) == len(Base.metadata.tables) + 1
+    finally:
+        engine.dispose()
+
+
+def test_migrated_schema_matches_create_all(tmp_path):
+    migrated_path = tmp_path / "migrated.db"
+    fresh_path = tmp_path / "fresh.db"
+    result = _upgrade(migrated_path)
+    assert result.returncode == 0, result.stderr
+
+    fresh_engine = create_engine(f"sqlite:///{fresh_path}")
+    Base.metadata.create_all(fresh_engine)
+    migrated_engine = create_engine(f"sqlite:///{migrated_path}")
+    try:
+        assert _snapshot(migrated_engine) == _snapshot(fresh_engine)
+    finally:
+        fresh_engine.dispose()
+        migrated_engine.dispose()
+
+
+def test_upgrade_backfills_learning_path_generation_source(tmp_path):
+    """A row written before 0005 gets the provenance default when it runs."""
+    db_path = tmp_path / "provenance.db"
+    before = _run(
+        db_path,
+        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "0004",
+    )
+    assert before.returncode == 0, before.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')"
+        ))
+    engine.dispose()
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        columns = {c["name"]: c for c in inspect(engine).get_columns("learning_paths")}
+        column = columns["generation_source"]
+        assert str(column["type"]) == "VARCHAR(32)"
+        assert column["nullable"] is False
+        assert "llm_generated" in str(column["default"])
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT generation_source FROM learning_paths")
+            ).scalar() == "llm_generated"
+    finally:
+        engine.dispose()
+
+
+def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
+    """The baked/replicated demo file has the 0001 tables but not later ones."""
+    db_path = tmp_path / "baseline.db"
+    result = _run(
+        db_path,
+        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "0001",
+    )
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    Session = sessionmaker(bind=engine)
+    with Session() as db:
+        db.add(User(
+            id=2,
+            email="baseline@example.com",
+            password_hash="x",
+            role="student",
+            name="Baseline",
+            is_active=True,
+            is_verified=True,
+        ))
+        db.commit()
+    engine.dispose()
+
+    result = _bootstrap(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        assert "unrecognized_skills_queue" in inspect(engine).get_table_names()
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT email FROM users WHERE id = 2")
+            ).scalar() == "baseline@example.com"
+    finally:
+        engine.dispose()
+
+
+def test_legacy_database_is_stamped_without_losing_rows(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    with Session() as db:
+        db.add(User(
+            id=1,
+            email="legacy@example.com",
+            password_hash="x",
+            role="student",
+            name="Legacy",
+            is_active=True,
+            is_verified=True,
+        ))
+        db.commit()
+    engine.dispose()
+
+    result = _bootstrap(db_path)
+    assert result.returncode == 0, result.stderr
+    output = (result.stdout + result.stderr).lower()
+    assert "stamping" in output or "already at head" in output
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT email FROM users WHERE id = 1")
+            ).scalar() == "legacy@example.com"
+    finally:
+        engine.dispose()
+
+
+def test_bootstrap_is_idempotent(tmp_path):
+    db_path = tmp_path / "idempotent.db"
+    first = _bootstrap(db_path)
+    assert first.returncode == 0, first.stderr
+    second = _bootstrap(db_path)
+    assert second.returncode == 0, second.stderr
+    assert "already at head" in (second.stdout + second.stderr).lower()
+
+
+def test_partial_database_is_refused(tmp_path):
+    db_path = tmp_path / "partial.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine, tables=[User.__table__])
+    engine.dispose()
+
+    result = _bootstrap(db_path)
+    assert result.returncode != 0
+    assert "partial pre-Alembic schema" in result.stderr
+
+
+def test_bootstrap_does_not_stamp_a_foreign_database(tmp_path):
+    db_path = tmp_path / "foreign.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)"))
+    engine.dispose()
+
+    result = _bootstrap(db_path)
+    assert result.returncode != 0
+    assert "no 'users' table" in result.stderr

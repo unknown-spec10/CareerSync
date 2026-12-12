@@ -10,7 +10,6 @@ Every test owns a private in-memory engine and calls the route function directly
 """
 from __future__ import annotations
 
-import asyncio
 import datetime
 
 import pytest
@@ -65,9 +64,11 @@ def jobs(db):
 
 
 def _fetch(db, sort=None):
-    """Call the route coroutine without a TestClient."""
-    kwargs = {} if sort is None else {"sort": sort}
-    return asyncio.run(get_jobs(db=db, **kwargs))
+    """Call the route function directly; it is sync so Starlette runs it in the threadpool."""
+    kwargs = {"skip": 0, "limit": 20}
+    if sort is not None:
+        kwargs["sort"] = sort
+    return get_jobs(db=db, **kwargs)
 
 
 def _ids(payload):

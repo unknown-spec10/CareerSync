@@ -16,6 +16,8 @@ Layout:
     interview.py     InterviewSession, InterviewQuestion, InterviewAnswer, LearningPath
     credits.py       CreditAccount, CreditTransaction, CreditUsageStats
     helpers.py       engine, SessionLocal, init_db, active_job_criteria
+    schema_version.py  SCHEMA_HEAD and the pre-Alembic baseline table set
+    alembic_bootstrap.py  one-time convergence/stamp + upgrade for legacy files
 """
 
 from .base import (
@@ -48,6 +50,7 @@ from .resume_models import (
     LLMParsedRecord,
     ApplicantEmbedding,
     CanonicalSkill,
+    UnrecognizedSkillQueue,
 )
 from .interview import (
     InterviewSession,
@@ -103,6 +106,7 @@ __all__ = [
     "LLMParsedRecord",
     "ApplicantEmbedding",
     "CanonicalSkill",
+    "UnrecognizedSkillQueue",
     # interview
     "InterviewSession",
     "InterviewQuestion",

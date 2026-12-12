@@ -1,7 +1,7 @@
 """Copy a small, coherent slice of the production PostgreSQL database into the
 demo SQLite file.
 
-    # from app/
+    # from backend/
     DB_BACKEND=sqlite SQLITE_PATH=data/demo.db python scripts/seed_demo_db.py
 
 Reads the source through PG_HOST/PG_USER/PG_PASSWORD/PG_DB (or PG_DSN) and only

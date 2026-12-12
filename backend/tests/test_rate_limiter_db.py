@@ -1,6 +1,9 @@
 """Tests for DB-backed rate limiter behaviour."""
 import logging
+import threading
 import time
+
+import pytest
 
 from app.core import rate_limiter
 
@@ -76,3 +79,53 @@ def test_singletons_present():
     assert rate_limiter.opencode_limiter is not None
     assert isinstance(rate_limiter.groq_limiter, rate_limiter.RateLimiter)
     assert isinstance(rate_limiter.opencode_limiter, rate_limiter.RateLimiter)
+
+
+def test_sqlite_uses_the_in_process_lock_so_two_threads_reserve_one_slot(
+    monkeypatch
+):
+    """M: SELECT FOR UPDATE is a no-op on SQLite, so the DB path must be skipped.
+
+    Two threads calling ``acquire_sync`` would both read the same last_call_at
+    and both proceed immediately if the row "lock" were trusted. The in-process
+    lock serializes them: the second caller waits one full min_interval.
+    """
+    import app.db.helpers as helpers
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", True)
+
+    # The bound SessionLocal is SQLite in this environment; the DB path must be
+    # skipped entirely rather than pretending FOR UPDATE locks anything. Keep
+    # the factory's bound dialect visible so _db_enabled() can detect it, but
+    # fail loudly if anything actually opens a session.
+    real_factory = helpers.SessionLocal
+
+    def forbidden_session():
+        pytest.fail("the SQLite path must not use SELECT FOR UPDATE")
+
+    forbidden_session.kw = real_factory.kw
+    monkeypatch.setattr(helpers, "SessionLocal", forbidden_session)
+
+    rl = rate_limiter.RateLimiter(calls_per_minute=600, name="sqlite_pacing")  # 0.1s
+    rl._last_call_time = 0.0
+    assert rl._db_enabled() is False
+
+    timestamps = []
+
+    def worker():
+        rl.acquire_sync()
+        timestamps.append(time.monotonic())
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    start = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    elapsed = time.monotonic() - start
+
+    assert len(timestamps) == 2
+    assert elapsed >= rl.min_interval * 0.8, (
+        "both callers reserved a slot at once; the in-process lock was not used"
+    )

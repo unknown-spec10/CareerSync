@@ -25,7 +25,7 @@ _repo_root = pathlib.Path(__file__).resolve().parents[1]
 if str(_repo_root) not in sys.path:
     sys.path.insert(0, str(_repo_root))
 
-from app.resume.skill_taxonomy_builder import SkillTaxonomyBuilder
+from app.tasks.skill_taxonomy import SkillTaxonomyBuilder
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -164,7 +164,7 @@ def test_taxonomy_expander_bridge(monkeypatch):
     # SkillTaxonomyBuilder is imported lazily inside expand_unrecognized_skills(),
     # so patch at its definition module (where 'from ... import' binds from).
     with (
-        patch("app.resume.skill_taxonomy_builder.SkillTaxonomyBuilder",
+        patch("app.tasks.skill_taxonomy.SkillTaxonomyBuilder",
               return_value=mock_builder),
         patch.object(bg_tasks, "_sync_new_skills_to_db", return_value=1) as mock_sync,
     ):

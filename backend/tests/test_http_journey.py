@@ -17,11 +17,15 @@ called out in the docstring.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import datetime as dt
+import inspect
 import sys
+import threading
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -509,3 +513,95 @@ def test_deep_health_is_503_when_the_storage_probe_fails(monkeypatch):
     assert body["status"] == "degraded"
     assert body["checks"]["database"]["ok"] is True
     assert body["checks"]["storage"] == {"ok": False, "detail": "boom"}
+
+
+# ------------------------------------------- apply handler stays off the event loop
+
+
+def test_apply_handler_is_synchronous():
+    """H3: the handler was ``async def`` with no ``await``, so its provider-bound
+    recommendation pre-compute (two 6s-timeout calls) ran on the event loop and
+    stalled every concurrent request. Starlette only offloads a plain ``def``."""
+    from app.routers.applications import apply_to_job
+
+    assert inspect.iscoroutinefunction(apply_to_job) is False
+
+
+def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch):
+    """H3, behaviourally: ``/health`` must answer while the pre-compute is running.
+
+    The patched pre-compute parks an offloaded worker until the test releases it, so
+    this asserts ordering rather than a timing threshold.
+    """
+    import app.recommendation.ranking as ranking_module
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_precompute(*_args, **_kwargs):
+        entered.set()
+        release.wait(timeout=5.0)
+        return None
+
+    monkeypatch.setattr(
+        ranking_module, "ensure_applicant_job_recommendation", slow_precompute
+    )
+    job_id = env["no_expiry"].id
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            apply_task = asyncio.create_task(
+                client.post(f"/api/jobs/{job_id}/apply", json={"job_id": job_id})
+            )
+            try:
+                deadline = asyncio.get_running_loop().time() + 5.0
+                while not entered.is_set():
+                    assert (
+                        asyncio.get_running_loop().time() < deadline
+                    ), "the apply route never called the recommendation pre-compute"
+                    await asyncio.sleep(0.01)
+                health = await asyncio.wait_for(client.get("/health"), timeout=5.0)
+                assert health.status_code == 200
+                assert not apply_task.done(), (
+                    "the apply handler blocked the event loop while its recommendation "
+                    "pre-compute ran"
+                )
+            finally:
+                release.set()
+            response = await apply_task
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "applied"
+
+    asyncio.run(scenario())
+
+
+def test_apply_write_is_committed_before_the_response(env, monkeypatch):
+    """The shared get_db override otherwise hides a removed ``db.commit()``.
+
+    The apply handler writes the application on the request session. Rolling
+    that session back here mimics production's close-per-request teardown, so
+    only a genuinely committed row is visible to a fresh session.
+    """
+    import app.recommendation.ranking as ranking_module
+
+    monkeypatch.setattr(
+        ranking_module, "ensure_applicant_job_recommendation", lambda *a, **k: None
+    )
+    job_id = env["no_expiry"].id
+    response = env["client"].post(
+        f"/api/jobs/{job_id}/apply",
+        json={"job_id": job_id, "cover_letter": "committed before response"},
+    )
+    assert response.status_code == 200, response.text
+
+    env["db"].rollback()  # simulate the production request session closing
+    fresh = TestingSessionLocal()
+    try:
+        row = fresh.query(JobApplication).filter_by(
+            applicant_id=env["applicant"].id, job_id=job_id
+        ).one()
+        assert row.status == "applied"
+        assert row.cover_letter == "committed before response"
+    finally:
+        fresh.close()

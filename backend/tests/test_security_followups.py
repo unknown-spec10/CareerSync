@@ -127,12 +127,14 @@ def test_change_password_sets_revocation_timestamp(env, client):
     db = env["db"]
     db.commit()
 
-    # Wrong current password -> 401, no revocation stamp.
+    # Wrong current password -> 400 (a form credential check, not a session
+    # expiry), no revocation stamp.
     resp = client.patch("/api/auth/change-password", json={
         "current_password": "wrong-password",
         "new_password": "newpassword1",
     })
-    assert resp.status_code == 401
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Current password is incorrect"
     db.refresh(user)
     assert user.password_changed_at is None
 
@@ -233,8 +235,14 @@ def test_oauth_state_round_trip_and_tamper_rejected():
 
 
 def _mock_google(monkeypatch, email="oauth.user@example.com"):
-    """Stub the Google token + userinfo HTTP calls used by the callback."""
+    """Stub the Google token + userinfo HTTP calls used by the callback.
+
+    Returns the list of calls made so refusal tests can assert that no token
+    exchange happened.
+    """
     import httpx
+
+    calls = []
 
     class FakeResponse:
         def __init__(self, payload):
@@ -252,14 +260,32 @@ def _mock_google(monkeypatch, email="oauth.user@example.com"):
             return False
 
         async def post(self, url, data=None, timeout=None):
+            calls.append("post")
             assert "oauth2.googleapis.com/token" in url
             return FakeResponse({"access_token": "google-access-token"})
 
         async def get(self, url, headers=None, timeout=None):
+            calls.append("get")
             assert "googleapis.com/oauth2" in url
             return FakeResponse({"email": email, "name": "OAuth User"})
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    return calls
+
+
+def _start_google_login(client, role="student"):
+    """Run the login endpoint; return the signed state and cookie nonce."""
+    import urllib.parse as urlparse
+
+    resp = client.get(
+        "/api/auth/google/login", params={"role": role}, follow_redirects=False
+    )
+    assert resp.status_code in (302, 303, 307)
+    state = urlparse.parse_qs(urlparse.urlparse(resp.headers["location"]).query)["state"][0]
+    cookie = client.cookies.get("careersync_oauth_state")
+    assert cookie, "login must bind the state to an HttpOnly cookie"
+    assert state.split(":")[2] == cookie, "state nonce and cookie value must match"
+    return state, cookie
 
 
 def test_oauth_callback_issues_exchange_not_token(oauth_client, env, monkeypatch):
@@ -267,13 +293,13 @@ def test_oauth_callback_issues_exchange_not_token(oauth_client, env, monkeypatch
     rate_limiting_storage.clear()
     _mock_google(monkeypatch)
 
-    from app.routers.auth.oauth import sign_oauth_state
-    state = sign_oauth_state("student")
+    state, _cookie = _start_google_login(oauth_client, "student")
     resp = oauth_client.get(
         "/api/auth/google/callback", params={"code": "authcode123", "state": state},
         follow_redirects=False,
     )
     assert resp.status_code in (302, 303, 307)
+    assert oauth_client.cookies.get("careersync_oauth_state") is None
     location = resp.headers["location"]
     assert "exchange=" in location
     # No JWT in the URL.
@@ -293,36 +319,96 @@ def test_oauth_callback_issues_exchange_not_token(oauth_client, env, monkeypatch
     resp = oauth_client.post("/api/auth/google/exchange", json={"code": code})
     assert resp.status_code == 400
 
-    # The minted JWT authenticates normally (role preserved from state).
-    from app.auth import get_current_user
-    from app.db import User as UserModel
-
-    def override_user():
-        return env["db"].query(UserModel).filter(
-            UserModel.email == "oauth.user@example.com"
-        ).first()
-
-    app.dependency_overrides[get_current_user] = override_user
-    try:
-        me = oauth_client.get(
-            "/api/auth/me",
-            headers={"Authorization": f"Bearer {body['access_token']}"},
-        )
-        assert me.status_code == 200
-    finally:
-        app.dependency_overrides.pop(get_current_user, None)
+    # The minted JWT authenticates through the REAL Bearer dependency — no
+    # permissive override, which would hide a stray `purpose` claim or wrong role.
+    me = oauth_client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {body['access_token']}"},
+    )
+    assert me.status_code == 200, me.text
+    me_body = me.json()
+    assert me_body["email"] == "oauth.user@example.com"
+    assert me_body["role"] == "student"  # preserved from the signed state
 
 
 def test_oauth_callback_rejects_tampered_state(oauth_client, monkeypatch):
-    _mock_google(monkeypatch)
+    calls = _mock_google(monkeypatch)
+    _start_google_login(oauth_client)
     resp = oauth_client.get(
         "/api/auth/google/callback",
         params={"code": "authcode123", "state": "role:employer"},
         follow_redirects=False,
     )
-    assert resp.status_code in (302, 303, 307)
-    assert "error=" in resp.headers["location"]
-    assert "token=" not in resp.headers["location"]
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "oauth_invalid_state"
+    assert "token=" not in resp.text
+    assert "exchange=" not in resp.text
+    assert calls == []
+    assert oauth_client.cookies.get("careersync_oauth_state") is None
+
+
+def test_oauth_callback_requires_state(oauth_client, monkeypatch):
+    """A missing state is refused before any token exchange."""
+    calls = _mock_google(monkeypatch)
+    _start_google_login(oauth_client)  # cookie present; state absent
+    resp = oauth_client.get(
+        "/api/auth/google/callback",
+        params={"code": "authcode123"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]  # generic prose, no role or token detail
+    assert resp.json()["code"] == "oauth_invalid_state"
+    assert "exchange=" not in resp.text
+    assert calls == []
+    assert oauth_client.cookies.get("careersync_oauth_state") is None
+
+
+def test_oauth_callback_rejects_state_cookie_mismatch(oauth_client, monkeypatch):
+    """A signed state from another flow cannot ride this browser's cookie."""
+    calls = _mock_google(monkeypatch)
+    first_state, _first_cookie = _start_google_login(oauth_client)
+    _second_state, second_cookie = _start_google_login(oauth_client)
+    assert first_state.split(":")[2] != second_cookie
+
+    resp = oauth_client.get(
+        "/api/auth/google/callback",
+        params={"code": "authcode123", "state": first_state},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "oauth_invalid_state"
+    assert "exchange=" not in resp.text
+    assert calls == []
+    assert oauth_client.cookies.get("careersync_oauth_state") is None
+
+
+def test_oauth_callback_rejects_replayed_state_after_cookie_cleared(
+    oauth_client, monkeypatch
+):
+    """The state is single-use: the cookie is gone once the callback consumes it."""
+    calls = _mock_google(monkeypatch)
+    state, _cookie = _start_google_login(oauth_client)
+
+    first = oauth_client.get(
+        "/api/auth/google/callback",
+        params={"code": "authcode123", "state": state},
+        follow_redirects=False,
+    )
+    assert first.status_code in (302, 303, 307)
+    assert "exchange=" in first.headers["location"]
+    assert oauth_client.cookies.get("careersync_oauth_state") is None
+    assert calls == ["post", "get"]
+
+    replay = oauth_client.get(
+        "/api/auth/google/callback",
+        params={"code": "authcode123", "state": state},
+        follow_redirects=False,
+    )
+    assert replay.status_code == 400
+    assert replay.json()["code"] == "oauth_invalid_state"
+    assert "exchange=" not in replay.text
+    assert calls == ["post", "get"]
 
 
 def test_oauth_login_issues_signed_state(oauth_client):
@@ -337,6 +423,13 @@ def test_oauth_login_issues_signed_state(oauth_client):
     state = urlparse.parse_qs(urlparse.urlparse(location).query)["state"][0]
     from app.routers.auth.oauth import verify_oauth_state
     assert verify_oauth_state(state) == "employer"
+
+    cookie = oauth_client.cookies.get("careersync_oauth_state")
+    assert cookie and state.split(":")[2] == cookie
+    set_cookie = resp.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
+    assert "path=/api/auth/google" in set_cookie
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +456,9 @@ def fixture_preview_client(env, tmp_path):
         finally:
             pass
 
-    from app.auth import get_current_user, get_current_user_optional
+    from app.auth import (
+        get_current_user, get_current_user_optional, get_current_user_allow_preview,
+    )
     from app.db import User as UserModel
 
     def override_user():
@@ -371,20 +466,25 @@ def fixture_preview_client(env, tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_user
+    # Both dependencies are overridden so these tests hold whether the preview
+    # route uses the generic optional-user dependency or its preview-specific one.
     app.dependency_overrides[get_current_user_optional] = override_user
+    app.dependency_overrides[get_current_user_allow_preview] = override_user
     yield TestClient(app)
     app.dependency_overrides.clear()
 
 
 def test_preview_rejects_session_jwt_in_url(env, preview_client):
-    from app.auth import get_current_user_optional
+    from app.auth import get_current_user_optional, get_current_user_allow_preview
     from app.db import User as UserModel
 
     db = env["db"]
     logged_in = lambda: db.query(UserModel).filter(UserModel.id == 71).first()  # noqa: E731
 
     # Simulate "no Authorization header" so only ?token= is evaluated.
-    app.dependency_overrides[get_current_user_optional] = lambda: None  # noqa: E731
+    anonymous = lambda: None  # noqa: E731
+    app.dependency_overrides[get_current_user_optional] = anonymous
+    app.dependency_overrides[get_current_user_allow_preview] = anonymous
     try:
         session_token = create_access_token({"sub": "71"})
         resp = preview_client.get(
@@ -396,10 +496,12 @@ def test_preview_rejects_session_jwt_in_url(env, preview_client):
         assert preview_client.get("/api/student/resume/preview").status_code == 401
     finally:
         app.dependency_overrides[get_current_user_optional] = logged_in
+        app.dependency_overrides[get_current_user_allow_preview] = logged_in
 
 
-def test_preview_token_grant_flow(preview_client):
-    from app.auth import get_current_user_optional
+def test_preview_token_grant_flow(env, preview_client):
+    from app.auth import get_current_user_optional, get_current_user_allow_preview
+    from app.db import User as UserModel
 
     # Mint a short-lived preview grant as the logged-in student.
     resp = preview_client.post("/api/student/resume/preview-token")
@@ -409,9 +511,17 @@ def test_preview_token_grant_flow(preview_client):
     assert payload.get("purpose") == "resume_preview"
 
     # Use the grant via ?token= with no Authorization header.
-    app.dependency_overrides[get_current_user_optional] = lambda: None  # noqa: E731
-    resp = preview_client.get(
-        "/api/student/resume/preview", params={"token": grant}
-    )
-    assert resp.status_code == 200
+    anonymous = lambda: None  # noqa: E731
+    app.dependency_overrides[get_current_user_optional] = anonymous
+    app.dependency_overrides[get_current_user_allow_preview] = anonymous
+    try:
+        resp = preview_client.get(
+            "/api/student/resume/preview", params={"token": grant}
+        )
+        assert resp.status_code == 200
+    finally:
+        db = env["db"]
+        logged_in = lambda: db.query(UserModel).filter(UserModel.id == 71).first()  # noqa: E731
+        app.dependency_overrides[get_current_user_optional] = logged_in
+        app.dependency_overrides[get_current_user_allow_preview] = logged_in
 

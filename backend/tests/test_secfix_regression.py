@@ -1,4 +1,7 @@
-"""Secfix regression tests: static traversal, HMAC fail-closed, RAG safety."""
+"""Secfix regression tests: static traversal and media safety.
+
+(The abandon-beacon HMAC tests retired with the written-interview flow at
+the Phase 5 cutover; live abandon uses normal Bearer auth.)"""
 import sys
 from pathlib import Path
 
@@ -13,12 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.main import app
 from app.auth import get_current_user
 from app.config import settings
-from app.db import Base, User, Applicant, InterviewSession
+from app.db import Base, User, Applicant
 from app.api_deps import get_db as interview_get_db
-from app.interview.common import (
-    _abandon_token_is_valid,
-    _make_abandon_token,
-)
 from app.api_deps import get_db
 
 DATABASE_URL = "sqlite:///:memory:"
@@ -111,45 +110,62 @@ def test_static_serves_file_inside_root(db_session, teardown_overrides, monkeypa
     assert resp.status_code == 200
 
 
-# --- 2. HMAC fails closed without a secret -------------------------------
+def test_static_serves_public_prefix_only(db_session, teardown_overrides, monkeypatch):
+    """A student must not fetch another applicant's resume or metadata via /static.
 
-def test_hmac_fails_closed_without_secret(db_session, monkeypatch):
-    db = db_session["db"]
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
-    session = InterviewSession(
-        id="sess-fail-closed", applicant_id=applicant.id,
-        interview_type="technical", difficulty="medium",
-        total_questions=5, status="active",
-    )
-    monkeypatch.setattr(settings, "SECRET_KEY", "")
-    assert _abandon_token_is_valid(session, "a" * 64) is False
-    with pytest.raises(Exception):
-        _make_abandon_token(session.id, session.applicant_id)
+    The storage root holds both the public avatar tree and ``resumes/<applicant_id>/``
+    (plus the legacy ``<applicant_id>/`` layout). Logging in as the ``app_secfix``
+    student and asking for another applicant's files must be a 404, not a 403:
+    a 403 would confirm the object exists.
+    """
+    user = db_session["db"].query(User).filter_by(id=1).first()
+    client = _client(db_session, user=user)
+    storage = db_session["storage"]
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", str(storage))
+
+    avatar = storage / "avatars" / "1" / "x.png"
+    avatar.parent.mkdir(parents=True)
+    avatar.write_bytes(b"\x89PNG\r\n\x1a\nfakepng")
+
+    private = storage / "resumes" / "app_other"
+    private.mkdir(parents=True)
+    (private / "cv.pdf").write_bytes(b"%PDF-1.4 victim resume")
+    (private / "metadata.json").write_text('{"email": "victim@example.com"}')
+    legacy = storage / "app_legacy"
+    legacy.mkdir()
+    (legacy / "cv.pdf").write_bytes(b"%PDF-1.4 legacy resume")
+    (storage / "metadata.json").write_text('{"email": "victim@example.com"}')
+
+    assert client.get("/static/avatars/1/x.png").status_code == 200
+    for private_path in (
+        "resumes/app_other/cv.pdf",
+        "resumes/app_other/metadata.json",
+        "app_legacy/cv.pdf",
+        "metadata.json",
+    ):
+        resp = client.get(f"/static/{private_path}")
+        assert resp.status_code == 404, private_path
+        assert "victim" not in resp.text
+        assert "resume" not in resp.text
 
 
-def test_beacon_rejects_deactivated_owner(db_session, teardown_overrides):
-    import uuid as uuidlib
-    db = db_session["db"]
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
-    sid = str(uuidlib.uuid4())
-    db.add(InterviewSession(
-        id=sid, applicant_id=applicant.id,
-        interview_type="technical", difficulty="medium",
-        total_questions=5, status="active",
-    ))
-    db.commit()
-    session = db.query(InterviewSession).filter_by(id=sid).first()
-    token = _make_abandon_token(session.id, session.applicant_id)
-    # Deactivate the owner: even a valid HMAC must stop working.
-    owner = db.query(User).filter_by(id=1).first()
-    owner.is_active = False
-    db.commit()
-    client = _client(db_session)
-    resp = client.post(f"/api/interview/abandon-beacon/{sid}?abandon_token={token}")
-    assert resp.status_code == 403
-    db.refresh(session)
-    assert session.status == "active"
+def test_static_gcs_denies_private_prefix_before_redirect(
+    db_session, teardown_overrides, monkeypatch
+):
+    """The allowlist runs before the GCS signed-URL branch, so no URL is minted."""
+    from unittest.mock import patch
 
+    user = db_session["db"].query(User).filter_by(id=1).first()
+    client = _client(db_session, user=user)
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "gcs")
+    with patch("app.core.storage.get_storage_client") as get_storage_client:
+        resp = client.get("/static/resumes/app_other/cv.pdf")
+    assert resp.status_code == 404
+    get_storage_client.assert_not_called()
+
+
+# --- media safety ---------------------------------------------------------
 
 def test_avatar_rejects_mislabeled_executable(db_session, teardown_overrides):
     import io

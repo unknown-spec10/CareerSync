@@ -1,8 +1,9 @@
 """Admin backend v1 tests.
 
 Covers: registration lockdown (student-only), admin seeding idempotency,
-admin-guard matrix (student 403 / admin 200), deactivate/reactivate flow,
-job approve/reject from pending, credit adjust + transaction list, audit rows.
+admin-guard matrix (student 403 / admin 200), audit-log filters/ordering/total,
+deactivate/reactivate flow, job approve/reject from pending, credit adjust +
+transaction list, audit rows.
 """
 import sys
 from pathlib import Path
@@ -302,6 +303,106 @@ def test_student_forbidden_on_admin_writes(auth_client, db_session):
 
 
 # ------------------------------------------------------------------
+# Audit log listing: filters, newest-first order, total
+# ------------------------------------------------------------------
+
+# The guard-matrix loop above only proves the route answers 200 for an admin.
+# These rows pin what it returns: the body's `total` is the filtered count (not
+# the page size), `actor` filters on ``AuditLog.user_id``, `action` filters on
+# the action name, and rows come back newest ``id`` first.
+
+AUDIT_URL = "/api/admin/audit-logs"
+
+
+def _seed_audit_rows(db, ids):
+    """Three audit rows: two by the admin, one by the student.
+
+    The student's row deliberately *targets* the admin, so a filter written on
+    ``target_id`` instead of ``user_id`` selects the wrong set.
+    """
+    rows = [
+        AuditLog(
+            action="admin_job_approved",
+            target_type="Job",
+            target_id=ids["job_approve_id"],
+            user_id=ADMIN_ID,
+            details={"reason": "looks legitimate"},
+        ),
+        AuditLog(
+            action="admin_user_active_update",
+            target_type="User",
+            target_id=ADMIN_ID,
+            user_id=STUDENT_ID,
+            details={"is_active": False},
+        ),
+        AuditLog(
+            action="admin_credit_adjust",
+            target_type="Applicant",
+            target_id=ids["applicant_id"],
+            user_id=ADMIN_ID,
+            details={"amount": 15},
+        ),
+    ]
+    db.add_all(rows)
+    db.commit()
+    for row in rows:
+        db.refresh(row)
+    return rows
+
+
+def test_audit_logs_filter_by_action_returns_only_that_action(auth_client, db_session):
+    rows = _seed_audit_rows(db_session["db"], db_session)
+    login_as(auth_client, ADMIN_ID)
+
+    resp = auth_client.get(f"{AUDIT_URL}?action=admin_job_approved")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["total"] == 1, "total must count the filtered rows, not the table"
+    assert len(body["logs"]) == 1
+    entry = body["logs"][0]
+    assert entry["id"] == rows[0].id
+    assert entry["action"] == "admin_job_approved"
+    assert entry["user_id"] == ADMIN_ID
+    assert entry["target_type"] == "Job"
+    assert entry["target_id"] == db_session["job_approve_id"]
+    assert entry["details"] == {"reason": "looks legitimate"}
+    assert entry["created_at"] is not None
+
+
+def test_audit_logs_filter_by_actor_uses_user_id(auth_client, db_session):
+    _seed_audit_rows(db_session["db"], db_session)
+    login_as(auth_client, ADMIN_ID)
+
+    resp = auth_client.get(f"{AUDIT_URL}?actor={ADMIN_ID}")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["total"] == 2
+    assert [entry["user_id"] for entry in body["logs"]] == [ADMIN_ID, ADMIN_ID]
+    assert {entry["action"] for entry in body["logs"]} == {
+        "admin_job_approved",
+        "admin_credit_adjust",
+    }, "the student's row targets the admin but is not the admin's"
+
+
+def test_audit_logs_page_is_newest_first_and_total_is_not_the_page(auth_client, db_session):
+    rows = _seed_audit_rows(db_session["db"], db_session)
+    login_as(auth_client, ADMIN_ID)
+
+    resp = auth_client.get(f"{AUDIT_URL}?limit=2")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    returned = [entry["id"] for entry in body["logs"]]
+    assert returned == [rows[2].id, rows[1].id], (
+        "newest id first: an unordered query or an ascending order returns "
+        f"{[rows[0].id, rows[1].id]} here"
+    )
+    assert body["total"] == 3, "total counts every audit row, not just the page"
+
+
+# ------------------------------------------------------------------
 # User activate/deactivate flows
 # ------------------------------------------------------------------
 
@@ -326,6 +427,71 @@ def test_deactivate_then_reactivate_user(auth_client, db_session):
         .all()
     )
     assert len(rows) >= 2
+
+
+def test_noop_status_update_writes_no_audit_entry(auth_client, db_session):
+    """L6: patching is_active to its current value is not a change to audit."""
+    login_as(auth_client, ADMIN_ID)
+    db = db_session["db"]
+
+    def audit_count():
+        return (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.action == "admin_user_active_update",
+                AuditLog.target_id == STUDENT_ID,
+            )
+            .count()
+        )
+
+    before = audit_count()
+    resp = auth_client.patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": True})
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is True
+    assert audit_count() == before, "a true -> true patch must not claim an audit entry"
+
+    # A real transition still writes exactly one entry.
+    resp = auth_client.patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": False})
+    assert resp.status_code == 200
+    assert audit_count() == before + 1
+
+
+def test_user_search_wildcards_are_literal_text(auth_client, db_session):
+    """L7: '%' and '_' are data in a search box, not SQL LIKE wildcards."""
+    db = db_session["db"]
+    db.add_all(
+        [
+            User(
+                id=601,
+                email="pct%user@example.com",
+                password_hash="fakehash",
+                role="student",
+                name="Percent User",
+                is_active=True,
+            ),
+            User(
+                id=602,
+                email="under_score@example.com",
+                password_hash="fakehash",
+                role="student",
+                name="Underscore User",
+                is_active=True,
+            ),
+        ]
+    )
+    db.commit()
+    login_as(auth_client, ADMIN_ID)
+
+    pct = auth_client.get("/api/admin/users", params={"search": "%"})
+    assert pct.status_code == 200
+    assert [u["email"] for u in pct.json()["users"]] == ["pct%user@example.com"]
+    assert pct.json()["total"] == 1, "a '%' search must not return every account"
+
+    underscore = auth_client.get("/api/admin/users", params={"search": "_"})
+    assert underscore.status_code == 200
+    assert [u["email"] for u in underscore.json()["users"]] == [
+        "under_score@example.com"
+    ]
 
 
 def test_self_deactivation_rejected(auth_client):
@@ -360,8 +526,10 @@ def test_job_approve_from_pending(auth_client, db_session):
     assert job.status == "approved"
     assert job.reviewed_by == ADMIN_ID
 
-    # Second transition from non-pending must fail.
-    assert auth_client.post(f"/api/admin/jobs/{job_id}/approve").status_code == 400
+    # Second transition from non-pending is a state conflict (409), not a bad request.
+    again = auth_client.post(f"/api/admin/jobs/{job_id}/approve")
+    assert again.status_code == 409
+    assert again.json()["detail"] == "Job is not pending (current status: approved)"
 
     audit = (
         db.query(AuditLog)
@@ -420,8 +588,14 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
         "/api/admin/credits/transactions?search=student@example.com"
     )
     assert tx_list.status_code == 200
-    amounts = [t["amount"] for t in tx_list.json()["transactions"]]
-    assert 15 in amounts
+    transactions = tx_list.json()["transactions"]
+    # The seeded student has no other ledger rows: the adjustment is the one row.
+    assert len(transactions) == 1
+    newest = transactions[0]  # newest first
+    assert newest["amount"] == 15
+    assert newest["balance_after"] == before_balance + 15
+    assert newest["transaction_type"] == "bonus"
+    assert newest["account_id"] == before.id
 
     audit = (
         db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
@@ -438,6 +612,57 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
         },
     )
     assert resp.status_code == 400
+
+
+def test_first_grant_uses_applicant_id_resolved_from_user(auth_client, db_session):
+    """L8: a user with no credit transaction still has a resolvable applicant.
+
+    The admin list must expose that integer id so the drawer can grant a first
+    balance instead of disabling itself at "Not resolved".
+    """
+    db = db_session["db"]
+    db.add(
+        User(
+            id=603,
+            email="firstgrant@example.com",
+            password_hash="fakehash",
+            role="student",
+            name="First Grant",
+            is_active=True,
+        )
+    )
+    db.flush()
+    applicant = Applicant(
+        user_id=603, applicant_id="app_firstgrant", display_name="First Grant"
+    )
+    db.add(applicant)
+    db.commit()
+    assert (
+        db.query(CreditTransaction)
+        .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
+        .filter(CreditAccount.applicant_id == applicant.id)
+        .count()
+        == 0
+    ), "this user has no prior transaction to derive an applicant id from"
+
+    login_as(auth_client, ADMIN_ID)
+    listing = auth_client.get("/api/admin/users", params={"search": "firstgrant"})
+    assert listing.status_code == 200
+    row = listing.json()["users"][0]
+    assert row["applicant_id"] == applicant.id, "list must expose the resolved integer id"
+
+    grant = auth_client.post(
+        "/api/admin/credits/adjust",
+        json={
+            "applicant_id": row["applicant_id"],
+            "amount": 25,
+            "reason": "first credit grant for new student",
+        },
+    )
+    assert grant.status_code == 200, grant.text
+    # get_or_create_account seeds the standard opening balance (60), then the
+    # +25 adjustment lands on it — the first-ever grant is still possible.
+    assert grant.json()["current_credits"] == 85
 
 
 def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_session):
@@ -470,3 +695,80 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     assert account.current_credits == balance_before - 10
     assert account.total_earned == earned_before
     assert account.total_spent == spent_before + 10
+
+
+# ------------------------------------------------------------------
+# Downgrade books the removed credits as spend (C28)
+# ------------------------------------------------------------------
+
+
+def _premium_account(db_session, credits: int = 100) -> None:
+    """Start from a balanced premium account so the 100 -> 60 cap loses exactly 40."""
+    db = db_session["db"]
+    account = (
+        db.query(CreditAccount)
+        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
+        .one()
+    )
+    account.is_premium = True
+    account.weekly_credit_limit = 300
+    account.current_credits = credits
+    account.total_earned = credits
+    account.total_spent = 0
+    db.commit()
+
+
+def _downgraded_account(db_session) -> CreditAccount:
+    db_session["db"].expire_all()
+    return (
+        db_session["db"]
+        .query(CreditAccount)
+        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
+        .one()
+    )
+
+
+def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
+    """C28: the 100 -> 60 burn belongs in total_spent, so the account still balances."""
+    login_as(auth_client, STUDENT_ID)
+    db = db_session["db"]
+    _premium_account(db_session)
+
+    response = auth_client.post("/api/credits/downgrade")
+    assert response.status_code == 200, response.text
+    assert response.json()["current_credits"] == 60
+
+    account = _downgraded_account(db_session)
+    assert account.current_credits == 60
+    assert account.total_spent == 40
+    assert account.current_credits == account.total_earned - account.total_spent
+
+    login_as(auth_client, ADMIN_ID)
+    overview = auth_client.get("/api/admin/overview")
+    assert overview.status_code == 200, overview.text
+    totals = overview.json()["credit_totals"]
+    assert totals["current_credits"] == 60
+    assert totals["total_spent"] == 40, "admin spend must include the downgrade burn"
+
+
+def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_session):
+    login_as(auth_client, STUDENT_ID)
+    db = db_session["db"]
+    _premium_account(db_session)
+
+    assert auth_client.post("/api/credits/downgrade").status_code == 200
+    second = auth_client.post("/api/credits/downgrade")
+    assert second.status_code == 200, second.text
+    assert second.json()["current_credits"] == 60
+
+    account = _downgraded_account(db_session)
+    assert account.total_spent == 40, "the second downgrade must not burn 40 again"
+    latest = (
+        db.query(CreditTransaction)
+        .filter(CreditTransaction.account_id == account.id)
+        .order_by(CreditTransaction.id.desc())
+        .first()
+    )
+    assert latest.transaction_type == "spend"
+    assert latest.amount == 0
+    assert latest.balance_after == 60

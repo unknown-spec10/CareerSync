@@ -37,9 +37,12 @@ class ApplicantEmbedding(Base):
     __tablename__ = 'applicant_embeddings'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
+    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     embedding_vector: Mapped[Optional[List[float]]] = _vector_column(LOCAL_EMBEDDING_DIM)  # vector(384) via pgvector
     embedding_provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Cache variant, not a model name: "document" (full resume summary) or "_skills"
+    # (skills-only text). Half of the unique key below; see
+    # APPLICANT_EMBEDDING_VARIANTS in app/recommendation/embedder.py.
     embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     source_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
@@ -48,6 +51,8 @@ class ApplicantEmbedding(Base):
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant')
 
     __table_args__ = (
+        # Starts with applicant_id, so applicant-only lookups use it too; the
+        # retired single-column index added write amplification only.
         UniqueConstraint('applicant_id', 'embedding_model', name='uq_applicant_embeddings_applicant_model'),
     )
 
@@ -69,3 +74,24 @@ class CanonicalSkill(Base):
     # pgvector embedding for semantic skill normalization (Pass 2)
     # Populated once by seed_skill_embeddings.py, updated when new skills are added.
     embedding: Mapped[Optional[List[float]]] = _vector_column(768)
+
+
+class UnrecognizedSkillQueue(Base):
+    """Durable curation queue for skills the taxonomy could not match.
+
+    Replaces the append-only JSONL file that used to live under ``backend/data/``:
+    that path is read-only in the container image and per-instance ``/tmp`` is
+    discarded on recycle, so the queue silently lost rows on Cloud Run. The
+    offline curator reads this table; the parser only returns the names.
+    """
+    __tablename__ = 'unrecognized_skills_queue'
+
+    skill_normalized: Mapped[str] = mapped_column(String(255), primary_key=True)
+    raw_example: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    seen_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    first_seen_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow, nullable=False
+    )

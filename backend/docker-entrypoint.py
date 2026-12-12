@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Container entrypoint: optional GCP Secret Manager injection, then exec.
+"""Container entrypoint: restore, migrate, optional Secret Manager, then exec.
+
+Boot order: restore the Litestream replica (or copy the baked seed), prepare the
+storage path, load Secret Manager values when ``GCP_PROJECT`` is set, bring the
+schema to the Alembic head, then exec uvicorn under ``litestream replicate``.
 
 Two modes, selected by ``GCP_PROJECT``:
 
@@ -10,8 +14,8 @@ Two modes, selected by ``GCP_PROJECT``:
   Default Credentials (the VM service account), export it into this process'
   environment, and exec the command. A missing *required* secret aborts the
   container with a message naming the exact secret path — never a silent
-  fallback. *Optional* feature keys (LLM/search/email) may be absent; they are
-  reported by name and left empty.
+  fallback. The required set is exactly the nine secrets the Cloud Run deploy
+  mounts; any *optional* extras (currently none) degrade instead of aborting.
 
 Secret names are the environment variable names themselves, so the mapping is
 one-to-one and documented in ``deploy/gcp/BRINGUP.md`` §6. The image never
@@ -19,39 +23,52 @@ contains a secret file; the VM never keeps a local ``.env``.
 """
 from __future__ import annotations
 
+import datetime
+import json
 import os
 import shlex
 import subprocess
 import sys
 from typing import List, Optional, Sequence
 
-# Secrets the app cannot start correctly without.
+# Exactly the nine secrets that deploy/cloudrun/deploy.sh mounts with
+# --set-secrets. GCP_PROJECT mode must never require PG_PASSWORD or ADMIN_EMAIL:
+# the demo has no Postgres and passes ADMIN_EMAIL as plain env config instead.
 REQUIRED_SECRETS: tuple[str, ...] = (
-    "PG_PASSWORD",
     "SECRET_KEY",
-    "ADMIN_EMAIL",
     "ADMIN_PASSWORD",
-)
-
-# Feature keys: absent = feature degrades (app logs a warning), never a boot failure.
-# LLM/search keys are intentionally empty until the operator pastes them later.
-OPTIONAL_SECRETS: tuple[str, ...] = (
     "OPENCODE_API_KEY",
     "GROQ_API_KEY",
     "GOOGLE_API_KEY",
     "GOOGLE_SEARCH_API_KEY",
     "GOOGLE_CLIENT_SECRET",
-    "YOUTUBE_DATA_API_KEY",
     "GMAIL_APP_PASSWORD",
+    "YOUTUBE_DATA_API_KEY",
 )
 
+# Extra Secret Manager names a VM may mount beyond the demo deploy. Absent =
+# feature degrades (app logs a warning), never a boot failure. The Cloud Run
+# profile mounts all nine above and no extras, so this set is empty today.
+OPTIONAL_SECRETS: tuple[str, ...] = ()
 
-def _log(message: str) -> None:
-    print(f"[entrypoint] {message}", flush=True)
+
+def _log(message: str, severity: str = "INFO") -> None:
+    """One JSON line, so ``docker logs`` stays machine-readable before uvicorn."""
+    print(
+        json.dumps({
+            "timestamp": datetime.datetime.now(
+                datetime.timezone.utc
+            ).isoformat().replace("+00:00", "Z"),
+            "severity": severity,
+            "logger": "entrypoint",
+            "message": message,
+        }),
+        flush=True,
+    )
 
 
 def _fail(message: str) -> "None":
-    _log(f"FATAL: {message}")
+    _log(f"FATAL: {message}", severity="ERROR")
     raise SystemExit(1)
 
 
@@ -231,6 +248,29 @@ def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
     return ["litestream", "replicate", "-exec", shlex.join(command), db_path, replica]
 
 
+def _run_migrations() -> None:
+    """Bring the schema to the head the app expects, before uvicorn opens it.
+
+    The bootstrap handles all three shapes this image can meet: a blank database,
+    a Litestream-restored replica (tables but no ``alembic_version``), and an
+    already-stamped database. It fails the container rather than serving against
+    a schema the models do not understand.
+    """
+    from app.core.logging_config import configure_logging
+
+    configure_logging()
+    _log("running Alembic bootstrap")
+    try:
+        from app.db.alembic_bootstrap import bootstrap
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"cannot import the Alembic bootstrap: {exc}")
+    try:
+        head = bootstrap()
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"Alembic bootstrap failed: {exc}")
+    _log(f"schema at head {head}")
+
+
 def main(argv: Sequence[str]) -> "None":
     command = list(argv)
     if not command:
@@ -242,10 +282,12 @@ def main(argv: Sequence[str]) -> "None":
 
     project = (os.environ.get("GCP_PROJECT") or "").strip()
     if not project:
-        _log("GCP_PROJECT unset — exec'ing with container environment (local dev).")
+        _log("GCP_PROJECT unset — using the container environment (local dev).")
     else:
         _log(f"GCP_PROJECT={project} — loading secrets from Secret Manager.")
         _load_secrets(project)
+
+    _run_migrations()
 
     final_command = _wrap_with_litestream(command)
     if final_command[0] == "litestream":

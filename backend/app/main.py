@@ -12,9 +12,16 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import logging
 import os
+import time
+import uuid
 
 from .api_deps import get_db
 from .config import settings
+from .core.logging_config import (
+    configure_logging,
+    request_id_ctx,
+    user_id_ctx,
+)
 from .auth import (
     get_current_user, get_current_user_optional,
 )
@@ -37,7 +44,7 @@ from .routers.misc import router as misc_router
 from .routers.media import router as media_router
 from .routers.admin import router as admin_router
 
-logging.basicConfig(level=logging.INFO)
+configure_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -120,11 +127,22 @@ async def lifespan(_app: FastAPI):
             logger.warning(f"Startup LLM-budget sweep failed: {e}")
 
     except Exception as e:
-        logger.error(f"Database initialization failed: {e}")
+        logger.error(f"Startup failed: {e}")
         raise
 
     yield
 
+    try:
+        # Close pooled connections; Litestream owns the final WAL flush. Never run
+        # a manual checkpoint or VACUUM here (it would race the replicator). The
+        # CI engine is a shared in-memory StaticPool fixture — disposing it would
+        # throw away the schema for the next test in the same process.
+        if not _ci_skip_db_validation():
+            from .db import engine
+
+            engine.dispose()
+    except Exception:
+        logger.warning("engine.dispose() during shutdown failed", exc_info=True)
     logger.info("Application shutdown completed")
 
 
@@ -153,16 +171,44 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_cache_control_header(request: Request, call_next):
-    response = await call_next(request)
-    path = request.url.path
-    # /api/media/ serves images: it sets its own Cache-Control, and blanket
-    # no-store would force a refetch of every avatar on every render.
-    if path.startswith("/api/media/"):
-        return response
-    if path.startswith("/api/") or path.startswith("/parse/") or path.startswith("/upload"):
-        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
+    # Propagate the caller's correlation id or mint one. Cloud Run's request log
+    # can then be joined to the application's own log lines. The user id is set
+    # later by get_current_user; "-" is the unauthenticated value.
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    request_token = request_id_ctx.set(request_id)
+    user_token = user_id_ctx.set("-")
+    response = None
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    finally:
+        # The route ran in a child task; read the identity from the shared scope
+        # state rather than relying on a contextvar set downstream.
+        user_id_ctx.set(str(getattr(request.state, "user_id", "-")))
+        logger.info(
+            "request",
+            extra={
+                "method": request.method,
+                "path": request.url.path,
+                "status": getattr(response, "status_code", 500),
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            },
+        )
+        if response is not None:
+            response.headers["X-Request-ID"] = request_id
+            path = request.url.path
+            # /api/media/ serves images: it sets its own Cache-Control, and blanket
+            # no-store would force a refetch of every avatar on every render.
+            if not path.startswith("/api/media/") and (
+                path.startswith("/api/")
+                or path.startswith("/parse/")
+                or path.startswith("/upload")
+            ):
+                response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                response.headers["Pragma"] = "no-cache"
+                response.headers["Expires"] = "0"
+        request_id_ctx.reset(request_token)
+        user_id_ctx.reset(user_token)
     return response
 
 # Live (Cadence-engine) interview: /api/live-interview/* plus the legacy
@@ -209,6 +255,9 @@ def health_check():
 # ---------------------------------------------------------------------------
 
 _DEEP_HEALTH_TTL_SECONDS = 30
+# Cloud Run's /tmp is memory-backed; a nearly-full filesystem turns the next
+# upload or migration into a 500 that /health alone would not reveal.
+_MIN_FREE_DISK_MB = 100
 _deep_health_cache = {"at": 0.0, "payload": None, "status": 200}
 
 
@@ -234,6 +283,51 @@ def _probe_storage() -> tuple[bool, str]:
         return False, f"storage: {exc}"
 
 
+def _probe_sqlite_runtime() -> tuple[bool, str]:
+    """WAL mode and free space, the two SQLite failures /health cannot see."""
+    if settings.DB_BACKEND.lower() != "sqlite":
+        return True, "skipped (not a SQLite profile)"
+    if _ci_skip_db_validation():
+        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+    try:
+        import shutil
+        from pathlib import Path
+
+        from sqlalchemy import text
+
+        from .db import SessionLocal
+
+        with SessionLocal() as session:
+            mode = session.execute(text("PRAGMA journal_mode")).scalar()
+        db_dir = Path(settings.SQLITE_PATH).resolve().parent
+        free_mb = shutil.disk_usage(db_dir).free // (1024 * 1024)
+        if str(mode).lower() != "wal":
+            return False, f"journal_mode={mode!r} (expected wal)"
+        if free_mb < _MIN_FREE_DISK_MB:
+            return False, f"only {free_mb} MiB free under {db_dir}"
+        return True, f"wal; {free_mb} MiB free"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"sqlite: {exc}"
+
+
+def _probe_schema() -> tuple[bool, str]:
+    """Confirm the database is stamped at the revision this code expects."""
+    if _ci_skip_db_validation():
+        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+    try:
+        from .db.helpers import current_schema_revision
+        from .db.schema_version import SCHEMA_HEAD
+
+        current = current_schema_revision()
+        if current is None:
+            return False, "alembic_version missing"
+        if current != SCHEMA_HEAD:
+            return False, f"{current} (expected {SCHEMA_HEAD})"
+        return True, current
+    except Exception as exc:  # noqa: BLE001
+        return False, f"schema: {exc}"
+
+
 @app.get("/health/deep")
 @app.get("/api/health/deep")
 def health_deep():
@@ -246,14 +340,19 @@ def health_deep():
 
     db_ok, db_detail = _probe_database()
     storage_ok, storage_detail = _probe_storage()
+    schema_ok, schema_detail = _probe_schema()
+    sqlite_ok, sqlite_detail = _probe_sqlite_runtime()
+    healthy = db_ok and storage_ok and schema_ok and sqlite_ok
     payload = {
-        "status": "ok" if (db_ok and storage_ok) else "degraded",
+        "status": "ok" if healthy else "degraded",
         "checks": {
             "database": {"ok": db_ok, "detail": db_detail},
             "storage": {"ok": storage_ok, "detail": storage_detail},
+            "schema": {"ok": schema_ok, "detail": schema_detail},
+            "sqlite": {"ok": sqlite_ok, "detail": sqlite_detail},
         },
     }
-    status_code = 200 if (db_ok and storage_ok) else 503
+    status_code = 200 if healthy else 503
     _deep_health_cache.update(at=now, payload=payload, status=status_code)
     return JSONResponse(payload, status_code=status_code)
 
@@ -268,5 +367,6 @@ if __name__ == "__main__":
         "app.main:app",
         host="0.0.0.0",
         port=port,
-        reload=False
+        reload=False,
+        access_log=False,
     )

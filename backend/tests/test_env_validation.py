@@ -6,6 +6,8 @@ Covers validate_env():
 - development tolerates weak secrets (warning only)
 - RENDER presence forces production behaviour regardless of APP_ENV
 """
+import ast
+import re
 import sys
 import pytest
 from pathlib import Path
@@ -60,3 +62,95 @@ def test_production_with_strong_secret_passes(monkeypatch):
     settings.APP_ENV = "production"
     settings.SECRET_KEY = "x" * 48
     validate_env()  # should not raise
+
+
+def test_entrypoint_required_secrets_match_the_cloud_run_deploy():
+    """GCP_PROJECT mode must not demand secrets the deploy never mounts."""
+    backend = Path(__file__).resolve().parents[1]
+    tree = ast.parse((backend / "docker-entrypoint.py").read_text(encoding="utf-8"))
+    required = None
+    for node in tree.body:
+        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                and node.target.id == "REQUIRED_SECRETS"):
+            required = tuple(ast.literal_eval(node.value))
+    assert required is not None, "REQUIRED_SECRETS is no longer a literal tuple"
+
+    deploy = backend.parent / "deploy" / "cloudrun" / "deploy.sh"
+    match = re.search(r'^SECRETS="([^"]+)"', deploy.read_text(encoding="utf-8"), re.M)
+    assert match, "the deploy's --set-secrets list moved"
+    mounted = tuple(part.split("=", 1)[0] for part in match.group(1).split(","))
+
+    assert len(required) == 9 and set(required) == set(mounted), (
+        f"entrypoint requires {required}, deploy mounts {mounted}"
+    )
+    assert "PG_PASSWORD" not in required and "ADMIN_EMAIL" not in required, (
+        "the demo has no Postgres and passes ADMIN_EMAIL as plain env config"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Non-negotiable 6: one API instance, SQLite on /tmp. The web service is a
+# separate Cloud Run service and its larger pool must never be read as the
+# API's limit — a second API instance would restore a second copy of the DB.
+# ---------------------------------------------------------------------------
+
+
+def _deploy_script() -> str:
+    path = Path(__file__).resolve().parents[2] / "deploy" / "cloudrun" / "deploy.sh"
+    return path.read_text(encoding="utf-8")
+
+
+def _deploy_block(script: str, service_var: str) -> str:
+    """The `deploy_traffic_gated "$SERVICE" …` call for one service only."""
+    lines = script.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if f'deploy_traffic_gated "${service_var}"' in line
+        ),
+        None,
+    )
+    assert start is not None, f"no deploy call for {service_var}"
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith(("log ", "API_URL=", "WEB_URL=", "# ---"))
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
+
+def _max_instances(block: str) -> int:
+    matches = re.findall(r"--max-instances[ =]+(\d+)", block)
+    assert len(matches) == 1, f"expected exactly one --max-instances in block: {matches}"
+    return int(matches[0])
+
+
+def test_api_service_runs_exactly_one_instance():
+    api = _deploy_block(_deploy_script(), "API_SERVICE")
+    assert _max_instances(api) == 1, api
+    assert "--min-instances 0" in api, api
+    assert "--env-vars-file" in api and "--set-secrets" in api, api
+
+
+def test_web_service_pool_is_not_taken_for_the_apis():
+    script = _deploy_script()
+    api = _deploy_block(script, "API_SERVICE")
+    web = _deploy_block(script, "WEB_SERVICE")
+    assert _max_instances(web) == 3, web
+    assert _max_instances(api) != _max_instances(web)
+    # A copy/paste that deployed the web image as the API would lose the flag entirely.
+    assert 'deploy_traffic_gated "$API_SERVICE" "${DH}/${API_IMAGE}' in api
+    assert 'deploy_traffic_gated "$WEB_SERVICE" "${AR_WEB}/web:' in web
+
+
+def test_sqlite_database_path_is_under_tmp():
+    script = _deploy_script()
+    match = re.search(r'^SQLITE_PATH: "([^"]+)"', script, re.M)
+    assert match, "the API env file no longer sets SQLITE_PATH"
+    path = match.group(1)
+    assert path.startswith("/tmp/"), f"SQLite must live in /tmp, got {path!r}"
+    assert re.search(r'^DB_BACKEND: "sqlite"', script, re.M), "API is not the SQLite profile"

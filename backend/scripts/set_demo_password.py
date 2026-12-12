@@ -1,6 +1,6 @@
 """Set a known password on the seeded demo accounts (SQLite demo DB only).
 
-Usage: python scripts/set_demo_password.py <sqlite_path> <password>
+Usage: python -m scripts.set_demo_password <sqlite_path> <password>
 
 Prints the accounts it touched (emails only, never the hash). Never point this
 at a production database.

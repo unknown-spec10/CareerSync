@@ -25,6 +25,32 @@ _ci_skip_db = os.environ.get("CI_SKIP_DB_VALIDATION", "").lower() in ("1", "true
 if settings.PG_DSN is None and not _ci_skip_db:
     raise RuntimeError("PG_DSN is not set in settings; cannot create engine")
 
+
+def _apply_sqlite_pragmas(dbapi_connection) -> None:
+    """Apply the demo profile's per-connection SQLite settings.
+
+    WAL + NORMAL are the throughput/durability pair; ``foreign_keys`` is required
+    because SQLite defaults it off. ``busy_timeout`` makes a blocked writer wait
+    for the single write lock instead of failing with "database is locked" at
+    once.
+
+    ``wal_autocheckpoint=0`` is only safe while Litestream is replicating: the
+    replicator owns checkpointing, but without one the WAL would grow forever,
+    so local development keeps SQLite's default. The deploy sets
+    ``LITESTREAM_REPLICA_URL``; a plain ``uvicorn`` run does not.
+    """
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        if os.environ.get("LITESTREAM_REPLICA_URL"):
+            cursor.execute("PRAGMA wal_autocheckpoint=0")
+    finally:
+        cursor.close()
+
 if _ci_skip_db:
     # CI/test stub: a single shared in-memory SQLite database so that suites
     # which exercise real service logic through SessionLocal can run without
@@ -52,15 +78,18 @@ else:
             echo=False,
             future=True,
             connect_args={"check_same_thread": False},
+            # Starlette runs sync (``def``) handlers in anyio's 40-thread pool, so
+            # the pool has to absorb a request burst and fail fast rather than park
+            # a worker for SQLAlchemy's 30 s default. Still one instance over one
+            # SQLite file; nothing here assumes a second process.
+            pool_size=10,
+            max_overflow=20,
+            pool_timeout=5,
         )
 
         @event.listens_for(engine, "connect")
         def _sqlite_pragmas(dbapi_connection, _connection_record):
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA synchronous=NORMAL")
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
+            _apply_sqlite_pragmas(dbapi_connection)
 
     elif IS_SUPABASE:
         # If a full PG_DSN or DATABASE_URL is set directly (e.g., in Render), use it.
@@ -136,7 +165,13 @@ SessionLocal = sessionmaker(bind=engine)
 
 
 def init_db():
-    """Create all tables"""
+    """Create all tables directly from the models.
+
+    Test and script scaffolding only. Application startup verifies the Alembic
+    head instead; a schema change belongs in ``alembic/versions`` (plus the
+    model), so existing databases converge through a versioned migration rather
+    than a fresh ``create_all``.
+    """
     Base.metadata.create_all(bind=engine)
 
 
@@ -185,24 +220,30 @@ def _shim_failure_is_expected(exc: Exception) -> bool:
     one broken repair cannot abort startup.
     """
     message = str(exc).lower()
-    return "already exists" in message or "duplicate column" in message
+    return (
+        "already exists" in message
+        or "duplicate column" in message
+        or "no such column" in message
+    )
 
 
 def ensure_schema_shims(target_engine=None) -> None:
-    """Apply the additive schema repairs that ``create_all`` cannot do.
+    """Apply the one-time repairs for a database created before Alembic.
 
     ``Base.metadata.create_all`` never alters an existing table, so a column added to a
-    model is absent from a database that was created before it, and an index declared with
-    ``unique=True`` keeps its old shape forever. Both cases are fixed here, idempotently,
-    and every statement is individually tolerant so one failure cannot abort startup.
+    model is absent from a database that was created before it, an index declared with
+    ``unique=True`` keeps its old shape forever, and an index removed from a model is
+    never dropped. All three cases are fixed here, idempotently, and every statement is
+    individually tolerant so one failure cannot abort the convergence pass.
+
+    This is **legacy bootstrap scaffolding only**: ``app.db.alembic_bootstrap`` calls it
+    once for a baked/replicated database that has no ``alembic_version`` row, then stamps
+    the baseline. It is never called from the application lifespan. Once every known
+    replica has been stamped, this function can be deleted.
 
     Failures are not silent: an expected "already applied" outcome is logged at DEBUG,
     anything else at WARNING with the statement text, and the run ends with one INFO
-    summary. A shim that has been silently failing for months is how the missing
-    ``ix_users_login_subject`` survived.
-
-    Called from ``main.startup_event``; exposed as a function so a test can prove the
-    behaviour against a scratch database.
+    summary.
     """
     from sqlalchemy import text
 
@@ -211,6 +252,19 @@ def ensure_schema_shims(target_engine=None) -> None:
         # Columns added after the baked demo snapshot was produced.
         "ALTER TABLE users ADD COLUMN login_method VARCHAR(20) DEFAULT 'password'",
         "ALTER TABLE users ADD COLUMN login_subject VARCHAR(255)",
+        # Columns retired before the Alembic baseline. They are absent from the
+        # models and from a fresh database; dropping them from a legacy file lets
+        # `alembic check` compare like with like. A current database simply logs
+        # "no such column" at DEBUG.
+        "ALTER TABLE job_recommendations DROP COLUMN scoring_breakdown",
+        "ALTER TABLE llm_parsed_records DROP COLUMN field_confidences",
+        # Learning-path soft delete moved out of ``skill_gaps`` JSON and onto the row.
+        # The normaliser in app.learning.paths (called from the lifespan, after this)
+        # copies any legacy JSON bookkeeping into these columns and strips the keys.
+        "ALTER TABLE learning_paths ADD COLUMN is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE learning_paths ADD COLUMN deleted_at DATETIME",
+        "CREATE INDEX IF NOT EXISTS ix_learning_paths_is_deleted "
+        "ON learning_paths (is_deleted)",
         # Google login filters on login_subject. The model declares index=True, but
         # create_all cannot add an index to a table that already exists and an old
         # snapshot never got one, so every Google login scanned the users table.
@@ -254,6 +308,35 @@ def ensure_schema_shims(target_engine=None) -> None:
         # database gets it from create_all and an existing one gets it here.
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_applicants_user_id "
         "ON applicants (user_id) WHERE user_id IS NOT NULL",
+        # /api/jobs filters status='approved' and orders by created_at. Every database
+        # created before the composite index existed has only ix_jobs_status, so the
+        # count and the first page sorted the whole approved set into a temp B-tree.
+        # The model declares the same name, so a fresh create_all database gets it too.
+        "CREATE INDEX IF NOT EXISTS ix_jobs_status_created_at "
+        "ON jobs (status, created_at)",
+        # /api/credits/transactions filters account_id and orders by created_at. The
+        # three-column idx_account_type_date cannot serve that order unless activity_type
+        # is constrained, so every page sorted the account history into a temp B-tree.
+        # The model declares the same name, so a fresh create_all database gets it too.
+        "CREATE INDEX IF NOT EXISTS ix_credit_transactions_account_created "
+        "ON credit_transactions (account_id, created_at)",
+        # Single-column applicant_id indexes retired because a unique composite already
+        # starts with that column and serves exactly the same lookups. create_all no
+        # longer declares them, but every database built before the retirement still
+        # carries them; the composite is what keeps the lookup path. Each of these
+        # tables' composites is verified present in the shipped demo.db.
+        "DROP INDEX IF EXISTS ix_uploads_applicant_id",
+        "DROP INDEX IF EXISTS ix_job_recommendations_applicant_id",
+        "DROP INDEX IF EXISTS ix_job_applications_applicant_id",
+        "DROP INDEX IF EXISTS ix_applicant_embeddings_applicant_id",
+        # Two more indexes a composite already covers exactly. idx_applicant_job is a
+        # plain (applicant_id, job_id) copy of uq_job_recommendations_applicant_job, and
+        # ix_credit_transactions_account_id is a prefix of the
+        # (account_id, created_at) composite created above. Both are declared nowhere in
+        # the models now; databases and Litestream replicas built with them are dropped
+        # here, after the covering composites exist.
+        "DROP INDEX IF EXISTS idx_applicant_job",
+        "DROP INDEX IF EXISTS ix_credit_transactions_account_id",
     )
     applied = 0
     already_present = 0

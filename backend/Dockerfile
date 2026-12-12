@@ -62,7 +62,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HF_HOME=/opt/hf-cache \
-    PORT=8000 \
+    PORT=8080 \
     DB_BACKEND=sqlite \
     DEMO_DB_PATH=/app/demo.db \
     SQLITE_PATH=/tmp/careersync.db \
@@ -72,6 +72,10 @@ WORKDIR /app
 
 COPY --chown=appuser:appuser app/ ./app/
 COPY --chown=appuser:appuser docker-entrypoint.py ./
+# Alembic config + revision chain. The entrypoint runs the bootstrap before
+# uvicorn; app/main.py only verifies the stamped head.
+COPY --chown=appuser:appuser alembic.ini ./
+COPY --chown=appuser:appuser alembic/ ./alembic/
 # Litestream retention/interval policy (bounded replica growth).
 COPY --chown=appuser:appuser litestream.yml /etc/litestream.yml
 # Read-only seed; the entrypoint copies it to $SQLITE_PATH on first boot. The seed is
@@ -88,13 +92,15 @@ RUN if [ -f /tmp/seed/demo.db ]; then \
 
 USER appuser
 
-EXPOSE 8000
+EXPOSE 8080
 
 # /health never touches the DB — safe for fast cold-start probing.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request, os; port=os.getenv('PORT','8000'); urllib.request.urlopen(f'http://localhost:{port}/health', timeout=5)"
+    CMD python -c "import urllib.request, os; port=os.getenv('PORT','8080'); urllib.request.urlopen(f'http://localhost:{port}/health', timeout=5)"
 
-# Entrypoint: optionally loads GCP Secret Manager values when GCP_PROJECT is
-# set, always prepares the SQLite demo database, then execs the command.
+# Entrypoint: restores the SQLite replica (or baked seed), optionally loads
+# GCP Secret Manager values, migrates the schema to the Alembic head, then execs
+# the command under Litestream. The 5 s uvicorn graceful window leaves the rest
+# of Cloud Run's 10 s SIGTERM budget for Litestream's final WAL flush.
 ENTRYPOINT ["python", "docker-entrypoint.py"]
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1 --timeout-graceful-shutdown 5 --no-access-log"]

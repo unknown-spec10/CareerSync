@@ -7,7 +7,7 @@ without blocking the API response.
 import logging
 from typing import Optional, Dict, Any, List
 from .config import settings
-from .db import SessionLocal, AuditLog
+from .db import SessionLocal
 from .core.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -30,28 +30,6 @@ class BackgroundTaskRunner:
     def log_task_error(task_name: str, error: Exception, details: Optional[Dict[str, Any]] = None):
         """Log background task error."""
         logger.error(f"Background task failed: {task_name} - {error}", extra={"details": details or {}})
-    
-    @staticmethod
-    def audit_log(action: str, target_type: str, target_id: int, user_id: Optional[int], details: Dict[str, Any]):
-        """Create an audit log entry in the background."""
-        db = SessionLocal()
-        try:
-            audit = AuditLog(
-                action=action,
-                target_type=target_type,
-                target_id=target_id,
-                user_id=user_id,
-                details=details,
-                created_at=utcnow()
-            )
-            db.add(audit)
-            db.commit()
-            logger.info(f"Audit log created: {action} on {target_type}#{target_id}")
-        except Exception as e:
-            logger.error(f"Failed to create audit log: {e}")
-            db.rollback()
-        finally:
-            db.close()
 
 
 def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
@@ -115,7 +93,10 @@ def expand_unrecognized_skills(unrecognized: List[str]) -> None:
       3. Syncs the newly discovered skills into the canonical_skills DB table so
          future resumes can match against them immediately.
 
-    Designed to be called in a daemon thread after parse_resume_task() completes.
+    Called synchronously by the offline curation job
+    ``backend/scripts/expand_unrecognized_skills.py`` — never from a request or a
+    daemon thread: Cloud Run throttles CPU to ~0 once the response is sent, so
+    post-response work is frozen mid-flight (D3 in docs/architecture/serverless-decisions.md).
     Safe to skip if Google API keys are not configured — skills are still persisted
     to the JSON taxonomy with zero relevance score (better than nothing).
     """
@@ -128,7 +109,7 @@ def expand_unrecognized_skills(unrecognized: List[str]) -> None:
     )
 
     try:
-        from .resume.skill_taxonomy_builder import SkillTaxonomyBuilder
+        from .tasks.skill_taxonomy import SkillTaxonomyBuilder
 
         builder = SkillTaxonomyBuilder()
 
@@ -166,8 +147,8 @@ def cleanup_expired_jobs_async():
 
     Public listings already filter on ``expires_at > now``, so this sweep is a
     consistency measure: it transitions jobs out of the active set explicitly.
-    Safe to run repeatedly (idempotent). Triggered at app startup and via the
-    admin endpoint POST /api/admin/jobs/expire-sweep.
+    Safe to run repeatedly (idempotent). The application lifespan calls this
+    once at startup from ``backend/app/main.py``; there is no admin sweep route.
     """
     from .db import Job
     from sqlalchemy import update

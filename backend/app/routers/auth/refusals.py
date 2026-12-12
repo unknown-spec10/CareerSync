@@ -9,6 +9,7 @@ cannot drift:
 * 403 — authenticated but refused (deactivated, unverified address)
 * 400 — the request cannot be a credential check at all (provider-created account,
   expired exchange code)
+* 429 — too many failed attempts (temporary lockout)
 
 Shared by ``routers/auth/session.py`` (password login) and ``routers/auth/oauth.py``
 (Google callback/exchange); keep the codes stable — the frontend switches on them.
@@ -24,6 +25,7 @@ from fastapi.routing import APIRoute
 LOGIN_REFUSAL_STATUS: dict[str, int] = {
     # Password login
     "invalid_credentials": status.HTTP_401_UNAUTHORIZED,
+    "login_locked": status.HTTP_429_TOO_MANY_REQUESTS,
     "login_method_mismatch": status.HTTP_400_BAD_REQUEST,
     "account_deactivated": status.HTTP_403_FORBIDDEN,
     "email_not_verified": status.HTTP_403_FORBIDDEN,

@@ -14,6 +14,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from pathlib import Path
 import logging
+import re
 import secrets
 from typing import Awaitable, Callable, NoReturn, Optional
 
@@ -25,10 +26,41 @@ from ...auth import (
     get_password_hash, verify_password, create_access_token,
     get_current_user,
 )
-from ..deps import get_user_or_404
+from ..deps import (
+    get_user_or_404,
+    rate_limit,
+    _clear_code_attempts,
+    _code_attempts_exceeded,
+    _record_failed_code_attempt,
+)
 from ...db.helpers import latest_applicant_for_user
 
 logger = logging.getLogger(__name__)
+
+
+_CONTROL_CHARS = re.compile(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]')
+_SCRIPT_TAG = re.compile(r'<\s*/?\s*script\b', re.IGNORECASE)
+
+
+def clean_profile_text(value: Optional[str], max_length: int) -> str:
+    """Normalise a profile field for storage *without* HTML-escaping it.
+
+    ``sanitize_text`` calls ``html.escape`` on write. The SPA renders these
+    values as React text nodes, which escape again on read, so a name typed as
+    ``<img src=x onerror=...>`` reached the screen as ``&lt;img ...&gt;``.
+    Escape at the render boundary only. Keep the structural checks here:
+    length, control characters, and a literal script tag (which has no place
+    in a name, phone number or city) is refused before any write.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = _CONTROL_CHARS.sub("", value)[:max_length]
+    if _SCRIPT_TAG.search(text):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Script tags are not allowed in profile fields",
+        )
+    return text.strip()
 
 
 def _looks_like_image(content: bytes, file_ext: str) -> bool:
@@ -67,11 +99,19 @@ router = APIRouter(route_class=CodedRefusalRoute)
 @router.post("/api/auth/register", response_model=UserResponse)
 async def register(
     user_data: UserRegister,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Register a new user and send verification email"""
 
     from ...db import User
+
+    # Registration creates an account and sends mail: throttle per IP so a
+    # single visitor cannot fill the table or the SMTP queue.
+    try:
+        rate_limit(request, max_requests=5, window=300)
+    except HTTPException:
+        raise
     from ...email_verification import (
         generate_verification_code,
         send_verification_code_email,
@@ -81,8 +121,9 @@ async def register(
     if not validate_email(user_data.email):
         raise HTTPException(status_code=400, detail="Invalid email format")
 
-    # Sanitize text inputs
-    name = sanitize_text(user_data.name, max_length=200)
+    # Store the name raw; the SPA escapes it when rendering. Only the HTML
+    # email body below needs an escaped copy.
+    name = clean_profile_text(user_data.name, max_length=200)
     email = user_data.email.strip().lower()
 
     # Public password registration is student-only. Any non-student role is
@@ -100,8 +141,8 @@ async def register(
             raise HTTPException(status_code=400, detail="Email already registered")
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Database error during registration: {e}")
+    except Exception as exc:
+        logger.error("Database error during registration: %s", type(exc).__name__)
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -121,7 +162,7 @@ async def register(
             password_hash=hashed_password,
             name=name,
             role=user_data.role.value,
-            phone=sanitize_text(user_data.phone or "", max_length=20) if user_data.phone else None,
+            phone=clean_profile_text(user_data.phone, max_length=20) or None,
             is_active=True,
             is_verified=False,
             verification_token=verification_secret,
@@ -130,25 +171,27 @@ async def register(
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
-    except Exception as e:
-        logger.error(f"Failed to create user: {e}")
+    except Exception as exc:
+        # bcrypt failures interpolate hash parameters; never log that text here.
+        logger.error("Failed to create user: %s", type(exc).__name__)
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create user account"
         )
 
-    # Send verification email (non-blocking - don't fail registration if email fails)
+    # Send verification email (non-blocking - don't fail registration if email fails).
+    # The message is HTML, so escape the raw stored name for this one boundary.
     try:
         email_sent = send_verification_code_email(
             to_email=user_data.email,
             code=base_code,
-            user_name=user_data.name
+            user_name=sanitize_text(name, max_length=200)
         )
         if not email_sent:
             logger.warning(f"Failed to send verification email to {user_data.email}")
-    except Exception as e:
-        logger.error(f"Error sending verification email: {e}")
+    except Exception as exc:
+        logger.error("Error sending verification email: %s", type(exc).__name__)
 
     db.commit()
 
@@ -167,10 +210,17 @@ async def login(
     # Registration and OAuth both store a normalised email; normalise here too
     # or a user who types "Deep@Gmail.com" gets a 401 for an account that exists.
     email = (form_data.username or "").strip().lower()
+    login_key = f"login:{email}"
+
+    # Five failed credentials in the 15-minute window lock the address out.
+    # Checked before the lookup so a locked unknown address answers uniformly.
+    if _code_attempts_exceeded(db, login_key):
+        refuse_login("login_locked", "Too many failed login attempts. Try again later.")
 
     # Find user
     user = db.query(User).filter(User.email == email).first()
     if not user:
+        _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")
 
     # Provider-created accounts hold no password. Ask the user to use the
@@ -183,6 +233,7 @@ async def login(
     # Verify password
     password_hash = getattr(user, 'password_hash', '')
     if not verify_password(form_data.password, password_hash):
+        _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")
 
     is_active = getattr(user, 'is_active', True)
@@ -195,6 +246,9 @@ async def login(
             "email_not_verified",
             "Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification.",
         )
+
+    # A successful login clears the address's failed-attempt counter.
+    _clear_code_attempts(db, login_key)
 
     # Create access token (sub must be string for JWT)
     access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
@@ -246,14 +300,14 @@ async def update_profile(
     user = get_user_or_404(db, current_user.id)
 
     if name is not None:
-        setattr(user, 'name', sanitize_text(name, max_length=200))
+        setattr(user, 'name', clean_profile_text(name, max_length=200))
     if phone is not None:
-        setattr(user, 'phone', sanitize_text(phone, max_length=20) or None)
+        setattr(user, 'phone', clean_profile_text(phone, max_length=20) or None)
 
     if location is not None:
         applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
-            setattr(applicant, 'location_city', sanitize_text(location, max_length=100))
+            setattr(applicant, 'location_city', clean_profile_text(location, max_length=100))
 
     db.commit()
 
@@ -323,25 +377,33 @@ async def upload_profile_picture(
 
         old_avatar = user.profile_picture_url
         old_key = avatar_object_key(old_avatar, current_user.id) if old_avatar else ""
-        if old_key and old_key != new_avatar_key:
-            try:
-                storage_client.delete_file(old_key)
-            except Exception as del_err:
-                logger.warning(f"Failed to delete old avatar file {old_key}: {del_err}")
 
+        # Upload first, commit the new key second, delete the old object last.
+        # Deleting first left the account with no avatar at all when the upload
+        # then failed; a storage delete error after the commit is only a leak
+        # of an unreferenced object, so it is a warning, not a failed request.
         storage_client.upload_fileobj(file.file, new_avatar_key, is_public=True)
-    except Exception as e:
-        logger.error(f"Failed to upload profile picture: {e}")
+        setattr(user, "profile_picture_url", new_avatar_key)
+        db.commit()
+    except Exception as exc:
+        logger.error("Failed to upload profile picture: %s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
             detail="Failed to save profile picture"
         )
 
-    # Store the object key, never an absolute bucket URL: the bucket, the
-    # credentials or the serving path can change without breaking the row.
-    setattr(user, "profile_picture_url", new_avatar_key)
+    if old_key and old_key != new_avatar_key:
+        try:
+            storage_client.delete_file(old_key)
+        except Exception as del_exc:
+            logger.warning(
+                "Failed to delete old avatar object (%s): %s",
+                old_key, type(del_exc).__name__,
+            )
+
+    # The row holds the object key, never an absolute bucket URL: the bucket,
+    # the credentials or the serving path can change without breaking it.
     avatar_display_url = avatar_public_url(user.id)
-    db.commit()
 
     return {
         "status": "success",
@@ -371,8 +433,11 @@ async def delete_profile_picture(
     if old_key:
         try:
             storage_client.delete_file(old_key)
-        except Exception as e:
-            logger.warning(f"Failed to delete avatar file {old_key} from storage: {e}")
+        except Exception as exc:
+            logger.warning(
+                "Failed to delete avatar file %s from storage: %s",
+                old_key, type(exc).__name__,
+            )
 
     setattr(user, "profile_picture_url", None)
     db.commit()

@@ -33,7 +33,9 @@ class User(Base):
     # auth.OAUTH_PASSWORD_SENTINEL until the user sets a password. Keeping the
     # method on the row — rather than only inferring it from a provider id —
     # is what lets each login route decide whether it may serve this account.
-    login_method: Mapped[str] = mapped_column(String(20), nullable=False, default="password", server_default="password")
+    # Nullable matches the pre-Alembic shim's `ADD COLUMN` (which cannot add
+    # NOT NULL without a table rebuild); every app write supplies the default.
+    login_method: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default="password", server_default="password")
     # Stable subject id from the provider (Google `sub`). Null for password
     # accounts. A second linked provider needs a user_identities table; this
     # single column intentionally covers the one external provider we support.
@@ -93,9 +95,9 @@ class Applicant(Base):
     job_applications: Mapped[List['JobApplication']] = relationship('JobApplication', back_populates='applicant', cascade='all, delete-orphan')
     human_reviews: Mapped[List['HumanReview']] = relationship('HumanReview', back_populates='applicant', cascade='all, delete-orphan')
     interview_sessions: Mapped[List['InterviewSession']] = relationship('InterviewSession', back_populates='applicant', cascade='all, delete-orphan')
+    live_sessions: Mapped[List['LiveSession']] = relationship('LiveSession', back_populates='applicant', cascade='all, delete-orphan')
     learning_paths: Mapped[List['LearningPath']] = relationship('LearningPath', back_populates='applicant', cascade='all, delete-orphan')
     credit_account: Mapped[Optional['CreditAccount']] = relationship('CreditAccount', uselist=False, cascade='all, delete-orphan')
-    live_sessions: Mapped[List['LiveSession']] = relationship('LiveSession', back_populates='applicant', cascade='all, delete-orphan')
 
 
 class Upload(Base):
@@ -103,7 +105,7 @@ class Upload(Base):
     __tablename__ = 'uploads'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
+    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     file_name: Mapped[Optional[str]] = mapped_column(String(255))
     file_type: Mapped[Optional[str]] = mapped_column(Enum('resume', 'marksheet', 'other', name='file_type'))
     storage_path: Mapped[Optional[str]] = mapped_column(String(1024))
@@ -122,6 +124,8 @@ class Upload(Base):
 
     __table_args__ = (
         # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
+        # The composite starts with applicant_id, so it also serves applicant-only
+        # lookups; the retired single-column index added write amplification only.
         Index('uq_uploads_applicant_file_hash', 'applicant_id', 'file_hash', unique=True),
     )
 

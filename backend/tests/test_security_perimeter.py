@@ -4,7 +4,10 @@ P0.1 security-perimeter regression tests.
 Covers:
 - /api/applicant/{id}        : authenticated + ownership (student=own, employer=applied-pipeline, admin=any)
 - /parse/{id}                : authenticated + ownership (owner student / admin only)
+- POST /api/applicant/{id}/generate-recommendations
+                             : owner student / admin only (the paid refresh is not employer-scoped)
 """
+import datetime
 import sys
 import pytest
 from unittest.mock import patch
@@ -20,8 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.main import app, get_current_user_optional, get_db
 from app.auth import get_current_user
 from app.api_deps import get_db as interview_get_db
+from app.core.time import utcnow
 from app.db import (
     Base, User, Applicant, Employer, Job, JobApplication, JobRecommendation,
+    CreditAccount, CreditTransaction, LLMParsedRecord,
 )
 
 DATABASE_URL = "sqlite:///:memory:"
@@ -190,6 +195,14 @@ def test_applicant_detail_missing_returns_404(auth_client):
     assert auth_client.get("/api/applicant/999999").status_code == 404
 
 
+def test_applicant_detail_missing_is_404_before_the_ownership_check(auth_client):
+    """A nonexistent id must not be an existence oracle for a non-admin student."""
+    login_as(auth_client, OTHER_STUDENT_ID)
+    response = auth_client.get("/api/applicant/999999")
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "Applicant not found"
+
+
 def test_applicant_detail_external_uuid_lookup_scoped(auth_client, db_session):
     login_as(auth_client, OTHER_STUDENT_ID)
     resp = auth_client.get("/api/applicant/app_owneraaaa")
@@ -217,12 +230,15 @@ def test_parse_unrelated_employer_denied(auth_client):
 
 
 def test_parse_owner_passes_guard(auth_client):
-    # Guard passes; downstream storage lookup 404s in the test environment
+    # The guard passes; the private fixture has no applicant directory, so the
+    # storage lookup answers the route's historical 404. An exact code matters:
+    # "not 401/403" would also accept a guard failure reported some other way.
     login_as(auth_client, OWNER_STUDENT_ID)
     from app.config import settings
     with patch.object(settings, "STORAGE_BACKEND", "local"):
         resp = auth_client.post("/parse/app_owneraaaa")
-    assert resp.status_code != 403 and resp.status_code != 401
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"] == "applicant_id not found"
 
 
 # ------------------------------------------------------------------
@@ -237,6 +253,49 @@ def test_recommendations_related_employer_allowed(auth_client, db_session):
     assert resp.status_code == 200
 
 
+def test_recommendations_employer_hides_competitor_application_status(
+    auth_client, db_session
+):
+    """M: an employer's read scope must not expose another employer's pipeline.
+
+    `application_status` is built from every application of the applicant. The
+    competitor job below has one, but the calling employer only owns the first
+    job, so the competitor status must be emitted as null.
+    """
+    login_as(auth_client, EMPLOYER_USER_ID)
+    db = db_session["db"]
+    aid = db_session["applicant_a_id"]
+    own_job_id = db_session["employer_job_id"]
+
+    competitor = Employer(user_id=UNRELATED_EMPLOYER_ID, company_name="Competitor Co")
+    db.add(competitor)
+    db.flush()
+    competitor_job = Job(
+        employer_id=competitor.id,
+        title="Competitor Role",
+        status="approved",
+        expires_at=utcnow() + datetime.timedelta(days=30),
+    )
+    db.add(competitor_job)
+    db.flush()
+    db.add(JobApplication(
+        applicant_id=aid, job_id=competitor_job.id, status="interviewing"
+    ))
+    db.add(JobRecommendation(
+        applicant_id=aid, job_id=competitor_job.id, score=0.8, status="recommended"
+    ))
+    db.commit()
+    db.expire_all()
+
+    resp = auth_client.get(f"/api/recommendations/{aid}")
+    assert resp.status_code == 200
+    served = resp.json()["recommended"] + resp.json()["more_matches"]
+    statuses = {entry["job"]["id"]: entry["application_status"] for entry in served}
+    assert own_job_id in statuses and statuses[own_job_id] is not None
+    assert competitor_job.id in statuses
+    assert statuses[competitor_job.id] is None
+
+
 def test_recommendations_unrelated_employer_denied(auth_client, db_session):
     login_as(auth_client, UNRELATED_EMPLOYER_ID)
     aid = db_session["applicant_a_id"]
@@ -246,13 +305,110 @@ def test_recommendations_unrelated_employer_denied(auth_client, db_session):
     assert auth_client.post(f"/api/applicant/{aid}/generate-recommendations").status_code == 403
 
 
-def test_recommendations_related_employer_passes_scope_guard(auth_client, db_session):
-    # Guard passes for the linked employer; downstream 400s only because the
-    # fixture has no parsed record — proving scope (not ownership) was met.
+def _seed_paid_refresh_state(db, applicant_id):
+    """Give the applicant a credit balance and a parsed record.
+
+    The fixture's recommendation row is stamped `computed_at=utcnow()` by its column
+    default, so the applicant is inside the 24-hour cooldown and the only way through
+    the route is the paid `bypass_cooldown=true` path.
+    """
+    db.add(CreditAccount(
+        applicant_id=applicant_id,
+        current_credits=42,
+        total_earned=60,
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
+        weekly_credit_limit=60,
+    ))
+    db.add(LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}))
+    db.commit()
+
+
+class _FakeRecommendationService:
+    def __init__(self, db):
+        pass
+
+    def get_recommendations(self, applicant_id):
+        return {"total": 0, "recommended": [], "more_matches": []}
+
+
+def test_recommendations_employer_cannot_charge_applicant_credits(
+    auth_client, db_session, monkeypatch
+):
+    """C2: the paid refresh is owner-only; the employer read scope must not spend.
+
+    Pre-fix this POST answered 200 through the read-scope policy, spent the
+    applicant's 5-credit bypass and rewrote their recommendations.
+    """
     login_as(auth_client, EMPLOYER_USER_ID)
+    db = db_session["db"]
     aid = db_session["applicant_a_id"]
-    resp = auth_client.post(f"/api/applicant/{aid}/generate-recommendations")
-    assert resp.status_code == 400
+    _seed_paid_refresh_state(db, aid)
+
+    rec_ids_before = sorted(
+        r.id for r in db.query(JobRecommendation).filter(
+            JobRecommendation.applicant_id == aid).all()
+    )
+    ledger_before = db.query(CreditTransaction).count()
+
+    import app.recommendation.service as rec_service_module
+    monkeypatch.setattr(
+        rec_service_module, "RecommendationService", _FakeRecommendationService
+    )
+
+    resp = auth_client.post(
+        f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true"
+    )
+    assert resp.status_code == 403
+
+    db.expire_all()
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
+    assert account.current_credits == 42
+    assert db.query(CreditTransaction).count() == ledger_before
+    assert sorted(
+        r.id for r in db.query(JobRecommendation).filter(
+            JobRecommendation.applicant_id == aid).all()
+    ) == rec_ids_before
+
+
+def test_recommendations_owner_student_bypass_charges_own_credits(
+    auth_client, db_session, monkeypatch
+):
+    """The owning student keeps the paid path: 42 - 5 = 37, one spend row."""
+    login_as(auth_client, OWNER_STUDENT_ID)
+    db = db_session["db"]
+    aid = db_session["applicant_a_id"]
+    _seed_paid_refresh_state(db, aid)
+
+    rec_ids_before = sorted(
+        r.id for r in db.query(JobRecommendation).filter(
+            JobRecommendation.applicant_id == aid).all()
+    )
+
+    import app.recommendation.service as rec_service_module
+    monkeypatch.setattr(
+        rec_service_module, "RecommendationService", _FakeRecommendationService
+    )
+
+    resp = auth_client.post(
+        f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true"
+    )
+    assert resp.status_code == 200
+    assert resp.json()["credits_spent"] == 5
+
+    db.expire_all()
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
+    assert account.current_credits == 37
+    spends = db.query(CreditTransaction).filter(
+        CreditTransaction.activity_type == "recommendation_refresh"
+    ).all()
+    assert [(t.transaction_type, t.amount) for t in spends] == [("spend", -5)]
+    # The route no longer clears rows before generating: the stand-in persists nothing,
+    # so the pre-existing row must be untouched. The actual rewrite is
+    # `persist_recommendations` inside the facade, pinned by the recommendation suites.
+    assert sorted(
+        r.id for r in db.query(JobRecommendation).filter(
+            JobRecommendation.applicant_id == aid).all()
+    ) == rec_ids_before
 
 
 def test_recommendations_owner_student_allowed(auth_client, db_session):
@@ -273,4 +429,50 @@ def test_upload_rejects_anonymous(anon_client):
         files={"resume": ("resume.pdf", b"%PDF-1.4 fake", "application/pdf")},
     )
     assert resp.status_code == 401
+
+
+def test_gcs_get_file_url_uses_explicit_signing_credentials(monkeypatch):
+    """H9: never fall back to a public bucket URL for a private resume object."""
+    import google.auth as google_auth
+    from app.core import storage as storage_module
+
+    client = storage_module.GCSFileStorage.__new__(storage_module.GCSFileStorage)
+    client.bucket_name = "private-bucket"
+    seen = {}
+
+    class Blob:
+        def __init__(self, fail: bool):
+            self.fail = fail
+
+        def exists(self):
+            return True
+
+        def generate_signed_url(self, **kwargs):
+            seen.clear()
+            seen.update(kwargs)
+            if self.fail:
+                raise RuntimeError("signing failed")
+            return "https://signed.example/url"
+
+    class Bucket:
+        def __init__(self, fail: bool):
+            self.fail = fail
+
+        def blob(self, path):
+            return Blob(self.fail)
+
+    class Creds:
+        token = "test-token"
+        service_account_email = "svc@example.iam.gserviceaccount.com"
+
+    monkeypatch.setattr(google_auth, "default", lambda: (Creds(), None))
+
+    client.bucket = Bucket(False)
+    assert client.get_file_url("resumes/1/cv.pdf") == "https://signed.example/url"
+    assert seen["version"] == "v4"
+    assert seen["service_account_email"] == Creds.service_account_email
+    assert seen["access_token"] == "test-token"
+
+    client.bucket = Bucket(True)
+    assert client.get_file_url("resumes/1/cv.pdf") is None
 

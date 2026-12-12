@@ -117,8 +117,14 @@ def test_reset_password_lockout_after_five_failures(env):
     from app.routers.deps import rate_limiting_storage
     rate_limiting_storage.clear()
     client = TestClient(app)
+    # A different address each time keeps the per-IP counter (not the
+    # per-account one) as the gate under test.
     for i in range(6):
-        r = client.post("/api/auth/reset-password", json={"code": "999999", "new_password": "newpassword1"})
+        r = client.post("/api/auth/reset-password", json={
+            "code": "999999",
+            "new_password": "newpassword1",
+            "email": f"ghost{i}@example.com",
+        })
         if i >= 5:
             assert r.status_code == 429  # per-IP lockout
         else:

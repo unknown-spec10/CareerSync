@@ -1267,7 +1267,6 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
     # 2. Run the dynamic recommendation engine for every applicant to backfill true scores!
     try:
         import app.recommendation.explainer as explainer
-        import app.recommendation.persistence as persistence
         import app.recommendation.ranking as ranking
         import app.recommendation.reranking as reranking
         
@@ -1289,16 +1288,13 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
                 "gaps": f"Missing direct mention of: {missing_str} in resume." if missing_skills else "No major skill gaps identified."
             }
 
-        # Dynamic mock injection for all namespaces that looked up the
-        # explainer names at import time (explainer, ranking, reranking,
-        # persistence — the bounded null-explanation retry).
+        # Dynamic mock injection for the namespaces that look up the explainer
+        # names at import time (explainer, ranking, reranking).
         explainer.generate_explanation = mock_generate_explanation
         explainer.generate_employer_match_analysis = mock_generate_employer_match_analysis
-        persistence.generate_explanation = mock_generate_explanation
         ranking.generate_explanation = mock_generate_explanation
         ranking.generate_employer_match_analysis = mock_generate_employer_match_analysis
         reranking.generate_explanation = mock_generate_explanation
-        reranking.generate_employer_match_analysis = mock_generate_employer_match_analysis
         
         from app.recommendation.service import get_recommendations as facade_get_recommendations
         for applicant in applicants:

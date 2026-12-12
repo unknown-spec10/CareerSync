@@ -34,10 +34,14 @@ class LocalFileStorage(FileStorage):
         self.base_path.mkdir(parents=True, exist_ok=True)
 
     def _get_absolute_path(self, path: str) -> Path:
-        # Convert remote/relative key to local absolute path
+        # Convert remote/relative key to a local absolute path. ``relative_to`` is
+        # component-aware: a string startswith check would accept a sibling whose
+        # name merely begins with the root (``/data/raw_files_evil`` for
+        # ``/data/raw_files``).
         abs_path = Path(self.base_path / path).resolve()
-        # Prevent path traversal attacks
-        if not str(abs_path).startswith(str(self.base_path)):
+        try:
+            abs_path.relative_to(self.base_path)
+        except ValueError:
             raise ValueError(f"Path traversal detected: {path}")
         return abs_path
 
@@ -212,13 +216,14 @@ class GCSFileStorage(FileStorage):
             raise
 
     def get_file_url(self, remote_path: str, expires_in: int = 900) -> str:
-        from datetime import timedelta
-        try:
-            blob = self.bucket.blob(remote_path)
-            return blob.generate_signed_url(expiration=timedelta(seconds=expires_in))
-        except Exception as e:
-            logger.error(f"GCS generate_signed_url error: {e}")
-            return f"https://storage.googleapis.com/{self.bucket_name}/{remote_path}"
+        """Short-lived signed URL via the same explicit credentials as ``signed_url``.
+
+        Resume objects are private: falling back to a public bucket URL when
+        signing fails would hand out a direct object path that must never be
+        public. Signing failures therefore surface as ``None`` (or a raised
+        error), never as a URL (H9).
+        """
+        return self.signed_url(remote_path, expires_in=expires_in)
 
     def read_bytes(self, remote_path: str):
         from google.cloud.exceptions import NotFound

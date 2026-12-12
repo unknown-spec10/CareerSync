@@ -5,13 +5,14 @@ from pathlib import Path
 from urllib.parse import quote_plus
 import os
 
-# In production (Render), OS env vars are already set — do NOT let .env override them.
-# In local dev, .env is not present in the container so this only runs locally.
+# OS environment variables always win over the local .env file. On Cloud Run
+# (K_SERVICE) and Render the image never ships a .env, so this block is local-dev
+# only; there it fills in keys the shell has not already set. `override=False`
+# prevents a stale .env from shadowing an explicitly exported variable — the
+# reason a migration or test could otherwise write to the wrong SQLite file.
 _env_file = Path(__file__).resolve().parents[2] / ".env"
-if not os.environ.get("RENDER"):
-    # Local development should always pick fresh values from .env instead of stale
-    # process/user environment variables that may linger across sessions.
-    load_dotenv(dotenv_path=_env_file, override=True)
+if not (os.environ.get("RENDER") or os.environ.get("K_SERVICE")):
+    load_dotenv(dotenv_path=_env_file, override=False)
 
 
 def _get_repo_root() -> Path:
@@ -158,7 +159,8 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     
     # Skill taxonomy JSON file paths
-    # Default: written alongside skill_taxonomy_builder.py inside the resume sub-package
+    # Default: kept inside the resume sub-package with the parser; the curator
+    # that writes them lives in app/tasks/skill_taxonomy.py.
     SKILL_TAXONOMY_PATH: str = str(
         Path(__file__).resolve().parent / "resume" / "skill_taxonomy.json"
     )
@@ -222,6 +224,10 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_DB_BACKED: bool = True
+    # Number of trusted proxies between the client and the app. Cloud Run appends
+    # one hop; nginx in front of a local run appends one too. The rightmost
+    # untrusted X-Forwarded-For entry is the client address.
+    TRUSTED_PROXY_HOPS: int = 1
 
     # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
     PG_POOL_SIZE: int = 3
@@ -279,9 +285,8 @@ AI_INPUT_CONFIG = {
 # plain module constants rather than Settings fields, so .env/compose
 # changes cannot silently alter scoring, state machines, or credit costs.
 # The only env-tunable thresholds are the Settings fields declared above
-# (SKILL_FUZZY_THRESHOLD, EMBEDDING_CACHE_MAX_ITEMS, SEMANTIC_SIMILARITY_THRESHOLD
-# for the manual probe). P1-17 deleted the five that were previously described
-# here as "env-tunable" — LLM_CONFIDENCE_THRESHOLD, CGPA_MISMATCH_THRESHOLD,
+# (SKILL_FUZZY_THRESHOLD, EMBEDDING_CACHE_MAX_ITEMS). P1-17 deleted the five
+# that were previously described here as "env-tunable" — LLM_CONFIDENCE_THRESHOLD, CGPA_MISMATCH_THRESHOLD,
 # MAX_UNKNOWN_SKILLS, MAX_SUMMARY_SENTENCES and LONG_DOC_WORD_THRESHOLD — because
 # none of them had a reader: parse confidence uses CONFIDENCE_WEIGHTS below and
 # the live bars RULE_AUTO_ACCEPT_THRESHOLD / RULE_REVIEW_THRESHOLD in
@@ -403,24 +408,31 @@ CREDIT_CONFIG = {
 
 # ── File upload limits ──────────────────────────────────────────────────────
 MAX_FILE_SIZE_MB = 10
+# A DOCX is a ZIP; the compressed upload cap alone does not bound what the XML
+# reader expands. 20 MB of uncompressed parts is far above a real resume and
+# small enough that a zip bomb cannot exhaust the 2 GiB Cloud Run instance.
+MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
+# A .txt is read whole by the offline parser (ingest → segment → fuzzy skill
+# matching). The 10 MB byte cap alone let a 4 MB text file reach the parser and
+# monopolise the single instance for minutes. 30,000 characters is roughly
+# 8–10 pages of resume — far above every seeded and golden fixture — and is
+# checked before storage at the upload gate and before a parse is dispatched.
+MAX_TEXT_RESUME_CHARS = 30_000
+# 300 DPI OCR is memory-hungry. Cap the pages a single parse renders; the
+# remainder keeps the upload and is visible in the parse flags.
+MAX_OCR_PAGES = 5
 # Only formats the ingest layer actually handles: text/table PDFs, DOCX, and plain text.
 # `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
 # the OCR-capable image formats are deliberately not offered until the OCR stack ships with
 # the image, so an upload can never be accepted and then silently produce nothing.
 ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.txt'}
-ALLOWED_MIME_TYPES = {
-    'application/pdf',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'text/plain',
-}
-
-# ── Database ────────────────────────────────────────────────────────────────
 
 # ── API response messages ───────────────────────────────────────────────────
 API_MESSAGES = {
     'APPLICANT_NOT_FOUND': 'Applicant not found',
     'NO_PARSED_DATA': 'No parsed resume data found. Please parse resume first.',
     'INVALID_FILE_TYPE': 'Invalid file type. Supported: PDF, DOCX, TXT',
+    'INVALID_FILE_CONTENT': 'Invalid file content for the given file type',
     'JOB_NOT_FOUND': 'Job not found',
     'UPLOAD_SUCCESS': 'File uploaded successfully',
     'PARSE_SUCCESS': 'Resume parsed successfully',
