@@ -39,7 +39,7 @@ npm test
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
 Last full measurement in the pinned venv on 2026-12-12 (Python 3.12.4,
-`backend/requirements-dev.txt`) was **1127 passed, 1 skipped**, exit 0 — one full run
+`backend/requirements-dev.txt`) was **1128 passed, 1 skipped**, exit 0 — one full run
 (wall clock moves with the ONNX model cache and machine load). Re-measure before
 quoting a number. Order-dependent failures used to appear in the threaded
 interview tests: two worker sessions shared one StaticPool connection, and one closing could
