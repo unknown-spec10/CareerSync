@@ -62,4 +62,30 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(api.post).toHaveBeenCalledWith('/api/interview/generate-learning-path/sess-9')
     expect(await screen.findByRole('link', { name: 'Open Learning Path' })).toBeInTheDocument()
   })
+
+  it('shows Open Learning Path up front when a path already exists for the session', async () => {
+    const user = userEvent.setup()
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('/api/learning-paths/by-session/')) {
+        return Promise.resolve({ data: { path_id: 42 } })
+      }
+      return Promise.resolve({
+        data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
+      })
+    })
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+          <Route path="/dashboard/learning-path/:pathId" element={<div>PATH_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
+    expect(await screen.findByRole('link', { name: 'Open Learning Path' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Learning Path' })).toHaveAttribute('href', '/dashboard/learning-path/42')
+    expect(screen.queryByRole('button', { name: 'Create Learning Path' })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
 })

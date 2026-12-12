@@ -4,10 +4,9 @@ import { ChevronDown, Download } from 'lucide-react'
 // Editorial debrief layout generated in Stitch ("CareerSync — Interview
 // Debrief", screen node_14617389088380473276): narrow column, hairline
 // dividers, rubric rows with thin bars, a timeline of key moments, and a
-// numbered study plan. Stitch design tokens are mapped onto the app theme
-// (bg-surface -> bg-canvas, outline-subtle -> hairline, warning-ink ->
-// warning); the generated typefaces are scoped via font-editorial/article/
-// numerals in tailwind.config.js.
+// numbered study plan. The layout is kept, but it is dressed in the app
+// theme (Hanken/Inter/mono, canvas/ink/hairline tokens) so the page matches
+// every other dashboard surface instead of the Stitch mock's own typefaces.
 const RUBRIC_ORDER = ['problem_solving', 'code_quality', 'communication', 'ai_collaboration']
 const RUBRIC_LABEL = {
   problem_solving: 'Problem Solving',
@@ -18,7 +17,7 @@ const RUBRIC_LABEL = {
 
 function Eyebrow({ children }) {
   return (
-    <span className="font-article text-caption uppercase tracking-[0.18em] text-ink-muted">
+    <span className="font-body text-caption uppercase tracking-[0.18em] text-ink-muted">
       {children}
     </span>
   )
@@ -28,7 +27,7 @@ function SectionHeading({ eyebrow, title, headingId }) {
   return (
     <div className="flex flex-col gap-xs">
       <Eyebrow>{eyebrow}</Eyebrow>
-      <h2 id={headingId} className="font-editorial text-3xl text-ink">{title}</h2>
+      <h2 id={headingId} className="font-display text-3xl text-ink">{title}</h2>
     </div>
   )
 }
@@ -65,13 +64,12 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
   )?.key
 
   const quietActionClass =
-    'inline-flex items-center justify-center gap-xs py-xs font-article text-body text-ink-muted transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-sm'
+    'inline-flex items-center justify-center gap-xs py-xs font-body text-body text-ink-muted transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-sm'
 
   return (
     <main className="min-h-screen bg-canvas text-ink antialiased">
       <div className="mx-auto w-full max-w-[860px] px-md sm:px-xl flex flex-col">
-        <header className="flex items-center justify-between gap-lg pt-xl pb-lg">
-          <span className="font-editorial text-2xl tracking-tight text-ink">CareerSync</span>
+        <header className="flex items-center justify-end gap-lg pt-xl pb-lg">
           <nav aria-label="Report utilities" className="flex items-center gap-lg">
             <button type="button" onClick={download} className={quietActionClass}>
               <Download size={16} aria-hidden="true" />
@@ -88,20 +86,20 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
             <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] items-end gap-xl pb-xl border-b border-hairline">
               <div className="flex flex-col gap-md">
                 <Eyebrow>Post-Interview Debrief</Eyebrow>
-                <h1 id="debrief-title" className="font-editorial text-display-xl text-ink text-balance">
+                <h1 id="debrief-title" className="font-display text-display-xl text-ink text-balance">
                   {title}
                 </h1>
               </div>
               {overallPercent !== null && (
                 <div className="flex flex-col items-start md:items-end gap-xs">
-                  <span className="font-editorial text-display-xl text-ink tabular-nums">
+                  <span className="font-display text-display-xl text-ink tabular-nums">
                     {overallPercent}%
                   </span>
-                  <span className="font-article text-body text-ink-muted">Overall score</span>
+                  <span className="font-body text-body text-ink-muted">Overall score</span>
                 </div>
               )}
             </div>
-            <p className="font-article text-xl md:text-2xl leading-relaxed text-ink-muted text-pretty max-w-prose">
+            <p className="font-body text-xl md:text-2xl leading-relaxed text-ink-muted text-pretty max-w-prose">
               {debrief.executive_summary}
             </p>
           </section>
@@ -119,11 +117,11 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
                       className="py-lg grid grid-cols-1 md:grid-cols-[220px_1fr_auto] items-center gap-md"
                     >
                       <div className="flex flex-wrap items-baseline gap-sm">
-                        <span className="font-article text-body font-medium text-ink">
+                        <span className="font-body text-body font-medium text-ink">
                           {RUBRIC_LABEL[key]}
                         </span>
                         {isWeakest && (
-                          <span className="font-article text-caption uppercase tracking-wider text-warning">
+                          <span className="font-body text-caption uppercase tracking-wider text-warning">
                             Focus area
                           </span>
                         )}
@@ -142,13 +140,13 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
                         />
                       </div>
                       <span
-                        className={`font-numerals text-body tabular-nums md:text-right ${
+                        className={`font-mono text-body tabular-nums md:text-right ${
                           isWeakest ? 'text-warning' : 'text-ink'
                         }`}
                       >
                         {item.score.toFixed(1)}/{item.max}
                       </span>
-                      <p className="md:col-span-3 font-article text-body text-ink-muted text-pretty">
+                      <p className="md:col-span-3 font-body text-body text-ink-muted text-pretty">
                         {item.summary}
                       </p>
                     </li>
@@ -178,10 +176,10 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
                         onClick={() => setOpenMoment(open ? null : m.id)}
                         className="w-full flex items-baseline gap-md text-left group"
                       >
-                        <time className="font-numerals text-caption text-ink-muted tabular-nums shrink-0">
+                        <time className="font-mono text-caption text-ink-muted tabular-nums shrink-0">
                           {m.timestamp}
                         </time>
-                        <span className="font-article text-body font-medium text-ink group-hover:text-primary transition-colors">
+                        <span className="font-body text-body font-medium text-ink group-hover:text-primary transition-colors">
                           {m.headline}
                         </span>
                         <ChevronDown
@@ -195,11 +193,11 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
                         <div className="flex flex-col gap-sm max-w-prose">
                           {m.code_diff && (
                             <pre className="bg-surface-raised border border-hairline rounded-lg px-md py-sm overflow-x-auto">
-                              <code className="font-numerals text-caption text-ink">{m.code_diff}</code>
+                              <code className="font-mono text-caption text-ink">{m.code_diff}</code>
                             </pre>
                           )}
                           {m.note && (
-                            <p className="font-article text-body text-ink-muted text-pretty">{m.note}</p>
+                            <p className="font-body text-body text-ink-muted text-pretty">{m.note}</p>
                           )}
                         </div>
                       )}
@@ -223,12 +221,12 @@ export default function Debrief({ title, debrief, onNewMock, footerActions }) {
                     key={i}
                     className="py-lg grid grid-cols-1 md:grid-cols-[48px_1fr] items-baseline gap-sm"
                   >
-                    <span className="font-numerals text-caption text-ink-muted tabular-nums">
+                    <span className="font-mono text-caption text-ink-muted tabular-nums">
                       {String(i + 1).padStart(2, '0')}
                     </span>
                     <div className="flex flex-col gap-xs">
-                      <span className="font-article text-body font-medium text-ink">{item.title}</span>
-                      <span className="font-article text-body text-ink-muted text-pretty">{item.detail}</span>
+                      <span className="font-body text-body font-medium text-ink">{item.title}</span>
+                      <span className="font-body text-body text-ink-muted text-pretty">{item.detail}</span>
                     </div>
                   </li>
                 ))}

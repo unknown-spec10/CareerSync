@@ -79,14 +79,8 @@ module.exports = {
         "stack": "1.5rem"
       },
       fontFamily: {
-        // index.html loads exactly these families. `editorial`/`article`/
-        // `numerals` are the Stitch debrief design system (Playfair Display,
-        // Poppins, Spline Sans Mono), scoped to the debrief page; the app-wide
-        // pairing remains Hanken Grotesk display + Inter body.
+        // index.html loads exactly these two families.
         "display": ["Hanken Grotesk", "Inter", "sans-serif"],
-        "editorial": ['"Playfair Display"', "Georgia", "serif"],
-        "article": ["Poppins", "Inter", "sans-serif"],
-        "numerals": ['"Spline Sans Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
         "body": ["Inter", "sans-serif"],
         "mono": ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
       },
