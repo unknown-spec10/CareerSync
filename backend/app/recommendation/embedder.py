@@ -32,6 +32,24 @@ class GeminiEmbeddingUnavailable(Exception):
 # Canonical alias for new code; ranking.py keeps catching the legacy name.
 EmbeddingUnavailable = GeminiEmbeddingUnavailable
 
+# ``ApplicantEmbedding.embedding_model`` is the cache *variant* of the row, not a model
+# name: "document" is the full resume summary and "_skills" the skills-only text. It is
+# half of the unique key ``(applicant_id, embedding_model)``, so every writer and reader
+# must use this vocabulary — a row labelled anything else is unusable cache.
+APPLICANT_EMBEDDING_VARIANTS: tuple[str, ...] = ("document", "_skills")
+
+
+def applicant_embedding_variant(suffix: str = "") -> str:
+    """The stored variant key for a cache suffix (``""`` is the document variant)."""
+    return suffix or "document"
+
+
+# The cache key includes the embedding model identity, so a future model (even
+# another 384-dim one) can never be served a vector produced by a different
+# encoder: the hash changes and the row is a miss. Rows written before the tag
+# existed are one-time misses and are re-embedded (and, for applicants, replaced).
+_CACHE_MODEL_TAG = f"{EMBEDDING_MODEL_NAME}:{EMBEDDING_DIM}"
+
 
 # ---------------------------------------------------------------------------
 # Lazy singleton encoder — import + weights load once, on first embed() call.
@@ -128,10 +146,10 @@ class Embedder:
 
     Caching strategy (unchanged interface, same pgvector path):
     - Job embeddings   → job_embeddings_cache table (keyed by job_id)
-    - Applicant embed  → applicant_embeddings table (keyed by source_hash of text)
-      Two variants per applicant are stored:
-        suffix=''       → full resume/document embedding
-        suffix='_skills'→ skills-only text embedding
+    - Applicant embed  → applicant_embeddings table, one row per
+      ``(applicant_id, embedding_model)`` where ``embedding_model`` is the variant:
+        suffix=''       → "document" (full resume/document embedding)
+        suffix='_skills'→ "_skills"  (skills-only text embedding)
     """
 
     def __init__(self, db: Session):
@@ -219,8 +237,8 @@ class Embedder:
 
     @staticmethod
     def _source_hash(text: str, suffix: str = "") -> str:
-        """SHA-256 fingerprint of the text content + optional suffix tag."""
-        raw = (text + suffix).encode("utf-8")
+        """SHA-256 fingerprint of the text content, variant tag and model identity."""
+        raw = (text + suffix + _CACHE_MODEL_TAG).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
     def get_applicant_embedding(
@@ -244,18 +262,20 @@ class Embedder:
         Raises:
             GeminiEmbeddingUnavailable if the local model fails AND no cached vector exists.
         """
+        variant = applicant_embedding_variant(suffix)
         source_hash = self._source_hash(text, suffix)
 
         # 1. Check local in-memory cache
-        cache_key = (applicant.id, source_hash)
+        cache_key = (applicant.id, variant, source_hash)
         if cache_key in self._applicant_cache:
             return self._applicant_cache[cache_key]
 
-        # 2. Check DB cache — match by applicant_id AND source_hash
+        # 2. Check DB cache — this variant's row at this content hash
         existing = (
             self.db.query(ApplicantEmbedding)
             .filter(
                 ApplicantEmbedding.applicant_id == applicant.id,
+                ApplicantEmbedding.embedding_model == variant,
                 ApplicantEmbedding.source_hash == source_hash,
             )
             .first()
@@ -281,14 +301,16 @@ class Embedder:
         # 3. Cache miss: generate locally
         vector = self.embed(text, instruction=instruction)
 
-        # 4. Persist — use applicant_id + suffix as composite logical key
-        #    We store one row per (applicant_id, suffix) — upsert via delete+insert
+        # 4. Persist — replace only THIS variant's row. Deleting by applicant alone (or
+        #    upserting on source_hash alone) turned one variant into another and orphaned
+        #    the rest of the cache.
         try:
-            # Delete any stale row for this applicant + suffix combo
             stale = (
                 self.db.query(ApplicantEmbedding)
-                .filter(ApplicantEmbedding.applicant_id == applicant.id)
-                .filter(ApplicantEmbedding.embedding_model == (suffix or "document"))
+                .filter(
+                    ApplicantEmbedding.applicant_id == applicant.id,
+                    ApplicantEmbedding.embedding_model == variant,
+                )
                 .first()
             )
             if stale:
@@ -299,7 +321,7 @@ class Embedder:
                 applicant_id=applicant.id,
                 embedding_vector=vector,
                 embedding_provider=EMBEDDING_PROVIDER,
-                embedding_model=suffix or "document",
+                embedding_model=variant,
                 source_hash=source_hash,
             )
             self.db.add(row)
@@ -316,15 +338,21 @@ class Embedder:
         self._applicant_cache[cache_key] = vector
         return vector
 
-    def get_cached_applicant_embedding_raw(self, applicant_id: int) -> list[float] | None:
-        """Fetch any existing applicant embedding from DB without computing.
+    def get_cached_applicant_embedding_raw(
+        self, applicant_id: int, variant: str = "document"
+    ) -> list[float] | None:
+        """Fetch one stored applicant variant without computing anything.
 
-        Returns None if no cached embedding exists or if the cached vector is
-        stale (wrong dimensionality from the legacy Gemini era).
+        ``variant`` is the row's ``embedding_model`` key ("document" or "_skills"); the
+        default is the full-resume vector. Returns None when that variant is missing or
+        its vector is stale (wrong dimensionality from the legacy Gemini era).
         """
         row = (
             self.db.query(ApplicantEmbedding)
-            .filter(ApplicantEmbedding.applicant_id == applicant_id)
+            .filter(
+                ApplicantEmbedding.applicant_id == applicant_id,
+                ApplicantEmbedding.embedding_model == variant,
+            )
             .order_by(ApplicantEmbedding.updated_at.desc())
             .first()
         )

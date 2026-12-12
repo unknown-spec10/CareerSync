@@ -10,12 +10,49 @@ never raises — the pipeline degrades to TF-IDF fallback on any failure.
 import logging
 from typing import Dict
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from ..db import Applicant, Job
+from ..db import Applicant, ApplicantEmbedding, Job
 from ..resume import profile_view
 
 logger = logging.getLogger(__name__)
+
+
+def _prune_non_variant_rows(applicant: Applicant, db: Session) -> None:
+    """Delete this applicant's cache rows whose ``embedding_model`` is not a variant.
+
+    ``applicant_embeddings.embedding_model`` is the variant key ("document" / "_skills"),
+    never a model name. Rows written under any other label are unusable and would collide
+    with the variant unique key, so they are dropped before the variants are written.
+    Best-effort: a failure only logs.
+    """
+    from .embedder import APPLICANT_EMBEDDING_VARIANTS
+
+    try:
+        removed = (
+            db.query(ApplicantEmbedding)
+            .filter(
+                ApplicantEmbedding.applicant_id == applicant.id,
+                or_(
+                    ApplicantEmbedding.embedding_model.is_(None),
+                    ApplicantEmbedding.embedding_model.notin_(APPLICANT_EMBEDDING_VARIANTS),
+                ),
+            )
+            .delete(synchronize_session=False)
+        )
+        if removed:
+            db.commit()
+            logger.warning(
+                "Dropped %s applicant embedding row(s) with no variant key (db_id=%s)",
+                removed,
+                applicant.id,
+            )
+    except Exception as e:
+        logger.warning(
+            f"Could not prune non-variant applicant embeddings (db_id={applicant.id}): {e}"
+        )
+        db.rollback()
 
 
 def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> Dict[str, str]:
@@ -25,6 +62,7 @@ def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> Dict[str, 
 
     status: Dict[str, str] = {"skills": "skipped", "document": "skipped"}
     try:
+        _prune_non_variant_rows(applicant, db)
         names = profile_view.skills(applicant)
         if not names:
             return status

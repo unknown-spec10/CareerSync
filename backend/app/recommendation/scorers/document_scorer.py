@@ -60,10 +60,12 @@ class DocumentScorer:
             exp_list.append(" ".join(filter(None, parts)))
         exp_str = "; ".join(exp_list[:3])
 
-        # Simple experience years check
-        years = len(profile_view.experience(parsed))
+        # Years of experience: dated duration when the resume has dates, else the
+        # one-entry-per-year estimate. Counting entries alone described a six-year
+        # role as "1 years of experience" in the embedded text.
+        years = profile_view.effective_experience_years(parsed)
 
-        summary_parts = [f"{name} is a professional with {years} years of experience."]
+        summary_parts = [f"{name} is a professional with {years:g} years of experience."]
         if location:
             summary_parts.append(f"Preferred location: {location}.")
         if skills_str:

@@ -18,7 +18,19 @@ const path = {
   created_at: '2026-10-01T10:00:00Z',
   priority_skills: ['Python', 'SQL', 'System Design', 'Docker'],
   progress_percentage: 40,
+  // Soft-delete bookkeeping is top-level, not inside `skill_gaps`.
+  is_deleted: false,
+  deleted_at: null,
   skill_gaps: {},
+}
+
+const trashedPath = {
+  ...path,
+  id: 12,
+  status: 'completed',
+  progress_percentage: 100,
+  is_deleted: true,
+  deleted_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
 }
 
 function seedApplicant(applicantId = 7) {
@@ -92,6 +104,47 @@ describe('MyLearningPathsPage', () => {
     expect(within(alert).getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
     expect(screen.queryByText('No Active Learning Paths Yet')).not.toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/applicant/7')
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
+    api.get.mockRejectedValue({
+      response: { status: 404, data: { detail: 'No applicant profile yet' } },
+    })
+
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('No applicant profile yet')
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalled()
+  })
+
+  it('does not report an aborted paths read as an error', async () => {
+    seedApplicant()
+    api.get.mockRejectedValue(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+
+    renderPage()
+
+    await screen.findByRole('alert')
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('keeps a rate-limited completion in the toast without logging console.error', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    api.post.mockRejectedValue({
+      response: { status: 429, data: { detail: 'Please wait before retrying.' } },
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+    await screen.findByText('Learning Path #11')
+    await user.click(screen.getByRole('button', { name: /mark learning path as completed/i }))
+
+    expect(await screen.findByText('Failed to complete path.')).toBeInTheDocument()
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalled()
   })
 
   it('surfaces a failed /api/student/applicant lookup from the same loader as an alert', async () => {
@@ -152,6 +205,35 @@ describe('MyLearningPathsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('splits active from trash on the top-level fields and counts down from deleted_at', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path, trashedPath] })
+
+    renderPage()
+
+    const trashHeading = await screen.findByText(/Trash & Recovery/i)
+    expect(trashHeading).toBeInTheDocument()
+
+    // The active card is outside the trash section; the trashed one is inside it and
+    // its countdown comes from the row's deleted_at (2 days ago -> 28 days left).
+    expect(screen.getByText('Learning Path #11')).toBeInTheDocument()
+    const trashSection = trashHeading.closest('div')
+    expect(within(trashSection).getByText('Learning Path #12')).toBeInTheDocument()
+    expect(
+      within(trashSection).getByText(/Will be permanently deleted in 28 days/i)
+    ).toBeInTheDocument()
+  })
+
+  it('says the deletion date is missing instead of rendering NaN days', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [{ ...trashedPath, deleted_at: null }] })
+
+    renderPage()
+
+    expect(await screen.findByText(/no deletion date recorded/i)).toBeInTheDocument()
+    expect(screen.queryByText(/NaN days/i)).not.toBeInTheDocument()
+  })
+
   it('navigates to /dashboard/learning-path/<id> when a path card is clicked', async () => {
     seedApplicant()
     api.get.mockResolvedValue({ data: [path] })
@@ -164,5 +246,92 @@ describe('MyLearningPathsPage', () => {
     expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
     // NOTE: the card is a clickable <div> wired to navigate(), not an <a href>,
     // so the destination is asserted by outcome rather than by an href.
+  })
+
+  it('reports a failed delete inline inside the open confirmation dialog', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    api.post.mockRejectedValue({
+      response: { status: 500, data: { detail: 'Delete service unavailable' } },
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+    await screen.findByText('Learning Path #11')
+    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    await user.click(within(dialog).getByRole('button', { name: /^delete$/i }))
+
+    // The toast popover is deferred while `dialog[open]` owns the top layer, so
+    // the server detail must be visible inside the dialog — and the dialog must
+    // stay open so the user can retry or cancel deliberately.
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Delete service unavailable')
+    expect(dialog).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/api/learning-paths/11/delete')
+  })
+
+  it('still closes the confirmation dialog after a successful delete', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    api.post.mockResolvedValue({ data: {} })
+    const user = userEvent.setup()
+
+    renderPage()
+    await screen.findByText('Learning Path #11')
+    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    await user.click(within(dialog).getByRole('button', { name: /^delete$/i }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('posts a single restore for two rapid clicks and shows the success notice', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [trashedPath] })
+    api.post.mockResolvedValue({ data: {} })
+
+    renderPage()
+    const restoreButton = await screen.findByRole('button', { name: /restore pathway/i })
+
+    await act(async () => {
+      restoreButton.click()
+      restoreButton.click()
+    })
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/api/learning-paths/12/restore')
+    expect(
+      await screen.findByText('Learning path successfully restored!')
+    ).toBeInTheDocument()
+  })
+
+  it('posts a single delete for three rapid confirms and logs no console.error', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    api.post.mockResolvedValue({ data: {} })
+    const user = userEvent.setup()
+
+    renderPage()
+    await screen.findByText('Learning Path #11')
+    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    const confirm = within(dialog).getByRole('button', { name: /^delete$/i })
+    await act(async () => {
+      confirm.click()
+      confirm.click()
+      confirm.click()
+    })
+
+    // The dialog stays mounted while the POST is in flight, so the losing
+    // clicks must be swallowed by the in-flight ref — not reach api.post and
+    // then log a 409 through the catch block.
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/api/learning-paths/11/delete')
+    expect(console.error).not.toHaveBeenCalled()
   })
 })

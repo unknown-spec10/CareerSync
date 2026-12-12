@@ -7,7 +7,11 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.db import Job, Applicant, LLMParsedRecord, JobRecommendation
-from app.recommendation.explainer import generate_explanation, generate_employer_match_analysis
+from app.recommendation.explainer import (
+    build_explanation_prompt,
+    generate_explanation,
+    generate_employer_match_analysis,
+)
 from app.recommendation.ranking import ensure_applicant_job_recommendation
 
 
@@ -52,6 +56,46 @@ def test_offline_explanation_fallback_on_llm_failure():
         assert "Django" not in explanation  # Not a job skill
 
 
+def _prompt_applicant():
+    applicant = MagicMock(spec=Applicant)
+    parsed_record = MagicMock(spec=LLMParsedRecord)
+    parsed_record.normalized = {"skills": [{"name": "Python"}]}
+    applicant.parsed_record = parsed_record
+    applicant.display_name = "Jane"
+    return applicant
+
+
+def test_explanation_prompt_reads_aggregator_breakdown_keys():
+    """M: the prompt must show the keys the aggregator actually emits."""
+    job = MockJob(1, "Django Developer", [{"name": "Python"}])
+    prompt = build_explanation_prompt(
+        _prompt_applicant(), job,
+        {"combined_skill_score": 0.73, "experience_fit": 0.64, "location_score": 0.9},
+    )
+    assert "0.73" in prompt and "0.64" in prompt
+    assert "skills_score" not in prompt
+    assert "experience_score" not in prompt
+
+
+def test_employer_prompt_reads_aggregator_breakdown_keys():
+    """The recruiter prompt uses the same breakdown keys (with old-key fallback)."""
+    job = MockJob(1, "Django Developer", [{"name": "Python"}])
+    seen = {}
+
+    def _capture(prompt):
+        seen["prompt"] = prompt
+        return None
+
+    with patch("app.recommendation.explainer._try_opencode_once", side_effect=_capture):
+        generate_employer_match_analysis(
+            _prompt_applicant(), job,
+            {"combined_skill_score": 0.73, "experience_fit": 0.64},
+        )
+    assert "0.73" in seen["prompt"] and "0.64" in seen["prompt"]
+    assert "skills_score" not in seen["prompt"]
+    assert "experience_score" not in seen["prompt"]
+
+
 def test_offline_employer_match_analysis_fallback_on_llm_failure():
     """Verify generate_employer_match_analysis successfully falls back to rule-based logic when LLMs fail."""
     applicant = MagicMock(spec=Applicant)
@@ -85,40 +129,51 @@ def test_offline_employer_match_analysis_fallback_on_llm_failure():
 def test_ensure_recommendation_saves_fallback_flags(
     mock_score_pair, mock_ranking_ctx, mock_tfidf, mock_embedder
 ):
-    """Verify ensure_applicant_job_recommendation saves is_fallback and fallback_source in DB on failures."""
+    """A failed provider call persists the real offline explanation and its score."""
     mock_db = MagicMock()
-    
+
     applicant = MagicMock(spec=Applicant)
     applicant.id = 12
+    applicant.display_name = "Jane"
     parsed_record = MagicMock(spec=LLMParsedRecord)
     parsed_record.normalized = {"skills": [{"name": "Python"}]}
     applicant.parsed_record = parsed_record
-    
-    job = MockJob(id=15, title="Django Developer", required_skills=[{"name": "Python"}])
 
-    # Setup query mocks
-    mock_db.query.return_value.filter.return_value.first.side_effect = [
-        None,  # First query for existing rec
-        applicant,  # Second query for applicant
-        job  # Third query for job
+    job = MockJob(
+        id=15, title="Django Developer",
+        required_skills=[{"name": "Python"}, {"name": "React"}],
+    )
+
+    # Query chains: no existing row, then the applicant and job via .options(),
+    # then the active jobs used to build the TF-IDF corpus.
+    mock_db.query.return_value.filter.return_value.first.side_effect = [None]
+    mock_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
+        applicant, job,
     ]
     mock_db.query.return_value.filter.return_value.all.return_value = [job]
-
-    # Setup pipeline output
     mock_score_pair.return_value = {"final_score": 0.8}
 
-    # Inject LLM mock failure for generate_explanation & generate_employer_match_analysis
-    with patch("app.recommendation.ranking.generate_explanation", return_value=("mock fallback explanation", "offline_fallback")), \
-         patch("app.recommendation.ranking.generate_employer_match_analysis", return_value={"reasons": "r", "gaps": "g", "source": "offline_fallback"}):
-             
+    # Force both provider attempts to miss; the real explainer/employer-analysis
+    # functions then take their deterministic offline branch (no mocking of them).
+    with patch("app.recommendation.explainer._try_opencode_once", return_value=None) as llm:
         rec = ensure_applicant_job_recommendation(12, 15, mock_db)
-        
-        assert rec is not None
-        assert rec.is_fallback is True
-        assert "explainer" in rec.fallback_source
-        assert "employer_analysis" in rec.fallback_source
-        mock_db.add.assert_called_once_with(rec)
-        mock_db.commit.assert_called_once()
+
+    assert llm.called, "the provider must have been tried before the offline fallback"
+    assert rec is not None
+    # display_score(0.8) is 92.0 — the stored row carries the calibrated score.
+    assert rec.score == 92.0
+    assert rec.explanation == (
+        "You have strong skill overlap for this role, matching critical requirements "
+        "like Python. To further improve your match, consider developing experience with React."
+    )
+    assert rec.explain["reasons"] == [rec.explanation]
+    assert rec.explain["summary"] == rec.explanation
+    assert rec.explain["employer_gaps"] == "Missing direct mention of: React in resume."
+    assert rec.score_breakdown["explanation_source"] == "offline_fallback"
+    assert rec.is_fallback is True
+    assert rec.fallback_source == "explainer, employer_analysis"
+    mock_db.add.assert_called_once_with(rec)
+    mock_db.commit.assert_called_once()
 
 
 def test_embedding_failure_falls_back_to_tfidf():

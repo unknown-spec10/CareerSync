@@ -12,6 +12,7 @@ score_pair() -> rank_candidates().
 import logging
 from typing import List, Optional, Tuple
 
+from sqlalchemy import null
 from sqlalchemy.orm import Session, joinedload
 
 from ..db import Applicant, Job, JobRecommendation, active_job_criteria
@@ -31,6 +32,7 @@ from .explainer import generate_explanation, generate_employer_match_analysis
 # ranking does not re-export it.
 from .persistence import fetch_interview_score
 from .retrieval import get_tfidf_scorer, retrieve_candidate_jobs
+from .scoring import display_score
 from .scorers.document_scorer import DocumentScorer
 from .scorers.personalization_scorer import PersonalizationScorer
 from .scorers.semantic_scorer import SemanticScorer
@@ -39,6 +41,11 @@ from .scorers.tfidf_scorer import TfidfScorer
 from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
+
+# ``fetch on demand`` vs ``there is no interview score`` are different answers.
+# ``None`` used to mean both, so every job pair re-queried the interview table
+# when the applicant had never taken one (up to 100 identical reads per run).
+_UNSET = object()
 
 
 class RankingContext:
@@ -60,18 +67,18 @@ def score_pair(
     db: Session,
     ctx: RankingContext,
     tfidf_score: float,
-    interview_score: Optional[float] = None,
+    interview_score=_UNSET,
 ) -> dict:
     """Score one applicant-job pair. Scoring logic identical to the former engine.
 
-    tfidf_score comes from retrieval (no TF-IDF work happens here).
+    tfidf_score comes from retrieval (no TF-IDF work happens here). The sentinel
+    default fetches the interview score; passing ``None`` means "checked, none".
     """
     profile = profile_view.summary_fields(applicant)
     user_skills = profile["skills"]
-    experience_items = profile["experience_items"]
     education_items = profile_view.education(applicant)
 
-    if interview_score is None:
+    if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
 
     semantic_skill_score = None
@@ -101,7 +108,7 @@ def score_pair(
     opportunity_multiplier = ctx.temporal_scorer.opportunity_multiplier(job)
 
     location_score = compute_location_match(profile["location"], job)
-    experience_fit = compute_experience_fit(experience_items, job)
+    experience_fit = compute_experience_fit(profile["effective_experience_years"], job)
     academic_score = compute_academic_fit(education_items, job)
 
     _, score_breakdown = aggregate_scores(
@@ -130,7 +137,7 @@ def run_pipeline_for_applicant_job(
     personalization_scorer: PersonalizationScorer,
     temporal_scorer: TemporalScorer,
     document_scorer: DocumentScorer,
-    interview_score: Optional[float] = None,
+    interview_score=_UNSET,
 ) -> dict:
     """Backward-compatible per-pair entry point (kept for existing callers/tests).
 
@@ -155,18 +162,19 @@ def rank_candidates(
     candidates: List[Tuple[Job, float]],
     db: Session,
     ctx: Optional[RankingContext] = None,
-    interview_score: Optional[float] = None,
+    interview_score=_UNSET,
 ) -> List[Tuple[Job, dict, float]]:
     """Run heavy scorers + aggregator over retrieved candidates only.
 
     Returns (job, breakdown, score_percent) tuples sorted by score descending.
-    Scoring logic is unchanged from the former engine.
+    The interview score is resolved once here (or accepted from the caller) and
+    passed down; ``None`` is a real answer, not a request to query again.
     """
     if not candidates:
         return []
     if ctx is None:
         ctx = RankingContext(db, applicant.id)
-    if interview_score is None:
+    if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
 
     scored: List[Tuple[Job, dict, float]] = []
@@ -206,9 +214,15 @@ def load_active_jobs(db: Session) -> List[Job]:
 
 
 def compute_ranked_for_applicant(
-    applicant_id: int, db: Session
+    applicant_id: int,
+    db: Session,
+    interview_score=_UNSET,
 ) -> Tuple[Optional[Applicant], List[Tuple[Job, dict, float]]]:
-    """Retrieval -> ranking for one applicant. No business rules, no writes."""
+    """Retrieval -> ranking for one applicant. No business rules, no writes.
+
+    ``interview_score`` lets a caller that already read the interview domain
+    reuse that answer; the default fetches it exactly once for the run.
+    """
     applicant = load_applicant_with_profile(db, applicant_id)
     if not applicant or not applicant.parsed_record:
         logger.warning(
@@ -223,32 +237,10 @@ def compute_ranked_for_applicant(
 
     candidates = retrieve_candidate_jobs(applicant, active_jobs, db)
     ctx = RankingContext(db, applicant_id)
-    interview_score = fetch_interview_score(db, applicant_id)
+    if interview_score is _UNSET:
+        interview_score = fetch_interview_score(db, applicant_id)
     ranked = rank_candidates(applicant, candidates, db, ctx, interview_score)
     return applicant, ranked
-
-
-def compute_recommendations(applicant_id: int, db: Session) -> dict:
-    """Backward-compatible full pipeline (retrieval -> ranking -> rerank -> persist).
-
-    Preserves the former engine.compute_recommendations return shape.
-    New code should use recommendation.service.get_recommendations instead.
-    """
-    # Deliberately lazy and deliberately kept: this legacy shim is the only
-    # edge `ranking -> service`, and it exists solely for callers of the old
-    # engine API. `service` imports `ranking` at module scope, so hoisting
-    # this import would close a real cycle. New code must import
-    # `recommendation.service` directly; nothing in the staged pipeline
-    # (retrieve -> rank -> rerank -> persist) calls this function.
-    from .service import get_recommendations as facade_get_recommendations
-
-    result = facade_get_recommendations(applicant_id, db, purpose="jobs")
-    return {
-        "job_recommendations": [
-            {"job_id": r["job_id"], "score": r["score"], "explanation": r.get("explanation")}
-            for r in result.get("job_recommendations", [])
-        ]
-    }
 
 
 def ensure_applicant_job_recommendation(
@@ -282,8 +274,7 @@ def ensure_applicant_job_recommendation(
         return None
 
     embedder = Embedder(db)
-    now = utcnow()
-    active_jobs = db.query(Job).filter(*active_job_criteria(now)).all()
+    active_jobs = db.query(Job).filter(*active_job_criteria(utcnow())).all()
 
     job_ids = {j.id for j in active_jobs}
     if job.id not in job_ids:
@@ -303,7 +294,7 @@ def ensure_applicant_job_recommendation(
 
         explanation, explanation_source = generate_explanation(applicant, job, breakdown, db=db)
         breakdown["explanation_source"] = explanation_source
-        score_percent = breakdown["final_score"] * 100
+        display = display_score(breakdown["final_score"])
 
         analysis = generate_employer_match_analysis(applicant, job, breakdown, db=db)
         employer_reasons = analysis.get("reasons")
@@ -330,11 +321,14 @@ def ensure_applicant_job_recommendation(
         }
 
         if rec:
-            rec.score = score_percent
+            rec.score = display
             rec.score_breakdown = breakdown
             rec.explanation = explanation
             rec.explain = explain_compat
-            rec.computed_at = now
+            # Deliberately NOT touching computed_at: that column is the applicant's
+            # 24-hour refresh clock (max per applicant), and an apply-path precompute
+            # for one job must not reset it. The row keeps the timestamp of the run
+            # that produced it, or stays NULL when it is a one-job addition.
             rec.engine_version = "v2"
             rec.is_fallback = is_fallback
             rec.fallback_source = fallback_source_str
@@ -342,11 +336,15 @@ def ensure_applicant_job_recommendation(
             rec = JobRecommendation(
                 applicant_id=applicant_id,
                 job_id=job_id,
-                score=score_percent,
+                score=display,
                 score_breakdown=breakdown,
                 explanation=explanation,
                 explain=explain_compat,
-                computed_at=now,
+                # SQL NULL keeps this ad-hoc row out of max(computed_at), so it cannot
+                # start a paid cooldown; `None` would let the column default fire and
+                # stamp "now". A full generation replaces the row with one carrying
+                # the run timestamp.
+                computed_at=null(),
                 engine_version="v2",
                 is_fallback=is_fallback,
                 fallback_source=fallback_source_str,

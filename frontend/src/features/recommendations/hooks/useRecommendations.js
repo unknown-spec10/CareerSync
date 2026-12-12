@@ -73,32 +73,80 @@ export function useRecommendations({ enabled, toast }) {
 
   const fetchRecommendations = useCallback(async () => {
     const currentApplicantId = applicantIdRef.current
+    const storedApplicantId = currentApplicantId || secureStorage.getItem('db_applicant_id')
+
     try {
       setLoading(true)
       setFetchError(null)
-      // Resolve the applicant exactly once per fetch pass and reuse the
-      // payload: its `id` owns the recommendations and its `location_city`
-      // feeds the card badges. Fetching it separately for each concern was
-      // the duplicate GET this replaces.
-      let applicantData = null
-      try {
-        const applicantRes = await api.get('/api/student/applicant')
-        applicantData = applicantRes.data || null
-      } catch (err) {
-        console.error('Error fetching applicant details:', err)
-        // Without a stored id this read is the only way to address the
-        // recommendations request, so its failure is the page-level failure and
-        // belongs in the existing error banner. With a stored id it is enrichment.
-        if (!currentApplicantId && !secureStorage.getItem('db_applicant_id')) {
-          setFetchError(getApiError(err, 'Unable to load your recommendations right now.'))
-        }
-      }
 
-      const storedApplicantId = currentApplicantId || secureStorage.getItem('db_applicant_id')
-      const appDbId = storedApplicantId || applicantData?.id
-      if (appDbId && !storedApplicantId) {
-        secureStorage.setItem('db_applicant_id', String(appDbId))
-        setApplicantId(appDbId)
+      // The card badges read (skills/city) needs neither the applicant id nor
+      // the recommendation payload, so it is started here with the other reads
+      // and never awaited: the pass is one dependency (the applicant id, only
+      // when none is stored), not three reads in series. `applicantCity`
+      // outranks the profile location, as before; the reads race now, so
+      // precedence is decided by which city is known rather than by which
+      // response arrived first.
+      let applicantCity = ''
+      api
+        .get('/api/student/profile')
+        .then((profileResponse) => {
+          const profile = profileResponse.data || {}
+          const skillsData = Array.isArray(profile.skills) ? profile.skills : []
+          setCandidateSkills(
+            skillsData.map((s) => {
+              if (typeof s === 'object' && s !== null) {
+                return (s.name || s.canonical_name || '').toLowerCase().trim()
+              }
+              return String(s).toLowerCase().trim()
+            })
+          )
+
+          const loc = profile.personal_info?.location || ''
+          if (!applicantCity && loc) {
+            setCandidateCity(loc.split(',')[0].trim().toLowerCase())
+          }
+        })
+        .catch((profileErr) => {
+          // silent-ok: optional skills/city enrichment; cards still match via recommendation data
+          console.error('Error fetching student profile details:', profileErr)
+        })
+
+      // One applicant read per pass, reused for both concerns as before: it
+      // supplies the fallback id and the `location_city` badge. With a stored id
+      // the cards are addressed without it, so it overlaps them; with none it is
+      // the only way to address them, and the cards wait for it.
+      const applicantRead = api
+        .get('/api/student/applicant')
+        .then((applicantRes) => applicantRes.data || null)
+        .catch((err) => {
+          console.error('Error fetching applicant details:', err)
+          // Without a stored id this read is the only way to address the
+          // recommendations request, so its failure is the page-level failure and
+          // belongs in the existing error banner. With a stored id it is
+          // enrichment.
+          if (!storedApplicantId) {
+            setFetchError(getApiError(err, 'Unable to load your recommendations right now.'))
+          }
+          return null
+        })
+        .then((applicantData) => {
+          // The applicant's own city outranks the profile location, and applying
+          // it here means it lands even when the profile read fails.
+          if (applicantData?.location_city) {
+            applicantCity = applicantData.location_city.trim().toLowerCase()
+            setCandidateCity(applicantCity)
+          }
+          return applicantData
+        })
+
+      let appDbId = storedApplicantId
+      if (!appDbId) {
+        const applicantData = await applicantRead
+        appDbId = applicantData?.id
+        if (appDbId) {
+          secureStorage.setItem('db_applicant_id', String(appDbId))
+          setApplicantId(appDbId)
+        }
       }
 
       if (!appDbId) {
@@ -114,12 +162,10 @@ export function useRecommendations({ enabled, toast }) {
       const recRes = await api.get(`/api/recommendations/${appDbId}?purpose=browse&t=${Date.now()}`)
       const data = recRes.data || {}
       // Presentation cut: `recommended` is the top slice, `more_matches` the
-      // paged remainder. Older responses carry only `job_recommendations`,
-      // which is treated as the recommended set (no slicing constants here —
-      // all counts come from the API).
-      const top = Array.isArray(data.recommended)
-        ? data.recommended
-        : (Array.isArray(data.job_recommendations) ? data.job_recommendations : [])
+      // paged remainder. The server never repeats the list under a second key,
+      // so there is no fallback to read (no slicing constants here — all counts
+      // come from the API).
+      const top = Array.isArray(data.recommended) ? data.recommended : []
       const more = Array.isArray(data.more_matches) ? data.more_matches : []
       setRawRecommendations(top)
       setMoreMatches(more)
@@ -151,32 +197,6 @@ export function useRecommendations({ enabled, toast }) {
       } else {
         setCooldownActive(false)
         setCooldownExpiresAt(null)
-      }
-
-      // Fetch candidate skills and location
-      try {
-        const profileResponse = await api.get('/api/student/profile')
-        const skillsData = profileResponse.data?.skills || []
-        const skillNames = skillsData.map(s => {
-          if (typeof s === 'object' && s !== null) {
-            return (s.name || s.canonical_name || '').toLowerCase().trim()
-          }
-          return String(s).toLowerCase().trim()
-        })
-        setCandidateSkills(skillNames)
-
-        const loc = profileResponse.data?.personal_info?.location || ''
-        if (loc) {
-          setCandidateCity(loc.split(',')[0].trim().toLowerCase())
-        }
-
-        // Same payload as the id resolution above — no second GET.
-        if (applicantData?.location_city) {
-          setCandidateCity(applicantData.location_city.trim().toLowerCase())
-        }
-      } catch (profileErr) {
-        // silent-ok: optional skills/city enrichment; cards still match via recommendation data
-        console.error('Error fetching student profile details:', profileErr)
       }
     } catch (error) {
       console.error('Error fetching recommendations:', error)

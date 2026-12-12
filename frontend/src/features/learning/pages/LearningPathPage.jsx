@@ -13,6 +13,9 @@ const LearningPathPage = () => {
   const [learningPath, setLearningPath] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  // A 404 is a missing record, not an unreadable one: it renders its own
+  // screen and owns no Retry.
+  const [notFound, setNotFound] = useState(false)
   const [completing, setCompleting] = useState(false)
   const [activeLightboxVideo, setActiveLightboxVideo] = useState(null)
   // Refs guard against a second click landing before the disabled state renders.
@@ -22,6 +25,7 @@ const LearningPathPage = () => {
   const fetchLearningPath = useCallback(async () => {
     setLoading(true)
     setLoadError('')
+    setNotFound(false)
     try {
       const response = await api.get(`/api/learning-paths/${pathId}`)
       setLearningPath(response.data)
@@ -31,7 +35,13 @@ const LearningPathPage = () => {
       // the redirect that followed, and bouncing to /dashboard/interview showed
       // an unrelated "No sessions completed yet" screen. A failed read is not
       // an empty path, so it must never fall through to the empty-state card.
-      setLoadError(getApiError(error, 'Unable to load this learning path'))
+      // A deleted or unknown path is gone rather than unreadable: it gets the
+      // not-found screen, which has no Retry because a 404 can only repeat.
+      if (error?.response?.status === 404) {
+        setNotFound(true)
+      } else {
+        setLoadError(getApiError(error, 'Unable to load this learning path'))
+      }
     } finally {
       setLoading(false)
     }
@@ -62,6 +72,26 @@ const LearningPathPage = () => {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
+      </div>
+    )
+  }
+
+  if (notFound) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4 text-ink font-body">
+        <div className="w-full max-w-md rounded-panel border border-hairline bg-surface-raised p-6 shadow-soft-sm">
+          <h1 className="font-display text-title text-ink">Learning path not found</h1>
+          <p className="mt-2 text-caption text-ink-muted">
+            This learning path is no longer available — it may have been deleted.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/learning-paths')}
+            className="app-btn-primary app-btn-sm mt-5"
+          >
+            Back to learning paths
+          </button>
+        </div>
       </div>
     )
   }
@@ -106,6 +136,13 @@ const LearningPathPage = () => {
     { circle: 'bg-amber-500', text: 'text-amber-700' }
   ]
 
+  // A paid path can still be a template when AI generation was unavailable.
+  // The backend reports that through `generation_source`; an absent field
+  // (older rows) keeps the historical presentation. Never market a known
+  // fallback as a personalized AI roadmap.
+  const TEMPLATE_FALLBACK_SOURCES = new Set(['template_fallback', 'template'])
+  const isTemplateFallback = TEMPLATE_FALLBACK_SOURCES.has(learningPath?.generation_source)
+
   // Interview-generated paths persist the paid week-by-week roadmap in
   // `topics_outline` (backend/app/learning/generator.py maps the generated
   // `roadmap_stages` onto that column), and the payload may expose
@@ -120,6 +157,10 @@ const LearningPathPage = () => {
     entry && (entry.week || entry.skill_focus || entry.action || entry.why_recommended)
   )
 
+  // Real week-by-week stages are the source of truth for pacing; a generic
+  // "2-4 weeks per module" rule must not be shown alongside them.
+  const hasGeneratedStages = roadmapSource.some(isRoadmapStage)
+
   const roadmapItems = roadmapSource.flatMap((entry, index) => {
     if (!entry) return []
 
@@ -129,7 +170,8 @@ const LearningPathPage = () => {
         week: entry.week || `Week ${index + 1}`,
         title: entry.skill_focus || entry.action || `Week ${index + 1}`,
         description: entry.action || '',
-        whyRecommended: entry.why_recommended || ''
+        whyRecommended: entry.why_recommended || '',
+        whatItAchieves: entry.what_it_achieves || ''
       }]
     }
 
@@ -176,17 +218,25 @@ const LearningPathPage = () => {
       ...problem,
       type: 'practice',
       title: problem.title,
-      description: `${problem.platform} - ${problem.difficulty}`
+      description: problem.practice_focus
+        ? `${problem.platform} - ${problem.difficulty}. ${problem.practice_focus}`
+        : `${problem.platform} - ${problem.difficulty}`
     })),
   ]
 
-  const fallbackItems = Object.entries(learningPath?.skill_gaps || {})
-    .slice(0, 6)
-    .map(([skill, level]) => ({
-      type: 'topic',
-      title: skill,
-      description: `${level} priority area`
-    }))
+  // `skill_gaps` is the skill -> level map. Older rows carried soft-delete and
+  // session bookkeeping in the same JSON; the backend normaliser strips it, and this
+  // guard keeps a legacy row from rendering "is_deleted: true" as a skill.
+  const LEGACY_BOOKKEEPING_KEYS = new Set(['is_deleted', 'deleted_at', 'session_id'])
+  const skillGapEntries = Object.entries(learningPath?.skill_gaps || {}).filter(
+    ([skill]) => !LEGACY_BOOKKEEPING_KEYS.has(skill)
+  )
+
+  const fallbackItems = skillGapEntries.slice(0, 6).map(([skill, level]) => ({
+    type: 'topic',
+    title: skill,
+    description: `${level} priority area`
+  }))
 
   const displayItems = allItems.length > 0 ? allItems : fallbackItems
 
@@ -211,10 +261,38 @@ const LearningPathPage = () => {
           </p>
         </div>
 
+        {/* Provenance: a paid path can still be a template. Say so explicitly
+            instead of implying an AI-generated, personalized roadmap. */}
+        {isTemplateFallback && (
+          <div
+            role="status"
+            className="mb-8 rounded-card border border-warning/30 bg-warning/10 px-5 py-4 text-caption text-ink"
+          >
+            <p className="font-semibold text-ink">
+              Template used — AI generation unavailable.
+            </p>
+            <p className="mt-1 text-ink-muted">
+              This path follows a generic template. The stages below are the ones saved with your
+              path.
+            </p>
+          </div>
+        )}
+
         {/* Main Learning Pathway */}
         <div className="surface-card p-8 md:p-12 mb-12">
-          <h2 className="app-section-title mb-12 text-center">Your Personalized Learning Journey</h2>
-          
+          <h2 className="app-section-title mb-12 text-center">
+            {isTemplateFallback ? 'Learning Journey' : 'Your Personalized Learning Journey'}
+          </h2>
+          {Array.isArray(learningPath?.recommended_courses) &&
+            learningPath.recommended_courses.length === 0 && (
+              <p
+                role="status"
+                className="mb-8 rounded-card border border-hairline bg-surface-sunken px-4 py-3 text-center text-caption text-ink-muted"
+              >
+                No videos available for this path.
+              </p>
+            )}
+
           <div className="relative">
             {/* SVG for connecting lines */}
             <svg className="absolute inset-0 w-full h-full" style={{ pointerEvents: 'none' }}>
@@ -281,6 +359,12 @@ const LearningPathPage = () => {
                             {item.whyRecommended}
                           </p>
                         )}
+                        {item.whatItAchieves && (
+                          <p className="mb-4 rounded-card border border-hairline bg-surface-raised px-3 py-2 text-left text-caption text-ink-muted">
+                            <span className="font-semibold text-ink">What it achieves: </span>
+                            {item.whatItAchieves}
+                          </p>
+                        )}
 
                         {/* YouTube Player or Thumbnail Preview */}
                         {item.type === 'course' && item.video_id && (
@@ -295,6 +379,10 @@ const LearningPathPage = () => {
                                 <img
                                   src={item.thumbnail_url || item.thumbnail}
                                   alt={item.title}
+                                  loading="lazy"
+                                  decoding="async"
+                                  width="480"
+                                  height="360"
                                   className="w-full h-40 object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                                 />
                               ) : (
@@ -347,7 +435,7 @@ const LearningPathPage = () => {
                 <h3 className="text-title text-ink mb-2">Your learning path is ready</h3>
                 <p className="mx-auto max-w-2xl text-body text-ink-muted">
                   The path was generated, but no course, project, or practice items were returned yet.
-                  Try generating again, or use the focus areas below to continue manually.
+                  Use the focus areas below to continue manually.
                 </p>
               </div>
             )}
@@ -355,14 +443,14 @@ const LearningPathPage = () => {
         </div>
 
         {/* Focus Areas */}
-        {learningPath?.skill_gaps && Object.keys(learningPath.skill_gaps).length > 0 && (
+        {skillGapEntries.length > 0 && (
           <div className="surface-card p-8 mb-12">
             <h2 className="app-section-title mb-6 flex items-center gap-3">
               <Target size={28} className="text-warning" />
               Key Focus Areas
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {Object.entries(learningPath.skill_gaps).map(([skill, level]) => (
+              {skillGapEntries.map(([skill, level]) => (
                 <div key={skill} className="rounded-card border border-hairline bg-surface-sunken p-4 text-center">
                   <p className="text-ink font-semibold capitalize">{skill}</p>
                   <p className="text-caption text-warning mt-1 capitalize">{level}</p>
@@ -388,10 +476,12 @@ const LearningPathPage = () => {
               <span className="text-success font-bold mr-3">→</span>
               <span>Use practice problems to test your knowledge and identify weak areas</span>
             </li>
-            <li className="flex items-start">
-              <span className="text-success font-bold mr-3">→</span>
-              <span>Spend 2-4 weeks on each module before moving to the next</span>
-            </li>
+            {!hasGeneratedStages && (
+              <li className="flex items-start">
+                <span className="text-success font-bold mr-3">→</span>
+                <span>Spend 2-4 weeks on each module before moving to the next</span>
+              </li>
+            )}
           </ul>
         </div>
 

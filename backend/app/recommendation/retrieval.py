@@ -50,9 +50,11 @@ def passes_hard_filters(profile: Dict, job: Job) -> bool:
     unless the job requires clearly more years than the applicant shows
     (beyond a tolerance band, so ranking — not retrieval — decides close calls).
     """
-    # Experience gate
+    # Experience gate. `effective_experience_years` is the dated total when the
+    # resume has dates and one-year-per-role when it does not; counting entries
+    # alone treated one six-year role as one year and four internships as four.
     min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
-    applicant_years = float(len(profile.get("experience_items") or []))
+    applicant_years = float(profile.get("effective_experience_years") or 0.0)
     if min_exp > applicant_years + _EXPERIENCE_TOLERANCE_YEARS:
         return False
 

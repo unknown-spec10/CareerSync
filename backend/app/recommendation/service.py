@@ -13,15 +13,21 @@ Every backend consumer (routers/recommendations.py, embedding_tasks.py,
 routers/resume.py, routers/applications.py, seed scripts) goes through
 get_recommendations(). The 24-hour cooldown stays enforced in the router.
 """
-import logging
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from ..config import settings
 from ..db import Employer, Job, SessionLocal
 from .persistence import fetch_interview_score
-from .precompute import ensure_applicant_embeddings
+from .presentation import (
+    MAX_PERSISTED_RECOMMENDATIONS,
+    MORE_MATCHES_DEFAULT_LIMIT,
+    MORE_MATCHES_MAX_LIMIT,
+    PRESENT_PURPOSES,
+    PRESENT_TOP_N_BY_PURPOSE,
+    present_top_n,
+    split_present,
+)
 from .ranking import compute_ranked_for_applicant
 from .reranking import (
     TOP_N_EXPLANATIONS,
@@ -30,54 +36,10 @@ from .reranking import (
     rerank_scored,
 )
 
-logger = logging.getLogger(__name__)
-
-# Presentation-cut contract (response shape only — ranking and persistence are
-# untouched). The ranked list is split into `recommended` (top slice by
-# purpose) and `more_matches` (the rest, paged). Persisted rows always stay
-# complete; only the response shape changes.
-PRESENT_PURPOSES = ("jobs", "skill_gaps", "digest", "browse")
-# JobsPage browsing reuses the purpose param for a wider top slice.
-PRESENT_TOP_N_BY_PURPOSE = {"browse": 20}
-MORE_MATCHES_DEFAULT_LIMIT = 50
-MORE_MATCHES_MAX_LIMIT = 100
-
-
-def present_top_n(purpose: str) -> int:
-    """Top-slice size for `recommended` (counts come from the API, not the UI)."""
-    if purpose in PRESENT_TOP_N_BY_PURPOSE:
-        return PRESENT_TOP_N_BY_PURPOSE[purpose]
-    return settings.MAX_RECOMMENDATIONS or 10
-
-
-def split_present(
-    items: List[Dict[str, Any]],
-    purpose: str = "jobs",
-    more_offset: int = 0,
-    more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
-    """Split shaped entries into `recommended` + paged `more_matches`."""
-    top_n = present_top_n(purpose)
-    try:
-        offset = max(0, int(more_offset or 0))
-    except (TypeError, ValueError):
-        offset = 0
-    try:
-        limit = int(more_limit if more_limit is not None else MORE_MATCHES_DEFAULT_LIMIT)
-    except (TypeError, ValueError):
-        limit = MORE_MATCHES_DEFAULT_LIMIT
-    limit = max(0, min(limit, MORE_MATCHES_MAX_LIMIT))
-    recommended = list(items[:top_n])
-    rest = list(items[top_n:])
-    return {
-        "recommended": recommended,
-        "more_matches": rest[offset:offset + limit],
-        "total": len(items),
-        "recommended_count": len(recommended),
-        "more_total": len(rest),
-        "more_offset": offset,
-        "more_limit": limit,
-    }
+# Presentation-cut contract (response shape only — ranking is untouched): the
+# constants and the split live in the leaf `presentation` module so the API
+# router can serve a GET without importing this module's ranking pipeline. They
+# are re-exported here because this facade is the documented import site.
 
 
 def get_recommendations(
@@ -87,36 +49,41 @@ def get_recommendations(
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
 ) -> Dict[str, Any]:
-    """Compute/refresh, persist, and return recommendations for one applicant."""
+    """Compute/refresh, persist (jobs only), and return recommendations."""
     if purpose not in PRESENT_PURPOSES:
         raise ValueError(f"Unknown recommendation purpose: {purpose!r}")
     # `browse` is a present-size-only purpose: same rerank weights as `jobs`
     # (ranking logic untouched), wider top slice for JobsPage browsing.
     rerank_purpose = "jobs" if purpose == "browse" else purpose
 
-    # Embed-once: best-effort refresh of stored applicant vectors at request
-    # time only fills gaps from parses that predated precompute; the steady
-    # state is parse-time writes + cache-hit reads (no per-request embeds).
-    applicant, ranked = compute_ranked_for_applicant(applicant_id, db)
-    if applicant is None:
-        return {"job_recommendations": []}
-    if not ranked:
-        return {"job_recommendations": []}
-
-    try:
-        ensure_applicant_embeddings(applicant, db)
-    except Exception as e:
-        logger.warning(f"Applicant embedding refresh failed (db_id={applicant_id}): {e}")
-
+    # One interview-domain read per run, shared by ranking and reranking. The
+    # scoring stage embeds missing vectors on demand (and persists them), so the
+    # old post-ranking `ensure_applicant_embeddings` call only repeated work.
     interview_score = fetch_interview_score(db, applicant_id)
+    applicant, ranked = compute_ranked_for_applicant(
+        applicant_id, db, interview_score=interview_score
+    )
+    if applicant is None:
+        return _response(split_present([], purpose, more_offset, more_limit), purpose)
+    if not ranked:
+        return _response(split_present([], purpose, more_offset, more_limit), purpose)
+
     reranked = rerank_scored(applicant, ranked, db, purpose=rerank_purpose,
                              interview_score=interview_score)
+    # Bound what this run stores and serves: the top `MAX_PERSISTED_RECOMMENDATIONS`
+    # by rerank order. Everything a client can page to today is below the cap.
+    reranked = reranked[:MAX_PERSISTED_RECOMMENDATIONS]
     lightweight = purpose == "digest"
     reranked = attach_explanations(
         applicant, reranked, db,
         top_n=TOP_N_EXPLANATIONS, lightweight=lightweight,
     )
-    persist_recommendations(applicant, reranked, db)
+    # Persistence is the jobs run's job. `browse` shares the jobs rerank weights
+    # but is still a read: persisting it would rewrite the applicant's rows and
+    # reset the 24-hour cooldown clock. Gate on the caller's purpose, not the
+    # rerank purpose (which deliberately maps browse -> jobs).
+    if purpose == "jobs":
+        persist_recommendations(applicant, reranked, db)
 
     return _present(applicant_id, db, reranked, purpose, more_offset, more_limit)
 
@@ -148,29 +115,13 @@ def _shape_entry(entry: Dict, employers: Dict[int, Optional[Employer]], purpose:
     return rec
 
 
-def _present(
-    applicant_id: int, db: Session, reranked: List[Dict], purpose: str,
-    more_offset: int = 0,
-    more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
-    """Shape reranked entries into the API response contract.
+def _response(split: Dict[str, Any], purpose: str) -> Dict[str, Any]:
+    """The one recommendation response shape: top slice + paged remainder + counts.
 
-    Persistence already holds every reranked row; here the full shaped list
-    is split into `recommended` (top slice) + paged `more_matches`.
-    `job_recommendations` stays equal to `recommended` so callers that ignore
-    the new keys keep working unchanged.
+    The ranked list is never repeated under a second key — that duplicated the
+    whole payload (52% of the bytes at 50 rows).
     """
-    job_ids = [e["job"].id for e in reranked]
-    employers: Dict[int, Optional[Employer]] = {}
-    if job_ids:
-        jobs = db.query(Job).options(joinedload(Job.employer)).filter(Job.id.in_(job_ids)).all()
-        employers = {j.id: getattr(j, "employer", None) for j in jobs}
-
-    shaped = [_shape_entry(entry, employers, purpose) for entry in reranked]
-    split = split_present(shaped, purpose, more_offset, more_limit)
-
     return {
-        "job_recommendations": split["recommended"],
         "recommended": split["recommended"],
         "more_matches": split["more_matches"],
         "total": split["total"],
@@ -180,6 +131,26 @@ def _present(
         "more_limit": split["more_limit"],
         "purpose": purpose,
     }
+
+
+def _present(
+    applicant_id: int, db: Session, reranked: List[Dict], purpose: str,
+    more_offset: int = 0,
+    more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
+) -> Dict[str, Any]:
+    """Shape reranked entries into the API response contract.
+
+    The full shaped list is split into `recommended` (top slice) + paged
+    `more_matches`; callers page the remainder rather than receiving it twice.
+    """
+    job_ids = [e["job"].id for e in reranked]
+    employers: Dict[int, Optional[Employer]] = {}
+    if job_ids:
+        jobs = db.query(Job).options(joinedload(Job.employer)).filter(Job.id.in_(job_ids)).all()
+        employers = {j.id: getattr(j, "employer", None) for j in jobs}
+
+    shaped = [_shape_entry(entry, employers, purpose) for entry in reranked]
+    return _response(split_present(shaped, purpose, more_offset, more_limit), purpose)
 
 
 def request_recommendations_async(

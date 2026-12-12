@@ -25,14 +25,18 @@ def compute_location_match(applicant_loc: str | None, job) -> float:
     return 0.4
 
 
-def compute_experience_fit(experience_items: list, job) -> float:
-    """Calculate experience match score (0.0 to 1.0)."""
-    min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
-    if not experience_items:
-        return 1.0 if min_exp == 0.0 else 0.3
+def compute_experience_fit(experience_years: float, job) -> float:
+    """Calculate experience match score (0.0 to 1.0) from years, not entry count.
 
-    # Simple heuristic: treat each listed experience item as roughly 1 year
-    years = float(len(experience_items))
+    The caller supplies ``profile_view.effective_experience_years``: dated
+    duration when the resume has dates, one year per role otherwise. Counting
+    list entries treated a single six-year role as one year and four internships
+    as four years.
+    """
+    min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
+    years = max(0.0, float(experience_years or 0.0))
+    if years <= 0.0:
+        return 1.0 if min_exp == 0.0 else 0.3
     if years >= min_exp:
         return 1.0
     elif min_exp > 0.0:

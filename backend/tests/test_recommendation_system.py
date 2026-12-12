@@ -21,7 +21,7 @@ from app.recommendation.aggregator import (
     compute_academic_fit
 )
 from app.recommendation.embedder import Embedder, GeminiEmbeddingUnavailable
-from app.recommendation.ranking import run_pipeline_for_applicant_job, compute_recommendations
+from app.recommendation.ranking import run_pipeline_for_applicant_job
 from app.core.time import utcnow
 
 
@@ -214,10 +214,12 @@ def test_aggregator_details():
     assert compute_location_match("Delhi, India", job_onsite) == 1.0
     assert compute_location_match("Mumbai", job_onsite) == 0.4
     
-    # Experience
+    # Experience (years, not entry count)
     job_exp = MockJob(3, "Experienced Role", "", [], min_experience_years=3.0)
-    assert compute_experience_fit(["exp1", "exp2", "exp3"], job_exp) == 1.0
-    assert compute_experience_fit(["exp1"], job_exp) == 1.0/3.0
+    assert compute_experience_fit(3.0, job_exp) == 1.0
+    assert compute_experience_fit(6.0, job_exp) == 1.0
+    assert compute_experience_fit(1.0, job_exp) == pytest.approx(1.0 / 3.0)
+    assert compute_experience_fit(0.0, job_exp) == 0.3
     
     # Academic
     job_acad = MockJob(4, "Academic Role", "", [], min_cgpa=8.5)
@@ -237,9 +239,27 @@ def test_aggregator_details():
         personalization_multiplier=1.05
     )
     
-    assert 0.0 <= final_score <= 1.0
-    assert "tfidf_score" in breakdown
-    assert breakdown["embedding_fallback"] is False
+    # Pin the whole aggregation arithmetic, not just its range: a weight change
+    # must fail here instead of quietly shifting every display score.
+    assert final_score == pytest.approx(0.875056875)
+    assert breakdown == {
+        "tfidf_score": 0.8,
+        "semantic_skill_score": 0.9,
+        "combined_skill_score": 0.86,
+        "doc_similarity": 0.75,
+        "semantic_understanding": 0.805,
+        "location_score": 1.0,
+        "experience_fit": 1.0,
+        "academic_score": 0.8,
+        "interview_score": 0.85,
+        "interview_boost": 0.85,
+        "base_score": 0.877,
+        "opportunity_multiplier": 0.95,
+        "personalization_multiplier": 1.05,
+        "final_score": 0.875,
+        "embedding_fallback": False,
+        "embedding_fallback_reason": None,
+    }
 
 
 def test_academic_parse_error_never_beats_honest_data(caplog):
@@ -294,4 +314,5 @@ def test_fallback_aggregator_math():
     
     assert breakdown["embedding_fallback"] is True
     assert breakdown["semantic_understanding"] == 0.8  # equal to tfidf_score
-    assert final_score > 0.0
+    assert breakdown["final_score"] == 0.88
+    assert final_score == pytest.approx(0.88)

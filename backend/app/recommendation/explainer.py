@@ -2,7 +2,7 @@
 
 Single-provider LLM call (exactly once, tight timeout — no retries), then offline:
   1. Configured explanation primary   (single-shot adapter call, 6s timeout)
-  2. Offline  (pgvector cosine similarity on pre-computed applicant_embeddings vector)
+  2. Offline  (deterministic skill-string match; no provider, no database read)
 
 Defaults route to opencode (DeepSeek); swap via
 MODEL_EXPLAIN_PRIMARY_PROVIDER / MODEL_EXPLAIN_PRIMARY_NAME.
@@ -13,8 +13,6 @@ The provider is attempted at most once.
 import json
 import logging
 from typing import Optional, Tuple
-
-import numpy as np
 
 from ..core.llm_router import AdapterClientError, llm_router
 from ..resume import profile_view
@@ -56,8 +54,8 @@ Job posting:
 - Min Experience Required: {exp_years} years
 
 Score breakdown:
-- Technical Skills Fit: {breakdown.get('skills_score', 0.0)}
-- Experience Fit: {breakdown.get('experience_score', 0.0)}
+- Technical Skills Fit: {breakdown.get('combined_skill_score', breakdown.get('skills_score', 0.0))}
+- Experience Fit: {breakdown.get('experience_fit', breakdown.get('experience_score', 0.0))}
 - Location Fit: {breakdown.get('location_score', 0.0)}
 
 Speak directly to the candidate using "your" and "you". Write exactly 1 or 2 concise, encouraging sentences.
@@ -102,51 +100,20 @@ def _try_opencode_once(prompt: str) -> Optional[str]:
 
 
 # ---------------------------------------------------------------------------
-# pgvector-powered offline fallback
+# Offline fallback
 # ---------------------------------------------------------------------------
 
-def _cosine(v1: list, v2: list) -> float:
-    """Fast numpy cosine similarity."""
-    a = np.array(v1, dtype=float)
-    b = np.array(v2, dtype=float)
-    n1, n2 = np.linalg.norm(a), np.linalg.norm(b)
-    if n1 == 0.0 or n2 == 0.0:
-        return 0.0
-    return float(np.dot(a, b) / (n1 * n2))
-
-
 def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
-    """Build a semantic explanation using the pre-computed applicant embedding.
+    """Build an offline explanation from the skill overlap.
 
-    Uses the applicant's cached embedding context when available and falls
-    through to string-match. Fully offline — no embedding API calls.
+    Fully offline — no provider, no embedding call, and no database read: the stored
+    applicant vectors are a ranking cache, not explanation input. ``db`` is kept in the
+    signature because the caller has one.
     """
-    # Step 1: try to load pre-computed applicant embedding from DB
-    applicant_vector = None
-    if db is not None:
-        try:
-            from ..db import ApplicantEmbedding
-            row = (
-                db.query(ApplicantEmbedding)
-                .filter(ApplicantEmbedding.applicant_id == applicant.id)
-                .order_by(ApplicantEmbedding.updated_at.desc())
-                .first()
-            )
-            if row and row.embedding_vector is not None:
-                from .embedder import coerce_embedding_vector
-                applicant_vector = coerce_embedding_vector(row.embedding_vector)
-                if applicant_vector is not None:
-                    logger.info(
-                        f"Offline fallback using pgvector applicant embedding "
-                        f"(applicant_id={applicant.id}, dim={len(applicant_vector)})"
-                    )
-        except Exception as e:
-            logger.warning(f"Could not load applicant embedding from DB: {e}")
-
-    # Step 2: collect job skills
+    # Step 1: collect job skills
     job_skills = profile_view.skill_names(job.required_skills)
 
-    # Step 3: STRING MATCH path (offline — no embedding API calls).
+    # Step 2: STRING MATCH path (offline — no embedding API calls).
     # (The pre-cutover live-embedding semantic path required GEMINI_API_KEY
     # and was removed; string match is the deterministic offline fallback.)
 
@@ -183,13 +150,13 @@ def generate_explanation(applicant, job, breakdown, db=None) -> Tuple[Optional[s
     Execution order (fail-fast, no retries) follows the MODEL_EXPLAIN_*
     config slots (default: opencode only), then offline:
       1. Explanation primary    — single-shot adapter call
-      2. Offline — pgvector applicant embedding cosine match (no API calls)
+      2. Offline — deterministic skill-string match (no API calls, no DB read)
 
     Args:
         applicant: SQLAlchemy Applicant ORM object.
         job:       SQLAlchemy Job ORM object.
         breakdown: Score breakdown dict from aggregator.
-        db:        SQLAlchemy Session — passed to offline fallback for embedding lookup.
+        db:        SQLAlchemy Session, kept for the offline signature.
 
     Returns:
         (explanation_string, source_flag)
@@ -221,7 +188,7 @@ def generate_explanation(applicant, job, breakdown, db=None) -> Tuple[Optional[s
 def generate_employer_match_analysis(applicant, job, breakdown, db=None) -> dict:
     """Generate structured recruiter analysis. The LLM is tried EXACTLY ONCE.
 
-    Falls back immediately to pgvector-aware offline analysis if the LLM fails.
+    Falls back immediately to the offline skill-string analysis if the LLM fails.
     """
     candidate_skills = profile_view.skill_names(profile_view.skill_entries(applicant))
     candidate_skills_str = ", ".join(list(dict.fromkeys(candidate_skills))[:20])
@@ -242,8 +209,8 @@ Job posting:
 - Min Experience: {job.min_experience_years if job.min_experience_years is not None else 0} years
 
 Score breakdown:
-- Skills Score: {breakdown.get('skills_score', 0.0)}
-- Experience Fit: {breakdown.get('experience_score', 0.0) or breakdown.get('experience_fit', 0.0)}
+- Skills Score: {breakdown.get('combined_skill_score', breakdown.get('skills_score', 0.0))}
+- Experience Fit: {breakdown.get('experience_fit', breakdown.get('experience_score', 0.0))}
 
 Based on this, generate a JSON object with exactly two fields:
 1. "reasons": A 2-sentence AI-generated summary of why this candidate matches the job. Use "The candidate has..." perspective. 40-50 words.

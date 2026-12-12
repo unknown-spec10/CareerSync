@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, AlertTriangle } from 'lucide-react'
@@ -7,6 +7,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
+import { logApiFailure } from '../../../shared/utils/apiRetry'
 
 const MyLearningPathsPage = () => {
     const navigate = useNavigate()
@@ -15,11 +16,19 @@ const MyLearningPathsPage = () => {
     const [loadError, setLoadError] = useState('')
     const [deleteTarget, setDeleteTarget] = useState(null)
     const [deleting, setDeleting] = useState(false)
+    // A toast is deferred while a native <dialog> owns the top layer, so a
+    // failed delete has to speak inside the still-open confirm dialog.
+    const [deleteError, setDeleteError] = useState('')
     // One in-flight complete/restore per path: a second click used to send a
     // duplicate POST and a duplicate toast. The ref guards synchronously, the
     // Set drives the disabled buttons for the affected card only.
     const [pendingPathIds, setPendingPathIds] = useState(() => new Set())
     const pendingPathRef = useRef(new Set())
+    // The confirm dialog stays mounted while a delete is in flight, so three
+    // rapid confirms used to fire three POSTs (200/409/200) and log a
+    // console.error on the losers. A ref guards synchronously, exactly like
+    // the complete/restore guard above.
+    const deleteInFlightRef = useRef(false)
     const toast = useToast()
 
     useEffect(() => {
@@ -40,7 +49,7 @@ const MyLearningPathsPage = () => {
                         secureStorage.setItem('db_applicant_id', String(applicantId))
                     }
                 } catch (e) {
-                    console.error("Profile fetch failed", e)
+                    logApiFailure("Profile fetch failed", e)
                     // A failed profile read would otherwise fall through to the
                     // "no learning paths" empty state, which would be a lie.
                     setLoadError(getApiError(e, 'Unable to load your learning paths'))
@@ -55,7 +64,7 @@ const MyLearningPathsPage = () => {
             const response = await api.get(`/api/learning-paths/applicant/${applicantId}`)
             setPaths(Array.isArray(response.data) ? response.data : [])
         } catch (error) {
-            console.error('Error fetching paths:', error)
+            logApiFailure('Error fetching paths:', error)
             setLoadError(getApiError(error, 'Unable to load your learning paths'))
         } finally {
             setLoading(false)
@@ -72,7 +81,7 @@ const MyLearningPathsPage = () => {
             toast.success('Learning path marked as completed!')
             fetchPaths()
         } catch (err) {
-            console.error(err)
+            logApiFailure('Failed to complete path:', err)
             toast.error('Failed to complete path.')
         } finally {
             pendingPathRef.current.delete(pathId)
@@ -82,21 +91,27 @@ const MyLearningPathsPage = () => {
 
     const handleDeletePath = (e, pathId) => {
         e.stopPropagation()
+        setDeleteError('')
         setDeleteTarget(pathId)
     }
 
     const performDeletePath = async () => {
-        if (!deleteTarget) return
+        if (!deleteTarget || deleteInFlightRef.current) return
+        deleteInFlightRef.current = true
         setDeleting(true)
+        setDeleteError('')
         try {
             await api.post(`/api/learning-paths/${deleteTarget}/delete`)
             toast.success('Learning path moved to Trash.')
             fetchPaths()
             setDeleteTarget(null)
         } catch (err) {
-            console.error(err)
-            toast.error('Failed to delete path.')
+            logApiFailure('Failed to delete path:', err)
+            // Keep the dialog open: closing it would hide the only error surface
+            // a top-layer dialog leaves available.
+            setDeleteError(getApiError(err, 'Failed to delete path.'))
         } finally {
+            deleteInFlightRef.current = false
             setDeleting(false)
         }
     }
@@ -111,7 +126,7 @@ const MyLearningPathsPage = () => {
             toast.success('Learning path successfully restored!')
             fetchPaths()
         } catch (err) {
-            console.error(err)
+            logApiFailure('Failed to restore path:', err)
             toast.error('Failed to restore path.')
         } finally {
             pendingPathRef.current.delete(pathId)
@@ -127,8 +142,10 @@ const MyLearningPathsPage = () => {
         )
     }
 
-    const activePaths = paths.filter(p => !p.skill_gaps?.is_deleted)
-    const deletedPaths = paths.filter(p => p.skill_gaps?.is_deleted)
+    // Soft-delete bookkeeping is on the row (top-level), not inside `skill_gaps`:
+    // `skill_gaps` is the skill -> level map the card renders.
+    const activePaths = paths.filter(p => !p.is_deleted)
+    const deletedPaths = paths.filter(p => p.is_deleted)
 
     return (
         <div className="max-w-6xl mx-auto px-4 py-8">
@@ -184,8 +201,7 @@ const MyLearningPathsPage = () => {
                     {activePaths.map((path) => (
                         <div
                             key={path.id}
-                            onClick={() => navigate(`/dashboard/learning-path/${path.id}`)}
-                            className="surface-card surface-card-interactive cursor-pointer overflow-hidden group flex h-full flex-col justify-between"
+                            className="surface-card surface-card-interactive overflow-hidden group flex h-full flex-col justify-between"
                         >
                             <div className="p-6">
                                 <div className="flex justify-between items-center mb-4">
@@ -203,7 +219,12 @@ const MyLearningPathsPage = () => {
                                 </div>
 
                                 <h3 className="text-title text-ink mb-2 group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
-                                    Learning Path #{path.id}
+                                    <Link
+                                        to={`/dashboard/learning-path/${path.id}`}
+                                        className="hover:underline underline-offset-2"
+                                    >
+                                        Learning Path #{path.id}
+                                    </Link>
                                 </h3>
 
                                 {path.priority_skills && path.priority_skills.length > 0 && (
@@ -275,10 +296,17 @@ const MyLearningPathsPage = () => {
                     </h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         {deletedPaths.map((path) => {
-                            // Calculate remaining days
-                            const deletedAt = new Date(path.skill_gaps.deleted_at)
-                            const diffMs = deletedAt.getTime() + (30 * 24 * 60 * 60 * 1000) - Date.now()
-                            const remainingDays = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)))
+                            // Countdown from the row's `deleted_at`, not from JSON. A
+                            // legacy row whose stored date was unreadable keeps a NULL
+                            // column (the backend keeps the row); say so instead of
+                            // rendering "NaN days".
+                            const deletedAt = path.deleted_at ? new Date(path.deleted_at) : null
+                            const remainingDays = deletedAt && !Number.isNaN(deletedAt.getTime())
+                                ? Math.max(0, Math.ceil(
+                                    (deletedAt.getTime() + (30 * 24 * 60 * 60 * 1000) - Date.now())
+                                    / (1000 * 60 * 60 * 24)
+                                  ))
+                                : null
                             
                             return (
                                 <div 
@@ -289,7 +317,9 @@ const MyLearningPathsPage = () => {
                                         <h3 className="text-caption font-bold text-ink-subtle mb-1">Learning Path #{path.id}</h3>
                                         <p className="text-caption text-error font-semibold mb-4 flex items-center gap-1.5">
                                             <Clock className="w-3.5 h-3.5" />
-                                            Will be permanently deleted in {remainingDays} days
+                                            {remainingDays === null
+                                                ? 'No deletion date recorded; kept until the next cleanup'
+                                                : `Will be permanently deleted in ${remainingDays} days`}
                                         </p>
                                     </div>
                                     <div className="flex gap-2 border-t border-hairline pt-4 mt-2">
@@ -312,7 +342,16 @@ const MyLearningPathsPage = () => {
             <ConfirmDialog
                 isOpen={!!deleteTarget}
                 title="Delete this learning path?"
-                message="It will be permanently deleted in 30 days. You can restore it from the Trash section at any time before then."
+                message={(
+                    <>
+                        It will be permanently deleted in 30 days. You can restore it from the Trash section at any time before then.
+                        {deleteError && (
+                            <span role="alert" className="mt-3 block font-semibold text-error">
+                                {deleteError}
+                            </span>
+                        )}
+                    </>
+                )}
                 confirmLabel="Delete"
                 destructive
                 loading={deleting}

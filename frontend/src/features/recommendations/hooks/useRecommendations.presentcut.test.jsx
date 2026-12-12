@@ -32,7 +32,6 @@ function mockApi({ recommended, moreMatches, moreTotal }) {
       }
       return Promise.resolve({
         data: {
-          job_recommendations: [...recommended, ...moreMatches],
           recommended,
           more_matches: moreMatches,
           total: recommended.length + moreMatches.length,
@@ -86,10 +85,16 @@ describe('useRecommendations — presentation cut', () => {
     expect(Object.keys(result.current.recommendationDetailsByJobId).sort()).toEqual(['1', '11', '12', '2'])
   })
 
-  it('falls back to job_recommendations when the new keys are absent (backward compatible)', async () => {
+  it('ignores a legacy-only payload instead of consuming job_recommendations', async () => {
+    // The server no longer repeats the list under the retired key. A payload that
+    // still carried only that key must render nothing rather than be treated as
+    // the recommended top slice.
+    let resolveRecs
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { job_recommendations: [rec(1)] } })
+        return new Promise((resolve) => {
+          resolveRecs = resolve
+        })
       }
       if (url === '/api/student/profile') {
         return Promise.resolve({ data: { skills: [], personal_info: {} } })
@@ -104,11 +109,18 @@ describe('useRecommendations — presentation cut', () => {
     })
     const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
 
-    await waitFor(() => {
-      expect(result.current.rawRecommendations).toHaveLength(1)
+    // Resolve the payload explicitly: the profile enrichment read no longer
+    // brackets the recommendation read, so it cannot mark the pass as finished.
+    await waitFor(() => expect(resolveRecs).toBeTypeOf('function'))
+    await act(async () => {
+      resolveRecs({ data: { job_recommendations: [rec(1)] } })
     })
+
+    expect(result.current.rawRecommendations).toEqual([])
+    expect(result.current.total).toBe(0)
     expect(result.current.moreMatches).toEqual([])
     expect(result.current.hasMoreMatches).toBe(false)
+    expect(result.current.fetchError).toBeNull()
   })
 
   it('loads further more_matches pages with more_offset and appends them', async () => {
@@ -147,9 +159,12 @@ describe('useRecommendations — presentation cut', () => {
 
   it('requests the applicant once when no db_applicant_id is stored and reuses it', async () => {
     secureStorage.getItem.mockImplementation(() => null)
+    let resolveApplicant
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applicant') {
-        return Promise.resolve({ data: { id: 7, location_city: 'Kolkata' } })
+        return new Promise((resolve) => {
+          resolveApplicant = resolve
+        })
       }
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
@@ -165,12 +180,25 @@ describe('useRecommendations — presentation cut', () => {
 
     const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
 
+    await waitFor(() => expect(resolveApplicant).toBeTypeOf('function'))
+    // With no id stored, this read is the only way to address the cards: it is
+    // the one dependency they keep, so nothing is issued before it resolves.
+    expect(
+      api.get.mock.calls.some(([url]) => url.startsWith('/api/recommendations/'))
+    ).toBe(false)
+
+    await act(async () => {
+      resolveApplicant({ data: { id: 7, location_city: 'Kolkata' } })
+    })
+
     await waitFor(() => {
       expect(result.current.rawRecommendations).toHaveLength(1)
       expect(result.current.candidateCity).toBe('kolkata')
     })
     const applicantCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/applicant')
     expect(applicantCalls).toHaveLength(1)
+    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
+    expect(recCall[0]).toMatch(/^\/api\/recommendations\/7\?purpose=browse&t=\d+$/)
     expect(secureStorage.setItem).toHaveBeenCalledWith('db_applicant_id', '7')
   })
 
@@ -236,5 +264,130 @@ describe('useRecommendations — presentation cut', () => {
     // post-spend balance instead of the pre-spend copy it opened with.
     await waitFor(() => expect(result.current.creditsBalance).toBe(45))
     expect(balanceReads).toEqual([50, 45])
+  })
+
+  describe('request chain', () => {
+    // The profile read only feeds the card badges (skills/city) and the applicant
+    // read is enrichment once an id is stored, so with a stored id all three
+    // reads are in flight together: the cards pay one round trip, not three.
+    it('issues the applicant and profile reads before the recommendations read resolves', async () => {
+      let resolveApplicant
+      let resolveProfile
+      let resolveRecs
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applicant') {
+          return new Promise((resolve) => {
+            resolveApplicant = resolve
+          })
+        }
+        if (url === '/api/student/profile') {
+          return new Promise((resolve) => {
+            resolveProfile = resolve
+          })
+        }
+        if (url.startsWith('/api/recommendations/')) {
+          return new Promise((resolve) => {
+            resolveRecs = resolve
+          })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+      // Nothing has resolved yet, and all three reads are already issued: the
+      // profile does not follow the cards, and the stored id means the applicant
+      // read does not precede them either (the serial chain this replaces).
+      await waitFor(() => {
+        expect(resolveRecs).toBeTypeOf('function')
+        expect(resolveApplicant).toBeTypeOf('function')
+        expect(resolveProfile).toBeTypeOf('function')
+      })
+      expect(api.get).toHaveBeenCalledWith('/api/student/applicant')
+      expect(api.get).toHaveBeenCalledWith('/api/student/profile')
+
+      // Enrichment resolved while the cards were pending, so the badges are
+      // already populated when the cards land.
+      await act(async () => {
+        resolveApplicant({ data: { id: 7 } })
+        resolveProfile({
+          data: { skills: [{ name: 'React' }], personal_info: { location: 'Kolkata, India' } },
+        })
+      })
+      await waitFor(() => {
+        expect(result.current.candidateSkills).toEqual(['react'])
+        expect(result.current.candidateCity).toBe('kolkata')
+      })
+
+      await act(async () => {
+        resolveRecs({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+      })
+      expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1])
+    })
+
+    it('keeps the recommendations when only the profile enrichment read fails', async () => {
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applicant') {
+          return Promise.resolve({ data: { id: 7 } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.reject({ response: { status: 500, data: { detail: 'profile down' } } })
+        }
+        if (url.startsWith('/api/recommendations/')) {
+          return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+      await waitFor(() => {
+        expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1])
+      })
+      // Enrichment only: logged, never the page banner, and the cards stay.
+      expect(result.current.fetchError).toBeNull()
+      expect(result.current.candidateSkills).toEqual([])
+      expect(console.error).toHaveBeenCalledWith(
+        'Error fetching student profile details:',
+        expect.anything()
+      )
+    })
+
+    it('treats an applicant read failure with no stored id as the page-level error', async () => {
+      secureStorage.getItem.mockImplementation(() => null)
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applicant') {
+          return Promise.reject({
+            response: { status: 500, data: { detail: 'Applicant read failed' } },
+          })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url.startsWith('/api/recommendations/')) {
+          return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+      await waitFor(() => {
+        expect(result.current.fetchError).toBe('Applicant read failed')
+      })
+      // Without an id the cards cannot be addressed at all: no read is issued.
+      expect(
+        api.get.mock.calls.map(([url]) => url).some((url) => url.startsWith('/api/recommendations/'))
+      ).toBe(false)
+    })
   })
 })

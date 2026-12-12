@@ -1,7 +1,6 @@
 import logging
 import re
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
 
 from ...resume.profile_view import skill_names
 
@@ -26,6 +25,11 @@ class TfidfScorer:
         if not jobs:
             logger.warning("No jobs available to build TF-IDF corpus.")
             return
+
+        # Imported here, not at module scope: the router's module-level import
+        # graph reaches this scorer through `retrieval`, and scikit-learn is
+        # ~1.9 s of a cold start that only a generation request needs.
+        from sklearn.feature_extraction.text import TfidfVectorizer
 
         documents = []
         self.job_id_to_index = {}
