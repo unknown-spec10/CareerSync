@@ -224,10 +224,13 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_DB_BACKED: bool = True
-    # Number of trusted proxies between the client and the app. Cloud Run appends
-    # one hop; nginx in front of a local run appends one too. The rightmost
-    # untrusted X-Forwarded-For entry is the client address.
-    TRUSTED_PROXY_HOPS: int = 1
+    # Number of rightmost X-Forwarded-For entries appended by *our own*
+    # proxies (entries to strip before reading the client address). Cloud
+    # Run's front end appends the client IP itself as the rightmost entry, so
+    # for this profile the count is 0: the rightmost entry is the client, and
+    # any client-supplied prefix to its left is never selected. Raise it only
+    # behind an additional append-proxy (e.g. nginx adding its own entry).
+    TRUSTED_PROXY_HOPS: int = 0
 
     # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
     PG_POOL_SIZE: int = 3

@@ -263,8 +263,11 @@ def _client_ip(request: Request) -> str:
 
     ``request.client.host`` behind Cloud Run's front end is not reliably the
     visitor; keying limits on it can bucket every user together (or rate-limit
-    the proxy). A client can append entries on the left, so only the entries
-    added by our own trusted hops may be stripped from the right.
+    the proxy). A client can append entries on the left, so only entries added
+    by our own proxies may be stripped from the right: with the default
+    ``TRUSTED_PROXY_HOPS=0`` (Cloud Run's front end appends the client IP
+    itself as the rightmost entry) the rightmost entry wins and a spoofed
+    prefix is never selected.
     """
     forwarded = request.headers.get("x-forwarded-for") or ""
     parts = [part.strip() for part in forwarded.split(",") if part.strip()]

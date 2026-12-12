@@ -38,6 +38,14 @@ def test_single_forwarded_entry_is_the_client():
     assert _client_ip(_request({"x-forwarded-for": "203.0.113.9"})) == "203.0.113.9"
 
 
+def test_zero_hops_cloud_run_ingress_uses_rightmost_entry(monkeypatch):
+    """Cloud Run profile (default hops=0): GFE appends the real client IP as
+    the rightmost entry, so a client-supplied spoofed prefix must never win."""
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 0)
+    request = _request({"x-forwarded-for": "1.2.3.4, 203.0.113.9"})
+    assert _client_ip(request) == "203.0.113.9"
+
+
 def test_rightmost_untrusted_hop_wins(monkeypatch):
     monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 1)
     request = _request({"x-forwarded-for": "203.0.113.9, 198.51.100.4"})
