@@ -113,6 +113,17 @@ Violating one of these is a bug even if the feature appears to work.
 **Python** — relative imports inside `app`; type hints on every signature; 4-space indent,
 ~100 columns; no formatter is enforced, match the surrounding file.
 
+## Code Quality & Maintainability
+
+Write the simplest code that solves the problem cleanly. Before writing new helpers or components, search the codebase for an existing one you can reuse.
+
+- **Keep it simple:** Prefer flat control flow, early returns, and small focused functions. Do not add wrapper classes, factories, or abstractions for single-use logic.
+- **Avoid duplication, not clarity:** Reuse existing utilities instead of copy-pasting logic across files. Extract shared helpers when logic is genuinely repeated—do not create speculative abstractions for one-off code.
+- **Delete dead code:** Remove unused imports, variables, unreachable branches, obsolete helpers, and commented-out blocks in any file you touch. Do not leave legacy shims or unused fallbacks unless explicitly asked.
+- **No unnecessary `try/catch`:** Only catch errors at real boundaries where you can meaningfully recover, clean up resources, or translate them into a domain/API error. Never swallow errors, log-and-rethrow without adding value, or wrap internal logic that should fail loudly.
+- **Trust validated boundaries:** Skip redundant null checks, type checks, and fallback defaults for data already guaranteed by types, schemas, or upstream validation.
+- **Keep scope tight:** Leave files you touch cleaner than you found them, without sneaking in unrelated refactors outside the current task.
+
 ```python
 import json
 from typing import Optional, List, Dict
