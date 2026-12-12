@@ -158,7 +158,10 @@
     `_charge_for_path`, which owns the compensating action: if the spend fails it deletes the
     new row and raises `CreditChargeFailed`, and the route answers **402** with no path.
 15. The route returns only `{path_id, already_exists}`; the client then calls
-    `GET /api/learning-paths/{path_id}` for the full document.
+    `GET /api/learning-paths/{path_id}` for the full document. The debrief page first probes
+    `GET /api/learning-paths/by-session/{session_id}` (read-only; `{path_id}` for the active
+    path, `{path_id: null}` when none or trashed) so its CTA renders "Open" without ever
+    triggering a generation on page load.
 
 **What the frontend expects.** The debrief page needs `path_id` in the POST response to link
 to the path (an `already_exists` hit returns the same id with no second charge). `LearningPathPage` reads
@@ -174,7 +177,7 @@ applicant-scoped list, splits on the top-level `is_deleted`, shows `status`,
 from the top-level `deleted_at` client-side; it does not read the generated documents, which is
 why the list is summarised.
 
-**CRUD surface.** `GET /api/learning-paths/{path_id}` returns `LearningPathResponse` after
+**CRUD surface.** `GET /api/learning-paths/by-session/{session_id}` resolves the active path for a session (`{path_id}` or `{path_id: null}`; ownership via `get_owned_live_session`, trashed resolves to `null`) so the debrief CTA can render "Open" without generating. `GET /api/learning-paths/{path_id}` returns `LearningPathResponse` after
 matching `applicant_id`, and answers 404 once `learning_paths.is_deleted` is set — a trashed path
 cannot be opened until it is restored. The generate trigger is the one route that lifts that
 state: when the session's existing path is trashed, it restores the row and answers

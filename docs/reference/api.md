@@ -19,6 +19,7 @@ silently drift.
 |---|---|---|---|
 | `POST` | `/api/interview/generate-learning-path/{session_id}` | `trigger_generate_learning_path` | user |
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
+| `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
 | `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
@@ -156,4 +157,4 @@ silently drift.
 
 ---
 
-**76 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**77 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
