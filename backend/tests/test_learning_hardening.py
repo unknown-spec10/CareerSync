@@ -696,6 +696,90 @@ def test_regenerating_after_a_purge_never_delivers_a_free_path(env, monkeypatch)
     assert env["account"].current_credits == 40
 
 
+def test_a_spend_pointing_at_another_sessions_path_fails_fast_without_generating(
+    env, monkeypatch
+):
+    """Fail-fast purge guard: this session's spend key references a path that
+    belongs to a different session (row-id reuse after a replacement). The
+    charge-time guard used to discover this only after a full generation;
+    the request must now 409 before any LLM work runs."""
+    _offline(monkeypatch)
+    db = env["db"]
+    other_path = generator.LearningPath(
+        applicant_id=env["applicant"].id,
+        generated_from="interview",
+        source_session_id="00000000-0000-0000-0000-000000000000",
+        skill_gaps={},
+        status="active",
+        progress_percentage=0.0,
+    )
+    db.add(other_path)
+    db.flush()
+    db.add(CreditTransaction(
+        account_id=env["account"].id,
+        transaction_type="spend",
+        amount=-10,
+        balance_after=40,
+        activity_type="learning_path_generation",
+        reference_id=other_path.id,
+        description="prior spend keyed to this session",
+        idempotency_key=f"learning_path:{env['session'].id}",
+    ))
+    db.commit()
+
+    def _must_not_assemble(**_kwargs):
+        raise AssertionError("generation ran despite the mismatched prior spend")
+
+    monkeypatch.setattr(generator, "assemble_curriculum", _must_not_assemble)
+
+    response = _generate(env["client"], env["session"].id)
+
+    assert response.status_code == 409, response.text
+    assert "start a new interview" in response.json()["detail"].lower()
+    assert db.query(generator.LearningPath).count() == 1  # only the other session's row
+    assert len(_spends(db)) == 1  # the seeded prior spend; nothing new charged
+
+
+def test_by_session_probe_resolves_active_path_and_hides_trashed(env):
+    """The debrief page's read-only probe: none -> null, active -> its id,
+    trashed -> null (the trigger route restores it when chosen), unknown
+    session -> 404. The probe itself never generates or charges."""
+    db = env["db"]
+    session_id = env["session"].id
+
+    probe = env["client"].get(f"/api/learning-paths/by-session/{session_id}")
+    assert probe.status_code == 200, probe.text
+    assert probe.json() == {"path_id": None}
+
+    path = generator.LearningPath(
+        applicant_id=env["applicant"].id,
+        generated_from="interview",
+        source_session_id=str(session_id),
+        skill_gaps={},
+        status="active",
+        progress_percentage=0.0,
+    )
+    db.add(path)
+    db.commit()
+    db.refresh(path)
+
+    probe = env["client"].get(f"/api/learning-paths/by-session/{session_id}")
+    assert probe.status_code == 200, probe.text
+    assert probe.json() == {"path_id": path.id}
+
+    path.is_deleted = True
+    path.deleted_at = utcnow()
+    db.commit()
+
+    probe = env["client"].get(f"/api/learning-paths/by-session/{session_id}")
+    assert probe.status_code == 200, probe.text
+    assert probe.json() == {"path_id": None}
+
+    unknown = env["client"].get("/api/learning-paths/by-session/00000000-0000-0000-0000-000000000000")
+    assert unknown.status_code == 404, unknown.text
+    assert _spends(db) == []
+
+
 # ---------------------------------------------------------------------------
 # L5 — diagnose output is validated/bounded; provider failure falls back
 # ---------------------------------------------------------------------------

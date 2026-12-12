@@ -132,6 +132,32 @@ def get_learning_path_by_id(
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
 
+@router.get("/by-session/{session_id}")
+def get_learning_path_by_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user = Depends(require_role("student"))
+):
+    """Resolve the active path already generated for a session, if any.
+
+    Read-only probe for the debrief page so its CTA can render "Open" instead
+    of "Create" — and never trigger (or pay for) a generation on page load.
+    Ownership follows the trigger route: unknown session 404, another
+    student's session 403. A trashed path resolves to ``path_id: None``; the
+    trigger route restores it in place when the student chooses to create.
+    """
+    applicant = _get_applicant(current_user, db)
+    get_owned_live_session(session_id, applicant, db)
+    path = db.query(LearningPath).filter_by(
+        applicant_id=applicant.id,
+        generated_from="interview",
+        source_session_id=str(session_id),
+    ).first()
+    if path is None or is_deleted(path):
+        return {"path_id": None}
+    return {"path_id": path.id}
+
+
 @router.get("/applicant/{applicant_id}", response_model=List[LearningPathSummary])
 def get_learning_paths_by_applicant(
     applicant_id: int,

@@ -896,7 +896,12 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
             db.get(LearningPath, prior_spend.reference_id)
             if prior_spend.reference_id is not None else None
         )
-        if prior_path is None:
+        # Fail fast, before any LLM/YouTube work: a spend keyed to this session
+        # whose artefact is gone (hard purge) — or is not this session's path
+        # at all (row-id reuse after a replacement) — can never be charged
+        # again, which _charge_for_path would otherwise only discover after a
+        # full generation.
+        if prior_path is None or prior_path.source_session_id != str(session_id):
             raise PathPurgedError(_PURGED_PATH_MESSAGE)
 
     # 3. Check credit eligibility for a new generation
