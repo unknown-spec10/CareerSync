@@ -136,7 +136,24 @@ deploy_traffic_gated() {
   local revision canary_url status deep
 
   log "deploying ${service} without traffic (canary tag ${tag})"
-  gcloud run deploy "$service" --image "$image" --region "$REGION"     --no-traffic --tag "$tag" "$@" --quiet >/dev/null
+  # Cloud Run reads Docker Hub through mirror.gcr.io, which can answer "Image ... not found"
+  # for a tag Docker Hub is already serving (pull-through cache lag, minutes long). The image
+  # is not broken and rebuilding changes nothing, so retry the same reference instead: a
+  # failed attempt costs nothing because --no-traffic keeps the live revision serving.
+  local attempt=0 deploy_log="${OUT_DIR}/deploy.${service}.log"
+  while :; do
+    attempt=$((attempt + 1))
+    if gcloud run deploy "$service" --image "$image" --region "$REGION" --no-traffic --tag "$tag" "$@" --quiet >"$deploy_log" 2>&1; then
+      break
+    fi
+    if [ "$attempt" -ge 8 ] || ! grep -q "not found" "$deploy_log"; then
+      log "FAILED: ${service} could not deploy ${image} (attempt ${attempt})"
+      tail -20 "$deploy_log" >&2
+      return 1
+    fi
+    log "attempt ${attempt}: ${image} is not in Cloud Run's mirror yet; retrying in 90s"
+    sleep 90
+  done
 
   revision="$(gcloud run services describe "$service" --region "$REGION"     --format='value(status.latestCreatedRevisionName)')"
   log "waiting for ${revision} to become ready"
@@ -147,6 +164,11 @@ deploy_traffic_gated() {
   done
   [ "$status" = "True" ] || { log "FAILED: ${revision} never became ready"; return 1; }
 
+  # /health/deep exists on the API only: the SPA's catch-all answers that path
+  # with index.html, so probing it on the web service proves nothing either way.
+  probe_paths="/health"
+  [ "$service" = "$API_SERVICE" ] && probe_paths="/health /health/deep"
+
   canary_url=""
   for _ in $(seq 1 8); do
     canary_url="$(gcloud run services describe "$service" --region "$REGION" \
@@ -155,29 +177,31 @@ deploy_traffic_gated() {
     sleep 10
   done
   if [ -z "$canary_url" ]; then
-    log "WARN: tag ${tag} has no URL yet; cannot pre-check the canary"
+    # Without a canary URL there is no way to prove the new revision healthy
+    # before it serves users. Refuse the traffic shift; the old revision stays live.
+    log "FAILED: tag ${tag} has no URL; refusing to shift traffic without a canary pre-check"
+    return 1
   fi
-  if [ -n "$canary_url" ]; then
-    # The shallow probe must answer immediately; the deep probe exercises the database and
-    # the storage backend, which can take a few seconds after the revision reports Ready, so
-    # it is polled. Both are gating: a revision whose database or storage mount is broken
-    # looks perfectly healthy on /health alone.
-    for path in /health /health/deep; do
-      code="000"
-      attempts=1
-      [ "$path" = "/health/deep" ] && attempts=6
-      for attempt in $(seq 1 "$attempts"); do
-        code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
-        [ "$code" = "200" ] && break
-        [ "$attempt" -lt "$attempts" ] && sleep 10
-      done
-      log "canary ${path} -> ${code}"
-      if [ "$code" != "200" ]; then
-        log "FAILED: ${revision} unhealthy at ${canary_url}${path}; leaving traffic on the old revision"
-        return 1
-      fi
+
+  # The shallow probe must answer immediately; the deep probe exercises the database and
+  # the storage backend, which can take a few seconds after the revision reports Ready, so
+  # it is polled. Both are gating: a revision whose database or storage mount is broken
+  # looks perfectly healthy on /health alone.
+  for path in $probe_paths; do
+    code="000"
+    attempts=1
+    [ "$path" = "/health/deep" ] && attempts=6
+    for attempt in $(seq 1 "$attempts"); do
+      code="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${canary_url}${path}" || echo 000)"
+      [ "$code" = "200" ] && break
+      [ "$attempt" -lt "$attempts" ] && sleep 10
     done
-  fi
+    log "canary ${path} -> ${code}"
+    if [ "$code" != "200" ]; then
+      log "FAILED: ${revision} unhealthy at ${canary_url}${path}; leaving traffic on the old revision"
+      return 1
+    fi
+  done
 
   prev="$(gcloud run services describe "$service" --region "$REGION" \
     --format='value(status.traffic[?percent==`100`].revisionName)' 2>/dev/null | head -1)"
@@ -185,22 +209,33 @@ deploy_traffic_gated() {
   gcloud run services update-traffic "$service" --region "$REGION" --to-latest --quiet >/dev/null
 
   # Verify through the public URL: a revision can be Ready and still fail to
-  # serve (bad entrypoint, missing secret). Roll back instead of leaving it live.
+  # serve (bad entrypoint, missing secret), and /health alone cannot see a
+  # broken database or storage mount. Both probes are gating after the shift;
+  # a non-200 rolls traffic back to the revision that was serving before it.
   service_url="$(gcloud run services describe "$service" --region "$REGION" \
     --format='value(status.url)' 2>/dev/null || true)"
-  live="000"
-  for _ in $(seq 1 12); do
-    live="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${service_url}/health" || echo 000)"
-    [ "$live" = "200" ] && break
-    sleep 10
+  for path in $probe_paths; do
+    live="000"
+    attempts=3
+    [ "$path" = "/health/deep" ] && attempts=12
+    for attempt in $(seq 1 "$attempts"); do
+      live="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "${service_url}${path}" || echo 000)"
+      [ "$live" = "200" ] && break
+      [ "$attempt" -lt "$attempts" ] && sleep 10
+    done
+    log "${revision} ${path} after shift -> ${live}"
+    if [ "$live" != "200" ]; then
+      if [ -n "$prev" ] && [ "$prev" != "$revision" ]; then
+        log "FAILED: ${revision} serving ${live} at ${path} after shift — rolling back to ${prev}"
+        gcloud run services update-traffic "$service" --region "$REGION" \
+          --to-revisions "${prev}=100" --quiet >/dev/null
+      else
+        log "FAILED: ${revision} serving ${live} at ${path} after shift; no previous revision to roll back to"
+      fi
+      return 1
+    fi
   done
-  if [ "$live" != "200" ] && [ -n "$prev" ] && [ "$prev" != "$revision" ]; then
-    log "FAILED: ${revision} serving ${live} after shift — rolling back to ${prev}"
-    gcloud run services update-traffic "$service" --region "$REGION" \
-      --to-revisions "${prev}=100" --quiet >/dev/null
-    return 1
-  fi
-  log "${revision} live (${live})"
+  log "${revision} live"
   gcloud run services update-traffic "$service" --region "$REGION" --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
 }
 

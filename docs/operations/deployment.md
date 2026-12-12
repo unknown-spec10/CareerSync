@@ -41,7 +41,7 @@ reuses the existing ones on every run.
 npm run lint            # eslint --max-warnings 0, includes the feedback guard rules
 npm test                # includes src/test/uiFeedback.test.js (duplicate-channel + dead-error-state guard)
 npm run audit:feedback  # static: double-report / duplicate-toast / dead-error-state must be 0
-npm run audit:failures  # browser: every route under 500 + aborted network; duplicated and
+npm run audit:failures  # browser: every route under 500, aborted network and 401; duplicated and
                         # empty-while-failing must be 0, no blank render, no page errors
 npm run build           # chunk list
 ```
@@ -65,13 +65,19 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 4. **API deploy** — `gcloud run deploy --no-traffic --tag api<stamp>` with `--cpu 1
    --memory 2Gi --concurrency 8 --timeout 900 --min-instances 0 --max-instances 1`, the env
    file, and nine secrets from Secret Manager.
-5. **Gate** — waits up to 5 minutes for the revision to report `Ready`, then waits up to 80 s
-   for the tagged canary URL. `/health` must answer 200 immediately; `/health/deep` is polled up
-   to six times, 10 s apart. If either probe never answers 200, the shift is abandoned and the
-   old revision keeps serving.
+5. **Gate** — the container entrypoint restores the replica, runs `alembic_bootstrap`, and
+   starts uvicorn; a migration failure aborts the revision before it listens. The script waits
+   up to 5 minutes for the revision to report `Ready`, then up to 80 s for the tagged canary
+   URL. **No canary URL is a hard failure**: the script refuses to shift traffic when it
+   cannot pre-check the revision. `/health` must answer 200 immediately; the API's
+   `/health/deep` is polled up to six times, 10 s apart and checks the database, storage,
+   `alembic_version` at head, and the SQLite WAL. If either probe never answers 200, the
+   shift is abandoned and the old revision keeps serving. The SPA has only `/health`: its
+   catch-all would answer any deep path with `index.html`.
 6. **Shift and verify** — `update-traffic --to-latest`, then poll the public URL for `/health`
-   → 200 (up to 2 minutes). If it does not answer, the script shifts traffic back to the
-   previous revision explicitly.
+   → 200, plus `/health/deep` → 200 on the API (up to 2 minutes for the deep probe). A
+   non-200 on either probe shifts traffic back to the previous revision explicitly; the
+   script exits non-zero rather than leaving a broken revision live.
 7. **Web image** — builds with `--build-arg VITE_API_URL=<api url>`, pushes to Artifact
    Registry, and deploys through the same gate.
 8. **Follow-up revision** — if either service URL changed, the API is updated once more so
@@ -80,6 +86,14 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 Traffic is gated because Cloud Run keeps the previous revision alive during the rollout. With
 SQLite behind Litestream, two live revisions mean two restores and two replication
 generations, so a broken revision must be found *before* it serves a single request.
+
+## Logs
+
+The API emits one JSON object per line on stdout (`core/logging_config.py`): `timestamp`,
+`severity`, `logger`, `message`, `request_id`, `user_id`, and request fields (`method`, `path`,
+`status`, `duration_ms`). Uvicorn's plain-text access log is disabled (`--no-access-log`), so a
+request produces exactly one structured access line. The entrypoint and Alembic use the same
+JSON format. Headers, bodies and query strings are never logged.
 
 ## Configuration and secrets
 
@@ -111,8 +125,10 @@ The demo overrides written into the env file on every deploy:
 The API is a **single-instance** service by necessity (`--max-instances 1`). The database is a
 SQLite file in `/tmp`:
 
-- `backend/docker-entrypoint.py` loads secrets, restores the replica from Cloud Storage, and
-  probes the storage backend before starting uvicorn.
+- `backend/docker-entrypoint.py` loads secrets, restores the replica from Cloud Storage,
+  write-probes the local storage path, and brings the schema to the Alembic head before
+  starting uvicorn. A replica without `alembic_version` is converged once and stamped at
+  `0001`, then upgraded through the later revisions.
 - Litestream streams the WAL to `gs://careersync-demo-uploads/sqlite` and restores on cold
   start, so the demo survives a recycle with an RPO of roughly a second.
 - Anything written that is not in the replica — a signup, an upload record, a credit spend —
@@ -157,22 +173,20 @@ as it stood before the newer one wrote to it. Anything created after that point 
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' <api url>/health        # expect 200
-curl -s <api url>/health/deep | jq '.checks'                     # expect database.ok and storage.ok
+curl -s <api url>/health/deep | jq '.checks'                     # expect database/storage/schema/sqlite ok
 curl -s <api url>/ | jq '.status'                                # expect "online"
 ```
 
-`/health/deep` is cached for 30 seconds and answers 503 when the database or storage is
-broken. **Both probes gate the traffic shift:** `/health` must answer 200 immediately, and
-`/health/deep` is polled up to six times, 10 s apart; a revision that never answers 200 on
-either is rejected and traffic stays on the old revision. The post-shift check still uses
-`/health` only, so a deep failure that appears after the shift is a manual rollback.
+`/health/deep` is cached for 30 seconds and answers 503 when the database, storage, schema
+head or SQLite WAL/free-space probe is broken. **Both probes gate the traffic shift:**
+`/health` must answer 200 immediately, and `/health/deep` is polled up to six times, 10 s
+apart; a revision that never answers 200 on either is rejected and traffic stays on the old
+revision. The post-shift check probes the same paths again (`/health` three attempts,
+`/health/deep` twelve, 10 s apart) and shifts traffic back to the previous revision on a
+non-200, so a deep failure that appears after the shift is rolled back automatically.
 
 ## Known gaps
 
-- If Cloud Run has not published a tagged canary URL within the 8 × 10 s window, the script logs
-  `WARN: tag … has no URL yet; cannot pre-check the canary` and shifts traffic without probing
-  either endpoint. The post-shift check is `/health` only, so a database- or storage-only
-  failure can still be promoted in that window.
 - There is no CI: `deploy/cloudrun/deploy.sh` is run by a person, from a workstation, with a local `.env`.
 - `deploy/docker/build-and-push.sh` and `.ps1` are a legacy Docker Hub helper for the API
   image; they are not part of the Cloud Run flow.

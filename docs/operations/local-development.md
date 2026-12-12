@@ -39,17 +39,18 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 ```
 
-Add these two lines to the repository-root `.env`:
+A `.env` copied from `.env.example` already carries the demo profile:
 
 ```dotenv
 DB_BACKEND=sqlite
-SQLITE_PATH=data/local.db
+SQLITE_PATH=./data/local.db
 ```
 
-`DB_BACKEND` defaults to `postgres` (`backend/app/config.py`) and this checkout's `.env`
-carries the Postgres block (`PG_HOST` through `PG_DSN`), so without the override the app is
-configured against Postgres, not the SQLite file. Then copy the baked seed, which holds 17
-users and 20 jobs, and set a password you know on two of those accounts:
+`DB_BACKEND` defaults to `postgres` (`backend/app/config.py`), so an older `.env` that
+predates the template — or one carrying only the Postgres block (`PG_HOST` through `PG_DSN`)
+— is configured against Postgres, not the SQLite file until those two lines are added. Then
+copy the baked seed, which holds 16 users and 20 jobs, and set a password you know on two of
+those accounts:
 
 ```powershell
 Copy-Item data\demo.db data\local.db
@@ -188,12 +189,12 @@ reuses the existing container, which is the one case where `/tmp` survives.
 - **The default backend is Postgres.** A venv run without `DB_BACKEND=sqlite` is configured
   against whatever `PG_*`/`PG_DSN` the `.env` names. Check the startup log line that reports the
   resolved backend before assuming you are on SQLite.
-- **`.env` beats your shell.** `backend/app/config.py` loads it with `override=True`, so an
-  exported `DB_BACKEND` loses to a value written in the file. Put local overrides in `.env`.
+- **Your shell beats `.env`.** `backend/app/config.py` loads `.env` with `override=False` and
+  skips it entirely on Cloud Run/Render, so an exported `DB_BACKEND` wins. Put durable local
+  settings in `.env`; use the shell for one-off overrides.
 - **`init_db.py` is destructive on Postgres.** It prints a `DESTRUCTIVE` banner, drops the
-  `public` schema, recreates it and creates tables. On SQLite the schema drop fails with a
-  warning and only `create_all` runs, which is why it looks harmless here. The banner also
-  recommends a migration workflow this fork does not have.
+  `public` schema, recreates it, and then runs the Alembic bootstrap. On SQLite the schema drop
+  fails with a warning; the bootstrap still brings the file to head.
 - **`seed_demo_db.py` is not a local seeder.** It copies a slice out of a reachable Postgres
   (needs `psycopg2`, refuses unless `DB_BACKEND=sqlite`), appends rows without clearing the
   target, and rewrites job timestamps so the board looks live. Point it at a fresh file.

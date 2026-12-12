@@ -37,7 +37,7 @@ python -m app.db.alembic_bootstrap       # once per database; the container entr
 uvicorn app.main:app --reload --port 8000
 
 $env:DB_BACKEND="sqlite"; $env:SQLITE_PATH="data/demo.db"; python scripts/seed_demo_db.py
-python scripts/set_demo_password.py data/demo.db "your-password"   # positional args, no flags
+python -m scripts.set_demo_password data/demo.db "your-password"   # positional args, no flags
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 

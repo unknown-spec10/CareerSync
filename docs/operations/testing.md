@@ -13,9 +13,11 @@ check; if they were not run, nothing was verified.
   `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
   locally, 3.11 in the image.
 - **Frontend.** `npm install` in `frontend/`.
-- **No pytest configuration file.** Nothing under `backend/` configures collection, so pytest
-  defaults apply: files named `test_*.py`. `backend/tests/__init__.py` makes the directory a
-  package, which is what puts `backend/` on `sys.path` so `import app` works.
+- **`backend/pytest.ini` is the single test configuration.** It sets `testpaths = tests`,
+  `addopts = -ra --strict-markers`, the asyncio mode and loop scope, and `filterwarnings` (see
+  [Backend test configuration](#backend-test-configuration)). Collection is by filename,
+  `test_*.py`. `backend/tests/__init__.py` makes the directory a package, which is what puts
+  `backend/` on `sys.path` so `import app` works.
 
 ## What runs
 
@@ -32,13 +34,13 @@ npm test
 
 | Variable | Effect | Needed |
 |---|---|---|
-| `CI_SKIP_DB_VALIDATION=true` | swaps the Postgres engine for an in-memory SQLite stub and skips the Postgres DSN check at import | yes — without it DB-backed suites fail at import or query a real database |
+| `CI_SKIP_DB_VALIDATION=true` | swaps the Postgres engine for an in-memory SQLite stub, skips the Postgres DSN check at import, and skips the startup `alembic_version`/head verification | yes — without it DB-backed suites fail at import, query a real database, or refuse to start against the test stub |
 | `SECRET_KEY` (32+ chars) | JWT signing key | yes for stable tokens; without it `backend/app/auth.py` signs with a per-process ephemeral key |
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
-Last full measurement in the pinned venv on 2026-12-10 (Python 3.12.4,
-`backend/requirements-dev.txt`) was **1122 passed, 1 skipped**, exit 0 — one full run,
-158 s (wall clock moves with the ONNX model cache and machine load). Re-measure before
+Last full measurement in the pinned venv on 2026-12-12 (Python 3.12.4,
+`backend/requirements-dev.txt`) was **1125 passed, 1 skipped**, exit 0 — one full run
+(wall clock moves with the ONNX model cache and machine load). Re-measure before
 quoting a number. Order-dependent failures used to appear in the threaded
 interview tests: two worker sessions shared one StaticPool connection, and one closing could
 roll back the other's `User`/`Applicant` lookup. Both suites now use file-backed SQLite
@@ -62,7 +64,9 @@ quoting.
 
 ## Backend suites
 
-70 suite files (excluding the live-key `test_api.py`), all in `backend/tests/`. Adding
+About 124 files (123 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
+excluded from the run); the exact count changes as regressions are added and should not be
+quoted without re-collecting. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
 `app.interview` package initialiser imported the learning router back — so single-module runs
 were unreliable until that cycle was removed; `pytest tests/test_learning_path.py` alone now
@@ -89,20 +93,21 @@ collects and passes.
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
 | `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |
-| `test_local_embedder.py` | MiniLM ONNX encoder: 384 dimensions, determinism, cache, stale-dimension invalidation, parity vectors |
+| `test_local_embedder.py` | MiniLM ONNX encoder: 384 dimensions, determinism, cache, stale-dimension invalidation, parity vectors; applicant cache variants (`document` / `_skills`) with one writer, variant-scoped reads, and no explainer vector read |
 | `test_model_agnostic_swap.py` | Changing the `MODEL_*` slots changes provider and model with no code edit |
 | `test_oauth_routes.py` | Google login and callback stay bound to their handlers; the resolver helper is not a route |
 | `test_offline_fallback.py` | Rule-based parse of sample text with no LLM and no network |
 | `test_parse_state_machine.py` | Accepted / pending-review / retry thresholds in the parse state machine |
 | `test_parsing.py` | Text and numeric extraction, CGPA normalization, skill mapping, golden parser bars |
-| `test_present_cut.py` | `recommended` versus `more_matches` response split, and its pagination |
+| `test_present_cut.py` | `recommended` versus `more_matches` response split, its pagination, the payload contract (no duplicated full list) and the `MAX_PERSISTED_RECOMMENDATIONS` cap |
 | `test_rate_limiter_db.py` | Limiter public API, behaviour with the database unavailable, module singletons |
 | `test_reco_calib.py` | Recompute replaces stale recommendation rows; the fixed display-score curve is monotonic, cross-run stable, and never forces the top entry to 100 |
 | `test_credit_attempt_charge.py` | Charge-before-work: spend on entry, refund on `Exception` and `BaseException`, `reserved`/`committed`/`released` settlement, the offline reconciler, and the route's own worker session |
 | `test_recommendation_real_db.py` | The whole pipeline against real SQL: seeded in-memory database, no mocked session, so a wrong column, join or visibility filter fails; the apply-time per-job writer leaves the cooldown clock alone and uses the display scale |
 | `test_recommendation_fallback.py` | Offline explanation and employer analysis when the LLM fails; fallback flags persisted |
 | `test_recommendation_system.py` | Scorer math (TF-IDF, semantic, document, personalization, temporal) and aggregation |
-| `test_retrieval_rerank.py` | Retrieval filters, top-k bound, diversity cap, gap signals, the `purpose` contract |
+| `test_retrieval_rerank.py` | Retrieval filters (including the duration-based experience gate), top-k bound, diversity cap, gap signals, the `purpose` contract, jobs-only persistence, and one-explanation-per-entry |
+| `test_review_queue.py` | One owner and one path for the unrecognised-skills queue: upsert/`seen_count`, parser-persistence integration, curator reads the same table |
 | `test_storage.py` | Local storage lifecycle, plus the GCS backend against a mocked client |
 
 ### TestClient regression (HTTP surface, dependencies overridden)
@@ -124,9 +129,14 @@ collects and passes.
 | `test_media_avatar.py` | `GET /api/media/avatar/{user_id}` without a token: stored bytes or placeholder with a public cache policy, unknown user 404, a row pointing at a resume or another user's key never streamed, the signed redirect's own cache header, and the authenticated request still working |
 | `test_profile_picture.py` | Avatar upload size and extension rules, and deletion |
 | `test_profile_update.py` | `PATCH /api/auth/profile` persists name, phone and location |
-| `test_secfix_regression.py` | Static-file traversal, HMAC fail-closed, executable rejected as an avatar |
-| `test_security_followups.py` | JWT revocation after a password change or reset, and the stamped timestamp |
+| `test_profile_text_roundtrip.py` | Profile text is stored raw (no HTML-escaping on write): special characters round-trip through `GET /api/auth/me` without `&lt;`/`&amp;`, a literal script tag is rejected with **400** before any field (including location) is written, location persists on the applicant row, and length/control-character normalisation still applies |
+| `test_resume_parse_source.py` | Resume parse input: the metadata.json pointer beats a stale file in the same directory, the legacy fallback takes the newest non-marksheet file, and `POST /parse/{applicant_id}` answers `429` on the sixth call in 300 s |
+| `test_live_adapters.py` | Live downstream adapters: debrief weak skills/missing concepts, live interview score skipping unscored sessions |
+| `test_secfix_regression.py` | Static-file traversal and executable-avatar rejection |
+| `test_security_followups.py` | JWT revocation after a password change or reset, the stamped timestamp, and Google OAuth state bound to its HttpOnly nonce cookie (missing/mismatched/replayed state → 400, no exchange) |
 | `test_security_perimeter.py` | Authentication plus ownership on applicant, parse, recommendation and admin routes |
+| `test_upload_lifecycle.py` | The upload service through `POST /api/upload/resume`: an accepted duplicate answers `duplicate` with no second `uploads` row, identical bytes from another applicant are stored, a marksheet rides along, and a broken storage client keeps the historical 500. Also pins the loop contract (sha256/resume/marksheet writes in a worker thread; duplicate check and DB writes on the request thread) and the trust boundary: renamed executables, DOCX zip bombs and invalid UTF-8 are rejected before storage, and a new-filename re-upload deletes the superseded object |
+| `test_upload_dos_guard.py` | Text-resume DoS guard at the HTTP gate: a 4 MB `.txt` answers **400** with no `uploads` row, no stored bytes and no queued parse; the cap counts decoded characters (30,000 accepted, 30,001 refused, multi-byte accepted), an oversized marksheet rejects the whole request, and an explicit re-parse of a legacy oversized stored file answers **413** on both async and inline paths |
 
 ### Feature (service logic against the database)
 
@@ -202,8 +212,8 @@ collects and passes.
   marker is an error rather than a skip.
 - `filterwarnings` **errors** on the two deprecations that are a one-file fix (pydantic class
   `Config`, FastAPI `on_event`), so they cannot come back; it ignores the Python 3.12 `utcnow`
-  deprecation with a comment naming the 119-call-site follow-up, and ignores SQLAlchemy's
-  third-party bulk-DELETE `SAWarning`.
+  deprecation for the single remaining `utcfromtimestamp()` call in `app/auth.py`, and ignores
+  SQLAlchemy's third-party bulk-DELETE `SAWarning`.
 - A full run reports **0 warnings** (it reported ~3,810 before this file existed).
 
 ## End-to-end smoke
@@ -229,9 +239,9 @@ A catch that is deliberately console-only must say why in place:
 } catch (err) { // silent-ok: best-effort teardown, nothing user-visible
 ```
 
-The auditor counts an unmarked console-only catch as a finding. The 17 marked catches are cleanup
-(media readers, streams), local-storage fallbacks, or optional enrichment whose absence does not
-change what the page claims.
+The auditor counts an unmarked console-only catch as a finding. The 15 marked catches in
+application source are cleanup (media readers, streams), local-storage fallbacks, or optional
+enrichment whose absence does not change what the page claims.
 
 ## Frontend suites
 
@@ -249,30 +259,31 @@ sequentially on this host. The 30-second `testTimeout`/`hookTimeout` in
 move as coverage is added and as the machine is loaded — re-run `npm test` to confirm rather
 than quoting the last number. Coverage is shared utilities (`api.test.js` pins the axios instance: bearer
 header, FormData content type, 401 redirect; `apiError.test.js` pins the one-string error contract;
-`logout.test.js` pins that logout clears memory, session mirror and header) and every routed
+`logout.test.js` pins that logout clears memory, session mirror and header; `queries.test.js` pins
+the shared reads' normalisation and the one-entry/one-request behaviour of `useCachedQuery`) and every routed
 surface — login, register, forgot/reset password, email verification, dashboard, jobs + job details,
 applications, credits + transactions + upgrade, resume results, learning paths, learning path,
 profile, admin users/jobs/dashboard, interview pages, AI Guru — plus the components
 and hooks that drive them (`Modal`/`ConfirmDialog`, toast, the live interview
 workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
-`useRecommendations`). The dialog hook test reproduces the
+`useRecommendations`). `src/shared/hooks/useDialog.test.jsx` reproduces the
 StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
-and a genuine Esc/backdrop dismissal still reaches the owner. A static read-owner test is the
+and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
 guard that keeps `GET /api/student/applications/jobs` to its one owner,
 `src/shared/api/readSseLines.test.js` pins the one SSE reader (a frame or a multi-byte character split
-across chunks, the flushed tail, cancellation), an accessibility-controls test is the guard for
+across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
 the controls a screen reader could not reach — the auth outcome banners, the password-visibility
 toggle names, the interview controls and the learning-path actions — and
-A shell-chunk test is the static guard that keeps framer-motion out of the entry chunk:
+`src/test/shellChunk.test.js` is the static guard that keeps framer-motion out of the entry chunk:
 it follows the static imports from `src/app/App.jsx` and allows only the `MotionConfig` config
 export, so a new eager importer of the animation runtime fails the suite instead of quietly growing
 the first download.
 
 `npm run lint` is part of the same gate and runs with `--max-warnings 0`. It enforces
 `no-unused-vars`, `no-undef`, `react/jsx-no-undef` and `react-hooks/exhaustive-deps` as errors (plus
-the `no-restricted-syntax` surface ban). A deliberately-omitted hook dependency needs a one-line
-`// eslint-disable-next-line react-hooks/exhaustive-deps -- <reason>`; there are 11 such comments,
-each justified in place.
+the `no-restricted-syntax` surface ban). No `eslint-disable` comment remains in `src/`: the hooks
+were fixed instead of suppressed, so a deliberately-omitted hook dependency now needs a one-line
+`// eslint-disable-next-line react-hooks/exhaustive-deps -- <reason>` and will be the first one.
 
 Browser smoke (`npm run test:e2e`) runs `frontend/e2e/` through Playwright against an
 already-running app: `E2E_BASE_URL` overrides the default `http://127.0.0.1:3000`, and each
@@ -312,8 +323,8 @@ not mount under jsdom, and animation is not what is under test).
 The rule for feature tests is to mock the HTTP boundary, not component internals:
 `vi.mock('../../../shared/api/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))`,
 then assert the endpoint, method and body the user action produced. The relative path must
-match the test file's depth. Seventeen files follow it; assertions are on rendered state and
-on the mocked calls.
+match the test file's depth. Thirty-three files mock `shared/api/api`; assertions are on rendered
+state and on the mocked calls.
 
 ## Adding a test
 

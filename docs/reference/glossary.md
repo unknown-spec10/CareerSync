@@ -41,7 +41,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **ATS scorecard** | The resume-quality view returned by `/api/student/resume/scorecard`, computed by `backend/app/resume/ats_scorer.py`. |
 | **Canonical skill** | A row in `canonical_skills`: the normalised form a free-text skill maps to. |
 | **Skill taxonomy** | The JSON vocabulary the parser matches against; built and backfilled by `backend/scripts/build_skill_taxonomy.py`. |
-| **Unrecognised skills queue** | `unrecognized_skills_review.jsonl` — append-only curation feed for skills the taxonomy does not know. |
+| **Unrecognised skills queue** | `unrecognized_skills_queue` — durable curation feed for skills the taxonomy does not know, keyed by the normalized skill with a `seen_count`. Written by `backend/app/resume/review_queue.py` from the persistence layer (the offline parser never touches the database). |
 | **Semantic match** | Cosine similarity between MiniLM embeddings. `SemanticMatcher` exists and works, but the parse path does not call it — normalisation is the rapidfuzz pass only. |
 
 ## Jobs
@@ -58,11 +58,12 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 |---|---|
 | **Retrieval** | TF-IDF candidate selection over active jobs. Bounds the scoring work. |
 | **Ranking** | Scorer passes plus aggregation over the retrieved set only. |
-| **Reranking** | Diversity cap, freshness boost, interview blend, explanations, persistence. |
-| **Purpose** | Which weighting profile to use: `jobs` (default), `skill_gaps` (blends missing-skill signal, 0.7 rank / 0.3 gap), `digest` (rank order only, no freshness boost). `browse` is an accepted alias for `jobs`. |
-| **Cooldown** | 24 hours during which recommendations are served from storage instead of recomputed. |
-| **Refresh bypass** | Spending credits to recompute inside the cooldown. |
-| **Embedding** | A MiniLM vector. Stored as JSON in the SQLite demo, because SQLite has no vector type. |
+| **Reranking** | Diversity cap, gap blend, explanations, persistence. Recency is already in the ranking score, so there is no second freshness term. |
+| **Purpose** | Which weighting profile to use: `jobs` (default), `skill_gaps` (blends missing-skill signal, 0.7 rank / 0.3 gap), `digest` (rank order only, truncated to 5, served in memory). `browse` is an accepted alias for `jobs`. Only `jobs` persists. |
+| **Cooldown** | 24 hours during which recommendations are served from storage instead of recomputed; the clock is the last full `jobs` run. |
+| **Refresh bypass** | Spending credits to recompute inside the cooldown. The spend is a recoverable reservation until the run settles. |
+| **Display score** | The persisted 0–100 value from the fixed curve in `scoring.py`, not a per-run rescale. |
+| **Embedding** | A MiniLM vector. Stored as JSON in the SQLite demo, because SQLite has no vector type. The cache key includes the encoder identity, so a model swap is a miss. |
 
 ## Credits
 

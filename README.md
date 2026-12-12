@@ -52,6 +52,10 @@ python -m app.db.alembic_bootstrap   # once per database; the container entrypoi
 uvicorn app.main:app --reload --port 8000
 ```
 
+The seeded rows live in `backend/data/demo.db`; copy it to your `SQLITE_PATH` before the
+bootstrap if you want the demo data rather than an empty schema (the full walkthrough is
+[docs/operations/local-development.md](docs/operations/local-development.md)).
+
 Frontend (separate terminal):
 
 ```powershell
@@ -71,12 +75,12 @@ Useful database commands (run from `backend/`):
 $env:DB_BACKEND="sqlite"; $env:SQLITE_PATH="data/demo.db"; python scripts/seed_demo_db.py
 
 # Set a known password on the first student and the admin in that file
-python scripts/set_demo_password.py data/demo.db "your-password"
+python -m scripts.set_demo_password data/demo.db "your-password"
 ```
 
-`scripts/init_db.py` is destructive on Postgres — it drops the `public` schema and recreates
-the tables. On the SQLite demo target it only runs `create_all`, which does not drop existing
-tables, so it is a no-op on an already-populated file. Dev-only either way.
+`scripts/init_db.py` is destructive on Postgres — it drops the `public` schema, enables
+pgvector, then runs the Alembic bootstrap. On the SQLite demo target the schema drop fails with
+a warning and the bootstrap still brings the file to head. Dev-only either way.
 
 ### Health
 

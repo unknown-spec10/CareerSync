@@ -1,35 +1,35 @@
 # Backend
 
-> The FastAPI package: how it is assembled, where a request lands, and the conventions a
-> change has to follow.
-> Source of truth: `backend/app/main.py`, `backend/app/routers/deps.py`,
-> `backend/app/db/base.py`, `backend/app/config.py`.
+> Scope: the FastAPI package — how it is assembled, where a request lands, and the
+> conventions a change has to follow.
+> Source of truth: `backend/app/main.py`, `backend/app/api_deps.py`,
+> `backend/app/routers/deps.py`, `backend/app/db/base.py`, `backend/app/config.py`.
 
 ## Responsibilities
 
-`backend/app/` exposes one HTTP API and owns all business logic. Resumes are parsed
+`backend/app/` exposes one HTTP API and owns every persisted rule. Resumes are parsed
 offline, jobs are matched and scored, interviews are generated and evaluated, and credits
-gate the expensive paths. The frontend is a client of this API and holds no business rules
-of its own.
+gate the expensive paths. The frontend reads this API; it derives presentation state (the
+trash countdown, the six-card journey cap) but writes nothing that outlives the page.
 
 ## File map
 
 | Path | Role |
 |---|---|
-| `backend/app/main.py` | Composition root: app, CORS, cache headers, startup/shutdown, `/health` and `/health/deep`. Registers 13 routers. |
-| `backend/app/config.py` | `Settings` (pydantic-settings), DB URL building, `IS_SUPABASE`, `CREDIT_CONFIG`, `INTERVIEW_CONFIG_V2`, `AI_INPUT_CONFIG`. Every tunable lives here. |
+| `backend/app/main.py` | Composition root: app, CORS, cache headers, `lifespan` startup, 13 routers, and the health surface (`/`, `/health`, `/health/deep`, plus the `/api/*` aliases). |
+| `backend/app/config.py` | `Settings` (pydantic-settings, env-read), DB URL building, `IS_SUPABASE`, `CREDIT_CONFIG`, `INTERVIEW_CONFIG_V2`, `AI_INPUT_CONFIG`. Env-facing knobs live here; behaviour constants (scoring, acceptance bars, retrieval bounds) live beside their readers — see [configuration.md](../operations/configuration.md). |
 | `backend/app/auth.py` | Password hashing, JWT creation/decoding, `get_current_user`, `require_role`, token revocation on password change. |
 | `backend/app/api_deps.py` | The only `get_db` (session factory) and `_get_applicant`. Both feature packages import these from here; session ownership helpers live with their feature (`live_interview/common.py::get_owned_live_session`, used by `learning/router.py`). |
 | `backend/app/schemas.py` | Shared Pydantic request/response models and `UserRole`. |
-| `backend/app/routers/` | One module per domain, plus `deps.py` for shared helpers and `auth/` as a package with one router per flow. |
-| `backend/app/core/` | `llm_router`, `credit_service`, `rate_limiter`, `storage`, `minilm_onnx`, `semantic_matching`, `interfaces`. |
-| `backend/app/db/` | Models split by domain (`core`, `jobs`, `credits`, `interview`, `resume_models`, `rate_limit`), `base.py` for dialect differences, `helpers.py` for engine/session. |
+| `backend/app/routers/` | One module per domain, plus `deps.py` for shared helpers and `auth/` as a package with one router per flow. `deps.py` owns `validate_env` (including the Cloud Run storage/async guards), `_client_ip` (trusted-proxy X-Forwarded-For parsing), `rate_limit` (IP for unauthenticated routes, user id for authenticated ones), `resolve_applicant`, `authorize_applicant_access` and the `security_attempts` code lockout (5 failures / 900 s). |
+| `backend/app/core/` | Cross-cutting services: `llm_router` (provider routing), `llm_budget` (durable daily call ceiling), `logging_config` (JSON logs + request/user context), `credit_service` (the two charge helpers — see the credits invariant), `rate_limiter` (DB-backed AI limiter), `storage`, `minilm_onnx` / `semantic_matching` (vector and semantic scoring), `time.py` (`utcnow`, the single time source), `interfaces`. |
+| `backend/app/db/` | Models split by domain (`core`, `jobs`, `credits`, `interview`, `resume_models`, `rate_limit`), `base.py` for dialect selection, `helpers.py` for engine/session/pragmas and schema verification, `schema_version.py` for the expected head, `alembic_bootstrap.py` for the one-time legacy convergence, and `active_job_criteria`. A new model must be imported in `db/__init__.py` and captured in an Alembic revision. |
 | `backend/app/resume/` | The offline parser, `profile_view.py` (the single accessor for the parsed record), `uploads.py` (the shared parse-persistence path) and `signals.py` (shared detection constants). See [resume-pipeline.md](resume-pipeline.md). |
 | `backend/app/recommendation/` | Retrieval, scorers, aggregation, reranking, and `persistence.py` (the explanation-repair and interview-score reads). See [recommendations.md](recommendations.md). |
 | `backend/app/live_interview/` | Live interview engine: deterministic machine, Notepad state, turn/copilot SSE, poll-driven debrief. See [interview.md](interview.md). |
 | `backend/app/learning/` | Learning-path orchestration and CRUD, with discovery (`discovery.py`) and prompts (`prompts.py`) split out. See [learning-paths.md](learning-paths.md). |
-| `backend/app/tasks/` | `dispatch.py` schedules the parse as an in-process FastAPI `BackgroundTask`. There is no external queue. |
-| `backend/app/background_tasks.py` | In-process jobs: the job-expiry sweep, plus the synchronous `expand_unrecognized_skills()` that the offline curation script calls. |
+| `backend/app/tasks/` | `dispatch.py` queues the parse as an in-process FastAPI `BackgroundTask`, **only when `ASYNC_PARSE_ENABLED` is true**. The demo sets it false and parses inside the request ([serverless-decisions.md](serverless-decisions.md)). There is no external queue. |
+| `backend/app/background_tasks.py` | Startup sweeps: the job-expiry sweep, the learning-path legacy-bookkeeping normaliser and 30-day purge, plus the synchronous `expand_unrecognized_skills()` that the offline curation script calls. |
 | `backend/app/admin_seed.py` | Idempotent admin bootstrap from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. |
 | `backend/app/email_verification.py` | Codes, SMTP delivery over STARTTLS, code TTLs. |
 | `backend/app/embedding_tasks.py` | The parse-completion task (`parse_resume_task`: persist, embedding, recommendations) plus embedding/index helpers used by scripts and backfills. |
@@ -50,12 +50,15 @@ of its own.
    employer only applicants who applied to one of their jobs (while `employer_scoped=True`).
    Authentication alone is not authorisation.
 4. **Handler.** Validate, load with `joinedload` where relations are read, delegate to the
-   domain package, write once, return a Pydantic model.
-5. **Failure.** Raise `HTTPException` with an explicit status: 401 auth, 403 ownership,
-   402 insufficient credits, 409 state conflict, 429 throttled. Auth refusals also carry a stable
-   `code` (`backend/app/routers/auth/refusals.py`) so clients branch on the token, never on the
-   prose: `invalid_credentials` (401), `account_deactivated` / `email_not_verified` (403),
-   `login_method_mismatch` (400), and the `oauth_*` family for the Google callback/exchange.
+   domain package, write once, return the declared response model (a few handlers return a
+   plain dict).
+5. **Failure.** Raise `HTTPException` with an explicit status: 401 auth, 402 insufficient
+   credits, 403 ownership, 409 state conflict, 429 throttled. Two exceptions are real: the
+   recommendation cooldown answers 400, and `oauth_account_unavailable` is 401 while the rest
+   of the `oauth_*` family is 400. Auth refusals also carry a stable `code`
+   (`backend/app/routers/auth/refusals.py`) so clients branch on the token, never on the
+   prose. `/api/auth/verify-email` is registered but always answers 410; verification happens
+   through `/api/auth/verify-code` — that is deliberate, do not enable it.
 
 ## Routers
 
@@ -74,7 +77,7 @@ static routes are registered on `app` directly rather than in a router: `/`, `/h
 | `routers/applications.py` | `/api` | Apply to a job. |
 | `routers/recommendations.py` | `/api` | Cooldown, bypass spend, orchestration. |
 | `routers/credits.py` | `/api/credits` | Balance, transactions, premium toggle. |
-| `routers/admin.py` | `/api/admin` | Users, jobs moderation, credits, audit log, overview. |
+| `routers/admin.py` | `/api/admin` | Users, jobs moderation, credits, audit log, config, overview. |
 | `routers/media.py` | `/api/media` | Avatar proxy with its own `Cache-Control`. |
 | `routers/misc.py` | `/static` | Static file serving for stored assets. |
 | `live_interview/sessions.py` | `/api/live-interview` | Lifecycle endpoints (problems, create/start, events, execute, poll-driven debrief). |
@@ -107,9 +110,17 @@ never runs DDL.
 
 ## Conventions
 
-- **Relative imports** inside the package (`from ..routers.deps import get_db`).
+`AGENTS.md` is the working agreement; this list is the package-specific shape of it.
+
+- **Relative imports** inside the package (`from ..api_deps import get_db`).
 - **Type hints** on every signature; `Optional[X]`, `List[X]`, `Dict[str, Any]`.
-- **Tunables** go in `backend/app/config.py`, never inline in a handler.
+- **Tunables**: env-facing knobs are `Settings` fields in `backend/app/config.py` (documented
+  in [configuration.md](../operations/configuration.md)); behaviour constants stay beside
+  their readers — scoring in `recommendation/aggregator.py` and `reranking.py`, acceptance
+  bars in `resume/rule_parser.py`, retrieval bounds in `recommendation/retrieval.py`.
+- **Transactions**: services `flush()`, the route owns the commit. Compose a credit spend with
+  the writes around it through `commit_credits()`, and never commit mid-handler before work
+  that can fail.
 - **Relations** are preloaded with `joinedload`; an N+1 in a list endpoint is a regression.
 - **One write per request** where possible; credit spends are conditional updates, not
   read-modify-write.
@@ -132,6 +143,9 @@ not `Settings` fields — no environment variable changes them. The full setting
 [configuration.md](../operations/configuration.md).
 
 ## Contracts and invariants
+
+`AGENTS.md` lists the eight non-negotiables; the two that decide where work may be put are
+repeated here because this page is the composition root's contract.
 
 | Invariant | Why it matters |
 |---|---|
@@ -164,3 +178,16 @@ not `Settings` fields — no environment variable changes them. The full setting
 | Change auth behaviour | `backend/app/auth.py` for token rules, `backend/app/routers/deps.py` for ownership |
 | Change credits | `backend/app/core/credit_service.py`; see the credits invariant |
 | Change a shared service | `backend/app/core/` |
+
+### Verify
+
+- Endpoint or route change: `python scripts/docs_guard.py --write` **then**
+  `pytest tests/test_docs.py -q` — the guard regenerates [api.md](../reference/api.md), and the
+  test proves it matches.
+- Backend change: `$env:CI_SKIP_DB_VALIDATION="true"`, `$env:SECRET_KEY="<32+ chars>"`, then
+  `pytest tests/ -q --ignore=tests/test_api.py`.
+- Schema change: reseed, boot once so the shims run, then exercise the affected suite.
+- Suite list and what each file protects: [testing.md](../operations/testing.md).
+
+See also [overview.md](overview.md) for the whole system and
+[serverless-decisions.md](serverless-decisions.md) for the runtime rules this page relies on.

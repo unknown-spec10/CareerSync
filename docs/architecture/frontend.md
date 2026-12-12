@@ -33,15 +33,16 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/utils/authToken.js` | In-memory JWT holder, sessionStorage as restore mirror |
 | `frontend/src/shared/utils/secureStorage.js` | base64 sessionStorage store, legacy migration, 8 h session window |
 | `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping |
-| `frontend/src/shared/utils/sanitize.js` | `safeUrlTransform` for markdown links, email validation |
+| `frontend/src/shared/utils/sanitize.js` | Email validation (`sanitizeEmail`) |
 | `frontend/src/shared/hooks/useToast.js` | Toast queue (success/error/warning/info) |
-| `frontend/src/shared/hooks/useCachedQuery.js` | Server-state cache: `useCachedQuery(key, fetcher, { ttlMs })`, `invalidate(key)`, `clearQueryCache()`, plus the `CACHE_KEYS` registry (the only place the keys and TTLs are defined). One entry per key with in-flight de-duplication, so a mutation on one page updates the persistent shell. Currently owns `credits` (30 s TTL) and `user` (5 min). |
+| `frontend/src/shared/hooks/useCachedQuery.js` | Server-state cache: `useCachedQuery(key, fetcher, { ttlMs })`, `invalidate(key)`, `clearQueryCache()`, plus the `CACHE_KEYS` registry (the only place the keys and TTLs are defined). One entry per key with in-flight de-duplication, so a mutation on one page updates the persistent shell. Currently owns `credits` (30 s TTL), `user` (5 min) and `applications` (60 s; only the student's own writes change the list and each invalidates it, so the TTL is a backstop for another tab/device). |
+| `frontend/src/shared/api/queries.js` | The three shared reads — `loadCurrentUser`, `loadCredits`, `loadApplications` — each resolving a defined value and routing failures through one `readFailure` policy. `loadApplications` is the **only** caller of `GET /api/student/applications/jobs` and normalises `Array \| {applications} \| {jobs}` to an array; `src/test/applicationReadOwner.test.js` fails the suite if any other non-test source names the URL. |
 | `frontend/src/shared/hooks/useTheme.js` | Theme preference (`system`/`light`/`dark`): `.dark` class, `<meta name="color-scheme">`, localStorage, cross-tab sync |
-| `frontend/src/shared/hooks/useDialog.js` | Opens a native `<dialog>` with `showModal()`, maps `close` back to React, light-dismiss fallback |
+| `frontend/src/shared/hooks/useDialog.js` | Opens a native `<dialog>` with `showModal()`, maps `close` back to React, light-dismiss fallback. The `close` handler ignores an event delivered while the element is open: under StrictMode the teardown's `close()` queues an event that arrives after the effects re-open the dialog, which used to dismiss the Job Details dialog on its own; a real Esc/backdrop dismissal still reaches the owner |
 | `frontend/src/shared/hooks/useDocumentTitle.js` | Sets the per-route `document.title` (`"<Page> · CareerSync AI"`) |
 | `frontend/src/shared/utils/logout.js` | The single logout path: memory token, session mirror and axios header |
 | `frontend/src/shared/components/ProtectedRoute.jsx` | Auth, expiry and role gate |
-| `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, notifications, logout |
+| `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, notifications (derived from the shared `applications` read; no private fetch), logout |
 | `frontend/src/shared/components/ErrorBoundary.jsx` | The only class component; catches render errors |
 | `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region) |
 | `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx` | The two status/empty primitives: `StatusBadge` (`variant` admin/lane/compact × five tones) and `EmptyState` (icon/title/description/action). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
@@ -50,10 +51,10 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `audio/` (TTS adapter) |
 | `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
 | `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read and owns the status write (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
-| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component (the job-description renderer): it parses `###`/`##` headings, `**bold**`, `- ` list items and blank-line paragraphs into React elements, and every other construct — links, images, code fences, tables, raw HTML — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
+| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `###`/`##` headings, `**bold**`, `- ` list items and blank-line paragraphs into React elements, and every other construct — links, images, code fences, tables, raw HTML — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
 | `frontend/src/test/setup.js` | Vitest setup: jest-dom, framer-motion passthrough, browser API stubs |
-| `frontend/vite.config.mjs` | Dev server, API base resolution, env injection |
-| `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias |
+| `frontend/vite.config.mjs`, `frontend/vendorChunks.mjs` | Dev server, API base resolution, env injection, and the vendor chunk split (the rules live in `vendorChunks.mjs` so they can be unit-tested) |
+| `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias. Vitest is pinned to 3.x while the app builds on Vite 5 (`^5.1.4`): Vitest 4 requires Vite ≥6 internally, which would install a second, nested Vite 8 beside the app's Vite 5. The full suite was verified green on both majors (470 tests, Dec 2026); 3.x is the coherent pairing until the app's Vite major moves, at which point Vitest 4 should be restored with it |
 | `frontend/Dockerfile`, `frontend/nginx.conf` | Build-time API base, SPA fallback, CSP origin |
 
 Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboard`, `interview`,
@@ -69,7 +70,9 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    `<meta name="color-scheme">`, which themes everything the browser paints itself (scrollbars,
    form controls, pickers). `index.html` carries the same meta plus a tiny pre-paint script so a
    stored override never flashes the wrong scheme, and `index.css` maps the meta back onto the CSS
-   `color-scheme` property (author CSS beats the meta's presentational hint).
+   `color-scheme` property (author CSS beats the meta's presentational hint). `MotionConfig` is the
+   config-only export (≈0.6 kB gzip): the shell itself animates in CSS, so the `motion.*` runtime
+   stays out of the entry chunk. See [Performance](#performance).
 2. **Auth warm-up** — a mount effect runs `secureStorage.migrateFromLocalStorage()` (moves legacy
    `localStorage` token/user/`db_applicant_id` into the session store) and seeds
    `api.defaults.headers.common['Authorization']` from `getAuthToken()` so the first request after a
@@ -89,16 +92,23 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
 5. **Admin routes** — `/admin/dashboard`, `/admin/users`, `/admin/jobs` plus `/admin/*`, which
    redirects to `/admin/dashboard`. `/dashboard` renders `DashboardRouter`, which reads the stored
    user and navigates to `getDashboardPath(user.role)` (`/student/dashboard` or `/admin/dashboard`),
-   clearing the session if the stored user is unusable.
+   clearing the session if the stored user is unusable. A signed-in role this demo has no portal for
+   (`employer`) resolves to **`/no-portal`**: login, the guard and `DashboardRouter` all use
+   `getDashboardPath`, and the page states that no employer portal exists and offers sign-out and the
+   public job board. It is authenticated but role-agnostic, and renders inside the normal `<main>`,
+   not the dashboard shell.
 6. **Shell choice** — `isDashboardPath` is true for `/student*`, `/admin*`, `/dashboard*`,
    `/results*`, and for `/jobs` / `/job/*` when a user is stored; those render inside
    `DashboardLayout`. Auth screens hide the `Navbar`; the `Footer` only appears outside the dashboard.
 7. **Gating** — `frontend/src/shared/components/ProtectedRoute.jsx` checks, in order:
    `checkSessionValidity()` (an 8 h `login_time` window), presence of token and user, JWT `exp`
    decoded from the payload, and role membership. Failure redirects to `/login` or to the user's own
-   dashboard; while checking it renders `LoadingTransition`.
+   dashboard; a role with no portal resolves to `/no-portal` (never a student route its guard would
+   reject and leave blank); while checking it renders `LoadingTransition`.
 8. **Layout data** — `DashboardLayout` builds role-specific nav (7 student links, 3 admin links),
-   fetches `GET /api/credits/balance` for students and re-polls it every 30 s for the wallet, derives
+   reads the student wallet from the shared `credits` cache entry (`GET /api/credits/balance` through
+   `loadCredits`; see item 23 — there is no timer poll: a credit mutation invalidates the key and a
+   hidden tab revalidates it once when it becomes visible), derives
    notifications client-side (welcome, low credits, application count), and logs out by clearing
    storage and deleting the axios default header.
 9. **Base URL** — `API_BASE_URL` in `frontend/src/shared/api/api.js` is
@@ -111,7 +121,10 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
 11. **401 handling** — the response interceptor first preserves an interview URL in
     `sessionStorage['post_login_redirect']` (read by `frontend/src/features/auth/pages/LoginPage.jsx`
     after login), then clears the token and session store and hard-redirects to `/login` unless
-    already on `/login` or `/register`. 404, 429 and 5xx are logged only.
+    already on `/login` or `/register`. **One 401 is not a session expiry:** a 401 from
+    `PATCH /api/auth/change-password` is the form's wrong-current-password check (the backend answers
+    **400**; the interceptor keeps an older backend's 401 from signing the user out), so the form
+    shows it inline and the session stays. 404, 429 and 5xx are logged only.
 12. **Retries** — `makeRetryable(api, {maxRetries: 3, retryableStatuses: [408, 429, 500, 502, 503,
     504]})` from `frontend/src/shared/utils/apiRetry.js` retries with a 1 s → 10 s exponential delay,
     guarded by a `_retry` flag and a network-error code list.
@@ -153,12 +166,15 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     Both reads carry an `AbortController` plus a generation guard keyed on the job id, so a late
     response for a job the user has already left cannot overwrite the current one.
 19. **Toasts** — `useToast` returns the queue plus `success/error/warning/info`; the page that owns the
-    hook must render `<ToastContainer toasts={...} removeToast={...} />`, which is why
-    `SkillGapModal` renders its own. Toasts default to 3 s and dismiss on a timer or the close button;
-    the timer pauses while focus is inside a toast. The stack is one `popover="manual"` element
-    (top layer, no light dismiss) wrapped in an always-present live region, with `ariaNotify()` used
-    where the browser has it. The stack is not shown while a modal `<dialog>` is open: queued toasts
-    appear when the dialog closes, so a toast never stacks over a dialog the user is reading.
+    hook must render `<ToastContainer toasts={...} removeToast={...} />`. Toasts default to 3 s and
+    dismiss on a timer or the close button; the timer pauses while focus is inside a toast. The stack
+    is one `popover="manual"` element (top layer, no light dismiss) wrapped in an always-present live
+    region, with `ariaNotify()` used where the browser has it. The stack is not shown while a modal
+    `<dialog>` is open: queued toasts appear when the dialog closes, so a toast never stacks over a
+    dialog the user is reading. A component that owns its own queue *and* lives inside a dialog must
+    not report there — the container would be deferred by the open dialog and unmounted with it.
+    `SkillGapModal` therefore renders the paid "Build learning pathway" success and failure inline in
+    its dialog body (`role="status"` / `role="alert"`) instead of raising a toast.
 20. **Overlays** — every blocking overlay is a native `<dialog>` opened with `showModal()`, via
     `useDialog`: `Modal` (and therefore `ConfirmDialog`, the job-detail dialog, the resume-upload
     dialog, the AI-refresh dialog, the skill-gap analysis dialog and the learning-path video
@@ -192,7 +208,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     (`credits`, `user`, `applications`) — that is how the header wallet and the upgrade page used to
     disagree, and how a status write used to leave the layout bell and the job board's Applied badges
     stale. The applications list has one owner: `loadApplications` in `shared/api/queries.js`, pinned
-    by a static read-owner test; every consumer (layout bell, job board, job details,
+    by `src/test/applicationReadOwner.test.js`; every consumer (layout bell, job board, job details,
     dashboard, My Applications) reads it through the cache and the apply/status writes invalidate it.
     An apply invalidates it on every outcome, not only on success: a duplicate answers **409**, so the
     rejected apply re-reads the shared list, and if that re-read also fails the job stays marked
@@ -231,9 +247,11 @@ otherwise. These rules are enforced by review, and several are covered by tests.
 - **One channel per failure — never both.** When the surface can show the failure inline (a load
   banner, a form alert, a dialog's own error area), that is the only channel: no toast with the same
   text. A toast is used only when there is no inline surface (fire-and-forget actions, validation
-  inside a drawer form, background refresh, success confirmation). Toasts never appear over an open
-  modal: `ToastContainer` defers them until the dialog closes. Both rules are covered by tests
-  (`AdminUsersPage`, `LoginPage`) that assert the message renders **exactly once**.
+  inside a drawer form, background refresh, success confirmation). Toasts are deferred while a
+  native `<dialog>` is open and their timer starts on mount, so a failure inside a dialog must use
+  an inline `role="alert"` in that dialog (paid bypass, learning-path delete, admin credit adjust)
+  — never a toast, and never closing the modal on error. Both rules are covered by tests
+  (`AdminUsersPage`, `BypassModal`, `LoginPage`) that assert the message renders **exactly once**.
 - **Never infer a positive judgement from missing data.** A missing ATS score renders an em dash,
   not a default score; a failed skill-gap summary says so instead of claiming proficiency.
 - **Vendor and model names stay out of the DOM.** Provider names belong in logs and docs, not in
@@ -268,17 +286,22 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 
 1. **One channel per failure.** If the surface can show the failure inline (banner, form alert, dialog
    error area), that is the only channel — no toast with the same text. A toast is used only when there
-   is no inline surface. Toasts de-duplicate identical text and never appear over an open modal.
+   is no inline surface. A dialog's own action reports inside the dialog (`role="alert"` for failure,
+   `role="status"` for success), because a toast is deferred while the dialog is open and lost when it
+   unmounts. Toasts de-duplicate identical text and never appear over an open modal.
 2. **An error state must be rendered.** A `useState` error value that is written but never read is a
    defect (the `dead-error-state` rule): the user sees a screen with no explanation.
 3. **A failed read is never an empty state.** Empty states ("No applications yet", "No sessions",
-   zeroed counters) render only after a *successful* empty response; while a read has failed the error
-   card is the only body content.
+   zeroed counters) render only after a *successful* empty response. While the *first* read has failed
+   the error card is the only body content; a failed *re-read* renders its `role="alert"` banner above
+   the last successful value, which stays on screen — blanking a rendered board would throw away data
+   the user already had. Retry refetches in place in both cases.
 4. **`role="alert"` on every inline error**, with the backend detail and a Retry action.
 5. **Distinguish "not found" from "could not load".** A 404 renders a not-found screen; a network or
    5xx failure renders an error screen with Retry. A server outage must never read as a missing record.
 6. **Do not navigate away on a load failure.** The user stays on the page with a Retry; only auth
-   failures (401) redirect.
+   failures (401) redirect. A wrong current password on the change-password form is a form error,
+   not an auth failure: the route answers 400 and the form renders it inline.
 7. **A console-only catch must justify itself.** `// silent-ok: <reason>` inside the catch is the
    only way to acknowledge one; the guard fails the build on an unmarked bare `console.*` catch. The
    marker is for teardown, local-storage fallbacks and optional enrichment — never for a read whose
@@ -292,6 +315,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - The JWT is read through `frontend/src/shared/utils/authToken.js`. `secureStorage` is base64, not
   encryption, and sessionStorage is the restore mirror — not a security boundary.
 - 401 handling is centralised: no page implements its own logout-and-redirect.
+- **Avatars render from a public URL.** `profile_picture_url` is the absolute
+  `GET /api/media/avatar/{user_id}` URL and goes straight into an `<img src>` (`DashboardLayout`,
+  `ProfileHeader`), which cannot send the bearer header — so that one route is unauthenticated and
+  publicly cacheable. It only resolves `avatars/<user_id>/…` keys and returns an SVG placeholder
+  when nothing is stored; every other storage read (resumes, `/static/`) stays authenticated.
 - Hooks return result objects, never throw; components translate them into toasts or inline states.
 - Tests mock `frontend/src/shared/api/api.js`; a test that mocks a hook or a component is testing a
   different contract and is called out below.
@@ -354,9 +382,9 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   gzip), against 114 kB raw for the runtime. Entry chunk before → after: **408.93 kB raw / 129.61 kB
   gzip → 295.10 kB raw / 92.49 kB gzip** (−27.8% raw). The mobile menu stays mounted and closes by
   collapsing its grid row, so both directions animate; `inert` keeps the closed panel out of the tab
-  order. A shell-chunk test walks the static import graph from `App.jsx` and
+  order. `frontend/src/test/shellChunk.test.js` walks the static import graph from `App.jsx` and
   fails if any framer-motion export other than `MotionConfig` becomes reachable from the entry.
-- **Vendor code sits in long-lived chunks.** the vendor-chunk map (wired into
+- **Vendor code sits in long-lived chunks.** `frontend/vendorChunks.mjs` (wired into
   `vite.config.mjs` as `build.rollupOptions.output.manualChunks`) splits `react` + `react-dom` +
   `scheduler` into `vendor-react` (**142.22 kB raw / 45.57 kB gzip**), `react-router` +
   `react-router-dom` + `@remix-run` into `vendor-router` (**21.57 / 8.03**) and `axios` into
@@ -365,7 +393,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   the entry alone; the vendor URLs stay in the browser cache. `framer-motion` is deliberately not a
   manual chunk — the entry imports `MotionConfig`, so chunking the package would make the whole
   ~110 kB runtime an eager dependency — and Lucide is left to Rollup's per-icon shared chunks, which
-  keep the admin-only icons out of the shell. An assets test pins both exclusions.
+  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins both exclusions.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
@@ -381,7 +409,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   one-year `immutable` one.
 - **Job descriptions do not load a markdown engine.** The seeded descriptions use only `###`/`##`
   headings, `**bold**`, `- ` list items and blank-line paragraphs, so
-  The job-description renderer renders exactly that as React elements
+  `frontend/src/features/jobs/components/JobDescription.jsx` renders exactly that as React elements
   (no HTML string anywhere, so no `dangerouslySetInnerHTML` and no sanitizer to get wrong).
   `react-markdown` + `rehype-sanitize` + `hast-util-sanitize` used to be a dedicated
   `skillMatch` chunk of **124.09 kB raw / 38.50 kB gzip**, static-imported by `/jobs` and
@@ -403,10 +431,21 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   `DashboardLayout` provides it inside (page components must not add another).
 - Paged/streaming surfaces use `role="status"` + `aria-live="polite"` (transcription status,
   streaming hints and feedback, analysis-ready notice); failures use `role="alert"`.
+- The controls a screen reader cannot reach are guarded by `frontend/src/test/a11yControls.test.jsx`:
+  an auth outcome is announced (`role="status"` on success, `role="alert"` on failure) rather than only
+  painted, every password-visibility toggle has an accessible name (`Show password`/`Hide password`),
+  the interview question rail is a labelled `<aside>` with `aria-current` on the current question, and
+  the learning-path actions (complete, delete, restore) are labelled `<button>`s with `aria-busy` —
+  the pointer-only card they replaced could not be operated from the keyboard at all.
 - The base `:focus-visible` ring is an outline plus offset — it must not set `border-radius`, which
   visibly deformed pill controls while focused.
 - Reduced motion is honoured in CSS (loops stop, active-work spinners slow down, spatial movement is
-  removed) and in framer-motion via `MotionConfig reducedMotion="user"` in `App.jsx`.
+  removed), including the shell's own entrance animations: `frontend/src/app/index.css` declares the
+  `prefers-reduced-motion: reduce` override for `.app-reveal`, `.app-loading-overlay` and
+  `.app-loading-label`, so the hero, the loading overlay and the mobile menu show their end state
+  immediately. The lazily loaded pages that still use `motion.*` honour the same preference through
+  `MotionConfig reducedMotion="user"` in `App.jsx`; that is the config-only export, so it does not
+  bring the runtime back into the entry chunk.
 
 ## Known gaps
 
@@ -422,6 +461,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   callers (the frontend route no longer exists).
 - **No visual-regression check.** `frontend/scripts/screenshot.mjs` was fixed to intercept only
   `/api/` paths, but nothing compares its output between commits.
+- **Fonts are still third-party and render-blocking.** `frontend/index.html` loads Hanken Grotesk
+  and Inter from the Google Fonts stylesheet in `<head>`, so first paint waits on a request to
+  `fonts.googleapis.com` and the CSP keeps `https://fonts.gstatic.com` in `font-src`. Self-hosting
+  the two families would remove both, but it needs the font binaries added to the repo; deferred,
+  not fetched.
 
 ## Where to change it
 

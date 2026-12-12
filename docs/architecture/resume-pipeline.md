@@ -1,6 +1,6 @@
 # Resume pipeline
 
-> Scope: how an uploaded resume becomes a persisted, confidence-scored record — file-type routing, offline extraction, skill matching, the parse state machine, and what triggers a parse on the demo profile. Source of truth: `backend/app/resume/rule_parser.py`, `backend/app/resume/ingest.py`, `backend/app/resume/extractors.py`, `backend/app/embedding_tasks.py`.
+> Scope: how an uploaded resume becomes a persisted, confidence-scored record — file-type routing, offline extraction, skill matching, the parse state machine, and what triggers a parse on the demo profile. Source of truth: `backend/app/resume/rule_parser.py`, `backend/app/resume/ingest.py`, `backend/app/resume/extractors.py`, `backend/app/resume/review_queue.py`, `backend/app/embedding_tasks.py`.
 
 ## Responsibilities
 
@@ -16,56 +16,62 @@
 |---|---|
 | `backend/app/resume/parse_service.py` | Facade: `ResumeParserService.run_parse_async()` runs the sync engine via `asyncio.to_thread` |
 | `backend/app/resume/rule_parser.py` | Orchestrator: the six stages, the confidence thresholds, the state machine |
+| `backend/app/resume/review_queue.py` | The curation-queue owner: a savepointed upsert into `unrecognized_skills_queue` (normalize, increment `seen_count`), and the warning when the write fails |
 | `backend/app/resume/profile_view.py` | **The owner of `normalized`'s shape.** Every consumer reads the parsed record through it (skills, experience years, seniority band, target role, work history, project names) — see the contract below |
-| `backend/app/resume/uploads.py` | The one parse-persistence path (`persist_parse_result`): contact-field copy, `llm_parsed_records` upsert, `human_reviews` row for `pending_review`. Used by both the background task and the synchronous `?sync=true` path, so the two cannot diverge |
+| `backend/app/resume/uploads.py` | The one parse-persistence path (`persist_parse_result`): contact-field copy, `llm_parsed_records` upsert, curation-queue write, `human_reviews` row for `pending_review`. Used by both the background task and the synchronous `?sync=true` path, so the two cannot diverge |
 | `backend/app/resume/signals.py` | Shared file-type detection constants, so `file_type_router.py` and `ingest.py` no longer import each other |
 | `backend/app/resume/ingest.py` | Text extraction: page-by-page, column-aware, tables, per-page `scanned`/`has_images` flags |
 | `backend/app/resume/file_type_router.py` | `_detect_type()` (three signals) and `FileTypeRouter.extract()`; not called by `rule_parser` |
-| `backend/app/resume/preprocess_ocr.py` | Offline OCR: 300 DPI render, grayscale, adaptive threshold, deskew, RapidOCR → Tesseract |
+| `backend/app/resume/preprocess_ocr.py` | Offline OCR: 300 DPI render (one page at a time, at most 5, two scans at once), grayscale, adaptive threshold, deskew, RapidOCR → Tesseract |
 | `backend/app/resume/segmenter.py` | `split_sections()` into seven sections via header synonyms |
 | `backend/app/resume/extractors.py` | Section extractors, taxonomy loading, skill matching, numeric snippets |
 | `backend/app/resume/validators_numeric.py` | `normalize_cgpa()` (scale detection, `/10` normalization) and date sanity |
 | `backend/app/resume/confidence_scorer.py` | Per-section heuristic scores plus weighted `overall` |
 | `backend/app/resume/ats_scorer.py` | `score_resume()` — 0–100 ATS scorecard with suggestions |
-| `backend/app/resume/skill_taxonomy_builder.py` | Offline curation tool: appends skills to the taxonomy JSON (Google Search when keys exist) |
 | `backend/app/resume/skill_taxonomy.json` | 127 canonical skills; the matcher's vocabulary |
-| `backend/app/resume/unrecognized_skills_review.jsonl` | Append-only curation queue for skills that matched nothing |
-| `backend/scripts/expand_unrecognized_skills.py` | Offline job that drains the queue into the taxonomy (`--apply`, `--limit`) |
+| `unrecognized_skills_queue` table | Durable curation queue for skills that matched nothing; keyed by the normalized skill with `seen_count` and first/last-seen timestamps |
+| `backend/scripts/expand_unrecognized_skills.py` | Offline job that reads the queue and enriches the taxonomy (`--apply`, `--limit`) |
 | `backend/app/embedding_tasks.py` | `parse_resume_task()` — the real worker: persist, review entry, embed, recommend |
 | `backend/app/tasks/dispatch.py` | Schedules the parse as an in-process `BackgroundTasks` task; raises when the caller supplied none |
 | `backend/app/routers/resume.py` | `POST /upload`, `POST /api/upload/resume`, `POST /parse/{applicant_id}` |
 | `backend/app/routers/profile.py` | `GET /api/student/resume/scorecard`, `GET /api/student/resume/preview` |
 
+The taxonomy curator is deliberately **not** in this package: `backend/app/tasks/skill_taxonomy.py` appends skills to the taxonomy JSON (Google Custom Search when keys exist) and is only reached from the offline script, never from a parse.
+
 ## How it works
 
-1. **Intake** — `upload_resume()` in `backend/app/routers/resume.py` does the request-shaped checks (rate limit of 5 uploads / 300 s, extension against `ALLOWED_EXTENSIONS`, size against `MAX_FILE_SIZE_MB`) and then calls `store_upload()` in `backend/app/resume/uploads.py`. The service owns the lifecycle: storage write through `core/storage` to `resumes/<applicant_id>/<name>`, SHA-256 hashing, the duplicate policy, the applicant/`uploads` upsert, the credit-account bootstrap (`CreditService.get_or_create_account`, i.e. `CREDIT_CONFIG` values rather than literals) and the parse dispatch. It raises `UploadError(status_code, detail)` on failure; the route maps that to the HTTP response, so no storage or persistence decision lives in the router.
+1. **Intake** — `upload_resume()` in `backend/app/routers/resume.py` does the request-shaped checks (rate limit of 5 uploads / 300 s per user, extension against `ALLOWED_EXTENSIONS`, size against `MAX_FILE_SIZE_MB`, and a content check: `%PDF-` for PDF, a ZIP with `word/document.xml` under `MAX_DOCX_UNCOMPRESSED_BYTES` for DOCX, valid UTF-8 without NULs for TXT, and a decoded-character cap — a TXT longer than `MAX_TEXT_RESUME_CHARS` (30,000) is refused with **400** before any storage row or parse task exists; the cap counts characters rather than encoded bytes, and an oversized marksheet rejects the whole request) and then calls `store_upload()` in `backend/app/resume/uploads.py`. The service owns the lifecycle: the SHA-256 hash and the storage write through `core/storage` to `resumes/<applicant_id>/<name>` run together in `asyncio.to_thread` (blocking bytes work — ~15 ms for a max-size resume — so the event loop keeps serving other requests), and each marksheet write is offloaded the same way, while the duplicate policy, the applicant/`uploads` upsert, the credit-account bootstrap (`CreditService.get_or_create_account`, i.e. `CREDIT_CONFIG` values rather than literals) and the parse dispatch run on the request thread with the request's session; only the bytes and the storage client cross the thread boundary. It raises `UploadError(status_code, detail)` on failure; the route maps that to the HTTP response, so no storage or persistence decision lives in the router.
 2. **Dedup** — the lookup is scoped to the caller's own applicant: an `(applicant_id, file_hash)` match already present in `uploads` short-circuits when that applicant's `llm_parsed_records.parse_status == 'accepted'`, and the response is `{"status": "duplicate", ...}` with no parse queued. Identical bytes from a different applicant are a new upload; the composite index `uq_uploads_applicant_file_hash` is what rejects a second row for the same applicant and hash.
 3. **Dispatch** — with `ASYNC_PARSE_ENABLED` (default true) the route calls `dispatch_parse_task(applicant_id, applicant_dir, background_tasks)`. There is one path: it calls `background_tasks.add_task(parse_resume_task, ...)` and returns the applicant id, so the parse runs in this instance after the response and the client polls for `parse_status`. With no `BackgroundTasks` supplied it raises `RuntimeError`; the demo leaves `ASYNC_PARSE_ENABLED=false` and reports `parse_task_id: null`.
 4. **Mark in progress** — `parse_resume_task()` sets `parse_status='processing'`, creating a
    placeholder `llm_parsed_records` row if none exists, so polling never reports "not started".
    If anything later in the parse raises, the task records `parse_status='failed'` with
    `needs_review=True` in a fresh transaction before re-raising — a failure is never left
-   looking like a parse that is still running.
-5. **Find the file** — `RuleBasedParserService._find_resume_file()` globs the applicant directory and returns the first entry whose suffix is parseable, skipping the metadata JSON file.
-6. **Ingest** (`ingest_resume`) — for PDFs, pdfplumber words are split into 1–2 columns by the largest x-gap (`_split_columns`), lines are rebuilt top-down, and `extract_tables()` rows are appended as `a | b | c`. Per page it records `chars`, `scanned`, `has_images`, `table_count`. DOCX is read as `word/document.xml` via `zipfile`; `.txt` is read directly. If the whole document yields < 100 chars, the `PdfTextExtractor` chain (pdfplumber → pdfminer → `pdftotext`) is tried as `thin_text_fallback`.
+   looking like a parse that is still running. The `applicant_dir_not_found` early return
+   writes the same failed state before it returns, since it bypasses that raise; a retry can
+   then move the record on. An unknown applicant has no row to mark.
+5. **Find the file** — `RuleBasedParserService._find_resume_file()` follows the `resume_file` pointer in the applicant directory's metadata.json, which `store_upload()` writes for every upload. The pointer is what makes a re-upload parse from the current file: a new resume replaces the applicant's resume row and prunes the superseded object (a same-name overwrite is kept), so earlier resume files do not accumulate; marksheets stay in the directory. Before the pointer, "first parseable entry" used to parse stale bytes. With no usable pointer — a folder from before the sidecar existed, or a file that has since moved — it takes the newest parseable file by mtime (ties by name), and marksheet-named files (`10th_marksheet.pdf`, `marks-card.pdf`) are never candidates.
+6. **Ingest** (`ingest_resume`) — for PDFs, pdfplumber words are split into 1–2 columns by the largest x-gap (`_split_columns`), lines are rebuilt top-down, and `extract_tables()` rows are appended as `a | b | c`. Per page it records `chars`, `scanned`, `has_images`, `table_count`. DOCX is read as `word/document.xml` via `zipfile`, after the declared uncompressed sizes are checked against `MAX_DOCX_UNCOMPRESSED_BYTES`; `.txt` is read directly. If the whole document yields < 100 chars, the `PdfTextExtractor` chain (pdfplumber → pdfminer → `pdftotext`) is tried as `thin_text_fallback`.
 7. **Type classification** — `classify_resume_type()` in `backend/app/resume/signals.py` applies `ROUTER_THRESHOLDS`: average chars/page < 200 → `scanned`; embedded images → `visual`; whitespace ratio > 0.40 → `visual`; else `text`. The type is reported and stored in the result; it does not change which extractor runs.
-8. **OCR leg** — only when `_needs_ocr()` is true (an image upload, or a PDF with any scanned page or < 100 chars of text). Scanned pages are re-rendered at 300 DPI and cleaned (`clean_image`: grayscale, adaptive threshold, deskew); RapidOCR runs first, Tesseract is the fallback and reports the fixed confidence 0.5. OCR text is appended, or replaces the ingest text when ingest found almost nothing (then the text is segmented once more).
+8. **OCR leg** — only when `_needs_ocr()` is true (an image upload, or a PDF with any scanned page or < 100 chars of text). Scanned pages are re-rendered at 300 DPI and cleaned (`clean_image`: grayscale, adaptive threshold, deskew); RapidOCR runs first, Tesseract is the fallback and reports the fixed confidence 0.5. OCR text is appended, or replaces the ingest text when ingest found almost nothing (then the text is segmented once more). Memory is bounded for a 2 GiB container: at most `MAX_OCR_PAGES` (5) pages per document, each rendered on its own with `first_page`/`last_page` and closed before the next, and a module-wide `threading.Semaphore(2)` makes a third concurrent scanned upload queue instead of allocating another page buffer.
 9. **Segment** — `split_sections()` matches short header lines against a synonym map into `contact`, `education`, `experience`, `skills`, `projects`, `certifications`, `extras`. Text before the first header is `contact`; unknown ALL-CAPS headers fold into `extras` rather than being dropped.
 10. **Extract** — `extract_contact()` (regexes for email/phone/LinkedIn/GitHub/portfolio, name = first short non-contact line), `extract_education()`, `extract_experience()`, `extract_projects()` share `_split_entries()`, which starts a new entry on a line carrying a date plus text, and on a short dateless title once the current entry already holds a bullet. `extract_skills()` splits on `, ; |` and bullet prefixes. `extract_extras()` gates certifications on a cert word or known issuer.
 11. **Score** — `ConfidenceScorer.score_all()` returns `contact`, `education`, `experience`, `skills`, `projects`, `extras` and a weighted `overall` from `CONFIDENCE_WEIGHTS` (0.10 / 0.35 / 0.25 / 0.20 / 0.05 / 0.05). When OCR ran, `overall = 0.85 * overall + 0.15 * ocr_mean_confidence`, so a weak scan cannot score high.
 12. **State machine** — `_state_machine()` in `backend/app/resume/rule_parser.py` maps `overall` to a status: `>= 0.75` → `accepted`, `>= 0.50` → `pending_review` (+ `low_confidence:` flag), else `failed` (+ `very_low_confidence:` flag). Both branches below `accepted` set `needs_review=True`.
 13. **Merge** — the result carries `normalized`, `flags`, `per_section_confidence`, `overall_confidence`, `unrecognized_skills`, `resume_type`, `retry_used`, and both `provenance` and its `llm_provenance` alias (legacy readers).
-14. **Queue unknowns** — skills with `match_type == "unrecognized"` are logged and appended to `unrecognized_skills_review.jsonl`; write failures are swallowed.
-15. **Persist** — `parse_resume_task()` updates `applicants.display_name`/`location_city`/`location_state` from the contact section, upserts `llm_parsed_records` (raw output, normalized, provenance, status, `unrecognized_skills`, per-section scores), and inserts a `human_reviews` row when the status is `pending_review`. Only `accepted` parses continue to `ensure_applicant_embeddings()`, `generate_resume_embedding_task()`, `generate_recommendations_task()`. `uploads` and `applicants` were already written at intake.
+14. **Queue unknowns** — skills with `match_type == "unrecognized"` are returned in the parse result (and logged). The parser never imports the database; `persist_parse_result()` calls `review_queue.record_unrecognized()`, which upserts them into `unrecognized_skills_queue` in a savepoint. A queue failure is logged at warning level and does not fail the parse.
+15. **Persist** — `parse_resume_task()` updates `applicants.display_name`/`location_city`/`location_state` from the contact section, upserts `llm_parsed_records` (raw output, normalized, provenance, status, `unrecognized_skills`, per-section scores), records the curation queue, and inserts a `human_reviews` row when the status is `pending_review`. Only `accepted` parses continue to `ensure_applicant_embeddings()` and `generate_recommendations_task()`. That chain is best effort: a failure in it is logged as a warning and the committed `accepted` record is left alone, so `persist_recommendations()` re-raising a rejected write cannot turn a successful parse into `failed`. `generate_resume_embedding_task()` is deliberately **not** called here: it delegates to `ensure_applicant_embeddings()` (it keeps its guards and return shape for the standalone route), so calling both wrote the same two `applicant_embeddings` variants (`document`, `_skills`) twice. `uploads` and `applicants` were already written at intake.
 
 ### Triggering a parse on the demo
 
 | Entry point | Behaviour |
 |---|---|
 | `POST /upload`, `POST /api/upload/resume` | Writes files and rows, then queues a parse only when `ASYNC_PARSE_ENABLED` is true |
-| `POST /parse/{applicant_id}` | Explicit re-parse; owner-or-admin only; queues when async is on and `?sync=true` is absent, otherwise parses inside the request |
+| `POST /parse/{applicant_id}` | Explicit re-parse; owner-or-admin only; 5 requests / 300 s per user (`429` after); queues when async is on and `?sync=true` is absent, otherwise parses inside the request |
 | Async path (`ASYNC_PARSE_ENABLED=true`) | `dispatch_parse_task()` calls `background_tasks.add_task(parse_resume_task, ...)` and returns the applicant id; the work runs in this single instance after the response is sent |
 | `ASYNC_PARSE_ENABLED=false` (the demo) | Nothing is dispatched: the upload only writes files and rows, and the SPA calls `POST /parse/{applicant_id}` itself, which parses inside the request |
+
+An explicit re-parse of a stored `.txt` that predates the character cap answers **413** before either path runs: `text_resume_over_limit()` in `backend/app/tasks/dispatch.py` checks the file named by metadata.json's `resume_file` pointer (or every `.txt` when there is no usable pointer), so no task is queued and no CPU-bound extraction starts. Direct engine callers are guarded too — `RuleBasedParserService.run_parse()` returns `parse_status='failed'` with a `text_resume_too_large:N>30000` flag and empty `normalized` before segmentation, and `read_text_resume_capped()` raises `ResumeTextTooLarge` one character over the cap ([test_parse_engine_cap.py](../../backend/tests/test_parse_engine_cap.py)).
 
 ### ATS scorecard
 
@@ -84,7 +90,7 @@
 
 ### What enforces "offline"
 
-Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks and `backend/tests/test_parsing.py` (`test_file_type_router_upgrades`) asserts the OCR route makes no Vision/LLM call. There is no automated import check, and `skill_taxonomy_builder.py` does import `requests` — see Known gaps.
+Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks, `backend/tests/test_parsing.py` (`test_file_type_router_upgrades`) asserts the OCR route makes no Vision/LLM call, and `backend/tests/test_import_graph.py::test_resume_package_imports_no_network_or_llm_client` scans every `.py` under `backend/app/resume/` and fails on `requests`, `httpx`, LLM SDKs or `app.core.llm_router` — lazy imports included.
 
 ### Skill matching
 
@@ -98,7 +104,8 @@ Each module opens with a "no LLMs, no network" banner and imports nothing that c
 | `SKILL_FUZZY_THRESHOLD` | `82.0` | `WRatio` cutoff for the fuzzy pass |
 | `SKILL_TAXONOMY_PATH` | `backend/app/resume/skill_taxonomy.json` | Vocabulary file; falls back to a 5-entry built-in map if unreadable |
 | `SKILL_TAXONOMY_METADATA_PATH` | `backend/app/resume/skill_taxonomy_metadata.json` | Enrichment written by the curator |
-| `MAX_FILE_SIZE_MB` / `ALLOWED_EXTENSIONS` | `10` / `.pdf .docx .txt` | Upload gate (`backend/app/config.py`); `ALLOWED_MIME_TYPES` drops `application/msword` to match |
+| `MAX_FILE_SIZE_MB` / `ALLOWED_EXTENSIONS` | `10` / `.pdf .docx .txt` | Upload gate (`backend/app/config.py`): `routers/resume.py` rejects any suffix outside `ALLOWED_EXTENSIONS`, and the size check runs per file |
+| `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py` (not a `Settings` field): decoded-character ceiling for a `.txt` resume. `routers/resume.py` answers **400** before storage or dispatch, `tasks/dispatch.py` answers **413** on an explicit re-parse of an oversized stored file, and `read_text_resume_capped()` in `resume/ingest.py` refuses direct engine callers before extraction. Inclusive: exactly 30,000 characters parses; the count is characters, not UTF-8 bytes |
 | `STORAGE_BACKEND` / `FILE_STORAGE_PATH` | `local` / `./data/raw_files` | Where `resumes/<applicant_id>/` lives |
 | `ROUTER_THRESHOLDS` | `200` chars/page, `0.40` whitespace | Type classification (`backend/app/config.py`, code constant) |
 | `CONFIDENCE_WEIGHTS` | education 0.35, experience 0.25, skills 0.20, contact 0.10, projects 0.05, extras 0.05 | Weighted `overall` |
@@ -113,17 +120,19 @@ Each module opens with a "no LLMs, no network" banner and imports nothing that c
 - Derived seniority is `junior` (<2 years), `mid-level` (<5) or `senior`, computed from the dated experience entries (an open-ended or missing end date runs to today) unless the record carries an explicit `total_experience`. An undated resume is `junior`, not an error.
 - The result dict keys are fixed — routers, tests, and `embedding_tasks` read `normalized`, `parse_status`, `needs_review`, `overall_confidence`, `per_section_confidence`, `unrecognized_skills`, `llm_provenance`.
 - `LLMParsedRecord.applicant_id` is a primary key: exactly one parse row per applicant, so a re-parse overwrites the previous result.
-- Persisting is the worker's job, not the engine's; the engine writes only the JSONL curation queue.
+- Persisting is the worker's job, not the engine's; the engine only returns `unrecognized_skills`, and the persistence layer writes the queue.
 - Recommendations and embeddings are chained only for `accepted`; `pending_review` and `failed` stop at persistence.
-- `POST /parse/{applicant_id}` takes the external `app_<uuid>` string and lets a student parse only their own applicant (admins: any). `?sync=true` forces the in-request path.
+- `POST /parse/{applicant_id}` takes the external `app_<uuid>` string and lets a student parse only their own applicant (admins: any). It is throttled to 5 requests per 300 s per IP (`429` after; counted once the ownership check passes, so a 401/403 keeps its meaning). `?sync=true` forces the in-request path. Every sync response carries a top-level `status`: the parse status (`accepted` / `pending_review` / `failed`, next to `parse_status`) when the parse was persisted, or `failed` with `ok: false` and a `reason` when storage or the applicant was not found.
+- The parse input is explicit: the applicant directory's metadata.json names the current upload in `resume_file`, and only a folder without a usable pointer falls back to the newest parseable file by mtime. Marksheet-named files are never candidates, and directory order is never the tie-breaker.
 
 ## Known gaps
 
-- `ats_scorer` now reads experience text through `_experience_text()` (`responsibilities`, then `description`) and project links through `_project_link()` (`url`, then `link`). Before that fix it read only `description` and `link`, which `extractors.py` never writes, so parser-produced records scored 0 experience depth and were penalised for missing bullets and links.
+- `ats_scorer` reads experience text through `_experience_text()` (`responsibilities`, then `description`) and project links through `_project_link()` (`url`, then `link`), and coerces both through `_as_text()`: the parser writes `responsibilities` as a list of bullets, so a list-valued field used to raise `AttributeError: 'list' object has no attribute 'split'` and 500 the scorecard. Before that fix it also read only `description` and `link`, which `extractors.py` never writes, so parser-produced records scored 0 experience depth and were penalised for missing bullets and links.
+- A `.txt` resume over `MAX_TEXT_RESUME_CHARS` cannot be parsed until shortened: new uploads are refused at the gate, and a file already stored (from before the cap or written by another caller) is refused by the explicit re-parse route with **413**. The engine also refuses it in-process rather than starting an unbounded regex/fuzzy pass, so an offline caller cannot wedge the single instance.
 - Image uploads are rejected by the extension gate although `preprocess_ocr.py` and `rule_parser._needs_ocr()` can read them. This is deliberate: the upload gate offers only `.pdf`, `.docx` and `.txt`, formats the ingest layer guarantees, so an accepted upload cannot silently produce an empty parse.
-- No check forbids network use inside `resume/`; `skill_taxonomy_builder.py` imports `requests`, so the offline guarantee rests on discipline rather than enforcement. The parse no longer expands unknown skills — it only appends them to the curation queue, and `backend/scripts/expand_unrecognized_skills.py` (run offline, `--apply` to write) is what makes the Google Search calls.
-- `run_parse(..., db_session=...)` accepts a session and ignores it; `SKILL_SEMANTIC_THRESHOLD` and `SEMANTIC_MATCHING_ENABLED` are declared in `backend/app/config.py` with no readers in `backend/app/`.
-- Uploading a replacement resume deletes the old `uploads` row but not the old file; `_find_resume_file()` returns whichever parseable file it hits first.
+- Enrichment of unknown skills is manual: the parse only records them in `unrecognized_skills_queue`, and `backend/scripts/expand_unrecognized_skills.py` (run offline, `--apply` to write) is what makes the Google Search calls through `backend/app/tasks/skill_taxonomy.py`. The curator sits outside `resume/` on purpose, and `test_resume_package_imports_no_network_or_llm_client` fails if a network or LLM client import returns to the parser package.
+- The two removed semantic flags (`SKILL_SEMANTIC_THRESHOLD`, `SEMANTIC_MATCHING_ENABLED`) are gone from `backend/app/config.py`; the cosine threshold is a code constant, not a setting — the live value is the `0.70` default argument in `backend/app/core/semantic_matching.py`, and the manual probe `backend/tests/probe_semantic_indexing_strategy.py` carries its own copy.
+- Uploading a replacement resume replaces the `uploads` row and rewrites the metadata.json pointer, but the old file is left on disk, so an applicant's directory grows. The pointer is what keeps stale bytes out of the parse; nothing prunes the files themselves.
 
 ## Where to change it
 
@@ -131,12 +140,13 @@ Each module opens with a "no LLMs, no network" banner and imports nothing that c
 |---|---|
 | Add or rename a resume section | `backend/app/resume/segmenter.py` (`SECTION_SYNONYMS`) |
 | Change how entries split (dates, titles, bullets) | `backend/app/resume/extractors.py` (`_split_entries`) |
-| Add a skill or fix a bad match | `backend/app/resume/skill_taxonomy.json`, then the curator |
+| Add a skill or fix a bad match | `backend/app/resume/skill_taxonomy.json`, then the curator (`backend/app/tasks/skill_taxonomy.py`) |
 | Retune acceptance/review bars | `backend/app/resume/rule_parser.py` (`RULE_*_THRESHOLD`) |
 | Change section weighting | `backend/app/config.py` (`CONFIDENCE_WEIGHTS`) |
 | Change the ATS scorecard | `backend/app/resume/ats_scorer.py` (weights and suggestions) |
 | Change scanned-page detection or OCR | `backend/app/resume/ingest.py` / `backend/app/resume/preprocess_ocr.py` |
 | Change or remove the async-parse option (the demo parses inline) | `backend/app/tasks/dispatch.py` and `ASYNC_PARSE_ENABLED` in `backend/app/config.py` |
+| Cap `.txt` resume length | `MAX_TEXT_RESUME_CHARS` in `backend/app/config.py` (gate: `backend/app/routers/resume.py`, dispatch: `backend/app/tasks/dispatch.py`, engine: `backend/app/resume/ingest.py`) |
 | Change what is written to the DB | `backend/app/embedding_tasks.py` (`parse_resume_task`) |
 | Add or alter the upload/parse routes | `backend/app/routers/resume.py` |
 

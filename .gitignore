@@ -76,6 +76,9 @@ htmlcov/
 # Screenshots scratch
 screenshots/
 screenshots-admin/
+# Local QA artifacts — browser captures and point-in-time QA reports are evidence,
+# not source; keep them in the working tree but never commit them.
+qa/
 # UI audit evidence captures (not shipped, not needed in git)
 frontend/screenshots-premium/
 

@@ -41,10 +41,12 @@ Two more properties drive the rest of the documentation:
 - **The API must stay at one instance.** SQLite lives in `/tmp`, so a second instance would
   be a second independent database. `--max-instances=1` is a correctness constraint, not a
   cost setting.
-- **Cold start restores state.** `backend/docker-entrypoint.py` restores the SQLite replica
-  from Cloud Storage, copies the baked seed, checks that the local storage path is writable,
-  and loads secrets — in that order — before uvicorn starts. It does **not** probe the object
-  store; that is `/health/deep`'s job. See [deployment.md](../operations/deployment.md).
+- **Cold start restores state and migrates.** `backend/docker-entrypoint.py` restores the
+  SQLite replica from Cloud Storage (or copies the baked seed), checks that the local storage
+  path is writable, loads secrets, and brings the schema to the Alembic head — in that order —
+  before uvicorn starts. Startup only verifies the head; it never runs DDL. The entrypoint does
+  **not** probe the object store; that is `/health/deep`'s job. See
+  [deployment.md](../operations/deployment.md).
 
 ## Layers
 
@@ -81,13 +83,14 @@ for parsing:
 
 **Get job recommendations**:
 
-1. `GET /api/recommendations/{applicant_id}` (`backend/app/routers/recommendations.py`)
-   authorises the caller against the applicant and checks the 24-hour cooldown.
-2. `recommendation/service.py` runs retrieval (TF-IDF over active jobs) → ranking (scorers
-   plus aggregator) → reranking (diversity, freshness, explanations) and persists to
-   `job_recommendations`.
-3. The router returns the stored rows; a cooldown hit returns the existing set with the
-   bypass price rather than recomputing.
+1. `POST /api/applicant/{applicant_id}/generate-recommendations`
+   (`backend/app/routers/recommendations.py`) authorises the owner, checks the 24-hour cooldown
+   (`max(computed_at)`; only full `jobs` runs write it), and charges the optional bypass.
+2. `recommendation/service.py` runs retrieval (TF-IDF over active jobs) → ranking (scorers plus
+   aggregator) → reranking (diversity, gap blend, explanations) on a worker session. Only the
+   `jobs` purpose persists to `job_recommendations`.
+3. `GET /api/recommendations/{applicant_id}` authorises the caller and returns the stored rows; a
+   cooldown hit returns the existing set with the bypass price rather than recomputing.
 
 **Run one interview turn**:
 

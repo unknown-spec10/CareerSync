@@ -1,23 +1,24 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (58 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (62 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
 no Postgres runtime, no Cloud Tasks queue. Where a setting only exists for a profile this
 checkout does not run, the row says so instead of pretending it is wired.
 
-> Ten settings that used to be listed here were **deleted** because nothing read them: `API_HOST`, `API_PORT`, `MAX_PARSE_TOKENS`, `LLM_CONFIDENCE_THRESHOLD`, `CGPA_MISMATCH_THRESHOLD`, `MAX_SUMMARY_SENTENCES`, `MAX_UNKNOWN_SKILLS`, `LONG_DOC_WORD_THRESHOLD`, `SEMANTIC_MATCHING_ENABLED` and `SKILL_SEMANTIC_THRESHOLD`. They were advertised as tuning knobs (one was even pushed into the deployed environment) but changing them did nothing. The live values are module constants: `CONFIDENCE_WEIGHTS` and `RULE_*_THRESHOLD` in `backend/app/config.py` / `backend/app/resume/rule_parser.py`.
+> Eleven settings that used to be listed here were **deleted** because nothing read them: `API_HOST`, `API_PORT`, `MAX_PARSE_TOKENS`, `LLM_CONFIDENCE_THRESHOLD`, `CGPA_MISMATCH_THRESHOLD`, `MAX_SUMMARY_SENTENCES`, `MAX_UNKNOWN_SKILLS`, `LONG_DOC_WORD_THRESHOLD`, `SEMANTIC_MATCHING_ENABLED`, `SKILL_SEMANTIC_THRESHOLD` and `SEMANTIC_SIMILARITY_THRESHOLD`. They were advertised as tuning knobs (one was even pushed into the deployed environment) but changing them did nothing. The live values are module constants: `CONFIDENCE_WEIGHTS` and `RULE_*_THRESHOLD` in `backend/app/config.py` / `backend/app/resume/rule_parser.py`.
 
 ---
 
 ## How settings load
 
 1. **`.env` is loaded by the config module, not by pydantic.** `backend/app/config.py` resolves
-   the repo-root `.env` (`Path(__file__).resolve().parents[2] / ".env"`) and, unless `RENDER` is
-   set, calls `load_dotenv(..., override=True)`. Locally that means **values in `.env` beat
-   variables already exported in your shell**.
+   the repo-root `.env` (`Path(__file__).resolve().parents[2] / ".env")` and, unless `RENDER`
+   or `K_SERVICE` is set, calls `load_dotenv(..., override=False)`. A variable already exported
+   in your shell **wins over `.env`**; the file only fills unset keys. Cloud Run/Render never
+   read a file.
 2. **`Settings` reads only the process environment.** The model is configured with
    `env_file=None, extra="ignore"`: pydantic never parses a file itself, and an unknown or
    misspelled variable is ignored without an error. Setting `DB_BACKND=sqlite` does nothing
@@ -42,18 +43,19 @@ checkout does not run, the row says so instead of pretending it is wired.
    provisions a database);
    then either the SQLite DSN is built or the Postgres fields are validated (raising
    `RuntimeError` at import).
-6. **Two checks wait for startup.** `validate_env()` (in `backend/app/routers/deps.py`) raises
-   on a missing database configuration — the discrete `PG_*` fields are only required when
-   `DB_BACKEND` is not `sqlite` — and on a short `SECRET_KEY` when `APP_ENV=production` (or
-   `RENDER` is set); `auth._active_secret_key()` refuses to sign with a weak key in production
-   and uses an ephemeral per-boot key anywhere else.
+6. **Startup checks.** `validate_env()` (in `backend/app/routers/deps.py`) raises on a missing
+   database configuration — the discrete `PG_*` fields are only required when `DB_BACKEND` is
+   not `sqlite` — and, in production (`APP_ENV=production`, `RENDER`, or `K_SERVICE`), on a
+   short `SECRET_KEY`, a wildcard `CORS_ORIGINS`, `STORAGE_BACKEND=local` on Cloud Run, or
+   `ASYNC_PARSE_ENABLED=true` on Cloud Run. `auth._active_secret_key()` refuses to sign with a
+   weak key in production and uses an ephemeral per-boot key anywhere else.
 
 ### Which source wins
 
 | Where the process runs | Effective values |
 |---|---|
-| Host venv, `RENDER` unset | repo-root `.env` first (`override=True`), then any exported variable not present in `.env` |
-| Host venv, `RENDER` set | process environment only |
+| Host venv, `RENDER`/`K_SERVICE` unset | exported process environment first (`override=False`); `.env` fills the unset keys |
+| Host venv, `RENDER` or `K_SERVICE` set | process environment only |
 | Container (`docker-compose.local.yml`) | compose `environment:` block, then `env_file: .env`. No `.env` exists inside the image (`backend/.dockerignore` excludes it), so the dotenv step is a no-op |
 | Cloud Run | `--env-vars-file` plus `--set-secrets`; the entrypoint can pre-fill values from Secret Manager when `GCP_PROJECT` is set **and** `google-cloud-secret-manager` is installed in the image |
 
@@ -176,12 +178,11 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
-| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Written onto embedding rows as `embedding_model` in `backend/app/embedding_tasks.py`; it does **not** select the graph. The ONNX model is pinned by `MODEL_NAME` in `backend/app/core/minilm_onnx.py` and baked into the image. Changing this value relabels rows without changing vectors. |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Labels `job_embeddings` rows as `embedding_model` in `backend/app/embedding_tasks.py` (`generate_job_embedding_task`). It is **not** written to `applicant_embeddings`: that column is the cache variant (`document` / `_skills`), never a model name. It does **not** select the graph either — the ONNX model is pinned by `MODEL_NAME` in `backend/app/core/minilm_onnx.py` and baked into the image — nor the recommendation cache key, which hashes `MODEL_NAME` + dimension. Changing this value relabels job rows without changing vectors or invalidating caches. |
 | `EMBEDDING_CACHE_MAX_ITEMS` | `2000` | In-memory embedding cache cap, applied as `max(100, value)`. |
 | `SKILL_FUZZY_THRESHOLD` | `82.0` | Pass-1 rapidfuzz `WRatio` cutoff (0-100) in `backend/app/resume/extractors.py`, read with a `getattr` fallback of `82.0`. Lower it to accept looser spellings. |
 | `SKILL_TAXONOMY_PATH` | `app/resume/skill_taxonomy.json` (absolute at runtime) | Read by both the fuzzy extractor and the semantic matcher. Point it at a rebuilt taxonomy to change the canonical skill list. |
 | `SKILL_TAXONOMY_METADATA_PATH` | `app/resume/skill_taxonomy_metadata.json` | Companion metadata file read by the semantic matcher. |
-| `SEMANTIC_SIMILARITY_THRESHOLD` | `0.70` | Read **only** by the manual probe `backend/tests/probe_semantic_indexing_strategy.py` (as an argparse default). No application code reads it; the live matcher threshold is the `0.70` default arg in `backend/app/core/semantic_matching.py`. |
 
 ---
 
@@ -190,7 +191,7 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `STORAGE_BACKEND` | `local` | `gcs` selects `GCSFileStorage`; every other value (including a typo) silently uses local disk. Local: files under `FILE_STORAGE_PATH`. GCS: objects in `GCS_BUCKET_NAME`, which is what the demo deploy uses so uploads survive an instance recycle. |
-| `FILE_STORAGE_PATH` | `./data/raw_files` | Local backend root, resolved to an absolute path at import and rewritten on `settings`. Created on client init. Also the directory the entrypoint write-probes before exec. |
+| `FILE_STORAGE_PATH` | `./data/raw_files` | Local backend root, resolved to an absolute path at import and rewritten on `settings`. Created on client init. Also the directory the entrypoint write-probes before exec. `GET /static/...` serves only `avatars/` from this root; resumes and their metadata JSON sit under the same root and are reachable only through the applicant-scoped resume route. |
 | `GCS_BUCKET_NAME` | `careersync-demo-uploads` | Bucket for the GCS backend; also probed by `/health/deep`. |
 | `GCS_PROJECT_ID` | unset | Project passed to the storage client; unset means Application Default Credentials' project. |
 
@@ -209,6 +210,7 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `RATE_LIMIT_DB_BACKED` | `True` | Keeps AI pacing and the circuit breaker in the `rate_limit_state` table (one row per limiter name) so restarts and, in a multi-instance setup, other instances share them. `False` → per-process state. If the DB is unreachable the class logs once and degrades to in-process state instead of failing the AI call. |
+| `TRUSTED_PROXY_HOPS` | `1` | How many rightmost `X-Forwarded-For` entries are our own proxies. The HTTP throttle keys on the rightmost untrusted address (Cloud Run appends one hop) rather than `request.client.host`; authenticated uploads are keyed by user id instead. Set it only if you put another proxy in front. |
 
 Not tunable from the environment: pacing is 20 calls/minute per limiter (`RateLimiter(...)`
 singletons in `backend/app/core/rate_limiter.py`), the breaker stays open for 60 s before a
@@ -257,7 +259,12 @@ does not have.
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `MAX_RECOMMENDATIONS` | `10` | Top-slice size returned by the recommendation service (`settings.MAX_RECOMMENDATIONS or 10`). Scoring weights are code literals in `backend/app/recommendation/`, not settings. |
-| `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → the LLM-template resource path is used, so paths still generate without video links. |
+| `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → discovery is skipped; the roadmap still generates from the chat provider but carries no video links. |
+| `LEETCODE_GRAPHQL_URL` | `https://leetcode.com/graphql` | Public GraphQL endpoint used **only** by the offline `python -m scripts.refresh_leetcode_catalog` job. No key or sign-in; `searchKeyword` is deliberately not used because it requires a session. |
+| `LEETCODE_REQUEST_TIMEOUT` | `30.0` seconds | Per-request timeout for the catalog refresh. Only affects the offline script, never a request path. |
+| `LEETCODE_USER_AGENT` | `CareerSync-demo catalog refresh (offline script)` | User-Agent sent by the catalog refresh; override only if LeetCode rejects the default. |
+| `LEETCODE_CATALOG_TTL_DAYS` | `7` | Advisory staleness warning in the refresh script; the app itself always reads the local catalog and never checks freshness. |
 | `GOOGLE_API_KEY` | unset | `[degrades]` Custom Search key used by the skill-taxonomy builder. Populated from `GOOGLE_SEARCH_API_KEY` when empty. Without it, the background "unrecognised skill" expansion logs and skips enrichment. |
 | `GOOGLE_SEARCH_ENGINE_ID` | unset | `[degrades]` Custom Search engine id. Populated from `GOOGLE_CSE_ID` when empty. |
 
@@ -265,9 +272,12 @@ Variables read outside `Settings` (no pydantic field, no default):
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `GCP_PROJECT` | `backend/docker-entrypoint.py` | Set → load the required and optional secrets from Secret Manager before exec; unset → exec as-is. On this image the SDK is absent, so setting it aborts boot with `google-cloud-secret-manager is not installed`. Cloud Run injects secrets with `--set-secrets` instead. |
+| `GCP_PROJECT` | `backend/docker-entrypoint.py` | Set → read the nine required secrets from Secret Manager before exec; unset → exec as-is. The required list is **exactly** the nine names `deploy/cloudrun/deploy.sh` mounts with `--set-secrets` (no `PG_PASSWORD`, no `ADMIN_EMAIL`). Cloud Run does **not** set it: `--set-secrets` already injects the values, so a VM-only boot path is the only user. On this image the SDK is absent, so setting it aborts boot with `google-cloud-secret-manager is not installed`. |
 | `DEMO_DB_PATH` | `backend/docker-entrypoint.py` | Source file copied to `SQLITE_PATH` when the target does not exist. Image default `/app/demo.db`. |
 | `LITESTREAM_REPLICA_URL` | `backend/docker-entrypoint.py` | Non-empty (with `DB_BACKEND=sqlite`) → restore the newest snapshot before boot and run the app under `litestream replicate` using `backend/litestream.yml`. Empty → no replication. |
+| `DOCKER_HUB_USERNAME` | `deploy/docker/build-and-push.sh`, `deploy/docker/build-and-push.ps1` | Docker Hub account used by the older build-and-push helpers when no username argument is given; parsed from the repo-root `.env`, then prompted for. The Cloud Run deploy script instead uses `DH_USER` (default `deepdocker2023`). Not a `Settings` field. |
+| `SEED_ROWS` | `backend/scripts/seed_demo_db.py` | Row budget per copied table when rebuilding `backend/data/demo.db`, default `20`. Offline seeding only; the running app never reads it. |
+| `RUN_LIVE_SEARCH` | `backend/tests/test_google_search.py` | `1` enables the opt-in live Google Custom Search integration probe. Without it (the default) that one test skips, so the normal suite makes no billed network call. Test-only, not a `Settings` field. |
 | `PORT` | `backend/Dockerfile` `CMD`, `backend/app/main.py` `__main__`, healthcheck | Port uvicorn binds. Cloud Run supplies it (`--port 8080`); compose sets `8000`. |
 | `RENDER` | `backend/app/config.py`, `backend/app/auth.py`, `backend/app/routers/deps.py` | Any value counts as production: no dotenv override, and `SECRET_KEY` must be strong. Not set on the demo. |
 | `GOOGLE_SEARCH_API_KEY`, `GOOGLE_CSE_ID` | `backend/app/config.py` | Legacy aliases for `GOOGLE_API_KEY` / `GOOGLE_SEARCH_ENGINE_ID`. Not `Settings` fields; only used to fill them. |
@@ -294,6 +304,8 @@ and `/parse` are proxied to it on port 3000.
 
 Enough to boot the backend from a venv with seeded data and working logins. The file belongs
 at the repository root; `backend/app/config.py` finds it there (the container has none).
+`.env.example` ships this profile: `cp .env.example .env` already selects
+`DB_BACKEND=sqlite` with `SQLITE_PATH=./data/local.db`, so only the secrets need filling in.
 
 ```dotenv
 # backend/, venv: uvicorn app.main:app --reload --port 8000
@@ -315,6 +327,13 @@ GMAIL_APP_PASSWORD=
 
 Notes:
 
+- A key left out of `.env` — or commented out — takes the `config.py` default. Writing
+  `KEY=` is not the same thing: pydantic reads `""` as the value, rejects it for a numeric
+  field, and for a string field *replaces* the default with nothing (an empty `CORS_ORIGINS`
+  allows no browser origin; an empty `EMBEDDING_MODEL` writes blank `job_embeddings` labels
+  — applicant rows keep the `document` / `_skills` variant key). `.env.example`
+  therefore comments out every key whose default is non-empty, with the default beside it,
+  instead of shipping a blank line.
 - `STORAGE_BACKEND` and `FILE_STORAGE_PATH` can stay empty: `local` plus
   `<repo>/data/raw_files` is the default, and that directory exists.
 - On Linux/macOS `SQLITE_PATH=/tmp/careersync.db` matches the container. On Windows an
@@ -341,6 +360,7 @@ Notes:
 | `STORAGE_BACKEND=gcs` with a bad bucket or missing IAM | `/health/deep` → 503 `storage`; uploads 5xx | `backend/app/core/storage.py`, `backend/app/main.py` |
 | `SQLITE_PATH` in a directory that does not exist | Boot crash from SQLAlchemy: `unable to open database file` | `backend/app/db/helpers.py` |
 | `ASYNC_PARSE_ENABLED=true` on Cloud Run | Parse row stays `processing`; no recommendations appear | `backend/app/tasks/dispatch.py`, `backend/app/embedding_tasks.py` |
+| A `.txt` resume over `MAX_TEXT_RESUME_CHARS` (30,000) | `POST /api/upload/resume` answers **400** and stores nothing; `POST /parse/{applicant_id}` answers **413** for an oversized file already on disk; no parse task is queued | `backend/app/routers/resume.py`, `backend/app/tasks/dispatch.py` |
 | `GCP_PROJECT` set on this image | Container exits with `GCP_PROJECT is set but google-cloud-secret-manager is not installed` | `backend/docker-entrypoint.py` |
 | Even with everything else correct | Writes still vanish when the instance recycles: the SQLite file is per-instance under `/tmp` | `backend/docker-entrypoint.py`, `deploy/cloudrun/deploy.sh` |
 
@@ -348,15 +368,19 @@ Notes:
 
 ## Removed settings
 
-Ten settings that used to be documented here were **deleted** because nothing read them:
+Eleven settings that used to be documented here were **deleted** because nothing read them:
 `API_HOST`, `API_PORT`, `MAX_PARSE_TOKENS`, `LLM_CONFIDENCE_THRESHOLD`,
 `CGPA_MISMATCH_THRESHOLD`, `MAX_SUMMARY_SENTENCES`, `MAX_UNKNOWN_SKILLS`,
-`LONG_DOC_WORD_THRESHOLD`, `SEMANTIC_MATCHING_ENABLED` and `SKILL_SEMANTIC_THRESHOLD`.
+`LONG_DOC_WORD_THRESHOLD`, `SEMANTIC_MATCHING_ENABLED`, `SKILL_SEMANTIC_THRESHOLD` and
+`SEMANTIC_SIMILARITY_THRESHOLD`.
 
 They were advertised as tuning knobs — one of them (`SEMANTIC_MATCHING_ENABLED`) was even
 pushed into the deployed Cloud Run environment on every release — but changing any of them
 changed nothing. `SEMANTIC_MATCHING_ENABLED=False` in particular did not disable semantic
 scoring: the matcher enables itself from ONNX runtime availability.
+`SEMANTIC_SIMILARITY_THRESHOLD` was read only as the `--threshold` default of the manual
+probe `backend/tests/probe_semantic_indexing_strategy.py`; that probe now owns the `0.70`
+constant, so the value never travels through the environment either.
 
 The live values now live where they are actually read: `CONFIDENCE_WEIGHTS` in
 `backend/app/config.py`, and `RULE_AUTO_ACCEPT_THRESHOLD` / `RULE_REVIEW_THRESHOLD` in

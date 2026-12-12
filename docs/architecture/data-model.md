@@ -57,9 +57,12 @@
 | `users` | int PK; `email` unique; `role` enum `student/employer/admin`; `login_method`, `login_subject`; verification and reset token columns; `password_changed_at` invalidates older JWTs |
 | `applicants` | int PK; `user_id` → `users.id` (nullable, CASCADE); `applicant_id` string unique; location fields; `preferred_locations` JSON |
 | `employers` | int PK; `user_id` → `users.id` (SET NULL); company fields |
+| `audit_logs` | int PK; `user_id` → `users.id` (SET NULL); `action`; `target_type`/`target_id`; `details` JSON; `created_at` index |
+| `system_configurations` | int PK; `key` unique; `value` JSON; `description`; `category`; `updated_by`/`updated_at`; `idx_category_key` |
 | `uploads` | int PK; `applicant_id` → `applicants.id` (CASCADE); `file_hash`; unique `(applicant_id, file_hash)` through the `uq_uploads_applicant_file_hash` index; `file_type` enum `resume/marksheet/other` |
 | `llm_parsed_records` | `applicant_id` is both PK and FK → `applicants.id`; `normalized`, `raw_llm_output`, `per_section_confidence`, `llm_provenance` JSON; `parse_status` |
 | `canonical_skills` | int PK; `name` unique; `aliases` JSON; 768-dim `embedding` |
+| `unrecognized_skills_queue` | `skill_normalized` (PK, the normalized skill); `raw_example`; `seen_count`; `first_seen_at` / `last_seen_at` |
 | `jobs` | int PK; `employer_id` → `employers.id` (CASCADE); `status` enum; `expires_at` nullable; `reviewed_by` → `users.id` |
 | `job_metadata` | PK and FK = `job_id` → `jobs.id` |
 | `job_recommendations` | int PK; `applicant_id` and `job_id` FKs; `score`, `score_breakdown`, `engine_version`, `is_fallback` |
@@ -67,7 +70,7 @@
 | `user_feedback` | int PK; both FKs; `action_type` (click/apply/dismiss/save) |
 | `human_reviews` | int PK; `applicant_id` FK; `reviewer_id` → `users.id` (SET NULL) |
 | `credit_accounts` | int PK; `applicant_id` unique FK; balances and refill window |
-| `credit_transactions` | int PK; `account_id` FK; `transaction_type` and `activity_type` enums; `balance_after` |
+| `credit_transactions` | int PK; `account_id` FK; `transaction_type` and `activity_type` enums; `balance_after`; the `(account_id, created_at)` index serves the history page's filter and order — the three-column `idx_account_type_date` cannot order by `created_at` alone |
 | `credit_usage_stats` | int PK; `account_id` unique FK; daily and weekly counters |
 | `interview_sessions` | `String(36)` UUID PK; `applicant_id` FK; `status` enum `active/completed/abandoned` |
 | `interview_questions` | UUID PK; `session_id` FK; `order_index`, `is_reserve` |
@@ -119,7 +122,7 @@
 - Deleting a user is refused while it still owns data. An employer is refused while it owns job listings (`409`, `backend/app/routers/admin.py`), and `Employer.jobs` no longer cascades at the ORM level, because deleting a job cascades on to every applicant's `job_applications` and `job_recommendations` rows — other users' data. An applicant is refused while it owns applications, recommendations, uploads, interviews, learning paths, a credit account/transactions or audit entries; the error names the counts, and only the explicit `force=true` query flag performs that cascade. See [test_admin_delete_cascade.py](../../backend/tests/test_admin_delete_cascade.py).
 - A column added to a model is absent from an existing SQLite file until the Alembic revision is applied; the entrypoint does that on boot. The legacy shim exists only for a file that predates `alembic_version`.
 - The demo store is ephemeral: `backend/docker-entrypoint.py` copies the baked SQLite file to `/tmp`, and writes are lost when the instance recycles.
-- `uploads.file_hash` is unique per applicant, not globally: identical bytes are a legitimate upload by a different applicant, while a duplicate for the same applicant is rejected by the `uq_uploads_applicant_file_hash` index. The index is created by `ensure_schema_shims()` at startup because there is no migration chain to repair an existing database.
+- `uploads.file_hash` is unique per applicant, not globally: identical bytes are a legitimate upload by a different applicant, while a duplicate for the same applicant is rejected by the `uq_uploads_applicant_file_hash` index. The index is declared on the model (baseline `0001`) and also created by the one-time legacy convergence for a pre-Alembic file.
 
 ## Where to change it
 

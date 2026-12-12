@@ -12,7 +12,7 @@ Every claim here was checked against the code or a command run in this working t
 change behaviour, change the affected row in the same commit. If a row cannot be verified
 cheaply, it belongs under [Unverified](#unverified) rather than in a green column.
 
-**Measured on this checkout (2026-12-10):**
+**Measured on this checkout (2026-12-12):**
 
 | Command | Result |
 |---|---|
@@ -71,18 +71,20 @@ than quoting them, and say which interpreter you used.
 
 | Feature | Evidence | Notes |
 |---|---|---|
-| Registration, email-code verification, login, password reset | `backend/app/routers/auth/` | Verification is code-based; the link-based route answers **410** by design. |
-| Google OAuth sign-in | `backend/app/routers/auth/oauth.py` | Needs `GOOGLE_CLIENT_ID`/`SECRET` and a registered redirect URI. |
-| JWT auth with revocation | `backend/app/auth.py` | `iat` vs `password_changed_at`; a password change invalidates older tokens. |
-| Ownership-scoped applicant access | `backend/app/routers/deps.py` | `authorize_applicant_access` on applicant-scoped routes. |
-| Resume upload and offline parsing | `backend/app/resume/`, `backend/app/embedding_tasks.py` | Rule-based, no LLM, no network for extraction. Details: [resume-pipeline.md](../architecture/resume-pipeline.md). |
+| Registration, email-code verification, login, password reset | `backend/app/routers/auth/` | Verification is code-based; the link-based route answers **410** by design. Auth emails are matched after `strip().lower()`; login and change-password lock out after five failures in 15 minutes; reset requires the account email; sends are capped at 3 per address per hour and only counted when mail actually goes out. Registration is IP-throttled. Auth-path database failures log the exception type only — never reset codes or password hashes. A wrong current password on `PATCH /api/auth/change-password` answers **400**; **401** is reserved for an actually invalid token. |
+| Google OAuth sign-in | `backend/app/routers/auth/oauth.py` | Needs `GOOGLE_CLIENT_ID`/`SECRET` and a registered redirect URI. The callback requires the HMAC-signed `state` **and** the HttpOnly nonce cookie set at `/api/auth/google/login`; a missing, tampered or mismatched pair answers **400** before any Google exchange, and the cookie is cleared on use. The URL-borne single-use exchange code is bound to a second HttpOnly cookie (`SameSite=None; Secure` on HTTPS so the cross-origin credentialed POST can send it, `Lax` locally); a code seen in a URL alone cannot sign a victim in. Provider error prose never reaches the redirect or logs. |
+| JWT auth with revocation | `backend/app/auth.py` | `iat` vs `password_changed_at`; a password change invalidates older tokens. Tokens carrying a `purpose` claim (the 5-minute resume-preview grant) are rejected on every normal Bearer route; only the preview route opts in. |
+| Canonical role classification | `backend/app/core/role_taxonomy.py`, `backend/app/resume/profile_view.py` | Every role that reaches a prompt is classified into a closed five-value vocabulary (`Software Engineer`, `Frontend Developer`, `Backend Developer`, `Data Scientist`, `General`); unmatched or empty input becomes `General`. Aliases are matched on word boundaries with explicit precedence (composite → frontend → backend → data → generic). `profile_view.target_role()` classifies into the taxonomy, and each prompt boundary re-classifies defensively. Raw resume titles — which may contain an employer, dates, PII or odd formats — can never be interpolated into a prompt. |
+| Ownership-scoped applicant access | `backend/app/routers/deps.py` | `authorize_applicant_access` on applicant-scoped routes. Employers reach only applicants tied to their jobs (read scope); the paid recommendation refresh passes `employer_scoped=False`, so only the owning student or an admin can spend. |
+| Resume upload and offline parsing | `backend/app/resume/`, `backend/app/embedding_tasks.py` | Rule-based, no LLM, no network for extraction. Scanned PDFs are OCR'd at most five pages per document, one page at a time, with two scans allowed at once. A `.txt` over `MAX_TEXT_RESUME_CHARS` (30,000 decoded characters) is refused with **400** before storage or dispatch, with **413** on an explicit re-parse of a stored oversized file, and in-engine (`failed`, `text_resume_too_large` flag) for callers that bypass the HTTP gate. Details: [resume-pipeline.md](../architecture/resume-pipeline.md). |
 | Parse state machine + confidence scoring | `backend/app/resume/rule_parser.py` | `accepted` ≥ 0.75, `pending_review` ≥ 0.50, else `failed`. |
-| ATS scorecard | `backend/app/resume/ats_scorer.py` | Weighted 0–100 with suggestions; parser-produced experience and project keys both score. |
+| ATS scorecard | `backend/app/resume/ats_scorer.py` | Weighted 0–100 with suggestions; parser-produced experience and project keys both score, and list- or string-valued descriptions normalise to text before scoring. Keyword matching compares normalised tokens (with a minimum length), so a short unrelated skill no longer scores as a perfect match. `?job_id=` applies `active_job_criteria` — hidden jobs are not scoreable by id. A parsed summary now feeds the completeness component. |
+| Student profile, resume preview and download | `backend/app/routers/auth/session.py`, `backend/app/routers/profile.py`, `frontend/src/features/profile/` | `PATCH /api/auth/profile` stores text raw (React escapes on render) and rejects a literal script tag with **400** before any field is written; location persists on the linked applicant row. The inline iframe preview uses a short-lived purpose-bound URL token; the download is **Bearer-only** and served as an `attachment`, and the SPA downloads through a Bearer blob GET. The ATS scorecard retires stale responses with a generation counter and `AbortController`, so fast job switching cannot show the previous job's score. |
 | Market-baseline ATS keyword target | `backend/app/resume/ats_scorer.py` | Without `job_id`, `_market_top_skills()` ranks the `required_skills` of publicly visible jobs (top 20, cached per engine for 600 s); no visible job falls back to a static nine-skill list. |
-| Job listing and detail | `backend/app/routers/jobs.py` | Public, filtered by `active_job_criteria`; plain `def` handlers so the sync SQL runs in Starlette's threadpool; `limit` 1–100 (default 20) and `skip` ≥ 0; count and first page served by `ix_jobs_status_created_at`. The public board, its detail modal and `/job/:id` render descriptions with the job-description renderer — `###`/`##` headings, `**bold**`, `- ` lists and paragraphs only; any other markdown (links, images, code fences, tables, raw HTML) is shown as literal text. |
+| Job listing and detail | `backend/app/routers/jobs.py` | Public, filtered by `active_job_criteria`; plain `def` handlers so the sync SQL runs in Starlette's threadpool; `limit` 1–100 (default 20) and `skip` ≥ 0; count and first page served by `ix_jobs_status_created_at`. The public board, its detail modal and `/job/:id` render descriptions with `frontend/src/features/jobs/components/JobDescription.jsx` — `###`/`##` headings, `**bold**`, `- ` lists and paragraphs only; any other markdown (links, images, code fences, tables, raw HTML) is shown as literal text. |
 | Apply to a job, application board | `backend/app/routers/applications.py`, `routers/profile.py` | Status transitions enforced. A duplicate application answers **409**, including when two concurrent requests race the `uq_applicant_job_application` index: the losing insert rolls back instead of surfacing a 500. |
 | Recommendations + 24 h cooldown + credit bypass | `backend/app/recommendation/`, `routers/recommendations.py` | Staged retrieval → ranking → reranking. Only the `jobs` run persists; `digest`/`skill_gaps` are served in memory, and `browse` never rewrites rows or starts a cooldown. Rows are replaced only after a successful generation, so a failed or empty refresh keeps the previous list. The cooldown is captured before the per-applicant lock, so two concurrent bypass requests charge once (`credits_spent: 0` on the loser). GET applies `active_job_criteria`, so expired/rejected jobs never appear; an employer caller sees application status only for jobs their own company owns. The interview signal uses the raw 0–1 score at the documented 10% weight (unscored sessions are skipped), and explanation prompts read the keys the aggregator actually emits. Scores use a fixed calibrated 0–100 curve, every row carries an explanation, and the apply-time precompute cannot reset the cooldown. The response serves `recommended` + paged `more_matches`, at most `MAX_PERSISTED_RECOMMENDATIONS` (100) rows. Details: [recommendations.md](../architecture/recommendations.md). |
-| Bypass reservation recovery | `backend/app/core/credit_service.py` | A bypass spend is stamped `reserved` before the work and settled to `committed`/`released`; a worker that dies mid-run leaves a recoverable row, and the offline script refunds it idempotently (`--apply`; dry run by default). |
+| Bypass reservation recovery | `backend/app/core/credit_service.py`, `backend/scripts/reconcile_credit_reservations.py` | A bypass spend is stamped `reserved` before the work and settled to `committed`/`released`; a worker that dies mid-run leaves a recoverable row, and the offline script refunds it idempotently (`--apply`; dry run by default). |
 | Credit ledger, refill, atomic spend, refunds | `backend/app/core/credit_service.py` | Conditional updates, not read-modify-write. The daily and weekly caps are enforced inside `spend_credits` under a savepoint, so two concurrent requests cannot both pass the advisory eligibility check. A refund also releases the usage counters the spend consumed (daily/weekly credits, plus the weekly interview slot for a refunded `full_interview`) and decrements `total_spent`, preserving `current == earned - spent`. Admin credit adjustments enforce the no-negative floor in SQL, not in a stale ORM read. The SQLite profile uses the in-process pacing lock because `FOR UPDATE` is a no-op on SQLite. The ledger has a partial-unique `idempotency_key`; the learning-path charge uses a server-derived key. There is no generic response-replay cache, so paid routes do not accept a client key that would skip the charge while still doing the work. `GET /api/credits/transactions` serves the signed `amount`, so a negative bonus row keeps its sign instead of being shown as a credit. |
 | Live interview lifecycle | `backend/app/live_interview/sessions.py`, `turns.py` | Cadence-engine live coding interview (replaced the written Q&A flow at the Phase 5 cutover): create (flat 10 credits, charge-failure deletes the session, CREATED/ACTIVE reuse never double-charges), start, telemetry events, interviewer/copilot SSE turns driven by the deterministic machine, end, and poll-driven debrief grading inline in `GET /debrief` (bounded attempts, retry-eval; unscored stays `overall_score` null). Turns on a non-active session answer 409. Code execution answers 503 until a runner is configured (`RUNNER_URL`), and debrief grounding then skips execution claims. Details: [interview.md](../architecture/interview.md). |
 | SSE streaming for turns and copilot | `backend/app/live_interview/turns.py`, `sse.py` | Named-event SSE (state_sync/token/sentence/turn_complete/complete/error) with heartbeat + hard cut; the producer thread stops promptly on disconnect (barge-in safe). |
@@ -103,13 +105,13 @@ than quoting them, and say which interpreter you used.
 | Feature | What works | What is missing |
 |---|---|---|
 | Semantic matching | ONNX MiniLM path exists and is the only encoder | It is unavailable when `onnxruntime` is not installed; callers then fall back to TF-IDF. Coverage depends on embeddings having been computed. |
-| Premium tier | `is_premium` flag with real quota differences | No payment provider. Upgrade/downgrade are free toggles. |
+| Premium tier | `is_premium` flag with real quota differences; downgrading books credits removed above 60 as lifetime spend | No payment provider. Upgrade/downgrade are free toggles. |
 | Recommendation explanations | Generated via `core/llm_router` | Degrade to template text without a chat provider key. |
 | YouTube video discovery in learning paths | Real API lookup when a key exists; primary searches run 4-at-a-time under a 6-second deadline (backup only below 3 survivors), one batched stats call per round, and an exhausted key is negatively cached for an hour | Without `YOUTUBE_DATA_API_KEY`, stages carry `video_ref: null` and no videos are attached. |
 | Email delivery | STARTTLS on 587 through `email_verification.py` | Needs `GMAIL_USER` + `GMAIL_APP_PASSWORD`; without them codes never arrive and registration cannot complete. |
 | Notifications | Client-side synthesised banners | No backend model, no delivery, no persistence. |
-| AI call pacing / circuit breaker | DB-backed shared state in `core/rate_limiter.py` | HTTP throttling in `routers/deps.py` is in-process only, so it does not survive a second instance. |
-| Admin surfaces | Dashboard, users and jobs pages, all backed by real `/api/admin/*` data | No page consumes `/api/admin/audit-logs`, so the audit trail has no view. |
+| AI call pacing / circuit breaker | Shared state in `core/rate_limiter.py` | HTTP throttling in `routers/deps.py` is in-process only, so it does not survive a second instance. The DB-backed `FOR UPDATE` path applies on PostgreSQL; the SQLite demo uses the in-process lock because SQLite silently drops `FOR UPDATE`. |
+| Admin surfaces | Dashboard, users and jobs pages, all backed by real `/api/admin/*` data; the dashboard's Audit log tab consumes `/api/admin/audit-logs` and the Configuration tab is read-only | No page edits configuration. |
 
 ## Not built
 
@@ -125,9 +127,10 @@ Stated plainly so no document implies otherwise:
 - **Micro-practice sessions.** The feature is not implemented; no route starts one, and its
   price and the `credit_service` activity-type handling were removed.
 - **Payments.** Premium is a toggle.
-- **Employer portal.** The `employer` role and `Employer` model exist; no routes and no pages.
+- **Employer portal.** The `employer` role and `Employer` model exist; no routes and no pages. A
+  signed-in employer is shown the explicit `/no-portal` screen (saying the portal does not exist,
+  with sign-out and the public job board) instead of a student dashboard the guard would reject.
 - **Mentor network.** The models are gone; no routes.
-- **Audit-log UI.** The route exists and returns data; no page consumes it.
 - **RAG / document Q&A assistant.** Removed for the demo; there is no `/api/rag` route.
 - **CI.** No workflow runs the tests. The commands in [testing.md](../operations/testing.md) are the gate.
 
@@ -150,7 +153,7 @@ cannot be settled from this checkout at all.
 | Claim | Result | Evidence |
 |---|---|---|
 | The recommendation cooldown under concurrent requests | **It was a real defect.** The cooldown was advisory: two concurrent requests for one applicant both read the same `max(computed_at)`, both passed the check, both charged the 5-credit bypass, and both ran delete-then-insert — which could persist the same job twice, since `job_recommendations` had no unique key. Fixed by serializing generation per applicant (`_generation_lock`) and adding `uq_job_recommendations_applicant_job`. | `backend/app/routers/recommendations.py`, `backend/app/db/helpers.py`, [test_recommendation_concurrency.py](../../backend/tests/test_recommendation_concurrency.py) |
-| Every admin route enforces `require_role("admin")` on every code path | **Verified.** All 11 `/api/admin/*` routes reject anonymous callers (401) and student callers (403) before any handler logic runs, and admit an admin. The test enumerates routes from the router, so a new endpoint is covered automatically. | [test_admin_perimeter.py](../../backend/tests/test_admin_perimeter.py) |
+| Every admin route enforces `require_role("admin")` on every code path | **Verified.** All 11 `/api/admin/*` routes reject anonymous callers (401), student callers (403) and employer callers (403) before any handler logic runs, and admit an admin. The test enumerates routes from the router, so a new endpoint is covered automatically. | [test_admin_perimeter.py](../../backend/tests/test_admin_perimeter.py) |
 | Cold-start and Litestream restore time on Cloud Run | **Not measurable from this checkout.** Measured what is measurable locally; see below. | `backend/docker-entrypoint.py`, `deploy/cloudrun/deploy.sh` |
 
 ### What is known about cold start
@@ -159,8 +162,8 @@ The application's own boot work, measured on this workstation against the demo d
 
 | Step | Measured |
 |---|---|
-| `import app.main` (fresh process) | 3.6–7.6 s across three runs (median 3.7 s) |
-| … of which `app.recommendation` imports | ~2.2 s (`onnxruntime` / `tokenizers` / `huggingface_hub`) |
+| `import app.main` (fresh process) | 1.62–1.95 s across six runs (median 1.74 s); 3.1–3.5 s before the pipeline moved behind the handlers |
+| … of which `app.recommendation` | 2.8 ms (`presentation` only; scikit-learn and the ranking pipeline load on the first generation request) |
 | … of which `app.routers.admin` | ~0.6 s |
 | SQLite connect + `SELECT 1` | 0.9 ms |
 | `init_db()` (create_all) | 1.9 ms — test/script scaffolding only; no longer in app startup |
