@@ -16,7 +16,7 @@ cheaply, it belongs under [Unverified](#unverified) rather than in a green colum
 
 | Command | Result |
 |---|---|
-| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1125 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (140 s) |
+| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1127 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (155 s) |
 | `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | Last measured run: **470 passed across 64 files**, exit 0; counts and wall clock vary with coverage and load |
 | `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 76 routes, no broken references (the point-in-time engineering-audit page was removed; history holds it) |
 | Route surface | **76 routes** across 13 routers (`docs/reference/api.md`) |
@@ -33,7 +33,7 @@ two dozen failures that are environment artefacts, not regressions.
 
 ## Test reality
 
-The backend suite is **green**: see the measured count in the table above (1125 passed, 1 skipped,
+The backend suite is **green**: see the measured count in the table above (1127 passed, 1 skipped,
 exit 0 on the full run measured for this revision). Re-run the full gate before quoting the count again. Order-dependent failures in
 `test_interview_charge_gate.py` and `test_interview_inline_grading.py` were test-harness races —
 two threads closing sessions that shared one StaticPool connection. Both suites now use
