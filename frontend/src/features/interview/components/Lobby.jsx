@@ -59,7 +59,7 @@ const EXPECTATIONS = {
     {
       icon: Scale,
       title: 'One scenario, on its own clock',
-      body: 'A system to design or an incident to debug — forty minutes, no editor.',
+      body: 'A system to design or an incident to debug — forty-five minutes, no editor.',
     },
     {
       icon: MessageSquare,
