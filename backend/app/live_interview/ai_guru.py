@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
+from ..core.time import utcnow
 from ..db import Applicant, LiveDebrief, LiveSession, LiveTurn
 from .adapters import debrief_missing_concepts, debrief_weak_skills
 from .evaluation import parse_json_object
@@ -52,7 +53,10 @@ Strictest Rules for JSON Output:
    - 'mid_level': percentage
    - 'senior': percentage
    - 'verdict': a 1-2 sentence overall summary of which role tier they are ready for and where the gaps lie.
-8. Update 'sessions_count' (increment by 1 from the previous profile, or set to 1 if no previous profile).
+
+Do NOT emit 'sessions_count', 'last_updated' or any other provenance field: the
+server derives those from the interview rows and overwrites anything you send,
+so guessing them only puts a wrong date on the page.
 
 Expected JSON Structure:
 {{
@@ -77,9 +81,7 @@ Expected JSON Structure:
     "mid_level": 60,
     "senior": 25,
     "verdict": "..."
-  }},
-  "sessions_count": 3,
-  "last_updated": "ISO-8601-datetime"
+  }}
 }}
 """
 
@@ -217,6 +219,14 @@ def generate_live_ai_guru_profile(
         if not profile_json:
             logger.warning("Live AI Guru: chat-provider call failed or returned None.")
             return None
+
+        # Provenance is server truth, never model output. The provider used to
+        # be asked to increment `sessions_count` and stamp `last_updated`; it
+        # copied the previous date and incremented a counter the demo seed had
+        # planted, so the page said "last analyzed June" forever.
+        profile_json["sessions_count"] = len(sessions)
+        profile_json["last_updated"] = utcnow().isoformat()
+        profile_json["generated_from_session_id"] = latest.id
 
         applicant_row = db.query(Applicant).filter_by(id=applicant_id).first()
         if not applicant_row:

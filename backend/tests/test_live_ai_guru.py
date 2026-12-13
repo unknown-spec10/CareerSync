@@ -1,0 +1,110 @@
+"""AI Guru provenance: the profile's bookkeeping is server truth.
+
+The provider used to be asked for ``sessions_count`` and ``last_updated``. It
+copied the date from the previous profile and incremented the seeded counter,
+so the page reported a June snapshot no matter how many interviews were graded
+(the demo profile sat at "last analyzed 2026-06-05" with three READY sessions).
+These tests pin the override.
+"""
+from __future__ import annotations
+
+import datetime
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.core.time import utcnow  # noqa: E402
+from app.db import Applicant, Base, LiveProblem, LiveSession, User  # noqa: E402
+from app.live_interview import ai_guru as ai_guru_module  # noqa: E402
+
+BOGUS_PROFILE = {
+    "summary": "A merged behavioural picture.",
+    "strengths": ["Explains trade-offs"],
+    "weaknesses": ["Needs more edge cases"],
+    "answer_patterns": {
+        "explanation_depth": "detailed",
+        "example_coverage": "concrete",
+        "time_pressure": "steady",
+        "context_assumption": "assumes less",
+    },
+    "technical_skills": {
+        "Communication": {"level": "Good", "score_history": [0.6], "trend_summary": "Rising."}
+    },
+    "role_readiness": {"junior": 80, "mid_level": 55, "senior": 20, "verdict": "Junior-ready."},
+    # The model's guesses: both must be overwritten.
+    "sessions_count": 99,
+    "last_updated": "2026-06-05T18:45:00.000000",
+}
+
+
+@pytest.fixture()
+def db():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    session.add(User(
+        id=1, email="guru.provenance@example.com", password_hash="x",
+        role="student", name="Provenance", is_active=True, is_verified=True,
+    ))
+    session.add(Applicant(user_id=1, applicant_id="app_" + "9" * 32, display_name="Provenance"))
+    session.commit()
+    try:
+        yield session
+    finally:
+        session.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+def _ready_session(db, applicant_id: int, *, score, completed_at, status="ready") -> LiveSession:
+    row = LiveSession(
+        applicant_id=applicant_id,
+        problem_id="rate-limiter",
+        status=status,
+        duration_sec=2700,
+        overall_score=score,
+        completed_at=completed_at,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
+    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+    db.commit()
+
+    yesterday = utcnow() - datetime.timedelta(days=1)
+    _ready_session(db, applicant.id, score=0.4, completed_at=yesterday)
+    newest = _ready_session(db, applicant.id, score=0.7, completed_at=utcnow())
+    # Neither of these is a graded session: abandoned, and READY-but-unscored.
+    _ready_session(db, applicant.id, score=0.9, completed_at=utcnow(), status="abandoned")
+    _ready_session(db, applicant.id, score=None, completed_at=utcnow())
+
+    monkeypatch.setattr(ai_guru_module.llm_router, "is_chat_available", lambda: True)
+    monkeypatch.setattr(ai_guru_module, "_evaluate_with_llm", lambda **_: dict(BOGUS_PROFILE))
+
+    result = ai_guru_module.generate_live_ai_guru_profile(applicant.id, db)
+
+    assert result is not None
+    assert result["sessions_count"] == 2, "only READY + scored sessions count"
+    assert result["generated_from_session_id"] == newest.id
+    assert result["last_updated"] != BOGUS_PROFILE["last_updated"]
+    assert result["last_updated"].startswith(utcnow().date().isoformat())
+
+    db.expire_all()
+    stored = db.query(Applicant).filter_by(user_id=1).first().candidate_profile
+    assert stored["sessions_count"] == 2
+    assert stored["generated_from_session_id"] == newest.id

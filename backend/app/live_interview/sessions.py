@@ -876,14 +876,52 @@ def retry_evaluation(
     return {"session_id": session.id, "status": session.status}
 
 
+def _latest_scored_session(db: DBSession, applicant_id: int) -> Optional[LiveSession]:
+    return (
+        db.query(LiveSession)
+        .filter(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.status == "ready",
+            LiveSession.overall_score.isnot(None),
+        )
+        .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
+        .first()
+    )
+
+
 def _ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
-    if not applicant.candidate_profile:
+    latest = _latest_scored_session(db, applicant.id)
+    profile = applicant.candidate_profile or {}
+
+    # A stored profile is only trustworthy if it was built from the newest
+    # graded session. The debrief finalize path regenerates it inline, but that
+    # call is best-effort (provider hiccup, process restart); without this
+    # backstop the page would show that older snapshot indefinitely. A seeded
+    # profile with no provenance marker regenerates once, then carries one.
+    fresh = bool(profile) and (
+        latest is None or profile.get("generated_from_session_id") == latest.id
+    )
+    if fresh:
+        return profile
+    if latest is None:
         return {
             "status": "no_sessions",
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
-    return applicant.candidate_profile
+
+    regenerated = generate_live_ai_guru_profile(
+        applicant.id, db, latest_session_id=latest.id
+    )
+    if regenerated:
+        return regenerated
+    # Generation is best-effort: never hide an existing profile behind an error.
+    if profile:
+        return profile
+    return {
+        "status": "no_sessions",
+        "message": "Complete at least one live interview session to unlock AI Guru.",
+    }
 
 
 @router.get("/ai-guru")

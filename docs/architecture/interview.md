@@ -49,7 +49,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
 | `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
 | `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
-| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs |
+| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs (inline at finalize and lazily by GET when stale); provenance fields are server-derived |
 | `backend/app/live_interview/adapters.py` | Downstream reads: live interview score; debrief weak skills/concepts, the objective digest and the deterministic rubric→level `skill_gaps` map for learning paths |
 | `backend/app/live_interview/common.py` | Shared ownership resolution (`get_owned_live_session`: unknown id 404 before ownership 403) and session helpers used here and by `learning/router.py` |
 | `backend/app/live_interview/sse.py` | Named-event SSE bridge + heartbeat/hard-cut wrapper |
@@ -211,9 +211,16 @@ the debrief via the adapters) is unchanged in shape.
   for* rather than the resume's older target. Charge and idempotency
   semantics are unchanged.
 - **AI Guru:** `GET /api/interview/ai-guru` (and `/api/live-interview/ai-guru`)
-  serve the stored profile; generation happens at debrief finalize and the
-  prompt now includes each session's `mode` and `role`, so a discussion round
-  is not read as failed coding.
+  serve the stored profile. Generation happens at debrief finalize and is
+  repeated lazily by that GET when the stored profile predates the newest
+  READY + scored session (the finalize call is best-effort, so a provider
+  hiccup must not freeze the page). `sessions_count`, `last_updated` and
+  `generated_from_session_id` are **server-derived** — the provider used to be
+  asked for the first two, copied the previous date and incremented the seeded
+  counter, which is how a profile stayed "last analyzed June" across graded
+  interviews. The prompt now forbids emitting provenance, and the writer
+  overwrites it from the live rows. Each session's evidence also carries its
+  `mode` and `role`, so a discussion round is not read as failed coding.
 
 ## Configuration
 

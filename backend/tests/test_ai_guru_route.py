@@ -21,7 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.api_deps import get_db as interview_get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
-from app.db import Applicant, Base, User  # noqa: E402
+from app.core.time import utcnow  # noqa: E402
+from app.db import Applicant, Base, LiveProblem, LiveSession, User  # noqa: E402
+from app.live_interview import sessions as live_sessions_module  # noqa: E402
 from app.main import app  # noqa: E402
 
 URL = "/api/interview/ai-guru"
@@ -112,6 +114,26 @@ def login_as(env, user_id):
     env["state"]["user_id"] = user_id
 
 
+def _ready_session(env, session_id: str, *, score: float = 0.5) -> LiveSession:
+    """One graded session, the input the route's staleness check compares to."""
+    db = env["db"]
+    if db.get(LiveProblem, "rate-limiter") is None:
+        db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        db.flush()
+    applicant = db.query(Applicant).filter(Applicant.user_id == SEEDED_STUDENT_ID).first()
+    row = LiveSession(
+        id=session_id,
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=score,
+        completed_at=utcnow(),
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
 # ------------------------------------------------------------------ empty profile
 
 
@@ -145,6 +167,61 @@ def test_stored_profile_is_returned_with_its_dimensions(env):
     assert body["dimensions"]["communication"] == 0.8
     assert isinstance(body["dimensions"]["communication"], float)
     assert "status" not in body, "a real profile must not carry the no_sessions marker"
+
+
+# ------------------------------------------------------------------ staleness backstop
+
+
+def test_a_profile_built_from_the_newest_session_is_served_as_is(env, monkeypatch):
+    seeded = env["applicants"][SEEDED_STUDENT_ID]
+    session = _ready_session(env, "sess-newest")
+    seeded.candidate_profile = {**PROFILE, "generated_from_session_id": session.id}
+    env["db"].commit()
+
+    calls = []
+    monkeypatch.setattr(
+        live_sessions_module,
+        "generate_live_ai_guru_profile",
+        lambda *args, **kwargs: calls.append(kwargs) or {"summary": "regenerated"},
+    )
+
+    login_as(env, SEEDED_STUDENT_ID)
+    body = env["client"].get(URL).json()
+
+    assert body["summary"] == PROFILE["summary"]
+    assert calls == [], "a current profile must not pay for a regeneration"
+
+
+def test_a_profile_older_than_the_newest_session_is_regenerated(env, monkeypatch):
+    # No provenance marker: this is the seeded/legacy shape, exactly what made
+    # the page show a June snapshot after three graded interviews.
+    session = _ready_session(env, "sess-new")
+    calls = []
+
+    def _regenerate(applicant_id, db, latest_session_id=None):
+        calls.append(latest_session_id)
+        return {"summary": "fresh from the newest debrief", "sessions_count": 3}
+
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", _regenerate)
+
+    login_as(env, SEEDED_STUDENT_ID)
+    body = env["client"].get(URL).json()
+
+    assert body["summary"] == "fresh from the newest debrief"
+    assert calls == [session.id], "the newest graded session is the input"
+
+
+def test_a_failed_regeneration_keeps_the_stored_profile(env, monkeypatch):
+    _ready_session(env, "sess-new")
+    monkeypatch.setattr(
+        live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: None
+    )
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].get(URL)
+
+    assert resp.status_code == 200
+    assert resp.json() == PROFILE, "a provider hiccup must not blank the page"
 
 
 # ------------------------------------------------------------------ ownership
