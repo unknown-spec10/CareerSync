@@ -116,6 +116,40 @@ def test_rank_problems_can_filter_to_one_mode():
     assert coding and {row["mode"] for row in coding} == {"coding"}
 
 
+def test_compound_skill_tags_need_every_token():
+    # "Data structures and algorithms" is not "data pipelines": a tag only
+    # matches when all of its tokens are present, so a shared "data" cannot
+    # manufacture a stack claim.
+    ranked = rank_problems(
+        {"title": "Backend Engineer", "skills": ["Data structures and algorithms"]},
+        mode=DISCUSSION,
+    )
+    rag = next(row for row in ranked if row["id"] == "rag-pipeline-architecture")
+    assert rag["matched_skills"] == []
+
+    # Plural and hyphenated forms still line up across both sides.
+    top = rank_problems(
+        {"title": "Site Reliability Engineer", "skills": ["Incident response", "Observability"]},
+        mode=DISCUSSION,
+    )[0]
+    assert top["id"] == "production-latency-incident"
+    assert "incident-response" in top["matched_skills"]
+
+
+def test_a_equal_match_tie_resolves_in_registry_order():
+    # A backend resume that names APIs and LLMs matches webhooks and RAG
+    # equally; the bank's canonical order decides, deterministically.
+    ranked = rank_problems(
+        {"title": "Backend Developer", "skills": ["REST APIs", "LLM"]},
+        mode=DISCUSSION,
+    )
+    assert [row["id"] for row in ranked[:2]] == [
+        "notification-webhook-system",
+        "rag-pipeline-architecture",
+    ]
+    assert ranked[0]["score"] == ranked[1]["score"]
+
+
 def test_resume_hint_bands_follow_the_learning_path_rule():
     # Same rule as app/learning/discovery.py, restated lowercase.
     assert problem_in_band("junior", "word-frequency") is True

@@ -137,7 +137,7 @@ _REGISTRY: dict[str, ProblemSpec] = {
     "rag-pipeline-architecture": ProblemSpec(
         "Design an Enterprise RAG Pipeline", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
         ("ml", "data", "backend"),
-        ("llm", "rag", "search", "data-pipelines", "evaluation", "python"),
+        ("llm", "rag", "search", "data-pipelines", "evaluation"),
     ),
     "realtime-dashboard-architecture": ProblemSpec(
         "Design a Real-Time Operations Dashboard", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
@@ -296,7 +296,7 @@ ROLE_CATALOG: dict[str, dict] = {
     },
     "ML / AI Engineer": {
         "role_families": ["ml", "data"],
-        "skills": ["llm", "rag", "embeddings", "retrieval", "search", "evaluation", "python"],
+        "skills": ["llm", "rag", "embeddings", "retrieval", "search", "evaluation"],
     },
     "Platform / DevOps Engineer": {
         "role_families": ["platform", "sre"],
@@ -345,6 +345,27 @@ def _tokens(text: str) -> set[str]:
     return tokens
 
 
+def _stems(text: str) -> set[str]:
+    """One canonical form per token, for whole-tag matching.
+
+    Skill tags are compared as *complete* tags, not by any shared token: a
+    resume that says "data structures" must not claim a match on the tag
+    "data-pipelines". Both sides go through the same stemmer, so "APIs" and
+    "apis", "dependencies" and "dependency" still line up.
+    """
+    stems: set[str] = set()
+    for token in _TOKEN_RE.findall(str(text or "").lower()):
+        if token.endswith("ies") and len(token) > 4:
+            stems.add(token[:-3] + "y")
+        elif token.endswith("ses") and len(token) > 4:
+            stems.add(token[:-2])
+        elif token.endswith("s") and len(token) > 3:
+            stems.add(token[:-1])
+        else:
+            stems.add(token)
+    return stems
+
+
 def _family_tokens(families: Sequence[str]) -> set[str]:
     """The alias tokens a set of family names would be inferred from."""
     tokens: set[str] = set()
@@ -375,9 +396,9 @@ def _role_view(role: Optional[dict]) -> tuple[set[str], set[str]]:
     skills = [skill for skill in role_skills(role) if skill.strip()]
     explicit = role.get("role_families") or role.get("families") or []
     families = set(explicit) if explicit else set(infer_families(title, skills))
-    skill_tokens = set()
+    skill_tokens: set[str] = set()
     for skill in skills:
-        skill_tokens |= _tokens(skill)
+        skill_tokens |= _stems(skill)
     return families, skill_tokens
 
 
@@ -428,7 +449,7 @@ def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[d
         )
         matched_skills = [
             skill for skill in spec.skills
-            if _tokens(skill) & skill_tokens
+            if (tag := _stems(skill)) and tag <= skill_tokens
         ][:3]
         score = (2 if matched_families else 0) + 2 * len(matched_skills)
         if score:
