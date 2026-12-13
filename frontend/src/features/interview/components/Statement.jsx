@@ -1,61 +1,187 @@
-/** Minimal markdown-lite renderer for problem statements (headings, lists,
- *  bold, inline code) — no dependency, no sanitization surface (trusted text
- *  from our own problem bank). */
+/**
+ * Statement renderer: markdown-lite for statements from our own bank (no
+ * dependency, no sanitizer surface).
+ *
+ * The bank writes headings, bold labels, inline code, bullet lists and
+ * numbered lists with wrapped continuation lines. This parses those into
+ * real elements and decorates the sections (accent bar, eyebrow, list
+ * markers) so a scenario reads as a brief rather than a text blob. The leading
+ * title heading is skipped: the workspace header already names the item.
+ */
 
 function Inline({ text }) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
   return (
     <>
       {parts.map((part, i) => {
-        if (part.startsWith('**') && part.endsWith('**'))
-          return <strong key={i} className="text-ink font-medium">{part.slice(2, -2)}</strong>
-        if (part.startsWith('`') && part.endsWith('`'))
+        if (part.startsWith('**') && part.endsWith('**')) {
           return (
-            <code key={i} className="font-mono text-caption bg-surface-raised px-xs py-0.5 rounded text-ink">
+            <strong key={i} className="font-semibold text-ink">
+              {part.slice(2, -2)}
+            </strong>
+          )
+        }
+        if (part.startsWith('`') && part.endsWith('`')) {
+          return (
+            <code
+              key={i}
+              className="rounded bg-surface-sunken px-1.5 py-0.5 font-mono text-[0.85em] text-ink"
+            >
               {part.slice(1, -1)}
             </code>
           )
+        }
         return <span key={i}>{part}</span>
       })}
     </>
   )
 }
 
-export default function Statement({ text }) {
-  const blocks = text.split(/\n\n+/).map((b) => b.trim()).filter(Boolean)
+function parseBlocks(text) {
+  const blocks = []
+  let paragraph = []
+  let list = null
+
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      blocks.push({ type: 'p', text: paragraph.join(' ') })
+      paragraph = []
+    }
+  }
+  const flushList = () => {
+    if (list) {
+      blocks.push(list)
+      list = null
+    }
+  }
+
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) {
+      flushParagraph()
+      flushList()
+      continue
+    }
+
+    const heading = line.match(/^(#{1,3})\s+(.*)$/)
+    if (heading) {
+      flushParagraph()
+      flushList()
+      blocks.push({ type: `h${heading[1].length}`, text: heading[2] })
+      continue
+    }
+
+    const bullet = line.match(/^[-*]\s+(.*)$/)
+    if (bullet) {
+      flushParagraph()
+      if (!list || list.type !== 'ul') {
+        flushList()
+        list = { type: 'ul', items: [] }
+      }
+      list.items.push(bullet[1])
+      continue
+    }
+
+    const numbered = line.match(/^\d+\.\s+(.*)$/)
+    if (numbered) {
+      flushParagraph()
+      if (!list || list.type !== 'ol') {
+        flushList()
+        list = { type: 'ol', items: [] }
+      }
+      list.items.push(numbered[1])
+      continue
+    }
+
+    // An indented, non-marker line continues the previous list item: the bank
+    // wraps long requirements inside a numbered list.
+    if (list && /^\s{2,}/.test(raw) && list.items.length) {
+      list.items[list.items.length - 1] += ` ${line}`
+      continue
+    }
+
+    flushList()
+    paragraph.push(line)
+  }
+
+  flushParagraph()
+  flushList()
+  return blocks
+}
+
+const HEADING_CLASS = {
+  h2: 'mt-2 flex items-center gap-2.5 border-t border-hairline pt-4 font-display text-title font-bold tracking-[-0.02em] text-ink',
+  h3: 'mt-1 font-display text-body font-bold text-ink',
+}
+
+export default function Statement({ text, label = 'Problem brief' }) {
+  const parsed = parseBlocks(text)
+  // Every statement in the bank opens with its own title, which the workspace
+  // header already shows; the pane leads with the eyebrow instead.
+  const hideLead = parsed[0]?.type === 'h1' || parsed[0]?.type === 'h2'
+  const blocks = hideLead ? parsed.slice(1) : parsed
+
   return (
-    <div className="flex flex-col gap-lg">
-      {blocks.map((block, i) => {
-        if (block.startsWith('## ')) {
+    <article className="mx-auto flex w-full max-w-[68ch] flex-col gap-4">
+      <p className="eyebrow flex items-center gap-2">
+        <span className="h-1.5 w-1.5 rounded-full bg-primary-500" aria-hidden="true" />
+        {label}
+      </p>
+
+      {blocks.map((block, index) => {
+        if (block.type === 'h1' || block.type === 'h2' || block.type === 'h3') {
+          const Tag = block.type
+          const className = HEADING_CLASS[block.type] || HEADING_CLASS.h3
           return (
-            <h2 key={i} className="font-display text-title-lg text-ink">
-              {block.slice(3)}
-            </h2>
+            <Tag key={index} className={className}>
+              {block.type !== 'h3' && (
+                <span className="h-4 w-1 shrink-0 rounded-pill bg-primary-500" aria-hidden="true" />
+              )}
+              {block.text}
+            </Tag>
           )
         }
-        const lines = block.split('\n')
-        const first = lines[0] ?? ''
-        if (/^[-*] /.test(first) || /^\d+\. /.test(first)) {
-          const ordered = /^\d+\. /.test(first)
-          const items = lines.map((l) => l.replace(/^([-*]|\d+)\.\s*/, ''))
+
+        if (block.type === 'ul' || block.type === 'ol') {
+          const ordered = block.type === 'ol'
           const ListTag = ordered ? 'ol' : 'ul'
           return (
-            <ListTag
-              key={i}
-              className={`${ordered ? 'list-decimal' : 'list-disc'} list-inside font-body text-body text-ink-muted flex flex-col gap-xs`}
-            >
-              {items.map((item, j) => (
-                <li key={j}><Inline text={item} /></li>
+            <ListTag key={index} className="flex flex-col gap-2">
+              {block.items.map((item, itemIndex) => (
+                <li
+                  key={itemIndex}
+                  className="relative pl-5 text-body leading-relaxed text-ink-muted"
+                >
+                  {ordered ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-0 font-mono text-caption font-semibold text-primary-600 dark:text-primary-400"
+                    >
+                      {itemIndex + 1}.
+                    </span>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-[0.6em] h-1.5 w-1.5 rounded-full bg-primary-400"
+                    />
+                  )}
+                  <Inline text={item} />
+                </li>
               ))}
             </ListTag>
           )
         }
+
+        const intro = index === 0
         return (
-          <p key={i} className="font-body text-body text-ink-muted text-pretty">
-            <Inline text={block.replace(/\n/g, ' ')} />
+          <p
+            key={index}
+            className={`text-body leading-relaxed ${intro ? 'text-ink' : 'text-ink-muted'}`}
+          >
+            <Inline text={block.text} />
           </p>
         )
       })}
-    </div>
+    </article>
   )
 }

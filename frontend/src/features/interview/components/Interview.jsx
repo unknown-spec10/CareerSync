@@ -247,7 +247,10 @@ export default function Interview({ iv, onEnded }) {
                 style={split ? { flexBasis: `${splitPct}%` } : undefined}
                 onScroll={iv.activity}
               >
-                <Statement text={iv.session.problem.statement} />
+                <Statement
+                  text={iv.session.problem.statement}
+                  label={discussion ? 'Scenario brief' : 'Problem brief'}
+                />
               </div>
             )}
             {split && (

@@ -17,7 +17,7 @@ cheaply, it belongs under [Unverified](#unverified) rather than in a green colum
 | Command | Result |
 |---|---|
 | `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1172 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (292 s); includes the job-bridge, problem-hint, bank-expansion, band and bank-layout suites |
-| `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | **489 passed across 64 files**, exit 0; counts and wall clock vary with coverage and load |
+| `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | **491 passed across 65 files**, exit 0; counts and wall clock vary with coverage and load |
 | `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 77 routes, no broken references (the point-in-time engineering-audit page was removed; history holds it) |
 | Route surface | **77 routes** across 13 routers (`docs/reference/api.md`) |
 | Schema | **33 tables**, no native enum types (enum values are stored as `VARCHAR`) |
