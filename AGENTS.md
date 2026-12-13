@@ -21,7 +21,7 @@ Two environments exist and must never be conflated:
 |---|---|---|
 | Host | Cloud Run `careersync-api` + `careersync-web` | GCE Spot VM, `us-central1-a` |
 | Database | SQLite in `/tmp`, replicated by Litestream | Supabase PostgreSQL |
-| Git | `master`, no remote | `main`, has a remote |
+| Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
 There is **no CI**. The pytest and Vitest commands below are the release check; run them.
