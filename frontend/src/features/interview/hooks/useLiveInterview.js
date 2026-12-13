@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
 import { streamNamedSse } from '../../../shared/api/streamNamedSse'
+import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
 import { SpeechSynthesisTTS } from '../audio/ttsAdapter'
 import { BrowserSTT } from './useBrowserSpeech'
@@ -309,6 +310,9 @@ export default function useLiveInterview() {
         if (roleSkills.length) payload.role_skills = roleSkills
       }
       const { data: created } = await api.post(`${LIVE_BASE}/sessions`, payload)
+      // The flat 10-credit charge happens at create; the wallet reads a cached
+      // entry, so it must be told before the workspace swaps the layout away.
+      invalidate(CACHE_KEYS.credits)
       const sessionMode = created.mode || 'coding'
       modeRef.current = sessionMode
       setMode(sessionMode)

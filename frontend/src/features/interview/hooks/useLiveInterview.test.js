@@ -6,6 +6,10 @@ vi.mock('../../../shared/api/api', () => ({
   apiUrl: (p) => p,
 }))
 vi.mock('../../../shared/api/streamNamedSse', () => ({ streamNamedSse: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../../shared/hooks/useCachedQuery', () => ({
+  CACHE_KEYS: { credits: 'credits', user: 'user', applications: 'applications' },
+  invalidate: vi.fn(),
+}))
 vi.mock('./useAudioRecorder', () => ({
   default: () => ({
     status: 'idle', error: null, recordStartedAt: null, recordLimit: 55,
@@ -15,6 +19,7 @@ vi.mock('./useAudioRecorder', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { invalidate } from '../../../shared/hooks/useCachedQuery'
 import useLiveInterview from './useLiveInterview'
 
 const activeState = (status) => ({
@@ -73,6 +78,8 @@ describe('useLiveInterview resume/join', () => {
     expect(api.post.mock.calls[0][0]).toBe('/api/live-interview/sessions')
     expect(api.post.mock.calls[0][1]).toEqual({ problem_slug: 'merge-intervals', language: 'cpp' })
     expect(api.post.mock.calls[1][0]).toBe('/api/live-interview/sess-42/start')
+    // The charge happens at create, so the wallet's cached read is invalidated.
+    expect(invalidate).toHaveBeenCalledWith('credits')
   })
 
   it('join carries the role into the create payload', async () => {
