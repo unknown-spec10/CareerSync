@@ -158,6 +158,26 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(screen.getByText('+45')).toBeInTheDocument()
   })
 
+  it('offers a plan link to a free student without promising a purchase', async () => {
+    mockServer({ credits: { current_credits: 60, weekly_limit: 60, is_premium: false } })
+    renderLayout()
+
+    const link = await screen.findByRole('link', { name: /see plans/i })
+    expect(link).toHaveAttribute('href', '/dashboard/upgrade')
+    // The demo switch takes no payment, so the header must not sell one.
+    expect(screen.queryByText(/upgrade pro/i)).not.toBeInTheDocument()
+  })
+
+  it('does not offer an upgrade to a student already on Pro', async () => {
+    mockServer({ credits: { current_credits: 300, weekly_limit: 300, is_premium: true } })
+    renderLayout()
+
+    await screen.findByText('available · 300/week')
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+    )
+  })
+
   it('updates the wallet when another surface invalidates the credits key', async () => {
     mockServer({ credits: { current_credits: 60, weekly_limit: 100 } })
     renderLayout()

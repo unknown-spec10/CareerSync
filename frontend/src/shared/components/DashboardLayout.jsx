@@ -572,13 +572,15 @@ export default function DashboardLayout({ children }) {
             {/* Right Header Controls */}
             <div className="flex shrink-0 items-center gap-md">
               
-              {/* Upgrade Trigger */}
-              {user?.role === 'student' && (
+              {/* Plan entry point. The demo has no checkout, so this must not
+                  promise a purchase, and a student already on Pro has nothing
+                  to upgrade to — the drawer's "Change plan" is their path. */}
+              {user?.role === 'student' && !credits?.is_premium && (
                 <Link
                   to="/dashboard/upgrade"
                   className="hidden sm:inline-flex app-btn-primary app-btn-sm"
                 >
-                  Upgrade Pro
+                  See plans
                 </Link>
               )}
 

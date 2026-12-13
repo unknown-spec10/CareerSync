@@ -16,8 +16,8 @@ cheaply, it belongs under [Unverified](#unverified) rather than in a green colum
 
 | Command | Result |
 |---|---|
-| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1147 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (343 s); includes the job-bridge, problem-hint, bank-expansion, band and bank-layout suites |
-| `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | **475 passed across 63 files**, exit 0; counts and wall clock vary with coverage and load |
+| `pytest tests/ -q --ignore=tests/test_api.py`, in a venv built from `backend/requirements-dev.txt` | **1148 passed, 1 skipped**, exit 0, Python 3.12.4 — one full run (231 s); includes the job-bridge, problem-hint, bank-expansion, band and bank-layout suites |
+| `npm test` (frontend, Vitest; run solo with `npm test`, `maxWorkers: 2` from `frontend/vitest.config.mjs`) | **477 passed across 63 files**, exit 0; counts and wall clock vary with coverage and load |
 | `python scripts/docs_guard.py --check` | docs consistent: 20 documents, 77 routes, no broken references (the point-in-time engineering-audit page was removed; history holds it) |
 | Route surface | **77 routes** across 13 routers (`docs/reference/api.md`) |
 | Schema | **33 tables**, no native enum types (enum values are stored as `VARCHAR`) |
@@ -33,7 +33,7 @@ two dozen failures that are environment artefacts, not regressions.
 
 ## Test reality
 
-The backend suite is **green**: see the measured count in the table above (1147 passed, 1 skipped,
+The backend suite is **green**: see the measured count in the table above (1148 passed, 1 skipped,
 exit 0 on the full run measured for this revision). Re-run the full gate before quoting the count again. Order-dependent failures in
 `test_interview_charge_gate.py` and `test_interview_inline_grading.py` were test-harness races —
 two threads closing sessions that shared one StaticPool connection. Both suites now use

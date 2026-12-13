@@ -241,7 +241,10 @@ otherwise. These rules are enforced by review, and several are covered by tests.
 - **No invented numbers.** No usage counts, placement rates, "trusted by N" claims, testimonials,
   university logos or salary figures. Pricing and quotas mirror the real values in
   `backend/app/config.py` (`CREDIT_CONFIG`, `DEFAULT_WEEKLY_CREDITS`) and plan switching is labelled
-  as a demo action that takes no payment.
+  as a demo action that takes no payment. That honesty starts at the entry point: the header link is
+  **"See plans"** (not "Upgrade Pro"), because there is no purchase to make, and it is not rendered
+  at all for a student whose `credits.is_premium` is true — the drawer's "Change plan" is their path
+  to downgrade.
 - **No copy for features that do not exist.** Coding questions, micro-practice sessions, the
   employer portal, RAG/`/ask` and payments are unimplemented (see
   [status.md](../reference/status.md)); they must not appear in pricing tables or feature lists.

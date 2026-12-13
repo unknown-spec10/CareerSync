@@ -20,7 +20,7 @@ const ROUTE_TITLES = {
   '/dashboard/interview': 'Interview Prep',
   '/dashboard/learning-paths': 'Learning Paths',
   '/dashboard/credits/transactions': 'Credit History',
-  '/dashboard/upgrade': 'Upgrade',
+  '/dashboard/upgrade': 'Plans & credits',
   '/admin/dashboard': 'Admin Dashboard',
   '/admin/users': 'Users',
   '/admin/jobs': 'Jobs',
