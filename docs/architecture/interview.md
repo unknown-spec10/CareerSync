@@ -44,8 +44,8 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/prompts.py` | Interviewer/directive/coach-copilot/debrief prompts; cache-ordered assembly |
 | `backend/app/live_interview/evaluation.py` | `check_hard_facts` grounding, defensive JSON parsing, rubric→overall mapping (pure) |
 | `backend/app/live_interview/debrief.py` | Poll-driven grading service (llm_router call + corrective retry) |
-| `backend/app/live_interview/problems.py` + `harnesses/` | Problem bank: statements/starters and per-language test harnesses |
-| `backend/app/live_interview/seed.py` | Idempotent bank upsert into `live_problems` |
+| `backend/app/live_interview/problems.py` + `bank/` | The ordered registry (metadata, `CASE_IDS`, `HINT_KEYWORDS` vocabulary, `match_problem_slug`, seniority bands) over the file-backed bank: one directory per slug — the statement, three starters, three harnesses — loaded at import so a missing file fails the boot |
+| `backend/app/live_interview/seed.py` | Idempotent bank upsert into `live_problems`; the container entrypoint runs it on every boot so a replica restored from before the bank shipped still serves a full picker |
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
 | `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
 | `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
@@ -64,7 +64,21 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 
 1. **Problems** — `GET /api/live-interview/problems` returns the bank plus
    `execution_enabled` and a non-blocking `suggested_slug` soft hint derived
-   from the parsed resume when one exists. There is no resume gate.
+   from the parsed resume when one exists. With `?job_id=` (the
+   "Practice for this role" bridge from the job-detail page) the hint is
+   derived from the job's title and skill lists instead — the job must pass
+   `active_job_criteria` (hidden/expired jobs answer 404, mirroring the
+   public job-detail route) and a job that matches no problem falls back to
+   the resume hint. The rule set is data next to the problems
+   (`HINT_KEYWORDS` in `problems.py`): whole-token matches with a plural
+   fold, explicit aliases (`fastapi`, `redis`) instead of substring
+   accidents, and dict order as precedence. The resume hint is
+   **seniority-banded** with the same rule the learning path applies to its
+   LeetCode pool (junior → easy; mid-level → easy+medium; senior →
+   medium+hard, via `RESUME_HINT_BANDS`): an out-of-band match suggests
+   nothing rather than mislevelling the student, while the job bridge
+   deliberately skips the filter — an explicit role defines what is
+   needed. There is no resume gate.
 2. **Create** — `POST /sessions` (student role) validates problem/language,
    then under a per-applicant lock **reuses** the caller's CREATED or ACTIVE
    session when one exists (a still-CREATED session adopts a changed
@@ -199,8 +213,14 @@ activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
   unset → 503, Run button hidden, execution grounding skipped in grading).
 - Kokoro TTS is deferred; Phase 1 voice is browser-native only
   (`speechSynthesis` + `SpeechRecognition`, Chrome/Edge STT).
-- The problem bank is the three seeded coding problems; adding one is data
-  plus its three harness files, no schema change.
+- The problem bank is the thirteen seeded coding problems across all three
+  difficulty bands (2 easy at 30 min, 8 medium and 3 hard at 45 min; the phase
+  machine scales to each problem's `duration_sec`). Content lives as real
+  files under `bank/<slug>/` — the statement, the three starters and the
+  three harnesses — with `problems.py` as the slim ordered registry, so
+  adding one is a directory plus three registry rows, no schema change. All
+  batch-B and batch-C harnesses were verified end-to-end against reference
+  solutions (all 30 language runs green, re-verified after the bank/ move).
 - Live sessions are demo-profile ephemeral like everything else (SQLite in
   `/tmp` on the single Cloud Run instance).
 
@@ -212,7 +232,7 @@ activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
 | Change Notepad shape or mutation doorway | `backend/app/live_interview/state.py` |
 | Change interviewer/copilot/debrief wording | `backend/app/live_interview/prompts.py` |
 | Change debrief grounding or score mapping | `backend/app/live_interview/evaluation.py`, `backend/app/live_interview/debrief.py` |
-| Add or edit a problem/harness | `backend/app/live_interview/problems.py`, `backend/app/live_interview/harnesses/` |
+| Add or edit a problem/harness | one `bank/<slug>/` directory (statement + starters + harnesses) plus its registry, `HINT_KEYWORDS` and `CASE_IDS` rows in `backend/app/live_interview/problems.py` |
 | Change pacing or caps | `backend/app/config.py` (`LIVE_INTERVIEW_CONFIG`, `INTERVIEW_LIMITS`) |
 | Change a route or its auth | `backend/app/live_interview/sessions.py`, `backend/app/live_interview/turns.py` |
 | Change the workspace client | `frontend/src/features/interview/hooks/useLiveInterview.js`, `frontend/src/features/interview/components/Interview.jsx` |

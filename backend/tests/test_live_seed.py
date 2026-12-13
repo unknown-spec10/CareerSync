@@ -10,7 +10,7 @@ from sqlalchemy.types import Enum as SAEnum
 from sqlalchemy.types import String as SAString
 
 from app.db.live_interview import LiveProblem, LiveSession
-from app.live_interview.problems import CASE_IDS, PROBLEMS, harness_for
+from app.live_interview.problems import BANK_DIR, CASE_IDS, PROBLEMS, harness_for
 from app.live_interview.seed import seed_live_problems
 
 
@@ -60,6 +60,14 @@ def test_seed_restores_edited_rows():
     finally:
         db.close()
         engine.dispose()
+
+
+def test_registry_and_bank_directories_agree():
+    # The loader fails loudly when a registry slug has no directory; this
+    # pins the other direction — a directory without a registry row would
+    # be silently dead weight the picker never shows.
+    on_disk = {p.name for p in BANK_DIR.iterdir() if p.is_dir()}
+    assert on_disk == set(PROBLEMS)
 
 
 def test_live_session_status_is_plain_string_not_native_enum():

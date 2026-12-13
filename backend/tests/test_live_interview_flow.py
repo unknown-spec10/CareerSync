@@ -31,6 +31,8 @@ from app.db import (  # noqa: E402
     Applicant,
     Base,
     CreditAccount,
+    Employer,
+    Job,
     LLMParsedRecord,
     LiveDebrief,
     LiveSession,
@@ -90,6 +92,9 @@ def env(monkeypatch):
         normalized={
             "personal": {"name": "Student"},
             "skills": [{"name": "Cache", "level": "intermediate"}],
+            # Mid-level: the resume hint's difficulty band allows easy+medium,
+            # so the "Cache" skill suggests the (medium) LRU problem below.
+            "total_experience": "3",
             "education": [], "experience": [], "projects": [],
         },
         raw_llm_output={}, parse_status="accepted", needs_review=False,
@@ -249,9 +254,133 @@ def test_problems_listing_suggests_from_resume_without_gating(env):
     response = env["client"].get("/api/live-interview/problems")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert {p["id"] for p in body["problems"]} == {"rate-limiter", "lru-cache", "merge-intervals"}
+    assert {p["id"] for p in body["problems"]} == {
+        "rate-limiter", "lru-cache", "merge-intervals",
+        "word-frequency", "bracket-validation", "top-k-stream",
+        "event-bus", "build-order", "ttl-lru-cache", "preemptive-scheduler",
+        "streaming-median", "top-customers", "ring-buffer",
+    }
     assert body["execution_enabled"] is False
+    # Mid-level record + "Cache" skill -> the medium LRU problem.
     assert body["suggested_slug"] == "lru-cache"
+    assert body["suggested_for_job"] is False
+
+
+def test_resume_hint_respects_the_experience_band(env):
+    db = env["db"]
+    record = db.query(LLMParsedRecord).filter_by(applicant_id=env["applicant"].id).first()
+    original = dict(record.normalized)
+
+    try:
+        # Junior (<2y): the medium LRU problem is out of band, so the resume
+        # hint suggests nothing rather than mislevelling the student.
+        record.normalized = {**original, "total_experience": "1"}
+        db.commit()
+        body = env["client"].get("/api/live-interview/problems").json()
+        assert body["suggested_slug"] is None
+
+        # Senior (>=5y): easy problems fall out of band the same way.
+        record.normalized = {
+            **original,
+            "total_experience": "8",
+            "skills": [{"name": "Text processing", "level": "advanced"}],
+        }
+        db.commit()
+        body = env["client"].get("/api/live-interview/problems").json()
+        # word-frequency (easy) matched the keywords but not the senior band.
+        assert body["suggested_slug"] is None
+
+        # Senior + a medium/hard keyword is in band again.
+        record.normalized = {
+            **original,
+            "total_experience": "8",
+            "skills": [{"name": "Median statistics", "level": "advanced"}],
+        }
+        db.commit()
+        body = env["client"].get("/api/live-interview/problems").json()
+        assert body["suggested_slug"] == "streaming-median"
+    finally:
+        record.normalized = original
+        db.commit()
+
+
+def _add_job(db, *, title, required_skills, status="approved",
+             expires=None, employer_name="Bridge Corp"):
+    """One approved, unexpired employer-owned job row for the bridge tests."""
+    employer = Employer(company_name=employer_name)
+    db.add(employer)
+    db.commit()
+    db.refresh(employer)
+    job = Job(
+        employer_id=employer.id,
+        title=title,
+        description="Role description",
+        status=status,
+        required_skills=required_skills,
+        expires_at=expires,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def test_problems_job_hint_overrides_resume_hint(env):
+    db = env["db"]
+    # A role that needs API rate limiting: the job hint must beat the
+    # resume's cache hint even though the parsed resume matches lru-cache.
+    job = _add_job(
+        db,
+        title="Backend Platform Engineer",
+        required_skills=[{"name": "REST APIs", "level": "advanced"}],
+    )
+
+    response = env["client"].get(f"/api/live-interview/problems?job_id={job.id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["suggested_slug"] == "rate-limiter"
+    assert body["suggested_for_job"] is True
+
+
+def test_problems_job_without_match_falls_back_to_resume_hint(env):
+    db = env["db"]
+    # A skill no problem's keywords claim (SQL itself now matches the
+    # top-customers family, so it can no longer play the no-match role).
+    job = _add_job(
+        db,
+        title="Data Analyst",
+        required_skills=[{"name": "Spreadsheets", "level": "intermediate"}],
+    )
+
+    response = env["client"].get(f"/api/live-interview/problems?job_id={job.id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # No problem keyword matched the job, so the resume hint (cache)
+    # stays honest as a suggestion rather than inventing a job match.
+    assert body["suggested_slug"] == "lru-cache"
+    assert body["suggested_for_job"] is False
+
+
+def test_problems_hidden_or_unknown_jobs_are_not_suggestible(env):
+    client = env["client"]
+    db = env["db"]
+
+    expired = _add_job(
+        db,
+        title="API Gateway Engineer",
+        required_skills=[{"name": "Rate limiting", "level": "advanced"}],
+        expires=utcnow() - datetime.timedelta(days=1),
+    )
+    pending = _add_job(
+        db,
+        title="API Gateway Engineer",
+        required_skills=[{"name": "Rate limiting", "level": "advanced"}],
+        status="pending",
+    )
+
+    for job_id in (expired.id, pending.id, 999999):
+        response = client.get(f"/api/live-interview/problems?job_id={job_id}")
+        assert response.status_code == 404, (job_id, response.text)
 
 
 # ---------------------------------------------------------------------------

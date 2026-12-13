@@ -65,8 +65,10 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 4. **API deploy** — `gcloud run deploy --no-traffic --tag api<stamp>` with `--cpu 1
    --memory 2Gi --concurrency 8 --timeout 900 --min-instances 0 --max-instances 1`, the env
    file, and nine secrets from Secret Manager.
-5. **Gate** — the container entrypoint restores the replica, runs `alembic_bootstrap`, and
-   starts uvicorn; a migration failure aborts the revision before it listens. The script waits
+5. **Gate** — the container entrypoint restores the replica, runs `alembic_bootstrap`,
+   re-seeds the live-interview problem bank (idempotent upsert, so a replica restored
+   from before the bank shipped still serves a full picker), and
+   starts uvicorn; a migration or seed failure aborts the revision before it listens. The script waits
    up to 5 minutes for the revision to report `Ready`, then up to 80 s for the tagged canary
    URL. **No canary URL is a hard failure**: the script refuses to shift traffic when it
    cannot pre-check the revision. `/health` must answer 200 immediately; the API's
@@ -126,7 +128,8 @@ The API is a **single-instance** service by necessity (`--max-instances 1`). The
 SQLite file in `/tmp`:
 
 - `backend/docker-entrypoint.py` loads secrets, restores the replica from Cloud Storage,
-  write-probes the local storage path, and brings the schema to the Alembic head before
+  write-probes the local storage path, brings the schema to the Alembic head, and
+  idempotently re-seeds the live-interview problem bank before
   starting uvicorn. A replica without `alembic_version` is converged once and stamped at
   `0001`, then upgraded through the later revisions.
 - Litestream streams the WAL to `gs://careersync-demo-uploads/sqlite` and restores on cold

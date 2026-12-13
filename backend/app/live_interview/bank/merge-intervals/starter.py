@@ -1,0 +1,3 @@
+def merge(intervals: list[list[int]]) -> list[list[int]]:
+    """Merge overlapping/touching [start, end] intervals; sorted output."""
+    ...

@@ -271,6 +271,34 @@ def _run_migrations() -> None:
     _log(f"schema at head {head}")
 
 
+def _seed_problem_bank() -> None:
+    """Idempotently upsert the live-interview problem bank.
+
+    Nothing else guarantees the bank exists at boot: the baked seed carries
+    it, but a Litestream replica restored from before the bank shipped would
+    serve an empty picker, and the demo seeder is not part of container boot.
+    The seed is code-sourced and idempotent, so running it every boot only
+    repairs rows. A failure fails the container: an empty bank breaks the
+    interview feature outright, and silence would only move the failure to a
+    404 at session create.
+    """
+    from app.core.logging_config import configure_logging
+
+    configure_logging()
+    _log("seeding live-interview problem bank")
+    try:
+        from app.db import SessionLocal
+        from app.live_interview.seed import seed_live_problems
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"cannot import the live-problem seed: {exc}")
+    try:
+        with SessionLocal() as db:
+            count = seed_live_problems(db)
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"live-problem seed failed: {exc}")
+    _log(f"problem bank seeded ({count} problem(s))")
+
+
 def main(argv: Sequence[str]) -> "None":
     command = list(argv)
     if not command:
@@ -288,6 +316,7 @@ def main(argv: Sequence[str]) -> "None":
         _load_secrets(project)
 
     _run_migrations()
+    _seed_problem_bank()
 
     final_command = _wrap_with_litestream(command)
     if final_command[0] == "litestream":

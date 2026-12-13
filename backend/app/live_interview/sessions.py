@@ -17,13 +17,22 @@ from ..auth import require_role
 from ..config import CREDIT_CONFIG
 from ..core.credit_service import CreditService, commit_credits
 from ..core.time import utcnow
-from ..db import LiveDebrief, LiveProblem, LiveSession, LiveSessionEvent, LiveTurn
+from ..db import (
+    Job,
+    LiveDebrief,
+    LiveProblem,
+    LiveSession,
+    LiveSessionEvent,
+    LiveTurn,
+    active_job_criteria,
+)
 from . import runner_client
 from .ai_guru import generate_live_ai_guru_profile
 from .common import eval_locks, get_owned_live_session, start_lock
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
 from .limiter import check_live_start_limits
+from .problems import match_problem_slug, problem_in_band
 from .schemas import (
     AiAssistUsedEvent,
     CodeRunEvent,
@@ -65,7 +74,12 @@ def _created_response(session: LiveSession, problem: LiveProblem, language: str)
 
 def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
     """Soft lobby hint from the parsed resume (Decision 5): a suggestion,
-    never a gate. Keyword-cheap on purpose; None when nothing matches."""
+    never a gate — and never a mislevelled one. The matched problem must
+    sit inside the caller's experience band (the same junior/mid/senior
+    rule the learning path applies to its LeetCode pool); an out-of-band
+    match suggests nothing rather than mislevelling the student. The
+    ``?job_id=`` bridge deliberately skips this filter: an explicit role
+    defines what is needed. None when nothing matches."""
     try:
         parsed = applicant.parsed_record
         if parsed is None:
@@ -76,26 +90,65 @@ def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
         haystack = " ".join(
             [str(fields.get("target_role") or "")]
             + [str(s.get("name", "")) if isinstance(s, dict) else str(s) for s in (fields.get("skills") or [])]
-        ).lower()
+        )
+        level = str(fields.get("experience_level") or "junior")
     except Exception:
         logger.debug("live-interview suggestion lookup failed", exc_info=True)
         return None
-    if "cache" in haystack:
-        return "lru-cache"
-    if "interval" in haystack or "schedule" in haystack:
-        return "merge-intervals"
-    if "rate" in haystack or "api" in haystack or "gateway" in haystack:
-        return "rate-limiter"
-    return None
+    slug = match_problem_slug(haystack)
+    if slug is not None and not problem_in_band(level, slug):
+        return None
+    return slug
+
+
+def _job_suggested_slug(job: Job) -> Optional[str]:
+    """Problem hint from a job's title and skill lists — same rules, so
+    "Practice for this role" suggests a problem the role actually needs."""
+    def skill_names(raw) -> list:
+        if not isinstance(raw, list):
+            return []
+        return [
+            str(s.get("name", "")) if isinstance(s, dict) else str(s)
+            for s in raw
+        ]
+
+    haystack = " ".join(
+        [str(job.title or "")]
+        + skill_names(job.required_skills)
+        + skill_names(job.optional_skills)
+    )
+    return match_problem_slug(haystack)
 
 
 @router.get("/problems")
 def list_problems(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
+    job_id: Optional[int] = None,
 ):
-    """Problem bank for the lobby picker (+ execution flag + soft hint)."""
+    """Problem bank for the lobby picker (+ execution flag + soft hint).
+
+    ``job_id`` makes the hint role-aware (the "Practice for this role"
+    bridge): the job must pass ``active_job_criteria`` — a hidden or
+    expired job is not suggestible — and answers 404 when it does not,
+    mirroring the public job-detail route. A job that matches no problem
+    falls back to the resume hint, still a suggestion, never a gate.
+    """
     applicant = _get_applicant(current_user, db)
+    suggested = None
+    suggested_for_job = False
+    if job_id is not None:
+        job = (
+            db.query(Job)
+            .filter(Job.id == job_id, *active_job_criteria(utcnow()))
+            .first()
+        )
+        if job is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        suggested = _job_suggested_slug(job)
+        suggested_for_job = suggested is not None
+    if suggested is None:
+        suggested = _suggested_slug(applicant, db)
     rows = db.query(LiveProblem).order_by(LiveProblem.id).all()
     return {
         "problems": [
@@ -108,7 +161,8 @@ def list_problems(
             for p in rows
         ],
         "execution_enabled": execution_enabled(),
-        "suggested_slug": _suggested_slug(applicant, db),
+        "suggested_slug": suggested,
+        "suggested_for_job": suggested_for_job,
     }
 
 
