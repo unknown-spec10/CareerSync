@@ -95,7 +95,10 @@ The API emits one JSON object per line on stdout (`core/logging_config.py`): `ti
 `severity`, `logger`, `message`, `request_id`, `user_id`, and request fields (`method`, `path`,
 `status`, `duration_ms`). Uvicorn's plain-text access log is disabled (`--no-access-log`), so a
 request produces exactly one structured access line. The entrypoint and Alembic use the same
-JSON format. Headers, bodies and query strings are never logged.
+JSON format. Headers, bodies and query strings are never logged. Each line is pure ASCII
+(`ensure_ascii`): a status glyph or box-drawing character the local code page cannot represent
+would otherwise raise inside the handler's `emit`, print a traceback and drop the record — which
+is exactly what a cp1252 Windows console or pipe did at boot.
 
 ## Configuration and secrets
 

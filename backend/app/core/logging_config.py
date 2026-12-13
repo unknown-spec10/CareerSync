@@ -7,6 +7,11 @@ user ids travel in context variables, so a log call deep inside a service still
 carries the request it belongs to.
 
 Nothing here logs headers, bodies, query strings or cookies.
+
+The line is serialised with ``ensure_ascii``: the payload is always pure ASCII,
+so a handler writing to a stream the platform cannot encode (a Windows console
+or pipe whose code page is cp1252) cannot raise mid-``emit`` and drop the
+record. Escapes decode back to the original text in Cloud Logging.
 """
 from __future__ import annotations
 
@@ -52,7 +57,12 @@ class JsonFormatter(logging.Formatter):
                 payload[field] = value
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False, default=str)
+        # ``ensure_ascii`` is deliberate: status glyphs (``✓``, ``❌``) and the
+        # box-drawing used by the env summary are not in cp1252, and a stream
+        # handler that cannot encode a record raises inside ``emit`` - which
+        # logs a traceback and drops the line. ASCII escapes keep every stream
+        # writable and still decode to the original text.
+        return json.dumps(payload, ensure_ascii=True, default=str)
 
 
 def configure_logging() -> None:

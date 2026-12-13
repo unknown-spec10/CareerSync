@@ -217,3 +217,28 @@ def test_get_current_user_binds_the_user_context(monkeypatch):
 
     asyncio.run(call())
     db.close.assert_called_once()
+
+
+def test_a_json_line_is_ascii_so_an_ansi_code_page_cannot_break_the_handler():
+    """A Windows console or pipe falls back to cp1252.
+
+    The environment summary logs box-drawing and status glyphs. A stream
+    handler that cannot encode a record raises inside ``emit``, which prints a
+    traceback and drops the line - the boot-time failure this guards.
+    """
+    record = logging.LogRecord(
+        "app.routers.deps",
+        logging.INFO,
+        __file__,
+        258,
+        "✓ Environment validation passed\n  • PG_HOST: ****",
+        None,
+        None,
+    )
+
+    line = JsonFormatter().format(record)
+
+    # The failure mode is the encode step, so assert on bytes.
+    line.encode("cp1252")
+    assert json.loads(line)["message"].startswith("✓ Environment validation passed")
+
