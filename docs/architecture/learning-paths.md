@@ -169,8 +169,10 @@ to the path (an `already_exists` hit returns the same id with no second charge).
 `duration_minutes`), `recommended_projects` (`url` — button only when present; generated
 projects now carry none), `practice_problems`
 (`platform`/`difficulty`/`url`, plus `practice_focus` rendered on the card when present),
-`topics_outline` stages (`week`, `skill_focus`, `action`,
-`why_recommended`, `what_it_achieves`), `skill_gaps` as a skill → level map and `status`; it
+`topics_outline` stages (`week`, `title`, `skill_focus`, `action`,
+`why_recommended`, `what_it_achieves`) — `title` is the short heading the timeline renders and
+falls back to `skill_focus` for rows generated before the field existed — `skill_gaps` as a
+skill → level map and `status`; it
 renders the whole paid roadmap, not a capped slice. `MyLearningPathsPage` reads the
 applicant-scoped list, splits on the top-level `is_deleted`, shows `status`,
 `progress_percentage`, `created_at` and `priority_skills`, and computes the remaining trash days

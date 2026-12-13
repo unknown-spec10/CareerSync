@@ -659,13 +659,17 @@ def _hydrate_and_validate(
         action = str(stage.get("action") or "").strip()
         if not action:
             raise _AssemblyValidationError(f"{where}.action is required and must be non-empty")
-        for field in ("week", "skill_focus", "why_recommended", "what_it_achieves"):
+        for field in ("week", "title", "skill_focus", "why_recommended", "what_it_achieves"):
             if stage.get(field) is not None and not isinstance(stage[field], (str, int)):
                 raise _AssemblyValidationError(f"{where}.{field} must be a string")
 
         hydrated: Dict[str, Any] = {
             "week": stage.get("week") if stage.get("week") is not None else f"Week {index + 1}",
             "objective_ref": objective_ref,
+            # Short heading for the stage card; older payloads and the template
+            # fallback fall back to the diagnosed objective's own title so the
+            # UI never renders a sentence where a label belongs.
+            "title": str(stage.get("title") or objective.get("title") or "").strip(),
             "skill_focus": str(stage.get("skill_focus") or objective.get("title") or "").strip(),
             "action": action,
             "why_recommended": str(stage.get("why_recommended") or "").strip(),
