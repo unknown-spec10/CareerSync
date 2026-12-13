@@ -1065,3 +1065,38 @@ def test_discovered_video_hydrates_by_ref_regardless_of_wording(env, monkeypatch
     assert row.topics_outline[0]["skill_focus"] == "Verify before trusting"
     assert row.skill_gaps["Problem Solving"] == "weak"  # deterministic, from the rubric
     assert len(_spends(db)) == 1
+
+
+def test_a_session_role_becomes_the_learning_path_target_role(env, monkeypatch):
+    """The role interviewed for beats the resume's older target role.
+
+    A debrief is evidence *for a role*: the plan should close the gaps that
+    interview exposed, not the ones the resume was written for.
+    """
+    seen = {}
+    monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "")
+    monkeypatch.setattr(generator, "fetch_leetcode_candidates", lambda *a, **k: [])
+
+    def _capture_diagnose(**kwargs):
+        seen.update(kwargs)
+        return [_one_objective()]
+
+    monkeypatch.setattr(generator, "diagnose_objectives", _capture_diagnose)
+    monkeypatch.setattr(generator, "assemble_curriculum", lambda **kw: _valid_payload())
+
+    session = env["session"]
+    session.mode = "discussion"
+    session.role_title = "Payments Engineer"
+    session.role_context = {
+        "job_id": None,
+        "title": "Payments Engineer",
+        "company": "Acme",
+        "skills": ["Redis", "idempotency"],
+        "source": "manual",
+    }
+    env["db"].commit()
+
+    response = _generate(env["client"], session.id)
+
+    assert response.status_code == 200, response.text
+    assert seen["target_role"] == "Payments Engineer"
