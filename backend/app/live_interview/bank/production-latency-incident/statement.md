@@ -1,27 +1,17 @@
-# Debug a Production Latency Incident
+# Triage a Tail-Latency Production Incident
 
-It is 09:20 on a Tuesday. Your API's p99 latency went from 180 ms to 4.2 s
-overnight. Error rates are normal. The deploy at 02:00 was a one-line config
-change to a caching layer. Support has four tickets; the on-call dashboard is
-green because all health checks pass.
+Twenty minutes after a routine backend release, alerts fire for your core submission API. Customers are reporting random timeouts, though the site is not completely down.
 
-## What to design and discuss
+## Initial Signals
+- **Traffic:** ~200 requests/second (normal for this time of day).
+- **Latency:** p50 barely moved (110ms to 125ms), while **p99 jumped from 180ms to 4.2s** with a **3% timeout rate**.
+- **Infrastructure:** App server CPU is steady at ~35%, but database connection pool wait times are climbing fast.
+- **Recent deploy:** Touched a response cache key format and added a small audit-log write inside the submission flow.
 
-- **Triage order.** What you look at first, second and third, and what each
-  signal would rule in or out.
-- **Hypotheses.** Walk through at least three plausible causes and the
-  measurement that would confirm or kill each one.
-- **The cache change.** What a cache that stopped expiring, or started
-  stampeding, would look like from the outside.
-- **Blast radius.** Which requests are slow: all of them, one endpoint, one
-  tenant, one region. How you would find that out in the next five minutes.
-- **Mitigation versus diagnosis.** When you roll back, when you add capacity,
-  and how you keep the diagnostic evidence you will need afterwards.
-- **Follow-up.** The alert that should have fired, the dashboard that should
-  have shown it, and the one metric you would add.
+## What to Cover
+1. Clarify what telemetry, logs, and controls (rollbacks, feature flags) are available before acting.
+2. Walk through how you separate **immediate user mitigation** from **root-cause investigation**.
+3. Form concrete hypotheses for why p99 spiked while p50 and CPU stayed flat, and state the exact checks that confirm or rule out each one.
+4. Propose the short-term fix and the longer-term guardrails to keep this failure class out of production.
 
-## What the interviewer will probe
-
-The difference between a symptom and a cause, what you do when the graphs show
-nothing, how you communicate during the incident, and how you would prove the
-fix worked rather than assuming it did.
+Use the scratchpad to track your hypotheses, diagnostic checks, and mitigation timeline.

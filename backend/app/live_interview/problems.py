@@ -126,26 +126,28 @@ _REGISTRY: dict[str, ProblemSpec] = {
         ("platform", "sre"),
         ("buffers", "memory", "fixed-capacity", "firmware", "embedded"),
     ),
-    # Discussion scenarios: same phase machine, no editor, no runner.
+    # Discussion scenarios: same phase machine, no editor, no runner. Families
+    # are expressed in this module's closed vocabulary (ai-ml -> ml,
+    # devops -> platform, product-engineering -> fullstack).
     "notification-webhook-system": ProblemSpec(
-        "Design a Notification Webhook System", "medium", 2400, DISCUSSION,
-        ("backend", "platform"),
-        ("webhooks", "queues", "retries", "idempotency", "apis"),
+        "Design a Reliable Webhook Delivery System", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        ("backend", "platform", "fullstack"),
+        ("apis", "queues", "distributed-systems", "databases", "reliability", "security"),
     ),
     "rag-pipeline-architecture": ProblemSpec(
-        "Design a RAG Pipeline", "medium", 2400, DISCUSSION,
-        ("data", "ml"),
-        ("rag", "embeddings", "vector-search", "llm", "retrieval"),
+        "Design an Enterprise RAG Pipeline", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        ("ml", "data", "backend"),
+        ("llm", "rag", "search", "data-pipelines", "evaluation", "python"),
     ),
     "realtime-dashboard-architecture": ProblemSpec(
-        "Design a Real-Time Dashboard", "medium", 2400, DISCUSSION,
+        "Design a Real-Time Operations Dashboard", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
         ("frontend", "fullstack"),
-        ("realtime", "websockets", "react", "dashboards", "rendering"),
+        ("react", "websockets", "sse", "state-management", "performance", "browser"),
     ),
     "production-latency-incident": ProblemSpec(
-        "Debug a Production Latency Incident", "medium", 2400, DISCUSSION,
-        ("sre", "platform"),
-        ("incidents", "observability", "latency", "debugging", "tracing"),
+        "Triage a Tail-Latency Production Incident", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        ("sre", "platform", "backend", "generalist"),
+        ("debugging", "observability", "databases", "caching", "incident-response", "networking"),
     ),
 }
 
@@ -272,31 +274,43 @@ FAMILY_ALIASES: dict[str, tuple[str, ...]] = {
 ROLE_CATALOG: dict[str, dict] = {
     "Backend Engineer": {
         "role_families": ["backend", "platform"],
-        "skills": ["apis", "databases", "caching", "queues", "concurrency"],
+        "skills": [
+            "apis", "databases", "caching", "queues", "concurrency",
+            "reliability", "distributed-systems",
+        ],
     },
     "Frontend Engineer": {
         "role_families": ["frontend"],
-        "skills": ["react", "javascript", "typescript", "css", "rendering"],
+        "skills": [
+            "react", "javascript", "typescript", "css", "rendering",
+            "websockets", "performance",
+        ],
     },
     "Full-Stack Engineer": {
         "role_families": ["fullstack", "backend", "frontend"],
-        "skills": ["apis", "react", "databases", "javascript"],
+        "skills": ["apis", "react", "databases", "javascript", "state-management"],
     },
     "Data Engineer": {
         "role_families": ["data"],
-        "skills": ["sql", "etl", "streaming", "databases", "pipelines"],
+        "skills": ["sql", "etl", "streaming", "databases", "pipelines", "data-pipelines"],
     },
     "ML / AI Engineer": {
         "role_families": ["ml", "data"],
-        "skills": ["llm", "embeddings", "retrieval", "statistics", "streaming"],
+        "skills": ["llm", "rag", "embeddings", "retrieval", "search", "evaluation", "python"],
     },
     "Platform / DevOps Engineer": {
         "role_families": ["platform", "sre"],
-        "skills": ["kubernetes", "docker", "deployment", "dependencies", "observability"],
+        "skills": [
+            "kubernetes", "docker", "deployment", "dependencies",
+            "observability", "networking", "reliability",
+        ],
     },
     "Site Reliability Engineer": {
         "role_families": ["sre", "platform"],
-        "skills": ["incidents", "observability", "latency", "schedulers", "deadlines"],
+        "skills": [
+            "incidents", "incident-response", "observability", "latency",
+            "debugging", "schedulers", "deadlines",
+        ],
     },
     "Product Manager": {
         "role_families": ["generalist"],

@@ -1,27 +1,16 @@
-# Design a Notification Webhook System
+# Design a Reliable Webhook Delivery System
 
-You are the engineer responsible for letting customers subscribe to events from
-your platform over HTTP webhooks. Today a single background worker POSTs to
-customer endpoints with no retries; a customer's endpoint being slow takes the
-worker down with it.
+You are designing the outbound webhook system for a B2B SaaS platform. Whenever an important event occurs (payment settled, invoice failed, document signed), the platform must deliver an HTTP POST notification to customer-configured endpoints.
 
-## What to design
+## Current Scale & Constraints
+- Peak load is roughly **5,000 events/second** across **10,000+ customer endpoints**.
+- Customer endpoints are outside your control: some respond in 50ms, some hang for 30 seconds, and some go down for hours.
+- Customers need a way to inspect delivery logs and verify that incoming requests genuinely came from your platform.
 
-- **Delivery guarantees.** At-least-once delivery, ordering expectations per
-  subscriber, and what "delivered" means when the receiver times out.
-- **Retries and backoff.** Which failure classes are retried, for how long, and
-  how a dead endpoint stops consuming workers without losing events.
-- **Isolation.** One slow or hostile subscriber must not delay the rest. Decide
-  where the queue, the workers and the per-subscriber limit live.
-- **Idempotency.** Receivers will see duplicates; say what the contract asks of
-  them and what your signature scheme proves.
-- **Scale.** 10k events/minute, 500 subscribers, bursty traffic around product
-  launches.
-- **Failure drill.** A subscriber returns 500s for an hour, then recovers.
-  Walk through what you stored, what you replay, and what the customer sees.
+## What to Cover
+1. Clarify delivery guarantees, payload limits, and failure expectations before jumping into components.
+2. Outline the end-to-end architecture from event ingestion to outbound HTTP delivery and retries.
+3. Explain how you isolate slow or failing tenants so one bad endpoint cannot back up delivery for everyone else.
+4. Walk through security, observability, and how you would handle sudden traffic spikes.
 
-## What the interviewer will probe
-
-Your data model for delivery attempts, how you observe a stuck subscriber,
-what you do with the first event when the queue is full, and which part of the
-design you would cut if you had one week.
+Use the scratchpad to sketch your components, data schemas, and key trade-offs as we talk.

@@ -1,27 +1,16 @@
-# Design a Retrieval-Augmented Generation Pipeline
+# Design an Enterprise RAG Pipeline
 
-A support team wants an assistant that answers questions from 40,000 internal
-documents, with a citation for every answer. Today an engineer pastes the top
-five keyword-search results into a prompt by hand.
+You are building an internal Q&A assistant that answers employee questions using company knowledge spread across PDFs, Markdown docs, and support tickets. Answers must cite their sources and respect existing document permissions.
 
-## What to design
+## Current Scale & Constraints
+- **500,000 documents** today, with roughly **5,000 additions or edits per day**.
+- End-to-end query latency should stay **under 3 seconds at p95**.
+- Strict access control: a user must never receive facts or citations from a document they do not have permission to view.
 
-- **Ingestion.** Chunking strategy, metadata you must keep, and how a document
-  edit or deletion propagates without leaving stale answers behind.
-- **Retrieval.** Embedding model choice, the vector index, filtering by
-  tenant, and how keyword and vector results are combined.
-- **Context assembly.** How many chunks fit, how you order them, and what you
-  do when the best chunk is still a poor match.
-- **Answering and citations.** What the model is allowed to say, how a
-  citation is verified against the retrieved text, and what the user sees when
-  the documents do not contain the answer.
-- **Evaluation.** How you would know the system got better or worse after a
-  change, without a labelled test set on day one.
-- **Cost and latency.** A p95 answer in under three seconds, and a per-answer
-  budget you can defend to finance.
+## What to Cover
+1. Clarify freshness requirements, document structure (tables, code, scans), and acceptable failure modes.
+2. Design both the **ingestion/indexing pipeline** and the **online retrieval + generation flow**.
+3. Explain how you enforce document-level permissions without killing retrieval quality or latency.
+4. Describe how you evaluate answer quality offline and monitor hallucinations, cost, and drift in production.
 
-## What the interviewer will probe
-
-Where hallucination can still enter, what you log for a failed answer, how
-access control is enforced at retrieval rather than at display, and which part
-of the pipeline you would simplify first.
+Use the scratchpad to lay out pipeline stages, storage choices, and evaluation metrics.
