@@ -269,7 +269,7 @@ describe('interview controls', () => {
     )
 
     const link = await screen.findByRole('link', { name: /Design an LRU Cache/ })
-    expect(screen.getByRole('button', { name: 'Join Interview' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start the interview' })).toBeInTheDocument()
 
     await user.click(link)
 

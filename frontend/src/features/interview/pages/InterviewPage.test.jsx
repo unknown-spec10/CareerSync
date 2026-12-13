@@ -60,9 +60,23 @@ describe('InterviewPage (live lobby)', () => {
         </Routes>
       </MemoryRouter>
     )
-    await user.click(await screen.findByRole('button', { name: 'Join Interview' }))
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
     expect(state.join).toHaveBeenCalledWith('python', 'lru-cache')
     expect(await screen.findByText('WORKSPACE_MARKER')).toBeInTheDocument()
+  })
+
+  it('leaves the single <main> landmark to the shell', async () => {
+    // DashboardLayout renders `<main id="main-content">`; a page that adds its
+    // own nests a landmark inside it (docs/architecture/frontend.md, a11y).
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview']}>
+        <Routes>
+          <Route path="/dashboard/interview" element={<InterviewPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    await screen.findByLabelText('Problem')
+    expect(document.querySelector('main')).toBeNull()
   })
 
   it('passes a ?job= bridge entry to loadProblems and labels the suggestion by role', async () => {

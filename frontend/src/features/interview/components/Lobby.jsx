@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Mic, Play, Square, Volume2 } from 'lucide-react'
+import { ArrowRight, ClipboardCheck, Mic, MessageSquare, Play, Scale, Square, Volume2 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import EmptyState from '../../../shared/components/EmptyState'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
+import StatusBadge from '../../../shared/components/StatusBadge'
 
 const LANGS = [
   { value: 'python', label: 'Python 3' },
@@ -10,56 +13,86 @@ const LANGS = [
   { value: 'cpp', label: 'C++' },
 ]
 
+// The API's own vocabulary is not the student's: "ready" means graded (the
+// debrief is up), not "about to start". Translate it here rather than teaching
+// the lobby's readers a session-state enum.
+const SESSION_STATE = {
+  ready: { label: 'Debrief ready', tone: 'success' },
+  evaluating: { label: 'Grading', tone: 'warning' },
+  active: { label: 'In progress', tone: 'info' },
+  created: { label: 'Not started', tone: 'neutral' },
+  abandoned: { label: 'Abandoned', tone: 'neutral' },
+}
+
+const EXPECTATIONS = [
+  {
+    icon: Scale,
+    title: 'One problem, on its own clock',
+    body: 'You choose the problem. Easy screens run 30 minutes, medium and hard 45.',
+  },
+  {
+    icon: MessageSquare,
+    title: 'Spoken, not typed',
+    body: 'Talk through the approach — the interviewer probes your reasoning and offers a hint instead of letting you stall.',
+  },
+  {
+    icon: Mic,
+    title: 'A coach in the sidebar',
+    body: 'Ask the copilot for hints; it never hands you the solution, and the interviewer can see every prompt you send.',
+  },
+  {
+    icon: ClipboardCheck,
+    title: 'A debrief worth acting on',
+    body: 'Afterwards: rubric scores, the moments that moved them, and a study path. Grading runs when you open the debrief.',
+  },
+]
+
 function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
   const lit = Math.round(level * 8)
+  const message =
+    state === 'live'
+      ? 'Mic active — say something'
+      : state === 'denied'
+        ? 'Microphone permission denied'
+        : state === 'unsupported'
+          ? 'Voice not supported in this browser'
+          : 'Voice enabled — run a quick check'
   return (
-    <>
-      <div className="flex items-center gap-md bg-canvas border border-hairline rounded px-md py-sm">
-        <Mic size={18} className="text-primary shrink-0" aria-hidden="true" />
-        <div className="flex-1 flex items-center gap-xs h-4" aria-hidden="true">
+    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+      <div className="flex items-center gap-3">
+        <Mic className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+        <div className="flex h-4 flex-1 items-center gap-1" aria-hidden="true">
           {Array.from({ length: 8 }, (_, i) => (
-            <div
+            <span
               key={i}
-              className={`h-full flex-1 rounded-xs transition-colors ${i < lit ? 'bg-primary/80' : 'bg-surface-raised'}`}
+              className={`h-full flex-1 rounded-pill transition-colors ${
+                i < lit ? 'bg-primary-500' : 'bg-hairline'
+              }`}
             />
           ))}
         </div>
-        <span className="font-mono text-caption text-ink-muted tabular-nums w-12 text-right">{db}</span>
+        <span className="w-12 shrink-0 text-right font-mono text-caption tabular-nums text-ink-muted">{db}</span>
       </div>
-      <div className="flex items-center justify-between gap-md flex-wrap">
-        <span className="font-body text-caption text-ink-muted">
-          {state === 'live'
-            ? 'Mic active — say something'
-            : state === 'denied'
-              ? 'Microphone permission denied'
-              : state === 'unsupported'
-                ? 'Voice not supported in this browser'
-                : 'Voice enabled — run a quick check'}
-        </span>
-        <div className="flex items-center gap-sm">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-caption text-ink-muted">{message}</p>
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={state === 'live' ? onStop : onStart}
-            className={`inline-flex items-center gap-xs px-sm py-xs rounded border font-body text-caption transition-colors ${
-              state === 'live'
-                ? 'bg-surface-raised border-interactive-purple/60 text-interactive-purple'
-                : 'bg-surface-raised border-hairline text-ink hover:bg-surface-overlay'
-            }`}
+            className="app-btn-secondary app-btn-sm"
           >
-            {state === 'live' ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+            {state === 'live'
+              ? <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              : <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
             <span>{state === 'live' ? 'Stop Test' : 'Test Mic'}</span>
           </button>
-          <button
-            type="button"
-            onClick={onTestVoice}
-            className="inline-flex items-center gap-xs px-sm py-xs rounded-sm border bg-surface-raised border-hairline text-ink font-body text-caption hover:bg-surface-overlay transition-colors"
-          >
-            <Volume2 size={14} aria-hidden="true" />
+          <button type="button" onClick={onTestVoice} className="app-btn-secondary app-btn-sm">
+            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Test Voice</span>
           </button>
         </div>
       </div>
-    </>
+    </div>
   )
 }
 
@@ -151,6 +184,8 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
     }
   }
 
+  const selectedProblem = iv.problems.find((p) => p.id === problemSlug)
+
   const onDiscard = async () => {
     if (!resumable?.session_id) return
     try {
@@ -163,136 +198,193 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-      <section className="w-full max-w-lg bg-surface-raised border border-hairline rounded-lg p-xl flex flex-col gap-xl shadow-soft">
-        <header className="flex flex-col gap-sm">
-          <div className="flex items-center justify-between gap-md">
-            <span className="font-body text-caption text-ink-muted uppercase tracking-wider">
-              Technical Assessment
-            </span>
-          </div>
-          <h1 className="font-display text-title-lg text-ink">Live coding interview</h1>
-          <p className="font-body text-body text-ink-muted">
-            A 45-minute spoken technical round: solve a coding problem live with an AI
-            interviewer, with an AI assistant visible to them in the sidebar.
-          </p>
-        </header>
+    <div className="mx-auto w-full max-w-6xl px-4 py-8 text-ink">
+      <header className="mb-8 border-b border-hairline pb-6">
+        <p className="eyebrow mb-2">Practice</p>
+        <h1 className="app-page-title flex items-center gap-3">
+          <Mic className="text-primary-600 dark:text-primary-400" size={28} aria-hidden="true" />
+          Live coding interview
+        </h1>
+        <p className="app-page-subtitle">
+          A spoken technical round against the clock: you solve one problem out loud while an AI
+          interviewer follows your reasoning, with a coach you can ask for hints in the sidebar.
+        </p>
+      </header>
 
-        {resumable && (
-          <div className="border border-hairline bg-canvas rounded p-md flex flex-col gap-sm" role="status">
-            <p className="font-body text-body text-ink">
-              You have an interview in progress
-              {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
-              {resumable.status === 'created' ? ' (not started yet)' : ''}.
-            </p>
-            <div className="flex items-center gap-sm flex-wrap">
-              <Link
-                to={`/dashboard/interview/${resumable.session_id}`}
-                className="inline-flex items-center px-md py-sm rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity"
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
+        <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
+          <h2 id="setup-heading" className="app-section-title mb-1">Set up your round</h2>
+          <p className="mb-6 text-caption text-ink-muted">
+            You pick the problem and the language; everything else is spoken.
+          </p>
+
+          {resumable && (
+            <div
+              role="status"
+              className="mb-6 rounded-card border border-hairline bg-surface-sunken p-4"
+            >
+              <p className="text-body text-ink">
+                You have an interview in progress
+                {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+                {resumable.status === 'created' ? ' (not started yet)' : ''}.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Link
+                  to={`/dashboard/interview/${resumable.session_id}`}
+                  className="app-btn-primary app-btn-sm"
+                >
+                  Resume interview
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void onDiscard()}
+                  className="app-btn-secondary app-btn-sm"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="mb-6 flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5">
+              <span className="app-label">Problem</span>
+              <select
+                aria-label="Problem"
+                value={problemSlug}
+                onChange={(e) => setProblemSlug(e.target.value)}
+                className="app-input-sm w-full"
               >
-                Resume interview
-              </Link>
-              <button
-                type="button"
-                onClick={() => void onDiscard()}
-                className="px-md py-sm rounded border border-hairline bg-surface-raised text-ink font-body text-body hover:bg-surface-overlay transition-colors"
-              >
-                Discard
-              </button>
+                {iv.problems.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title} ({p.difficulty})
+                    {iv.suggestedSlug === p.id
+                      ? iv.suggestionSource === 'job'
+                        ? ' — suggested for this role'
+                        : ' — suggested for you'
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <label className="flex flex-col gap-1.5">
+                <span className="app-label">Language</span>
+                <select
+                  aria-label="Programming language"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="app-input-sm w-full"
+                >
+                  {LANGS.map((l) => (
+                    <option key={l.value} value={l.value}>{l.label}</option>
+                  ))}
+                </select>
+              </label>
+              {selectedProblem?.duration_sec ? (
+                <p className="rounded-card border border-hairline bg-surface-sunken px-4 py-2 text-caption text-ink-muted">
+                  <span className="font-semibold text-ink">
+                    {Math.round(selectedProblem.duration_sec / 60)} min
+                  </span>{' '}
+                  on the clock
+                </p>
+              ) : null}
             </div>
           </div>
-        )}
 
-        <div className="flex flex-col gap-md">
-          <label className="flex flex-col gap-xs">
-            <span className="font-body text-caption text-ink-muted">Problem</span>
-            <select
-              aria-label="Problem"
-              value={problemSlug}
-              onChange={(e) => setProblemSlug(e.target.value)}
-              className="rounded border border-hairline bg-canvas px-md py-sm font-body text-body text-ink focus:border-primary focus:outline-none"
+          <MicMeter
+            state={micTest}
+            level={level}
+            db={db}
+            onStart={() => void startMeter()}
+            onStop={stopMeter}
+            onTestVoice={() => iv.testVoice()}
+          />
+
+          {!iv.executionEnabled && iv.problems.length > 0 && (
+            <p className="mt-4 text-caption text-ink-subtle">
+              Code execution is not available in this demo yet — the interview runs without a Run
+              button.
+            </p>
+          )}
+
+          {error && (
+            <ErrorNotice className="mt-4" message={error} />
+          )}
+
+          <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
+            <button
+              type="button"
+              onClick={() => void onJoinClick()}
+              className="app-btn-primary"
             >
-              {iv.problems.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title} ({p.difficulty})
-                  {iv.suggestedSlug === p.id
-                    ? iv.suggestionSource === 'job'
-                      ? ' — suggested for this role'
-                      : ' — suggested for you'
-                    : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-xs">
-            <span className="font-body text-caption text-ink-muted">Language</span>
-            <select
-              aria-label="Programming language"
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="rounded border border-hairline bg-canvas px-md py-sm font-body text-body text-ink focus:border-primary focus:outline-none"
-            >
-              {LANGS.map((l) => (
-                <option key={l.value} value={l.value}>{l.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+              Start the interview
+              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
+            <p className="text-caption text-ink-muted">
+              10 credits, charged once — turns and coach prompts are free.
+            </p>
+          </div>
+        </section>
 
-        <MicMeter
-          state={micTest}
-          level={level}
-          db={db}
-          onStart={() => void startMeter()}
-          onStop={stopMeter}
-          onTestVoice={() => iv.testVoice()}
-        />
-
-        {!iv.executionEnabled && iv.problems.length > 0 && (
-          <p className="font-body text-caption text-ink-subtle">
-            Code execution is not available in this demo yet — the interview runs without a Run button.
-          </p>
-        )}
-
-        {error && (
-          <p role="alert" className="font-body text-body text-error">
-            {error}
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={() => void onJoinClick()}
-          className="inline-flex items-center justify-center gap-xs px-lg py-sm rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity"
-        >
-          Join Interview
-        </button>
-        <p className="font-body text-caption text-ink-subtle">
-          Costs 10 credits. Your AI assistant use is visible to the interviewer.
-        </p>
-
-        {iv.history.length > 0 && (
-          <div className="flex flex-col gap-sm border-t border-hairline pt-md">
-            <h2 className="font-display text-title text-ink">Recent interviews</h2>
-            <ul className="flex flex-col gap-xs">
-              {iv.history.slice(0, 5).map((row) => (
-                <li key={row.session_id}>
-                  <Link
-                    to={`/dashboard/interview/results/${row.session_id}`}
-                    className="font-body text-body text-primary hover:underline"
-                  >
-                    {row.problem_title}
-                  </Link>{' '}
-                  <span className="font-body text-caption text-ink-muted">
-                    — {row.status}
-                    {row.overall_score != null ? ` · ${Math.round(row.overall_score * 100)}%` : ''}
-                  </span>
+        <aside className="flex flex-col gap-6">
+          <section aria-labelledby="expect-heading" className="surface-card p-6">
+            <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
+            <ul className="flex flex-col gap-4">
+              {EXPECTATIONS.map(({ icon: Icon, title, body }) => (
+                <li key={title} className="flex items-start gap-3">
+                  <Icon
+                    className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="text-caption font-semibold text-ink">{title}</p>
+                    <p className="mt-0.5 text-caption text-ink-muted">{body}</p>
+                  </div>
                 </li>
               ))}
             </ul>
-          </div>
-        )}
-      </section>
-    </main>
+          </section>
+
+          <section aria-labelledby="history-heading" className="surface-card p-6">
+            <h2 id="history-heading" className="app-section-title mb-4">Recent interviews</h2>
+            {iv.history.length === 0 ? (
+              <EmptyState
+                title="No interviews yet"
+                description="Your first round will appear here with its score and debrief."
+                className="flex flex-col items-start px-0 py-2 text-left"
+              />
+            ) : (
+              <ul className="flex flex-col divide-y divide-hairline">
+                {iv.history.slice(0, 5).map((row) => {
+                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
+                  return (
+                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                      <Link
+                        to={`/dashboard/interview/results/${row.session_id}`}
+                        className="group flex items-start justify-between gap-3"
+                      >
+                        <span className="text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                          {row.problem_title}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {row.overall_score != null && (
+                            <span className="text-caption font-semibold tabular-nums text-ink">
+                              {Math.round(row.overall_score * 100)}%
+                            </span>
+                          )}
+                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
   )
 }
