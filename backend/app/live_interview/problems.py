@@ -367,8 +367,27 @@ def _role_view(role: Optional[dict]) -> tuple[set[str], set[str]]:
     return families, skill_tokens
 
 
+_DISPLAY_NAMES = {
+    "apis": "APIs",
+    "ai": "AI",
+    "cicd": "CI/CD",
+    "css": "CSS",
+    "dom": "DOM",
+    "etl": "ETL",
+    "llm": "LLMs",
+    "ml": "ML",
+    "nlp": "NLP",
+    "orm": "ORM",
+    "rag": "RAG",
+    "rtos": "RTOS",
+    "sql": "SQL",
+    "ttl": "TTL",
+}
+
+
 def _humanize(skill: str) -> str:
-    return str(skill).replace("-", " ")
+    text = str(skill)
+    return _DISPLAY_NAMES.get(text, text.replace("-", " "))
 
 
 def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[dict]:
@@ -402,9 +421,9 @@ def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[d
             reason = ", ".join(_humanize(s) for s in matched_skills)
             family_label = matched_families[0] if matched_families else ""
             if reason and family_label:
-                why = f"{family_label.capitalize()} role — {reason} are in this role's stack."
+                why = f"{family_label.capitalize()} role — its stack includes {reason}."
             elif reason:
-                why = f"{reason} are in this role's stack."
+                why = f"Its stack includes {reason}."
             else:
                 why = f"{family_label.capitalize()} role — systems-level practice for this track."
         else:
