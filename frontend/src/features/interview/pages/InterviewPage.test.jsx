@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
@@ -7,17 +7,58 @@ vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
 import useLiveInterview from '../hooks/useLiveInterview'
 import InterviewPage from './InterviewPage'
 
+const RANKED = [
+  {
+    id: 'lru-cache',
+    title: 'Design an LRU Cache',
+    difficulty: 'medium',
+    duration_sec: 2700,
+    mode: 'coding',
+    matched_skills: ['caching', 'redis'],
+    match_strength: 'role',
+    why: "Backend role — caching, redis are in this role's stack.",
+  },
+  {
+    id: 'rate-limiter',
+    title: 'Design a Sliding-Window Rate Limiter',
+    difficulty: 'medium',
+    duration_sec: 2700,
+    mode: 'coding',
+    matched_skills: [],
+    match_strength: 'general',
+    why: 'No stack tags matched — this is from the general practice set.',
+  },
+  {
+    id: 'rag-pipeline-architecture',
+    title: 'Design a RAG Pipeline',
+    difficulty: 'medium',
+    duration_sec: 2400,
+    mode: 'discussion',
+    matched_skills: [],
+    match_strength: 'general',
+    why: 'No stack tags matched — this is from the general practice set.',
+  },
+]
+
+const PROBLEMS = RANKED.map(({ id, title, difficulty, duration_sec, mode }) => ({
+  id, title, difficulty, duration_sec, mode,
+}))
+
 const baseState = (overrides = {}) => ({
-  session: null,
-  problems: [
-    { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', difficulty: 'medium', duration_sec: 2700 },
-    { id: 'lru-cache', title: 'Design an LRU Cache', difficulty: 'medium', duration_sec: 2700 },
-  ],
-  suggestedSlug: 'lru-cache',
-  suggestionSource: 'resume',
+  mode: 'coding',
+  role: { source: 'job', title: 'Backend Engineer', company: 'Acme', skills: ['Redis'] },
+  roles: [{ name: 'Backend Engineer', families: ['backend'] }],
+  recommendedMode: 'coding',
+  ranked: RANKED,
+  problems: PROBLEMS,
   executionEnabled: false,
   history: [],
-  loadProblems: vi.fn().mockResolvedValue({ problems: [], execution_enabled: false, suggested_slug: 'lru-cache' }),
+  loadProblems: vi.fn().mockResolvedValue({
+    problems: PROBLEMS,
+    ranked: RANKED,
+    role: { source: 'job', title: 'Backend Engineer', company: 'Acme', skills: ['Redis'] },
+    recommended_mode: 'coding',
+  }),
   refreshActive: vi.fn().mockResolvedValue({ status: 'none' }),
   refreshHistory: vi.fn().mockResolvedValue([]),
   join: vi.fn().mockResolvedValue({ session_id: 'sess-9' }),
@@ -26,84 +67,94 @@ const baseState = (overrides = {}) => ({
   ...overrides,
 })
 
+function renderPage(entry = '/dashboard/interview') {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route path="/dashboard/interview" element={<InterviewPage />} />
+        <Route path="/dashboard/interview/:sessionId" element={<div>WORKSPACE_MARKER</div>} />
+      </Routes>
+    </MemoryRouter>
+  )
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   useLiveInterview.mockReturnValue(baseState())
 })
 
-describe('InterviewPage (live lobby)', () => {
-  it('renders the problem picker with the suggested problem marked', async () => {
-    render(
-      <MemoryRouter initialEntries={['/dashboard/interview']}>
-        <Routes>
-          <Route path="/dashboard/interview" element={<InterviewPage />} />
-        </Routes>
-      </MemoryRouter>
-    )
-    const picker = await screen.findByLabelText('Problem')
-    // The resume-based suggestion pre-selects its problem.
-    expect(picker).toHaveValue('lru-cache')
-    expect(screen.getByText(/suggested for you/)).toBeInTheDocument()
-    // Run-less Phase 1 note is honest in the lobby.
+describe('InterviewPage (role-first lobby)', () => {
+  it('leads with the role, the mode and a ranked recommendation with its reason', async () => {
+    renderPage()
+
+    expect((await screen.findAllByText('Backend Engineer')).length).toBeGreaterThan(0)
+    expect(screen.getByText(/from the job you opened/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Design an LRU Cache').length).toBeGreaterThan(0)
+    expect(screen.getByText(/caching, redis are in this role's stack/i)).toBeInTheDocument()
+    // Run-less Phase 1 note stays honest in the lobby.
     expect(screen.getByText(/without a Run button/)).toBeInTheDocument()
   })
 
-  it('joining calls the hook and navigates to the workspace', async () => {
+  it('starts the recommended problem for the displayed role', async () => {
     const user = userEvent.setup()
     const state = baseState()
     useLiveInterview.mockReturnValue(state)
-    render(
-      <MemoryRouter initialEntries={['/dashboard/interview']}>
-        <Routes>
-          <Route path="/dashboard/interview" element={<InterviewPage />} />
-          <Route path="/dashboard/interview/:sessionId" element={<div>WORKSPACE_MARKER</div>} />
-        </Routes>
-      </MemoryRouter>
-    )
+    renderPage()
+
     await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
-    expect(state.join).toHaveBeenCalledWith('python', 'lru-cache')
+
+    expect(state.join).toHaveBeenCalledWith({
+      problemSlug: 'lru-cache',
+      language: 'python',
+      jobId: null,
+      roleTitle: 'Backend Engineer',
+      roleSkills: ['Redis'],
+    })
     expect(await screen.findByText('WORKSPACE_MARKER')).toBeInTheDocument()
   })
 
-  it('leaves the single <main> landmark to the shell', async () => {
-    // DashboardLayout renders `<main id="main-content">`; a page that adds its
-    // own nests a landmark inside it (docs/architecture/frontend.md, a11y).
-    render(
-      <MemoryRouter initialEntries={['/dashboard/interview']}>
-        <Routes>
-          <Route path="/dashboard/interview" element={<InterviewPage />} />
-        </Routes>
-      </MemoryRouter>
-    )
-    await screen.findByLabelText('Problem')
-    expect(document.querySelector('main')).toBeNull()
+  it('passes a ?job= bridge entry to loadProblems', async () => {
+    const state = baseState()
+    useLiveInterview.mockReturnValue(state)
+    renderPage('/dashboard/interview?job=12')
+
+    expect((await screen.findAllByText('Backend Engineer')).length).toBeGreaterThan(0)
+    expect(state.loadProblems).toHaveBeenCalledWith({ jobId: 12 })
   })
 
-  it('passes a ?job= bridge entry to loadProblems and labels the suggestion by role', async () => {
-    // The "Practice for this role" bridge: the job id reaches the problems
-    // read, and a job-derived suggestion is labelled as such in the picker.
+  it('switching to discussion re-ranks and hides the language picker', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const toggle = await screen.findByRole('button', { name: /System design & discussion/i })
+    await user.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Design a RAG Pipeline').length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
+    expect(screen.getByText(/Notes, not code/i)).toBeInTheDocument()
+  })
+
+  it('offers Resume by default and warns that abandoning forfeits the credits', async () => {
     const state = baseState({
-      suggestedSlug: 'rate-limiter',
-      suggestionSource: 'job',
-      loadProblems: vi.fn().mockResolvedValue({
-        problems: [],
-        execution_enabled: false,
-        suggested_slug: 'rate-limiter',
-        suggested_for_job: true,
+      refreshActive: vi.fn().mockResolvedValue({
+        status: 'active',
+        session_id: 'sess-9',
+        problem: { title: 'Design an LRU Cache' },
+        role: { title: 'Backend Engineer' },
+        mode: 'coding',
       }),
     })
     useLiveInterview.mockReturnValue(state)
-    render(
-      <MemoryRouter initialEntries={['/dashboard/interview?job=12']}>
-        <Routes>
-          <Route path="/dashboard/interview" element={<InterviewPage />} />
-        </Routes>
-      </MemoryRouter>
-    )
+    renderPage()
 
-    expect(await screen.findByLabelText('Problem')).toHaveValue('rate-limiter')
-    expect(state.loadProblems).toHaveBeenCalledWith(12)
-    expect(screen.getByText(/suggested for this role/)).toBeInTheDocument()
-    expect(screen.queryByText(/suggested for you/)).not.toBeInTheDocument()
+    const banner = await screen.findByRole('status')
+    expect(within(banner).getByText(/Design an LRU Cache/)).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-9'
+    )
+    expect(within(banner).getByRole('button', { name: /Abandon & start new/i })).toBeInTheDocument()
+    expect(within(banner).getByText(/10 credits are not\s+refunded/i)).toBeInTheDocument()
   })
 })

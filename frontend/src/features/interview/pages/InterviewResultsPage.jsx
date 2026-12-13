@@ -66,6 +66,7 @@ export default function InterviewResultsPage() {
 
   // All debrief actions live in one header row: Download and AI Guru as
   // secondary small buttons, the learning path as the single primary.
+  const targetRole = debrief.role?.title || ''
   const topActions = (
     <>
       <Link to="/student/ai-guru" className="app-btn-secondary app-btn-sm">
@@ -82,7 +83,9 @@ export default function InterviewResultsPage() {
           disabled={learningBusy}
           className="app-btn-primary app-btn-sm"
         >
-          {learningBusy ? 'Creating…' : 'Create Learning Path'}
+          {learningBusy
+            ? 'Creating…'
+            : targetRole ? `Create path for ${targetRole}` : 'Create Learning Path'}
         </button>
       )}
       {learningError && (
@@ -97,6 +100,8 @@ export default function InterviewResultsPage() {
     <Debrief
       title={title}
       debrief={debrief}
+      mode={debrief.mode || 'coding'}
+      role={debrief.role || null}
       onNewMock={() => navigate('/dashboard/interview')}
       topActions={topActions}
     />

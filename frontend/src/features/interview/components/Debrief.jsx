@@ -5,12 +5,26 @@ import { ChevronDown, ClipboardCheck, Download } from 'lucide-react'
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
 // in a single header row. No page-local typefaces or button shapes — the
 // report reads as part of the product, not a standalone artifact.
-const RUBRIC_ORDER = ['problem_solving', 'code_quality', 'communication', 'ai_collaboration']
+const RUBRIC_ORDER = {
+  coding: ['problem_solving', 'code_quality', 'communication', 'ai_collaboration'],
+  discussion: ['problem_framing', 'architecture_depth', 'tradeoffs_edge_cases', 'communication'],
+}
 const RUBRIC_LABEL = {
   problem_solving: 'Problem Solving',
   code_quality: 'Code Quality',
   communication: 'Communication',
   ai_collaboration: 'AI Collaboration',
+  problem_framing: 'Problem Framing',
+  architecture_depth: 'Architecture & Domain Depth',
+  tradeoffs_edge_cases: 'Trade-offs & Edge Cases',
+}
+const MODE_LABEL = { coding: 'Coding interview', discussion: 'System design & discussion' }
+
+// Older payloads and future keys still get a readable heading rather than a
+// blank card.
+function labelFor(key) {
+  return RUBRIC_LABEL[key]
+    || String(key).replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
 }
 
 function ScoreBar({ percent, weakest, label }) {
@@ -31,7 +45,7 @@ function ScoreBar({ percent, weakest, label }) {
   )
 }
 
-export default function Debrief({ title, debrief, onNewMock, topActions }) {
+export default function Debrief({ title, debrief, onNewMock, topActions, mode = 'coding', role = null }) {
   const [openMoment, setOpenMoment] = useState(null)
 
   const download = () => {
@@ -47,7 +61,10 @@ export default function Debrief({ title, debrief, onNewMock, topActions }) {
   }
 
   const rubric = debrief.rubric ?? {}
-  const scored = RUBRIC_ORDER
+  const order = RUBRIC_ORDER[mode] ?? RUBRIC_ORDER.coding
+  // A payload is always in its mode's vocabulary; falling back to whatever
+  // keys it actually carries keeps an older debrief readable rather than blank.
+  const scored = (order.some((key) => rubric[key]) ? order : Object.keys(rubric))
     .map((key) => ({ key, item: rubric[key] }))
     .filter(({ item }) => item && item.max > 0)
   const overallPercent = scored.length > 0
@@ -87,7 +104,11 @@ export default function Debrief({ title, debrief, onNewMock, topActions }) {
               </div>
             )}
           </div>
-          <p className="app-page-subtitle">{debrief.executive_summary}</p>
+              <p className="app-page-subtitle">{debrief.executive_summary}</p>
+              <p className="mt-2 text-caption text-ink-muted">
+                {role?.title ? `${role.title}${role.company ? ` · ${role.company}` : ''} — ` : ''}
+                {MODE_LABEL[mode] ?? MODE_LABEL.coding}
+              </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button type="button" onClick={download} className="app-btn-secondary app-btn-sm">
               <Download size={16} aria-hidden="true" />
@@ -117,7 +138,7 @@ export default function Debrief({ title, debrief, onNewMock, topActions }) {
                     <div className="flex flex-col gap-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-body font-semibold text-ink">
-                          {RUBRIC_LABEL[key]}
+                          {labelFor(key)}
                         </span>
                         {isWeakest && (
                           <span className="rounded-pill bg-error/10 px-2.5 py-0.5 text-caption text-error">
@@ -131,7 +152,7 @@ export default function Debrief({ title, debrief, onNewMock, topActions }) {
                       <ScoreBar
                         percent={percent}
                         weakest={isWeakest}
-                        label={`${RUBRIC_LABEL[key]} score ${item.score} out of ${item.max}`}
+                        label={`${labelFor(key)} score ${item.score} out of ${item.max}`}
                       />
                       <span
                         className={`text-body font-semibold tabular-nums whitespace-nowrap ${

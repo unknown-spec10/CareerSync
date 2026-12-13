@@ -6,12 +6,17 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
+
+// The Evaluating stub hands the page whatever payload the test wants: a coding
+// debrief by default, a discussion debrief with a role when one is set.
+const stub = vi.hoisted(() => ({ payload: null }))
+
 vi.mock('../components/Evaluating', () => ({
   default: ({ onReady }) => (
     <button
       type="button"
       onClick={() =>
-        onReady({
+        onReady(stub.payload || {
           session_id: 'sess-9',
           status: 'READY',
           executive_summary: 'Done.',
@@ -36,6 +41,7 @@ import InterviewResultsPage from './InterviewResultsPage'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  stub.payload = null
   api.get.mockResolvedValue({
     data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
   })
@@ -63,8 +69,7 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(await screen.findByRole('link', { name: 'Open Learning Path' })).toBeInTheDocument()
   })
 
-  it('shows Open Learning Path up front when a path already exists for the session', async () => {
-    const user = userEvent.setup()
+  it('shows Open Learning Path up front when a path already exists for the session', async () => {    const user = userEvent.setup()
     api.get.mockImplementation((url) => {
       if (String(url).includes('/api/learning-paths/by-session/')) {
         return Promise.resolve({ data: { path_id: 42 } })
@@ -87,5 +92,39 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(screen.getByRole('link', { name: 'Open Learning Path' })).toHaveAttribute('href', '/dashboard/learning-path/42')
     expect(screen.queryByRole('button', { name: 'Create Learning Path' })).not.toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('labels a discussion debrief with its role and targets the learning path at it', async () => {
+    const user = userEvent.setup()
+    stub.payload = {
+      session_id: 'sess-9',
+      status: 'READY',
+      mode: 'discussion',
+      role: { source: 'job', title: 'Backend Engineer', company: 'Acme', skills: ['Redis'] },
+      executive_summary: 'Structured design conversation.',
+      rubric: {
+        problem_framing: { score: 4, max: 5, summary: 'Scoped it well.' },
+        architecture_depth: { score: 3, max: 5, summary: 'Solid, not deep.' },
+        tradeoffs_edge_cases: { score: 3, max: 5, summary: 'Named the cost.' },
+        communication: { score: 5, max: 5, summary: 'Very clear.' },
+      },
+      key_moments: [],
+      study_plan: [],
+    }
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+          <Route path="/dashboard/learning-path/:pathId" element={<div>PATH_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
+
+    expect(await screen.findByText(/Backend Engineer · Acme — System design & discussion/)).toBeInTheDocument()
+    expect(screen.getByText('Problem Framing')).toBeInTheDocument()
+    expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create path for Backend Engineer' })).toBeInTheDocument()
   })
 })

@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Code, FileText, Mic, MicOff, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { ChevronDown, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
 import CopilotPanel from './CopilotPanel'
-import EditorPane from './EditorPane'
 import InterviewerPanel from './InterviewerPanel'
+import ScratchpadPane from './ScratchpadPane'
 import Statement from './Statement'
+
+// Monaco is ~4.5 MB. The workspace page chunk is already lazy, but a static
+// import here would drag the editor into it for every session, including the
+// discussion mode that never shows an editor — so it gets its own chunk,
+// requested only when a coding session actually renders it.
+const EditorPane = lazy(() => import('./EditorPane'))
 
 const PHASE_LABEL = {
   INTRO: 'Intro',
@@ -11,6 +17,11 @@ const PHASE_LABEL = {
   CORE_TASK: 'Coding',
   STRESS_TEST: 'Follow-up',
   WRAP_UP: 'Wrap-up',
+}
+
+const DISCUSSION_PHASE_LABEL = {
+  ...PHASE_LABEL,
+  CORE_TASK: 'Design',
 }
 
 const LANGS = [
@@ -106,6 +117,9 @@ export default function Interview({ iv, onEnded }) {
   }
 
   const warn = iv.remainingSec <= 300
+  const discussion = iv.mode === 'discussion'
+  const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[iv.phase]
+  const roleTitle = iv.session.role?.title || ''
   const showProblem = leftTab === 'problem' || split
   const showEditor = leftTab === 'editor' || split
   const cases = iv.runResult?.cases ?? []
@@ -123,11 +137,15 @@ export default function Interview({ iv, onEnded }) {
       <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-lg flex items-center justify-between gap-md">
         <div className="flex items-center gap-md min-w-0">
           <span className="font-display text-title text-ink truncate">{iv.session.problem.title}</span>
+          <span className="inline-flex shrink-0 items-center rounded-pill border border-hairline bg-canvas px-sm py-0.5 font-body text-caption text-ink-muted">
+            {discussion ? 'System design' : 'Coding'}
+            {roleTitle ? ` · ${roleTitle}` : ''}
+          </span>
           <span
             role="status"
             className="inline-flex items-center px-sm py-0.5 rounded-full bg-canvas border border-hairline text-ink-muted font-body text-caption shrink-0"
           >
-            Phase: {PHASE_LABEL[iv.phase]}
+            Phase: {phaseLabel}
           </span>
         </div>
         <div className="flex items-center gap-xs">
@@ -186,8 +204,8 @@ export default function Interview({ iv, onEnded }) {
                     leftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {tab === 'problem' ? <FileText size={16} aria-hidden="true" /> : <Code size={16} aria-hidden="true" />}
-                  <span>{tab === 'problem' ? 'Problem Statement' : 'Code Editor'}</span>
+                  {tab === 'problem' ? <FileText size={16} aria-hidden="true" /> : (discussion ? <PenLine size={16} aria-hidden="true" /> : <Code size={16} aria-hidden="true" />)}
+                  <span>{tab === 'problem' ? 'Problem Statement' : (discussion ? 'Scratchpad' : 'Code Editor')}</span>
                 </button>
               ))}
             </div>
@@ -207,16 +225,18 @@ export default function Interview({ iv, onEnded }) {
               >
                 <span>Split</span>
               </button>
-              <select
-                aria-label="Programming language"
-                value={iv.language}
-                onChange={(e) => iv.selectLanguage(e.target.value)}
-                className="rounded bg-surface-raised border border-hairline px-sm py-0.5 font-mono text-caption text-ink focus:border-primary focus:outline-none"
-              >
-                {LANGS.map((l) => (
-                  <option key={l.value} value={l.value}>{l.label}</option>
-                ))}
-              </select>
+              {!discussion && (
+                <select
+                  aria-label="Programming language"
+                  value={iv.language}
+                  onChange={(e) => iv.selectLanguage(e.target.value)}
+                  className="rounded bg-surface-raised border border-hairline px-sm py-0.5 font-mono text-caption text-ink focus:border-primary focus:outline-none"
+                >
+                  {LANGS.map((l) => (
+                    <option key={l.value} value={l.value}>{l.label}</option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
@@ -244,12 +264,27 @@ export default function Interview({ iv, onEnded }) {
             )}
             {showEditor && (
               <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas">
-                <EditorPane language={iv.language} code={iv.codeByLang[iv.language]} onChange={iv.onCodeChange} />
+                {discussion ? (
+                  <ScratchpadPane
+                    code={iv.codeByLang.notes || ''}
+                    onChange={iv.onCodeChange}
+                  />
+                ) : (
+                  <Suspense
+                    fallback={
+                      <div className="flex flex-1 items-center justify-center font-mono text-caption text-ink-muted">
+                        loading editor…
+                      </div>
+                    }
+                  >
+                    <EditorPane language={iv.language} code={iv.codeByLang[iv.language]} onChange={iv.onCodeChange} />
+                  </Suspense>
+                )}
               </div>
             )}
           </div>
 
-          {iv.executionEnabled && (
+          {!discussion && iv.executionEnabled && (
             <div className="shrink-0 bg-surface-raised border-t border-hairline flex flex-col">
               <div className="h-10 px-md border-b border-hairline bg-surface-raised flex items-center justify-between gap-md">
                 <div role="tablist" aria-label="Execution drawer tabs" className="flex items-center h-full gap-xs">
@@ -351,10 +386,10 @@ export default function Interview({ iv, onEnded }) {
         />
 
         <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
-          <div role="tablist" aria-label="Sidebar mode" className="h-10 shrink-0 border-b border-hairline px-sm grid grid-cols-2">
+          <div role="tablist" aria-label="Sidebar mode" className={`h-10 shrink-0 border-b border-hairline px-sm grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}>
             {[
               ['interviewer', 'Interviewer', User],
-              ['assistant', 'AI Assistant', Bot],
+              ...(discussion ? [] : [['assistant', 'AI Assistant', Bot]]),
             ].map(([tab, label, Icon]) => (
               <button
                 key={tab}
@@ -374,7 +409,9 @@ export default function Interview({ iv, onEnded }) {
               </button>
             ))}
           </div>
-          {sidebarTab === 'interviewer' ? <InterviewerPanel iv={iv} /> : <CopilotPanel iv={iv} />}
+          {sidebarTab === 'interviewer' || discussion
+            ? <InterviewerPanel iv={iv} />
+            : <CopilotPanel iv={iv} />}
         </aside>
       </div>
 
@@ -389,7 +426,9 @@ export default function Interview({ iv, onEnded }) {
               End interview early?
             </h2>
             <p className="font-body text-body text-ink-muted text-pretty">
-              Your current code and transcript will be evaluated.
+              Your transcript will be evaluated. {discussion
+                ? 'Your scratchpad notes go with it.'
+                : 'Your current code and transcript will be evaluated.'}
             </p>
           </div>
           <div className="flex items-center justify-end gap-sm">

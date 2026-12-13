@@ -44,4 +44,48 @@ describe('Debrief', () => {
     expect(screen.getByRole('button', { name: 'Create Learning Path' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start new mock' })).toBeInTheDocument()
   })
+
+  it('renders a discussion debrief with its own rubric and the role context', () => {
+    render(
+      <Debrief
+        title="Design a RAG Pipeline"
+        mode="discussion"
+        role={{ source: 'job', title: 'ML / AI Engineer', company: 'Acme', skills: [] }}
+        onNewMock={vi.fn()}
+        debrief={{
+          session_id: 'sess-2',
+          status: 'READY',
+          executive_summary: 'Clear architecture, weak evaluation plan.',
+          rubric: {
+            problem_framing: { score: 4, max: 5, summary: 'Scoped it well.' },
+            architecture_depth: { score: 3, max: 5, summary: 'Surface level on indexing.' },
+            tradeoffs_edge_cases: { score: 3, max: 5, summary: 'Named cost but not failure modes.' },
+            communication: { score: 5, max: 5, summary: 'Very clear.' },
+          },
+          key_moments: [],
+          study_plan: [{ title: 'Evaluation', detail: 'Design an offline eval set.' }],
+        }}
+      />
+    )
+
+    expect(screen.getByText('Problem Framing')).toBeInTheDocument()
+    expect(screen.getByText('Architecture & Domain Depth')).toBeInTheDocument()
+    expect(screen.getByText('Trade-offs & Edge Cases')).toBeInTheDocument()
+    // The coding-only rubric never appears in a discussion report.
+    expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
+    expect(screen.queryByText('AI Collaboration')).not.toBeInTheDocument()
+    expect(screen.getByText(/ML \/ AI Engineer · Acme — System design & discussion/)).toBeInTheDocument()
+  })
+
+  it('keeps reader labels for an older debrief whose keys are outside the mode list', () => {
+    render(
+      <Debrief
+        title="Legacy"
+        debrief={{ ...debrief, rubric: { legacy_key: { score: 4, max: 5, summary: 'Old shape.' } } }}
+        onNewMock={vi.fn()}
+      />
+    )
+    expect(screen.getByText('Legacy Key')).toBeInTheDocument()
+    expect(screen.getByText('80%')).toBeInTheDocument()
+  })
 })

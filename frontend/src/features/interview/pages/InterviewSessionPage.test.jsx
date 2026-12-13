@@ -3,7 +3,8 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
-vi.mock('../components/EditorPane', () => ({ default: () => null }))
+vi.mock('../components/EditorPane', () => ({ default: () => <div>EDITOR_PANE</div> }))
+vi.mock('../components/CopilotPanel', () => ({ default: () => <div>COPILOT_PANEL</div> }))
 
 import useLiveInterview from '../hooks/useLiveInterview'
 import InterviewSessionPage from './InterviewSessionPage'
@@ -94,5 +95,56 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
     expect(await screen.findByRole('button', { name: /Run Code/ })).toBeInTheDocument()
+  })
+
+  it('renders the editor in coding mode', async () => {
+    useLiveInterview.mockReturnValue(liveState())
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(await screen.findByText('EDITOR_PANE')).toBeInTheDocument()
+  })
+
+  it('discussion mode uses the scratchpad and never mounts the editor, copilot or Run', async () => {
+    useLiveInterview.mockReturnValue(liveState({
+      mode: 'discussion',
+      language: 'notes',
+      codeByLang: { notes: 'requirements: idempotent retries' },
+      // Even a stale execution flag must not resurrect Run in this mode.
+      executionEnabled: true,
+      session: {
+        session_id: 'sess-9',
+        problem: {
+          id: 'rag-pipeline-architecture',
+          title: 'Design a RAG Pipeline',
+          statement: 'Design it.',
+          difficulty: 'medium',
+          mode: 'discussion',
+        },
+        duration_sec: 2400,
+        mode: 'discussion',
+        role: { source: 'manual', title: 'ML / AI Engineer', company: null, skills: [] },
+      },
+    }))
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const notes = await screen.findByLabelText('Design notes')
+    expect(notes).toHaveValue('requirements: idempotent retries')
+    expect(screen.queryByText('EDITOR_PANE')).not.toBeInTheDocument()
+    expect(screen.queryByText('COPILOT_PANEL')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/ML \/ AI Engineer/)).toBeInTheDocument()
   })
 })

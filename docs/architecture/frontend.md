@@ -148,17 +148,31 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     `frontend/src/features/interview/hooks/useLiveInterview.js`, each behind its own
     `AbortController` (barge-in aborts the turn stream and stops TTS together; queued replies
     flush after the stream closes).
-16. **Abandon is explicit, never on unload** — Discard in the lobby uses axios
-    `POST /api/live-interview/<id>/abandon`; a reload leaves the session
+16. **Abandon is explicit, never on unload** — the lobby's in-progress banner defaults to
+    **Resume** and offers **Abandon & start new**, which uses axios
+    `POST /api/live-interview/<id>/abandon`; the banner names the active role and mode and warns
+    that the 10 credits already charged for that session are forfeited. A reload leaves the session
     CREATED/ACTIVE server-side and the lobby/workspace resume it via
     `GET /api/live-interview/active` (a CREATED session is auto-started on resume). No
     beacon exists any more: the retired HMAC abandon beacon was deleted with the written
     flow at cutover.
-17. **Voice** — `frontend/src/features/interview/hooks/useAudioRecorder.js` caps a recording at
+17. **Role-first lobby, dual mode** — `Lobby.jsx` leads with the role (a `?job=` deep link, the
+    resume's `target_role`, a catalog pick or free text), then the interview type, then the ranked
+    recommendation and only then the setup form; changing either re-reads
+    `GET /api/live-interview/problems` and re-ranks. `useLiveInterview` owns `mode`, `role`,
+    `ranked` and `roles`, and `join()` sends the role with the create so the session is *for* it.
+    Coding sessions mount `EditorPane` behind `lazy()` — Monaco is its own chunk, requested only
+    when a coding workspace renders, never on a discussion session (pinned by
+    `src/test/monacoLazy.test.js`). Discussion sessions mount `ScratchpadPane` instead: one
+    textarea whose value rides the existing 20-second dirty `CODE_SNAPSHOT` with
+    `language: "notes"`, with the language picker, Run drawer and Copilot tab absent.
+    `Debrief`/`InterviewResultsPage` read `mode` and `role` from the poll payload, render the
+    mode's rubric keys and label the learning-path CTA with the interviewed role.
+18. **Voice** — `frontend/src/features/interview/hooks/useAudioRecorder.js` caps a recording at
     `MAX_RECORD_SECONDS = 55` (under the 60 s axios timeout) and posts the blob to
     `/api/interview/transcribe`; a browser without `SpeechRecognition` loses live captions only, and
     the page says so instead of failing silently.
-18. **Loading, empty, error** — `SkeletonLoader` for first paint of data-heavy pages, `Spinner` or an
+19. **Loading, empty, error** — `SkeletonLoader` for first paint of data-heavy pages, `Spinner` or an
     inline ring for in-flight submits, and card-style empty states (no sessions, no answers, no
     notifications). `useResultsPolling` bounds its own waiting: a doubling interval (2 s, 4 s, 8 s)
     held at the 10 s cap, at most 60 attempts or 5 minutes, a `processing` payload that never

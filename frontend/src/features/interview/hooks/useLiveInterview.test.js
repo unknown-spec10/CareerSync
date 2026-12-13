@@ -60,18 +60,77 @@ describe('useLiveInterview resume/join', () => {
 
   it('join creates then starts, returning the created session id', async () => {
     api.post
-      .mockResolvedValueOnce({ data: { session_id: 'sess-42', status: 'created', execution_enabled: false } })
+      .mockResolvedValueOnce({ data: { session_id: 'sess-42', status: 'created', mode: 'coding', execution_enabled: false } })
       .mockResolvedValueOnce({ data: {} })
     const { result } = renderHook(() => useLiveInterview())
 
     let created
     await act(async () => {
-      created = await result.current.join('cpp', 'merge-intervals')
+      created = await result.current.join({ problemSlug: 'merge-intervals', language: 'cpp' })
     })
 
     expect(created.session_id).toBe('sess-42')
     expect(api.post.mock.calls[0][0]).toBe('/api/live-interview/sessions')
     expect(api.post.mock.calls[0][1]).toEqual({ problem_slug: 'merge-intervals', language: 'cpp' })
     expect(api.post.mock.calls[1][0]).toBe('/api/live-interview/sess-42/start')
+  })
+
+  it('join carries the role into the create payload', async () => {
+    api.post
+      .mockResolvedValueOnce({ data: { session_id: 'sess-43', status: 'created', mode: 'coding' } })
+      .mockResolvedValueOnce({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.join({
+        problemSlug: 'lru-cache',
+        roleTitle: 'Backend Engineer',
+        roleSkills: ['Redis'],
+      })
+    })
+
+    expect(api.post.mock.calls[0][1]).toEqual({
+      problem_slug: 'lru-cache',
+      language: 'python',
+      role_title: 'Backend Engineer',
+      role_skills: ['Redis'],
+    })
+  })
+
+  it('resumeFrom keeps a discussion session on the notes pane', async () => {
+    api.post.mockResolvedValue({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('active'),
+        mode: 'discussion',
+        language: 'notes',
+        initial_code: {},
+        code: 'requirements: retries',
+        role: { source: 'manual', title: 'Platform / DevOps Engineer', skills: ['kubernetes'] },
+      })
+    })
+
+    expect(result.current.mode).toBe('discussion')
+    expect(result.current.language).toBe('notes')
+    expect(result.current.codeByLang.notes).toBe('requirements: retries')
+    expect(result.current.session.role.title).toBe('Platform / DevOps Engineer')
+  })
+
+  it('an unstarted CREATED session takes the role and mode it was created for', async () => {
+    api.post.mockResolvedValue({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('created'),
+        mode: 'coding',
+        role: { source: 'job', title: 'Backend Engineer', company: 'Acme', skills: [] },
+      })
+    })
+
+    expect(result.current.session.role.company).toBe('Acme')
+    expect(result.current.mode).toBe('coding')
   })
 })

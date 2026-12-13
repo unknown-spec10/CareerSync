@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, ClipboardCheck, Mic, MessageSquare, Play, Scale, Square, Volume2 } from 'lucide-react'
+import {
+  ArrowRight, Briefcase, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
+  Play, Scale, Square, Volume2,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
@@ -24,28 +27,57 @@ const SESSION_STATE = {
   abandoned: { label: 'Abandoned', tone: 'neutral' },
 }
 
-const EXPECTATIONS = [
-  {
-    icon: Scale,
-    title: 'One problem, on its own clock',
-    body: 'You choose the problem. Easy screens run 30 minutes, medium and hard 45.',
-  },
-  {
-    icon: MessageSquare,
-    title: 'Spoken, not typed',
-    body: 'Talk through the approach — the interviewer probes your reasoning and offers a hint instead of letting you stall.',
-  },
-  {
-    icon: Mic,
-    title: 'A coach in the sidebar',
-    body: 'Ask the copilot for hints; it never hands you the solution, and the interviewer can see every prompt you send.',
-  },
-  {
-    icon: ClipboardCheck,
-    title: 'A debrief worth acting on',
-    body: 'Afterwards: rubric scores, the moments that moved them, and a study path. Grading runs when you open the debrief.',
-  },
+const MODES = [
+  { id: 'coding', label: 'Coding', icon: Code2 },
+  { id: 'discussion', label: 'System design & discussion', icon: PenLine },
 ]
+
+const EXPECTATIONS = {
+  coding: [
+    {
+      icon: Scale,
+      title: 'One problem, on its own clock',
+      body: 'You choose the problem. Easy screens run 30 minutes, medium and hard 45.',
+    },
+    {
+      icon: MessageSquare,
+      title: 'Spoken, not typed',
+      body: 'Talk through the approach — the interviewer probes your reasoning and offers a hint instead of letting you stall.',
+    },
+    {
+      icon: Mic,
+      title: 'A coach in the sidebar',
+      body: 'Ask the copilot for hints; it never hands you the solution, and the interviewer can see every prompt you send.',
+    },
+    {
+      icon: ClipboardCheck,
+      title: 'A debrief worth acting on',
+      body: 'Afterwards: rubric scores, the moments that moved them, and a study path. Grading runs when you open the debrief.',
+    },
+  ],
+  discussion: [
+    {
+      icon: Scale,
+      title: 'One scenario, on its own clock',
+      body: 'A system to design or an incident to debug — forty minutes, no editor.',
+    },
+    {
+      icon: MessageSquare,
+      title: 'Spoken design',
+      body: 'Scope it, sketch the architecture, then defend the trade-offs. The interviewer keeps drilling into one component at a time.',
+    },
+    {
+      icon: PenLine,
+      title: 'Notes, not code',
+      body: 'The scratchpad is yours: requirements, components, data flow. It is saved to the interviewer’s notes and graded with you.',
+    },
+    {
+      icon: ClipboardCheck,
+      title: 'A debrief worth acting on',
+      body: 'Framing, architecture depth and trade-offs, plus a study path. Grading runs when you open the debrief.',
+    },
+  ],
+}
 
 function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
   const lit = Math.round(level * 8)
@@ -96,14 +128,26 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
   )
 }
 
+function roleSourceLabel(role) {
+  if (!role) return ''
+  if (role.source === 'job') return 'From the job you opened'
+  if (role.source === 'resume') return 'Your resume targets this role'
+  return 'Role you chose'
+}
+
 export default function Lobby({ iv, onJoin, jobId = null }) {
   const [language, setLanguage] = useState('python')
-  const [problemSlug, setProblemSlug] = useState('rate-limiter')
+  const [roleChoice, setRoleChoice] = useState(() => (jobId ? { jobId } : {}))
+  const [roleEditorOpen, setRoleEditorOpen] = useState(false)
+  const [customRole, setCustomRole] = useState('')
+  const [mode, setMode] = useState('coding')
+  const [selectedSlug, setSelectedSlug] = useState('')
   const [error, setError] = useState('')
   const [resumable, setResumable] = useState(null)
   const [micTest, setMicTest] = useState('idle')
   const [level, setLevel] = useState(0)
   const [db, setDb] = useState('-- dB')
+  const [loadingProblems, setLoadingProblems] = useState(true)
   const streamRef = useRef(null)
   const ctxRef = useRef(null)
   const rafRef = useRef(0)
@@ -117,19 +161,49 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
     }
   }, [iv])
 
+  const applyRole = useCallback(
+    async (next) => {
+      setLoadingProblems(true)
+      setRoleChoice(next)
+      setRoleEditorOpen(false)
+      try {
+        const data = await iv.loadProblems(next)
+        const nextMode = data?.recommended_mode || 'coding'
+        setMode(nextMode)
+      } finally {
+        setLoadingProblems(false)
+      }
+    },
+    [iv]
+  )
+
   useEffect(() => {
     void refreshResumable()
-    // A job id in the URL means the student arrived through the
-    // "Practice for this role" bridge: the backend derives the suggestion
-    // from the job's skills, and the label says so.
-    void iv.loadProblems(jobId).then((data) => {
-      const list = data?.problems || []
-      if (data?.suggested_slug) setProblemSlug(data.suggested_slug)
-      else if (list.length && !list.some((p) => p.id === problemSlug)) setProblemSlug(list[0].id)
-    })
+    void applyRole(jobId ? { jobId } : {})
     void iv.refreshHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId])
+
+  const rankedForMode = useMemo(
+    () => iv.ranked.filter((row) => row.mode === mode),
+    [iv.ranked, mode]
+  )
+  const recommended = rankedForMode.find((row) => row.match_strength === 'role') || null
+
+  // The preselection follows the role/mode, not the other way round: a manual
+  // pick survives re-renders, but a new role or mode re-ranks the list.
+  useEffect(() => {
+    if (!rankedForMode.length) {
+      setSelectedSlug('')
+      return
+    }
+    const top = recommended || rankedForMode[0]
+    setSelectedSlug(top.id)
+  }, [rankedForMode, recommended])
+
+  const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
+  const role = iv.role
+  const discussion = mode === 'discussion'
 
   const stopMeter = useCallback(() => {
     cancelAnimationFrame(rafRef.current)
@@ -176,17 +250,28 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   const onJoinClick = async () => {
     setError('')
+    const slug = selectedSlug || rankedForMode[0]?.id
+    if (!slug) {
+      setError('No interview is available yet. Reload the page and try again.')
+      return
+    }
     try {
-      const created = await iv.join(language, problemSlug)
+      const created = await iv.join({
+        problemSlug: slug,
+        language,
+        jobId: roleChoice?.jobId || null,
+        // A role shown in the lobby is the role the session is created for;
+        // its skills keep the resume-derived ranking accurate server-side.
+        roleTitle: roleChoice?.jobId ? '' : (role?.title || ''),
+        roleSkills: roleChoice?.jobId ? [] : (role?.skills || []),
+      })
       onJoin?.(created.session_id)
     } catch (err) {
       setError(getApiError(err, 'Could not start the interview. Please try again.'))
     }
   }
 
-  const selectedProblem = iv.problems.find((p) => p.id === problemSlug)
-
-  const onDiscard = async () => {
+  const onAbandon = async () => {
     if (!resumable?.session_id) return
     try {
       await api.post(`/api/live-interview/${resumable.session_id}/abandon`)
@@ -197,128 +282,243 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
     void iv.refreshHistory()
   }
 
+  const rolePicker = roleEditorOpen ? (
+    <div className="mt-3 rounded-card border border-hairline bg-surface-sunken p-4">
+      <p className="text-caption font-semibold text-ink">Practise for a different role</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Role"
+          value=""
+          onChange={(event) => {
+            const value = event.target.value
+            if (!value) return
+            if (value === 'resume') void applyRole({})
+            else if (value === 'custom') setCustomRole('')
+            else void applyRole({ roleTitle: value })
+          }}
+          className="app-input-sm w-full sm:max-w-xs"
+        >
+          <option value="">Choose a role…</option>
+          <option value="resume">My resume target role</option>
+          {(iv.roles || []).map((entry) => (
+            <option key={entry.name} value={entry.name}>{entry.name}</option>
+          ))}
+        </select>
+        <div className="flex w-full items-center gap-2">
+          <input
+            aria-label="Custom role"
+            value={customRole}
+            onChange={(event) => setCustomRole(event.target.value)}
+            placeholder="Or type a role, e.g. Payments Engineer"
+            className="app-input-sm flex-1"
+          />
+          <button
+            type="button"
+            className="app-btn-secondary app-btn-sm"
+            onClick={() => {
+              const title = customRole.trim()
+              if (title) void applyRole({ roleTitle: title })
+            }}
+            disabled={!customRole.trim()}
+          >
+            Use role
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 text-ink">
       <header className="mb-8 border-b border-hairline pb-6">
         <p className="eyebrow mb-2">Practice</p>
         <h1 className="app-page-title flex items-center gap-3">
           <Mic className="text-primary-600 dark:text-primary-400" size={28} aria-hidden="true" />
-          Live coding interview
+          Live interview
         </h1>
         <p className="app-page-subtitle">
-          A spoken technical round against the clock: you solve one problem out loud while an AI
-          interviewer follows your reasoning, with a coach you can ask for hints in the sidebar.
+          Pick the role you are interviewing for, then rehearse it: a coding round against the
+          clock, or a spoken system-design discussion. Same interviewer, same debrief.
         </p>
       </header>
 
+      {resumable && (
+        <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
+          <p className="text-body font-semibold text-ink">
+            You have an interview in progress
+            {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+            {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
+            {resumable.mode === 'discussion' ? ' · System design' : ' · Coding'}
+            {resumable.status === 'created' ? ' (not started yet)' : ''}.
+          </p>
+          <p className="mt-1 text-caption text-ink-muted">
+            Abandoning applies to the session you already paid for: the 10 credits are not
+            refunded.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Link
+              to={`/dashboard/interview/${resumable.session_id}`}
+              className="app-btn-primary app-btn-sm"
+            >
+              Resume interview
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            </Link>
+            <button type="button" onClick={() => void onAbandon()} className="app-btn-secondary app-btn-sm">
+              Abandon &amp; start new
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
         <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
-          <h2 id="setup-heading" className="app-section-title mb-1">Set up your round</h2>
-          <p className="mb-6 text-caption text-ink-muted">
-            You pick the problem and the language; everything else is spoken.
-          </p>
-
-          {resumable && (
-            <div
-              role="status"
-              className="mb-6 rounded-card border border-hairline bg-surface-sunken p-4"
-            >
-              <p className="text-body text-ink">
-                You have an interview in progress
-                {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
-                {resumable.status === 'created' ? ' (not started yet)' : ''}.
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Link
-                  to={`/dashboard/interview/${resumable.session_id}`}
-                  className="app-btn-primary app-btn-sm"
-                >
-                  Resume interview
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => void onDiscard()}
-                  className="app-btn-secondary app-btn-sm"
-                >
-                  Discard
-                </button>
+          {/* 1. Role */}
+          <div className="mb-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="app-label">Role</p>
+                {role ? (
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-body text-ink">
+                    <Briefcase className="h-4 w-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                    <span className="font-semibold">{role.title}</span>
+                    {role.company ? <span className="text-ink-muted">· {role.company}</span> : null}
+                    <span className="text-caption text-ink-subtle">({roleSourceLabel(role)})</span>
+                  </p>
+                ) : (
+                  <p className="mt-1 text-body text-ink-muted">
+                    No role selected — you are practising the general set.
+                  </p>
+                )}
               </div>
-            </div>
-          )}
-
-          <div className="mb-6 flex flex-col gap-4">
-            <label className="flex flex-col gap-1.5">
-              <span className="app-label">Problem</span>
-              <select
-                aria-label="Problem"
-                value={problemSlug}
-                onChange={(e) => setProblemSlug(e.target.value)}
-                className="app-input-sm w-full"
+              <button
+                type="button"
+                onClick={() => setRoleEditorOpen((open) => !open)}
+                className="app-btn-secondary app-btn-sm"
+                aria-expanded={roleEditorOpen}
               >
-                {iv.problems.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.difficulty})
-                    {iv.suggestedSlug === p.id
-                      ? iv.suggestionSource === 'job'
-                        ? ' — suggested for this role'
-                        : ' — suggested for you'
-                      : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <label className="flex flex-col gap-1.5">
+                {role ? 'Change role' : 'Choose a role'}
+              </button>
+            </div>
+            {rolePicker}
+          </div>
+
+          {/* 2. Mode */}
+          <div className="mb-6">
+            <p className="app-label">Interview type</p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {MODES.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={mode === id}
+                  onClick={() => setMode(id)}
+                  className={`inline-flex items-center gap-2 rounded-card border px-4 py-2 text-caption font-semibold transition-colors ${
+                    mode === id
+                      ? 'border-primary-500 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+                      : 'border-hairline bg-surface-raised text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  {label}
+                  {iv.recommendedMode === id ? (
+                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">suggested</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 3. Recommendation */}
+          <div className="mb-6">
+            <p className="app-label">{discussion ? 'Recommended scenario' : 'Recommended problem'}</p>
+            {loadingProblems ? (
+              <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
+            ) : selected ? (
+              <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-body font-semibold text-ink">{selected.title}</p>
+                  <p className="text-caption text-ink-muted">
+                    {selected.difficulty} · {Math.round(selected.duration_sec / 60)} min
+                  </p>
+                </div>
+                <p className="mt-1 text-caption text-ink-muted">{selected.why}</p>
+                {!recommended && role ? (
+                  <p className="mt-2 text-caption text-ink-subtle">
+                    Nothing in the bank carries this role’s stack tags, so this is from the
+                    general set rather than a made-up match.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-2 text-caption text-ink-muted">The bank is empty for this mode.</p>
+            )}
+
+            {rankedForMode.length > 0 && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-caption font-semibold text-ink-muted">
+                  Other {discussion ? 'scenarios' : 'problems'} ({rankedForMode.length})
+                </summary>
+                <ul className="mt-2 flex flex-col divide-y divide-hairline rounded-card border border-hairline">
+                  {rankedForMode.map((row) => (
+                    <li key={row.id}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSlug(row.id)}
+                        aria-pressed={row.id === selectedSlug}
+                        className={`flex w-full flex-wrap items-baseline justify-between gap-2 px-4 py-2 text-left text-caption transition-colors hover:bg-surface-sunken ${
+                          row.id === selectedSlug ? 'font-semibold text-ink' : 'text-ink-muted'
+                        }`}
+                      >
+                        <span>{row.title}</span>
+                        <span className="tabular-nums">
+                          {row.difficulty} · {Math.round(row.duration_sec / 60)} min
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+
+          {/* 4. Setup */}
+          <div className="mb-6">
+            {!discussion && (
+              <label className="mb-4 flex flex-col gap-1.5">
                 <span className="app-label">Language</span>
                 <select
                   aria-label="Programming language"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
-                  className="app-input-sm w-full"
+                  className="app-input-sm w-full sm:max-w-xs"
                 >
                   {LANGS.map((l) => (
                     <option key={l.value} value={l.value}>{l.label}</option>
                   ))}
                 </select>
               </label>
-              {selectedProblem?.duration_sec ? (
-                <p className="rounded-card border border-hairline bg-surface-sunken px-4 py-2 text-caption text-ink-muted">
-                  <span className="font-semibold text-ink">
-                    {Math.round(selectedProblem.duration_sec / 60)} min
-                  </span>{' '}
-                  on the clock
-                </p>
-              ) : null}
-            </div>
+            )}
+            <MicMeter
+              state={micTest}
+              level={level}
+              db={db}
+              onStart={() => void startMeter()}
+              onStop={stopMeter}
+              onTestVoice={() => iv.testVoice()}
+            />
           </div>
 
-          <MicMeter
-            state={micTest}
-            level={level}
-            db={db}
-            onStart={() => void startMeter()}
-            onStop={stopMeter}
-            onTestVoice={() => iv.testVoice()}
-          />
-
-          {!iv.executionEnabled && iv.problems.length > 0 && (
-            <p className="mt-4 text-caption text-ink-subtle">
+          {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
+            <p className="mb-4 text-caption text-ink-subtle">
               Code execution is not available in this demo yet — the interview runs without a Run
               button.
             </p>
           )}
 
-          {error && (
-            <ErrorNotice className="mt-4" message={error} />
-          )}
+          {error && <ErrorNotice className="mb-4" message={error} />}
 
-          <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
-            <button
-              type="button"
-              onClick={() => void onJoinClick()}
-              className="app-btn-primary"
-            >
+          <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
+            <button type="button" onClick={() => void onJoinClick()} className="app-btn-primary">
               Start the interview
               <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
@@ -332,7 +532,7 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           <section aria-labelledby="expect-heading" className="surface-card p-6">
             <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
             <ul className="flex flex-col gap-4">
-              {EXPECTATIONS.map(({ icon: Icon, title, body }) => (
+              {EXPECTATIONS[mode].map(({ icon: Icon, title, body }) => (
                 <li key={title} className="flex items-start gap-3">
                   <Icon
                     className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
@@ -367,6 +567,9 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
                       >
                         <span className="text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
                           {row.problem_title}
+                          {row.role_title ? (
+                            <span className="mt-0.5 block text-caption text-ink-subtle">{row.role_title}</span>
+                          ) : null}
                         </span>
                         <span className="flex shrink-0 items-center gap-2">
                           {row.overall_score != null && (

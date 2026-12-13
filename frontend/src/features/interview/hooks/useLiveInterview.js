@@ -58,6 +58,11 @@ export default function useLiveInterview() {
   const [sttSupported] = useState(() => BrowserSTT.isSupported())
   const [draft, setDraft] = useState('')
   const [problems, setProblems] = useState([])
+  const [ranked, setRanked] = useState([])
+  const [roles, setRoles] = useState([])
+  const [role, setRole] = useState(null)
+  const [recommendedMode, setRecommendedMode] = useState('coding')
+  const [mode, setMode] = useState('coding')
   const [suggestedSlug, setSuggestedSlug] = useState(null)
   // 'job' when the suggestion came from the role the student entered through
   // (the job→interview bridge), 'resume' when it came from the parsed resume.
@@ -78,6 +83,7 @@ export default function useLiveInterview() {
   const phaseRef = useRef('INTRO')
   const languageRef = useRef('python')
   const codeRef = useRef('')
+  const modeRef = useRef('coding')
   const streamingRef = useRef(false)
   const copilotBusyRef = useRef(false)
   const runningRef = useRef(false)
@@ -236,16 +242,26 @@ export default function useLiveInterview() {
     void runTurnRef.current('USER_MESSAGE', '')
   }, [])
 
-  const loadProblems = useCallback(async (jobId = null) => {
+  const loadProblems = useCallback(async ({ jobId = null, roleTitle = '', roleSkills = [] } = {}) => {
     try {
-      // The job-aware hint (the "Practice for this role" bridge) is a soft
-      // suggestion server-side; a hidden job answers 404 and lands in the
-      // catch below, leaving the lobby's previous problem selection intact.
-      const url = jobId
-        ? `${LIVE_BASE}/problems?job_id=${encodeURIComponent(jobId)}`
-        : `${LIVE_BASE}/problems`
-      const { data } = await api.get(url)
+      // Role precedence is the server's: a job id wins over the manual role,
+      // and with neither the applicant's resume target_role is used. A hidden
+      // job answers 404 and lands in the catch below, leaving the previous
+      // selection intact.
+      const params = new URLSearchParams()
+      if (jobId) {
+        params.set('job_id', jobId)
+      } else if (roleTitle) {
+        params.set('role_title', roleTitle)
+        if (roleSkills.length) params.set('role_skills', roleSkills.join(','))
+      }
+      const query = params.toString()
+      const { data } = await api.get(`${LIVE_BASE}/problems${query ? `?${query}` : ''}`)
       setProblems(data.problems || [])
+      setRanked(data.ranked || [])
+      setRoles(data.roles || [])
+      setRole(data.role || null)
+      setRecommendedMode(data.recommended_mode || 'coding')
       setExecutionEnabled(!!data.execution_enabled)
       setSuggestedSlug(data.suggested_slug || null)
       setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
@@ -272,15 +288,33 @@ export default function useLiveInterview() {
 
   /** Lobby join: create (flat-credit charge server-side) + start, then the
    *  workspace page resumes from /active. Errors propagate with a readable
-   *  message (402 insufficient credits etc.) for the lobby to render. */
+   *  message (402 insufficient credits etc.) for the lobby to render.
+   *
+   *  The role and the mode are decided by the chosen bank item: `mode` is a
+   *  property of the problem/scenario, so the client cannot claim a discussion
+   *  session for a coding problem. */
   const join = useCallback(
-    async (lang, problemSlug = 'rate-limiter') => {
-      languageRef.current = lang
-      const { data: created } = await api.post(`${LIVE_BASE}/sessions`, {
-        problem_slug: problemSlug,
-        language: lang,
-      })
+    async ({
+      problemSlug = 'rate-limiter',
+      language = 'python',
+      jobId = null,
+      roleTitle = '',
+      roleSkills = [],
+    } = {}) => {
+      const payload = { problem_slug: problemSlug, language }
+      if (jobId) {
+        payload.job_id = jobId
+      } else if (roleTitle) {
+        payload.role_title = roleTitle
+        if (roleSkills.length) payload.role_skills = roleSkills
+      }
+      const { data: created } = await api.post(`${LIVE_BASE}/sessions`, payload)
+      const sessionMode = created.mode || 'coding'
+      modeRef.current = sessionMode
+      setMode(sessionMode)
+      setRole(created.role || null)
       setExecutionEnabled(!!created.execution_enabled)
+      languageRef.current = sessionMode === 'discussion' ? 'notes' : language
       sessionRef.current = created.session_id
       await api.post(`${LIVE_BASE}/${created.session_id}/start`)
       return created
@@ -295,11 +329,15 @@ export default function useLiveInterview() {
       if (state.status === 'created') {
         await api.post(`${LIVE_BASE}/${state.session_id}/start`)
       }
+      const sessionMode = state.mode || 'coding'
+      modeRef.current = sessionMode
+      setMode(sessionMode)
+      setRole(state.role || null)
       greetedRef.current = false
       sessionRef.current = state.session_id
       durationRef.current = state.duration_sec
       remainingRef.current = state.remaining_sec
-      languageRef.current = state.language
+      languageRef.current = sessionMode === 'discussion' ? 'notes' : state.language
       // The Notepad's current_code is '' until the first snapshot lands;
       // falling back to '' would blank the starter code on every fresh
       // join/resume (found by real run). Only a non-empty snapshot wins.
@@ -313,13 +351,19 @@ export default function useLiveInterview() {
         session_id: state.session_id,
         status: 'active',
         duration_sec: state.duration_sec,
-        language: state.language,
+        language: sessionMode === 'discussion' ? 'notes' : state.language,
         problem: state.problem,
         initial_code: state.initial_code,
+        mode: sessionMode,
+        role: state.role || null,
       })
-      setExecutionEnabled(!!state.execution_enabled)
-      setLanguage(state.language)
-      setCodeByLang({ ...(state.initial_code || {}), [state.language]: resumedCode })
+      setExecutionEnabled(!!state.execution_enabled && sessionMode !== 'discussion')
+      setLanguage(sessionMode === 'discussion' ? 'notes' : state.language)
+      setCodeByLang(
+        sessionMode === 'discussion'
+          ? { notes: resumedCode }
+          : { ...(state.initial_code || {}), [state.language]: resumedCode }
+      )
       setRemainingSec(state.remaining_sec)
       setPhase(state.phase)
       setPresence('listening')
@@ -453,7 +497,7 @@ export default function useLiveInterview() {
 
   const runCode = useCallback(async () => {
     const sid = sessionRef.current
-    if (!sid || runningRef.current) return
+    if (!sid || runningRef.current || modeRef.current === 'discussion') return
     runningRef.current = true
     setRunning(true)
     activity()
@@ -484,7 +528,8 @@ export default function useLiveInterview() {
   const askCopilot = useCallback(async (prompt) => {
     const sid = sessionRef.current
     const trimmed = (prompt || '').trim()
-    if (!sid || !trimmed || copilotBusyRef.current) return
+    // Discussion sessions have no assistant server-side; never open the stream.
+    if (!sid || !trimmed || copilotBusyRef.current || modeRef.current === 'discussion') return
     copilotBusyRef.current = true
     setCopilotBusy(true)
     setCopilot((t) => [...t, { id: ++idRef.current, role: 'user', text: trimmed }])
@@ -609,9 +654,12 @@ export default function useLiveInterview() {
     dirtyRef.current = false
     lastSnapshotRef.current = ''
     phaseRef.current = 'INTRO'
+    modeRef.current = 'coding'
     sttRef.current?.abort()
     ensureTTS().stop()
     setSession(null)
+    setMode('coding')
+    setRole(null)
     setEnded(false)
     setTranscript([])
     setCopilot([])
@@ -701,6 +749,11 @@ export default function useLiveInterview() {
     setDraft,
     executionEnabled,
     problems,
+    ranked,
+    roles,
+    role,
+    recommendedMode,
+    mode,
     suggestedSlug,
     suggestionSource,
     history,
