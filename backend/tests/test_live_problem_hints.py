@@ -1,21 +1,20 @@
-"""Role-aware problem-hint vocabulary, matcher semantics and difficulty bands.
+"""Role taxonomy, explicit bank tags, ranking and difficulty bands.
 
-Pins five things as the bank grows:
-- the hint rules live with the problem data and stay honest with it (every
-  problem declares keywords; no keyword row points at a missing problem);
-- the measured demo-board coverage floor: all 20 approved jobs in the
-  seeded demo database get a *skill-aligned* suggestion (measured against
-  ``data/demo.db`` 2026-12-13 after batches A-C); five slugs have no hook in
-  the board vocabulary (merge-intervals, word-frequency, ttl-lru-cache,
-  preemptive-scheduler, streaming-median — no scheduling/text/TTL/median/
-  scheduler skill exists on it) and stay resume-reachable only;
-- matching is whole-token with a plural fold, never a substring — "rapid"
-  contains "api" and must not fire;
-- precedence: the cache family wins over rate/API, and rate/API wins over
-  the event-bus family, matching dict order in HINT_KEYWORDS;
+Pins the properties the role-first lobby relies on:
+
+- every bank item declares a real mode, at least one role family from
+  :data:`ROLE_FAMILIES`, and non-empty skill tags — a problem without tags
+  could never be recommended from a role, which is dead weight in the picker;
+- the discussion scenarios have no case contract, and every coding problem
+  does;
+- matching is tag-based, never substring-based: "therapist" contains "api"
+  and must not fire a match;
+- a real tag match produces a reason naming the tags that matched, while no
+  match returns the canonical order with ``match_strength == "general"`` —
+  the ranking never fabricates a stack;
+- the role catalog is valid data, and it decides the default mode;
 - the resume-side difficulty bands follow the learning path's rule
-  (junior easy; mid-level easy+medium; senior medium+hard), so the hint
-  never mislevels the caller.
+  (junior easy; mid-level easy+medium; senior medium+hard).
 """
 
 from __future__ import annotations
@@ -26,123 +25,95 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.live_interview.problems import (  # noqa: E402
-    HINT_KEYWORDS,
+    CASE_IDS,
+    DISCUSSION,
     PROBLEMS,
+    ROLE_CATALOG,
+    ROLE_FAMILIES,
+    best_problem_for_role,
+    infer_families,
     match_problem_slug,
     problem_in_band,
+    rank_problems,
+    recommended_mode,
 )
 
-# Real title + required/optional skills haystacks, copied verbatim from the
-# seeded demo board (data/demo.db, 20 approved jobs, measured 2026-12-13).
-MEASURED_BOARD_HITS = {
-    "lru-cache": [
-        # Redis in the skill list is an explicit cache-family alias, and the
-        # cache family outranks the rate/API family, so this FastAPI + Redis
-        # job suggests the cache problem — not the old accidental substring
-        # match on "api" inside "FastAPI".
-        "Senior Backend Engineer (FastAPI) Python FastAPI PostgreSQL Redis Docker",
-        "Data Scientist - Personalization Python scikit-learn SQL Pandas Redis",
-    ],
-    "rate-limiter": [
-        "Backend Developer (Django) Python Django REST APIs PostgreSQL Celery",
-        "E-Commerce React Specialist React JavaScript Redux Toolkit Tailwind CSS REST APIs",
-        "FastAPI & React Full Stack Developer Python FastAPI React Tailwind CSS PostgreSQL",
-    ],
-    "event-bus": [
-        "VueJS Frontend Developer Vue.js JavaScript CSS Nuxt.js Tailwind CSS",
-        # Angular + Docker: the event-bus family outranks the build-order
-        # family, so a frontend role with container skills stays frontend.
-        "Angular Specialist Developer Angular TypeScript RxJS Sass Docker",
-        "Mobile Web View Optimization Lead JavaScript CSS Tailwind CSS React Vite",
-        "Next.js Web Developer Next.js React CSS TypeScript Tailwind CSS",
-        "Vue Admin Panel Developer Vue.js JavaScript Tailwind CSS Nuxt.js Git",
-        "Laravel & Vue Full Stack Engineer PHP Laravel Vue.js MySQL CSS",
-        # The MySQL row stays with the frontend family: event-bus precedes
-        # top-customers in dict order.
-        "Next.js & Django Full Stack Developer Python Django Next.js React PostgreSQL Tailwind CSS",
-        "Mobile App QA Engineer Appium Java JavaScript Git Jira",
-    ],
-    "bracket-validation": [
-        "Haskell Compiler Engineer Haskell Functional Programming Compilers Rust Git",
-    ],
-    "top-k-stream": [
-        # Hadoop/Spark outrank the build-order family's kubernetes.
-        "Big Data Platform Engineer Hadoop Spark Linux Scala Kubernetes",
-    ],
-    "build-order": [
-        "Scale Specialist (Go / Kubernetes) Go Kubernetes Docker Prometheus gRPC",
-        "Site Reliability Engineer (SRE) Linux Prometheus Python Docker Kubernetes",
-        "CI/CD Pipeline SRE CI/CD Git Docker Terraform Python",
-    ],
-    "top-customers": [
-        # The ASP.NET role: "sql"/"entity" hit the join/report problem.
-        "ASP.NET Core Engineer C# ASP.NET Core SQL Server Azure Entity Framework",
-    ],
-    "ring-buffer": [
-        # The embedded role: firmware/RTOS/microcontroller keywords.
-        "Firmware / Embedded C Developer C RTOS Microcontrollers C++ Git",
-    ],
-}
 
-# Slugs whose keywords no job on the measured board carries. They stay
-# resume-reachable (and seniority-banded) rather than pretending a match.
-BOARD_UNREACHABLE = {
-    "merge-intervals", "word-frequency", "ttl-lru-cache",
-    "preemptive-scheduler", "streaming-median",
-}
+def test_every_problem_declares_real_tags():
+    for slug, spec in PROBLEMS.items():
+        assert spec["mode"] in {"coding", DISCUSSION}, slug
+        assert spec["role_families"], slug
+        assert set(spec["role_families"]) <= set(ROLE_FAMILIES), slug
+        assert spec["skills"], slug
+        assert all(str(skill).strip() for skill in spec["skills"]), slug
 
 
-def test_hint_rules_stay_honest_with_the_bank():
-    # Every keyword row points at a real problem, and every problem declares
-    # keywords — a problem without keywords could never be suggested from a
-    # job or a resume, which is dead weight the picker would still show.
-    assert set(HINT_KEYWORDS) <= set(PROBLEMS)
-    assert set(PROBLEMS) <= set(HINT_KEYWORDS)
+def test_case_contract_covers_coding_only():
+    coding = {slug for slug, spec in PROBLEMS.items() if spec["mode"] == "coding"}
+    discussion = {slug for slug, spec in PROBLEMS.items() if spec["mode"] == DISCUSSION}
+    assert set(CASE_IDS) == coding
+    assert discussion, "the bank ships at least one discussion scenario"
 
 
-def test_every_hinted_slug_has_a_real_board_hit():
-    assert set(MEASURED_BOARD_HITS) == set(HINT_KEYWORDS) - BOARD_UNREACHABLE
+def test_ranking_names_the_tags_it_matched():
+    role = {
+        "source": "manual",
+        "title": "Backend Engineer",
+        "skills": ["APIs", "Redis", "Caching"],
+    }
+    ranked = rank_problems(role)
+    top = ranked[0]
+    assert top["match_strength"] == "role"
+    assert top["matched_skills"], top
+    assert top["matched_families"] == ["backend"]
+    assert "redis" in top["why"].lower() or "caching" in top["why"].lower()
+
+    # A frontend role points at the frontend-family item, not the backend one.
+    frontend = rank_problems({"title": "Frontend Engineer", "skills": ["React", "TypeScript"]})
+    assert frontend[0]["id"] == "event-bus"
+    assert "react" in frontend[0]["why"].lower()
 
 
-def test_every_board_job_gets_a_skill_aligned_hint():
-    hits = 0
-    for expected_slug, haystacks in MEASURED_BOARD_HITS.items():
-        for haystack in haystacks:
-            assert match_problem_slug(haystack) == expected_slug, haystack
-            hits += 1
-    # The measured floor: all 20 approved demo jobs are hinted.
-    assert hits == 20
+def test_no_tag_match_falls_back_to_the_canonical_order():
+    ranked = rank_problems({"title": "Marine Biologist", "skills": ["Sampling", "Taxonomy"]})
+    assert [row["match_strength"] for row in ranked] == ["general"] * len(ranked)
+    assert [row["id"] for row in ranked][0] == next(iter(PROBLEMS))
+    assert all("general practice set" in row["why"] for row in ranked)
 
 
 def test_matching_is_whole_token_not_substring():
-    # "rapid"/"application"/"therapist" all contain "api" as a substring; the
-    # retired substring rule matched them, the token rule must not. (The
-    # second case also shows the flip side: "scheduling" alone DOES match —
-    # it is a declared keyword, so the words around it must be neutral.)
-    assert match_problem_slug("Rapid Application Developer") is None
-    assert match_problem_slug("Therapist coordination specialist") is None
-    # Whole tokens do fire, including across mixed case and punctuation.
-    assert match_problem_slug("API Gateway Engineer") == "rate-limiter"
-    assert match_problem_slug("Rate limiting under load") == "rate-limiter"
+    # "therapist" contains "api" as a substring; no tag equals it.
+    assert match_problem_slug("Rapid Application Therapist") is None
+    assert best_problem_for_role({"title": "Rapid Application Therapist"}) is None
+    # A whole token does fire, through the family alias.
+    assert match_problem_slug("API Gateway Engineer") in {"rate-limiter", "lru-cache"}
 
 
-def test_plural_fold_and_gerunds():
-    assert match_problem_slug("REST APIs") == "rate-limiter"
-    assert match_problem_slug("Merge overlapping intervals") == "merge-intervals"
-    assert match_problem_slug("Calendar scheduling system") == "merge-intervals"
-    assert match_problem_slug("Design caching layers") == "lru-cache"
+def test_family_inference_reads_titles_and_skills():
+    assert "backend" in infer_families("Senior Backend Engineer (FastAPI)")
+    assert "frontend" in infer_families("Web Developer", ["React", "CSS"])
+    assert "sre" in infer_families("On-call SRE", ["Observability"])
+    assert infer_families("Marine Biologist") == []
 
 
-def test_cache_family_outranks_rate_family():
-    # Precedence is dict order: a haystack naming both families suggests the
-    # cache problem, matching the retired rule set's order.
-    assert match_problem_slug("Caching API gateway engineer") == "lru-cache"
+def test_role_catalog_is_valid_and_decides_the_default_mode():
+    for name, spec in ROLE_CATALOG.items():
+        assert set(spec["role_families"]) <= set(ROLE_FAMILIES), name
+        assert spec["skills"], name
+    assert recommended_mode({"title": "Backend Engineer"}) == "coding"
+    assert recommended_mode({"title": "Data Engineer"}) == "coding"
+    # A role that maps to no engineering family is better served by a
+    # spoken design conversation than by a coding screen.
+    assert recommended_mode({"title": "Product Manager"}) == DISCUSSION
+    assert recommended_mode(None) == DISCUSSION
 
 
-def test_rate_family_outranks_event_bus():
-    # A full-stack role carrying both REST APIs and React suggests the API
-    # problem: the more distinctive skill wins over the broad "javascript".
-    assert match_problem_slug("React dashboard consuming REST APIs") == "rate-limiter"
+def test_rank_problems_can_filter_to_one_mode():
+    role = {"title": "Backend Engineer", "skills": ["APIs"]}
+    discussing = rank_problems(role, mode=DISCUSSION)
+    assert discussing and {row["mode"] for row in discussing} == {DISCUSSION}
+    coding = rank_problems(role, mode="coding")
+    assert coding and {row["mode"] for row in coding} == {"coding"}
 
 
 def test_resume_hint_bands_follow_the_learning_path_rule():
@@ -159,14 +130,14 @@ def test_resume_hint_bands_follow_the_learning_path_rule():
 
 
 def test_every_problem_sits_in_a_served_band():
-    # No difficulty value outside the band vocabulary: any such problem could
-    # never be suggested to anyone.
     served = {"easy", "medium", "hard"}
     for slug, spec in PROBLEMS.items():
         assert spec["difficulty"] in served, slug
 
 
-def test_empty_or_garbage_haystack_matches_nothing():
+def test_empty_or_garbage_role_matches_nothing():
     assert match_problem_slug("") is None
     assert match_problem_slug(None) is None
     assert match_problem_slug("!!! ...") is None
+    assert best_problem_for_role({}) is None
+    assert best_problem_for_role(None) is None

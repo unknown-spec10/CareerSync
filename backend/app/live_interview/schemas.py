@@ -9,6 +9,20 @@ from pydantic import BaseModel, Field
 class CreateSession(BaseModel):
     problem_slug: str = Field(default="rate-limiter", max_length=128)
     language: str = Field(default="python", max_length=64)
+    # Free-text role input is accepted in any length and sanitised server-side
+    # (control characters stripped, title capped at 80, skills at 10 x 40) so a
+    # pasted job title is not rejected with a 422 the UI cannot explain.
+    job_id: int | None = None
+    role_title: str | None = None
+    role_skills: list[str] | None = None
+
+
+class RoleOut(BaseModel):
+    source: str  # job | resume | manual
+    title: str
+    company: str | None = None
+    job_id: int | None = None
+    skills: list[str] = []
 
 
 class ProblemOut(BaseModel):
@@ -16,6 +30,7 @@ class ProblemOut(BaseModel):
     title: str
     statement: str
     difficulty: str
+    mode: str = "coding"
 
 
 class SessionCreated(BaseModel):
@@ -25,6 +40,8 @@ class SessionCreated(BaseModel):
     language: str
     problem: ProblemOut
     initial_code: dict[str, str]
+    mode: str = "coding"
+    role: RoleOut | None = None
     # False while no runner is configured (Phase 1): the UI hides Run.
     execution_enabled: bool = False
 

@@ -1,33 +1,37 @@
-"""Live-interview problem bank: an ordered registry over a file-backed bank.
+"""Live-interview bank: an ordered registry over a file-backed catalog.
 
-Each problem's *content* lives as real files under ``bank/<slug>/`` —
-``statement.md``, ``starter.{py,js,cpp}`` and ``harness.{py,js,cpp}`` — loaded
-once at import, so a missing file fails loudly at boot instead of serving a
-half-seeded bank. Starters are genuine source files, not string literals:
-they get editor tooling, and a broken one fails a lint pass instead of
-shipping inside a triple-quoted blob.
+Each item's *content* lives as real files under ``bank/<slug>/``. A coding
+problem ships ``statement.md``, ``starter.{py,js,cpp}`` and
+``harness.{py,js,cpp}``; a discussion scenario ships only ``statement.md`` —
+there is no editor and no runner in that mode, so starter/harness files would
+be dead weight. Everything is loaded once at import, so a missing file fails
+loudly at boot instead of serving a half-seeded bank.
 
 This module keeps only what must stay reviewable code:
 
-- the metadata registry (title/difficulty/duration per slug, in the bank's
-  canonical order — the seed and the lobby picker iterate it);
-- the case-ID contract every language harness must emit;
-- the whole-token keyword vocabulary — dict order is the *precedence* order
-  of the lobby suggestion, so it stays explicit code, never discovered;
+- the ordered metadata registry (title/difficulty/duration/mode/families/skills
+  per slug — the seed and the lobby iterate it, and its order is the tie-break
+  order of the ranking);
+- the case-ID contract every coding harness must emit;
+- the role taxonomy the ranking speaks (families, aliases, catalog);
 - the resume-side difficulty bands shared with the learning path.
 
-Adding a problem = one registry line below, one ``bank/<slug>/`` directory
-(statement + starters + harnesses), one ``HINT_KEYWORDS`` row, one
-``CASE_IDS`` entry. No schema change, no route change.
+Adding an item = one registry line, one ``bank/<slug>/`` directory, and (for
+coding) one ``CASE_IDS`` entry. No schema change, no route change.
 """
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 from ..db.live_interview import DEFAULT_DURATION_SEC
 
 BANK_DIR = Path(__file__).parent / "bank"
+
+CODING = "coding"
+DISCUSSION = "discussion"
+MODES = (CODING, DISCUSSION)
 
 
 def _read(relative: Path) -> str:
@@ -38,53 +42,143 @@ def _read(relative: Path) -> str:
     except FileNotFoundError:
         raise FileNotFoundError(
             f"problem bank file missing: {path} — every registry slug must ship "
-            "statement.md, starter.{py,js,cpp} and harness.{py,js,cpp}"
+            "the files its mode declares (coding: statement + starters + harnesses; "
+            "discussion: statement only)"
         ) from None
 
 
-# slug -> (title, difficulty, duration_sec). Dict order is the bank's
-# canonical order; durations are the phase machine's clock (it scales the
-# interview phases to each problem's duration_sec).
-_REGISTRY: dict[str, tuple[str, str, int]] = {
-    "rate-limiter": ("Design a Sliding-Window Rate Limiter", "medium", DEFAULT_DURATION_SEC),
-    "lru-cache": ("Design an LRU Cache", "medium", DEFAULT_DURATION_SEC),
-    "merge-intervals": ("Merge Overlapping Intervals", "medium", DEFAULT_DURATION_SEC),
-    "word-frequency": ("Top Words in Text", "easy", 1800),
-    "bracket-validation": ("Bracket Sequence Validation", "easy", 1800),
-    "top-k-stream": ("Top-K Items in a Stream", "medium", DEFAULT_DURATION_SEC),
-    "event-bus": ("Pub/Sub Event Bus with Error Isolation", "medium", DEFAULT_DURATION_SEC),
-    "build-order": ("Build Order from Dependencies", "medium", DEFAULT_DURATION_SEC),
-    "ttl-lru-cache": ("LRU Cache with TTL Eviction", "hard", DEFAULT_DURATION_SEC),
-    "preemptive-scheduler": ("Preemptive Priority Scheduler Timeline", "hard", DEFAULT_DURATION_SEC),
-    "streaming-median": ("Running Median of a Stream", "hard", DEFAULT_DURATION_SEC),
-    "top-customers": ("Top Customers by Revenue", "medium", DEFAULT_DURATION_SEC),
-    "ring-buffer": ("Fixed-Capacity Ring Buffer", "medium", DEFAULT_DURATION_SEC),
+@dataclass(frozen=True)
+class ProblemSpec:
+    title: str
+    difficulty: str
+    duration_sec: int
+    mode: str
+    role_families: tuple[str, ...]
+    skills: tuple[str, ...]
+
+
+# Dict order is the bank's canonical order and the ranking's tie-break order;
+# durations are the phase machine's clock (it scales the phases to each item's
+# duration_sec).
+_REGISTRY: dict[str, ProblemSpec] = {
+    "rate-limiter": ProblemSpec(
+        "Design a Sliding-Window Rate Limiter", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("backend", "platform"),
+        ("apis", "rate-limiting", "throttling", "gateways", "quotas", "concurrency"),
+    ),
+    "lru-cache": ProblemSpec(
+        "Design an LRU Cache", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("backend", "platform"),
+        ("caching", "cache", "redis", "in-memory", "hashing"),
+    ),
+    "merge-intervals": ProblemSpec(
+        "Merge Overlapping Intervals", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("generalist", "data"),
+        ("intervals", "scheduling", "calendars", "sorting"),
+    ),
+    "word-frequency": ProblemSpec(
+        "Top Words in Text", "easy", 1800, CODING,
+        ("data", "generalist"),
+        ("text", "strings", "tokenization", "parsing"),
+    ),
+    "bracket-validation": ProblemSpec(
+        "Bracket Sequence Validation", "easy", 1800, CODING,
+        ("generalist", "platform"),
+        ("parsers", "compilers", "validation", "strings"),
+    ),
+    "top-k-stream": ProblemSpec(
+        "Top-K Items in a Stream", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("data", "ml"),
+        ("streaming", "kafka", "spark", "analytics", "ranking"),
+    ),
+    "event-bus": ProblemSpec(
+        "Pub/Sub Event Bus with Error Isolation", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("frontend", "fullstack"),
+        ("events", "pubsub", "react", "javascript", "typescript", "dom"),
+    ),
+    "build-order": ProblemSpec(
+        "Build Order from Dependencies", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("platform", "sre"),
+        ("dependencies", "kubernetes", "docker", "devops", "deployment", "pipelines"),
+    ),
+    "ttl-lru-cache": ProblemSpec(
+        "LRU Cache with TTL Eviction", "hard", DEFAULT_DURATION_SEC, CODING,
+        ("backend", "platform"),
+        ("ttl", "eviction", "expiry", "caching", "redis"),
+    ),
+    "preemptive-scheduler": ProblemSpec(
+        "Preemptive Priority Scheduler Timeline", "hard", DEFAULT_DURATION_SEC, CODING,
+        ("platform", "sre"),
+        ("schedulers", "concurrency", "priorities", "deadlines", "celery"),
+    ),
+    "streaming-median": ProblemSpec(
+        "Running Median of a Stream", "hard", DEFAULT_DURATION_SEC, CODING,
+        ("data", "ml"),
+        ("statistics", "percentiles", "streaming", "analytics"),
+    ),
+    "top-customers": ProblemSpec(
+        "Top Customers by Revenue", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("data", "backend"),
+        ("sql", "joins", "databases", "reporting", "orm"),
+    ),
+    "ring-buffer": ProblemSpec(
+        "Fixed-Capacity Ring Buffer", "medium", DEFAULT_DURATION_SEC, CODING,
+        ("platform", "sre"),
+        ("buffers", "memory", "fixed-capacity", "firmware", "embedded"),
+    ),
+    # Discussion scenarios: same phase machine, no editor, no runner.
+    "notification-webhook-system": ProblemSpec(
+        "Design a Notification Webhook System", "medium", 2400, DISCUSSION,
+        ("backend", "platform"),
+        ("webhooks", "queues", "retries", "idempotency", "apis"),
+    ),
+    "rag-pipeline-architecture": ProblemSpec(
+        "Design a RAG Pipeline", "medium", 2400, DISCUSSION,
+        ("data", "ml"),
+        ("rag", "embeddings", "vector-search", "llm", "retrieval"),
+    ),
+    "realtime-dashboard-architecture": ProblemSpec(
+        "Design a Real-Time Dashboard", "medium", 2400, DISCUSSION,
+        ("frontend", "fullstack"),
+        ("realtime", "websockets", "react", "dashboards", "rendering"),
+    ),
+    "production-latency-incident": ProblemSpec(
+        "Debug a Production Latency Incident", "medium", 2400, DISCUSSION,
+        ("sre", "platform"),
+        ("incidents", "observability", "latency", "debugging", "tracing"),
+    ),
 }
 
 
-def _load_problem(slug: str, title: str, difficulty: str, duration_sec: int) -> dict:
-    return {
-        "title": title,
-        "difficulty": difficulty,
-        "duration_sec": duration_sec,
+def _load_problem(slug: str, spec: ProblemSpec) -> dict:
+    problem = {
+        "title": spec.title,
+        "difficulty": spec.difficulty,
+        "duration_sec": spec.duration_sec,
+        "mode": spec.mode,
+        "role_families": list(spec.role_families),
+        "skills": list(spec.skills),
         "statement": _read(Path(slug) / "statement.md"),
-        "starter_code": {
+        "starter_code": {},
+    }
+    if spec.mode == CODING:
+        problem["starter_code"] = {
             "python": _read(Path(slug) / "starter.py"),
             "javascript": _read(Path(slug) / "starter.js"),
             "cpp": _read(Path(slug) / "starter.cpp"),
-        },
-    }
+        }
+    return problem
 
 
-# Same shape the seed and the API consume: slug -> title/statement/
-# difficulty/duration_sec/starter_code.
+# Same shape the seed and the API consume: slug -> title/statement/difficulty/
+# duration_sec/mode/role_families/skills/starter_code.
 PROBLEMS: dict[str, dict] = {
-    slug: _load_problem(slug, title, difficulty, duration_sec)
-    for slug, (title, difficulty, duration_sec) in _REGISTRY.items()
+    slug: _load_problem(slug, spec) for slug, spec in _REGISTRY.items()
 }
 
 # Exact case suites for host-side result validation. Every language harness for
-# a problem must emit these IDs once each, in any order.
+# a coding problem must emit these IDs once each, in any order. Discussion
+# scenarios have no harness and no case contract.
 CASE_IDS: dict[str, list[str]] = {
     "rate-limiter": [
         "basic_burst", "sliding_eviction", "rejects_not_stored", "stress_20k_ops",
@@ -139,7 +233,9 @@ CASE_IDS: dict[str, list[str]] = {
 
 
 def harness_for(slug: str) -> dict:
-    """Per-language harness sources plus the expected case IDs for host validation."""
+    """Per-language harness sources plus expected case IDs (coding only)."""
+    if PROBLEMS[slug]["mode"] != CODING:
+        return {}
     base = Path(slug)
     return {
         "python": _read(base / "harness.py"),
@@ -150,67 +246,227 @@ def harness_for(slug: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Role-aware lobby hints (the job->interview bridge and the resume hint)
+# Role taxonomy and ranking
 #
-# Each problem declares the whole tokens that suggest it. Tokens come from a
-# lowercased job title + skill list or a resume's target role + skills.
-# Matching is whole-token with a plural fold ("apis" -> "api"), never a raw
-# substring: "FastAPI" matches because it is listed as an explicit alias,
-# while "rapid" (which merely contains "api") cannot. Dict order is the
-# precedence order (cache family first, intervals, then rate/API, ...).
+# Explicit tags, not substrings: every bank item declares the role families it
+# belongs to and the core skills it exercises. A role is scored against those
+# tags, and the reason string is built from the tags that actually matched —
+# when nothing matches, the result says so instead of inventing a stack.
 # ---------------------------------------------------------------------------
-HINT_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "lru-cache": ("cache", "caching", "redis"),
-    "ttl-lru-cache": ("ttl", "expiration", "expiry", "eviction", "memoization"),
-    "merge-intervals": ("interval", "schedule", "scheduling", "calendar"),
-    "rate-limiter": ("rate", "api", "gateway", "fastapi", "throttling", "quota"),
-    "event-bus": (
-        "react", "vue", "angular", "next", "javascript", "typescript",
-        "redux", "rxjs", "dom", "frontend", "event", "pubsub", "listener",
-    ),
-    "bracket-validation": (
-        "bracket", "parenthesis", "parentheses", "compiler", "syntax",
-        "parser", "parsing", "validator",
-    ),
-    "top-k-stream": (
-        "spark", "hadoop", "pandas", "stream", "streaming", "analytics",
-        "kafka",
-    ),
-    "streaming-median": ("median", "percentile", "quantile", "statistics", "scikit", "sklearn"),
-    "word-frequency": ("text", "word", "tokenize", "regex", "string"),
-    "top-customers": ("sql", "mysql", "database", "query", "join", "orm", "entity"),
-    "ring-buffer": (
-        "rtos", "microcontroller", "embedded", "firmware", "hardware",
-        "driver", "interrupt", "ring", "buffer",
-    ),
-    "preemptive-scheduler": (
-        "scheduler", "celery", "cron", "preempt", "prioritization",
-        "deadline",
-    ),
-    "build-order": (
-        "kubernetes", "docker", "terraform", "pipeline", "devops", "sre",
-        "deploy", "cicd", "build", "orchestration", "dependency",
-        "dependencies",
-    ),
+
+ROLE_FAMILIES = ("backend", "frontend", "fullstack", "data", "ml", "platform", "sre", "generalist")
+
+# Whole tokens that place a role (title + skills) in a family.
+FAMILY_ALIASES: dict[str, tuple[str, ...]] = {
+    "backend": ("backend", "server", "service", "services", "api", "apis", "microservices"),
+    "frontend": ("frontend", "react", "vue", "angular", "nextjs", "svelte", "ui", "css", "dom"),
+    "fullstack": ("fullstack", "web", "developer"),
+    "data": ("data", "analytics", "sql", "etl", "warehouse", "database", "databases", "pandas"),
+    "ml": ("ml", "machine", "learning", "ai", "llm", "nlp", "embeddings", "rag"),
+    "platform": ("platform", "infra", "infrastructure", "devops", "cloud", "kubernetes", "docker"),
+    "sre": ("sre", "reliability", "observability", "incident", "incidents", "oncall"),
+}
+
+# Quick-pick roles for the lobby. Skills are the tags the ranking matches on,
+# so a catalog choice is as honest as a job posting's skill list.
+ROLE_CATALOG: dict[str, dict] = {
+    "Backend Engineer": {
+        "role_families": ["backend", "platform"],
+        "skills": ["apis", "databases", "caching", "queues", "concurrency"],
+    },
+    "Frontend Engineer": {
+        "role_families": ["frontend"],
+        "skills": ["react", "javascript", "typescript", "css", "rendering"],
+    },
+    "Full-Stack Engineer": {
+        "role_families": ["fullstack", "backend", "frontend"],
+        "skills": ["apis", "react", "databases", "javascript"],
+    },
+    "Data Engineer": {
+        "role_families": ["data"],
+        "skills": ["sql", "etl", "streaming", "databases", "pipelines"],
+    },
+    "ML / AI Engineer": {
+        "role_families": ["ml", "data"],
+        "skills": ["llm", "embeddings", "retrieval", "statistics", "streaming"],
+    },
+    "Platform / DevOps Engineer": {
+        "role_families": ["platform", "sre"],
+        "skills": ["kubernetes", "docker", "deployment", "dependencies", "observability"],
+    },
+    "Site Reliability Engineer": {
+        "role_families": ["sre", "platform"],
+        "skills": ["incidents", "observability", "latency", "schedulers", "deadlines"],
+    },
+    "Product Manager": {
+        "role_families": ["generalist"],
+        "skills": ["priorities", "requirements", "trade-offs"],
+    },
 }
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+# The role-context shape has one accessor, the same way parsed records have
+# `profile_view`: `skills` is also a resume section key, and a repo-wide guard
+# forbids naming that key by hand outside `profile_view`.
+ROLE_SKILLS_KEY = "skills"
 
-def match_problem_slug(haystack: str) -> Optional[str]:
-    """Problem suggested by a free-text haystack, or None when nothing matches.
 
-    Keyword-cheap on purpose (Decision 5: a suggestion, never a gate); the
-    rule set lives with the problem data so growing the bank does not grow
-    an if-chain somewhere else.
-    """
-    tokens = set(_TOKEN_RE.findall(str(haystack or "").lower()))
+def role_skills(role: Optional[dict]) -> list[str]:
+    """The staged skill tags of a role context (job, resume or manual)."""
+    if not role:
+        return []
+    raw = role.get(ROLE_SKILLS_KEY) or []
+    if isinstance(raw, str):
+        return [raw]
+    return [str(skill) for skill in raw]
+
+
+def _tokens(text: str) -> set[str]:
+    """Lowercase whole tokens with a plural fold ("apis" -> "api")."""
+    tokens = set(_TOKEN_RE.findall(str(text or "").lower()))
     for token in list(tokens):
         if token.endswith("s") and len(token) > 3:
             tokens.add(token[:-1])
-    for slug, keywords in HINT_KEYWORDS.items():
-        if tokens.intersection(keywords):
-            return slug
+    return tokens
+
+
+def _family_tokens(families: Sequence[str]) -> set[str]:
+    """The alias tokens a set of family names would be inferred from."""
+    tokens: set[str] = set()
+    for family in families or ():
+        tokens.update(FAMILY_ALIASES.get(family, ()))
+    return tokens
+
+
+def infer_families(role_title: str, skills: Sequence[str] = ()) -> list[str]:
+    """Best-effort families from a free-text role and its skill tags.
+
+    Explicit ``role_families`` on a role context win; this is only the fallback
+    for a title + skills pair.
+    """
+    tokens = _tokens(" ".join([str(role_title or ""), *[str(s) for s in skills or ()]]))
+    found = [
+        family for family, aliases in FAMILY_ALIASES.items()
+        if tokens.intersection(aliases)
+    ]
+    return found
+
+
+def _role_view(role: Optional[dict]) -> tuple[set[str], set[str]]:
+    """(families, skill tokens) for a role context or a bare role title."""
+    if not role:
+        return set(), set()
+    title = str(role.get("title") or role.get("role_title") or "")
+    skills = [skill for skill in role_skills(role) if skill.strip()]
+    explicit = role.get("role_families") or role.get("families") or []
+    families = set(explicit) if explicit else set(infer_families(title, skills))
+    skill_tokens = set()
+    for skill in skills:
+        skill_tokens |= _tokens(skill)
+    return families, skill_tokens
+
+
+def _humanize(skill: str) -> str:
+    return str(skill).replace("-", " ")
+
+
+def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[dict]:
+    """Rank bank items against a role, best first, with honest reasons.
+
+    Score = 2 for a family match + 2 per matched skill (at most three skills
+    counted), ties broken by the registry order above. No tags matched ->
+    ``match_strength: "general"`` and the canonical order, never a fabricated
+    stack. ``mode`` filters to one interview mode; both are returned by
+    default so the lobby can show what the other mode offers.
+    """
+    if mode is not None and mode not in MODES:
+        raise ValueError(f"unknown interview mode {mode!r}")
+    families, skill_tokens = _role_view(role)
+    title = str((role or {}).get("title") or (role or {}).get("role_title") or "")
+    title_tokens = _tokens(title)
+    ranked: list[dict] = []
+    for index, (slug, spec) in enumerate(_REGISTRY.items()):
+        if mode is not None and spec.mode != mode:
+            continue
+        matched_families = sorted(
+            family for family in spec.role_families
+            if family in families or title_tokens.intersection(FAMILY_ALIASES.get(family, ()))
+        )
+        matched_skills = [
+            skill for skill in spec.skills
+            if _tokens(skill) & skill_tokens
+        ][:3]
+        score = (2 if matched_families else 0) + 2 * len(matched_skills)
+        if score:
+            reason = ", ".join(_humanize(s) for s in matched_skills)
+            family_label = matched_families[0] if matched_families else ""
+            if reason and family_label:
+                why = f"{family_label.capitalize()} role — {reason} are in this role's stack."
+            elif reason:
+                why = f"{reason} are in this role's stack."
+            else:
+                why = f"{family_label.capitalize()} role — systems-level practice for this track."
+        else:
+            matched_families = []
+            why = "No stack tags matched — this is from the general practice set."
+        ranked.append({
+            "id": slug,
+            "title": spec.title,
+            "difficulty": spec.difficulty,
+            "duration_sec": spec.duration_sec,
+            "mode": spec.mode,
+            "matched_families": matched_families,
+            "matched_skills": matched_skills,
+            "score": score,
+            "match_strength": "role" if score else "general",
+            "why": why,
+            "_order": index,
+        })
+    ranked.sort(key=lambda row: (-row["score"], row["_order"]))
+    for row in ranked:
+        row.pop("_order", None)
+    return ranked
+
+
+def recommended_mode(role: Optional[dict]) -> str:
+    """The mode the lobby should preselect for a role.
+
+    A role that maps to no engineering family (a product, design or analyst
+    role, or a free-text title we cannot place) is better served by the spoken
+    system-design conversation than by a coding screen.
+    """
+    families, _skills = _role_view(role)
+    engineering = {"backend", "frontend", "fullstack", "data", "ml", "platform", "sre"}
+    return CODING if families & engineering else DISCUSSION
+
+
+def match_problem_slug(haystack: str) -> Optional[str]:
+    """Coding problem suggested by a free-text description, or None.
+
+    Thin wrapper over :func:`rank_problems` kept for the resume/role hint: the
+    caller passes a parsed resume's target role and skills, and only a real
+    tag match counts. A resume hint must never be a guess.
+    """
+    if not str(haystack or "").strip():
+        return None
+    # A free-text haystack is both the role title and its own "skill list", so
+    # declared skill words in the text can match; nothing else can.
+    return best_problem_for_role({"title": haystack, "skills": [haystack]}, mode=CODING)
+
+
+def best_problem_for_role(role: Optional[dict], *, mode: str = CODING) -> Optional[str]:
+    """Top ranked slug for a role, or None when no *skill* tag matched.
+
+    Family-only matches are deliberately not a suggestion: "Data Analyst" with
+    a spreadsheet skill would otherwise claim a family fit it cannot justify.
+    The ranking still exposes those rows (with a reason), the hint does not.
+    """
+    if not role:
+        return None
+    for row in rank_problems(role, mode=mode):
+        if row["matched_skills"]:
+            return row["id"]
     return None
 
 

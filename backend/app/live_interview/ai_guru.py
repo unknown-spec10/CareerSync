@@ -18,6 +18,7 @@ from ..core.role_taxonomy import resolve_role
 from ..db import Applicant, LiveDebrief, LiveSession, LiveTurn
 from .adapters import debrief_missing_concepts, debrief_weak_skills
 from .evaluation import parse_json_object
+from .problems import role_skills
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,12 @@ def generate_live_ai_guru_profile(
             "session_id": latest.id,
             "problem": latest.problem.title if latest.problem else latest.problem_id,
             "difficulty": latest.problem.difficulty if latest.problem else None,
+            # Mode and role shape what the debrief graded: a discussion round
+            # says nothing about code quality, and a role says which stack the
+            # candidate was measured against.
+            "mode": latest.mode or "coding",
+            "role": (latest.role_context or {}).get("title") if latest.role_context else latest.role_title,
+            "role_skills": role_skills(latest.role_context),
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),
             "rubric": payload.get("rubric"),
@@ -187,6 +194,8 @@ def generate_live_ai_guru_profile(
                 "session_id": s.id,
                 "date": (s.completed_at or s.created_at).isoformat(),
                 "overall_score": s.overall_score,
+                "mode": s.mode or "coding",
+                "role": s.role_title,
             }
             for s in past_sessions
         ]

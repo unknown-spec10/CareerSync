@@ -21,6 +21,7 @@ def seed_live_problems(db: DBSession) -> int:
             "statement": spec["statement"],
             "difficulty": spec["difficulty"],
             "duration_sec": spec["duration_sec"],
+            "mode": spec["mode"],
             "starter_code": spec["starter_code"],
             "test_harness": harness_for(slug),
         }

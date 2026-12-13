@@ -20,6 +20,10 @@ RUBRIC_LABELS = {
     "code_quality": "Code Quality",
     "communication": "Communication",
     "ai_collaboration": "AI Collaboration",
+    # Discussion-mode rubric.
+    "problem_framing": "Problem Framing",
+    "architecture_depth": "Architecture & Domain Depth",
+    "tradeoffs_edge_cases": "Trade-offs & Edge Cases",
 }
 
 # Fraction of max below which a rubric category counts as a weak area.

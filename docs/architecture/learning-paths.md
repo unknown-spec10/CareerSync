@@ -80,8 +80,11 @@
    computed deterministically in Python by `debrief_skill_gaps()`: every
    rubric graded `weak` (<0.6) / `moderate` (<0.85) / `strong`. The LLM never
    emits it. Target role and experience level come from the parsed record
-   through `app/resume/profile_view.py` (`target_role()`, `experience_level()`);
-   the role is canonicalised again at the prompt boundary.
+   through `app/resume/profile_view.py` (`target_role()`, `experience_level()`),
+   except that a live session carrying a role snapshot (the role-first
+   interview) passes its `role_title` as the target role instead — the plan
+   closes the gaps the debrief found in the interview the student actually sat.
+   The role is canonicalised again at the prompt boundary.
 8. **Diagnose (LLM call #1).** `diagnose_objectives()` (`prompts.py`, temp 0.2,
    1200 tokens, `response_format=json_object`) reads the digest and outputs
    3–4 *concrete* objectives (never broad rubric labels), each with evidence,

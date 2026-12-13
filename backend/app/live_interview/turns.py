@@ -105,8 +105,18 @@ def _prepare_turn(db: DBSession, session, problem: LiveProblem, body: TurnReques
         db.add(LiveTurn(session_id=session.id, role="candidate", text=body.text))
     db.commit()
 
-    summary = prompts.notepad_summary(notepad, remaining)
-    messages = prompts.interviewer_messages(directive, problem, transcript_tail, summary, body.text)
+    summary = prompts.notepad_summary(
+        notepad, remaining, mode=session.mode or problem.mode or "coding"
+    )
+    messages = prompts.interviewer_messages(
+        directive,
+        problem,
+        transcript_tail,
+        summary,
+        body.text,
+        role_context=session.role_context,
+        mode=session.mode or problem.mode or "coding",
+    )
     return notepad, remaining, phase_ended, directive, messages
 
 
@@ -208,6 +218,11 @@ def copilot(
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
+    if session.mode and session.mode != "coding":
+        raise HTTPException(
+            status_code=400,
+            detail="The AI assistant is not available in discussion mode.",
+        )
     if session.status != "active":
         raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
     problem = db.get(LiveProblem, session.problem_id)

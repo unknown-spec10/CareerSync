@@ -24,7 +24,7 @@ DEFAULT_DURATION_SEC = 2700  # 45 minutes; the phase machine scales from this
 
 
 class LiveProblem(Base):
-    """One coding problem in the bank (slug PK, seeded from code)."""
+    """One problem or discussion scenario in the bank (slug PK, seeded from code)."""
 
     __tablename__ = "live_problems"
 
@@ -33,9 +33,14 @@ class LiveProblem(Base):
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     difficulty: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
     duration_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_DURATION_SEC)
-    # {"python": "...", "javascript": "...", "cpp": "..."}
+    # "coding" | "discussion" (plain String: no native Postgres enum).
+    mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="coding", server_default="coding"
+    )
+    # {"python": "...", "javascript": "...", "cpp": "..."}; {} for discussion.
     starter_code: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
-    # Per-language harness sources plus "case_ids" (see live_interview.problems).
+    # Per-language harness sources plus "case_ids" (see live_interview.problems);
+    # {} for discussion scenarios, which have no runner contract.
     test_harness: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
 
 
@@ -55,8 +60,23 @@ class LiveSession(Base):
     # Plain String by design (see module docstring): created | active |
     # evaluating | ready | abandoned.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="created", index=True)
+    # "coding" | "discussion"; derived from the chosen problem at create time.
+    mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="coding", server_default="coding"
+    )
     duration_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_DURATION_SEC)
     notepad: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+    # Role snapshot taken at create time (never a live join): an expired,
+    # edited or deleted job must not rewrite what the interview was for.
+    job_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # "job" | "resume" | "manual"; NULL when the student practised without a role.
+    role_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    role_title: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    # {job_id, title, company, skills, source} — the immutable snapshot the
+    # interviewer prompt, the debrief and the lobby banner read.
+    role_context: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     # Mean rubric score / 5 once READY (0.0-1.0); null until then. This is the
     # column the recommendation pipeline reads as the interview signal.
     overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

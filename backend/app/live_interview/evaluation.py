@@ -23,9 +23,30 @@ from .schemas import DebriefPayload
 
 REQUIRED_RUBRIC = ("problem_solving", "code_quality", "communication", "ai_collaboration")
 
+# A discussion round has no code and no assistant, so it is scored on framing,
+# architecture and trade-offs instead. Same 0-5 x 4 shape, same mean/5 mapping.
+DISCUSSION_RUBRIC = (
+    "problem_framing",
+    "architecture_depth",
+    "tradeoffs_edge_cases",
+    "communication",
+)
+
+RUBRIC_BY_MODE = {
+    "coding": REQUIRED_RUBRIC,
+    "discussion": DISCUSSION_RUBRIC,
+}
+
+
+def required_rubric(mode: str = "coding") -> tuple[str, ...]:
+    return RUBRIC_BY_MODE.get(mode, REQUIRED_RUBRIC)
+
 
 def check_hard_facts(
-    payload: DebriefPayload, ctx: dict, execution_enabled: bool = True
+    payload: DebriefPayload,
+    ctx: dict,
+    execution_enabled: bool = True,
+    mode: str = "coding",
 ) -> list[str]:
     """Deterministic grounding checks. Returns issue strings; empty means clean.
     Pure function — unit-tested directly."""
@@ -34,9 +55,10 @@ def check_hard_facts(
     best_passed = int(ctx.get("best_passed") or 0)
     copilot_calls = int(ctx.get("copilot_calls") or 0)
     pasted_count = int(ctx.get("ai_pasted_count") or 0)
+    coding = mode != "discussion"
 
     # --- internal rubric sanity ---
-    for name in REQUIRED_RUBRIC:
+    for name in required_rubric(mode):
         if name not in payload.rubric:
             issues.append(f"rubric missing required category '{name}'")
     fractions: list[float] = []
@@ -59,7 +81,7 @@ def check_hard_facts(
     ).lower()
 
     # --- execution grounding (skipped while the runner is disabled) ---
-    if execution_enabled:
+    if coding and execution_enabled:
         def _frac(name: str) -> float:
             item = payload.rubric.get(name)
             return item.score / item.max if item and item.max > 0 else 0.0
@@ -81,34 +103,35 @@ def check_hard_facts(
                 f"execution grounding: debrief claims code was never run but ground truth total_runs={total_runs}"
             )
 
-    # --- copilot / AI-paste grounding ---
-    ai_item = payload.rubric.get("ai_collaboration")
-    ai_text = ai_item.summary.lower() if ai_item else ""
-    claims_no_ai = bool(
-        re.search(
-            r"\bno (ai|copilot)\b|did not use (ai|the assistant|copilot)|"
-            r"without (any )?(ai|assistance|the assistant|copilot)|"
-            r"no (ai|copilot) (assistance|usage|use|help)|\bindependently\b",
-            text_all,
+    # --- copilot / AI-paste grounding (coding only: no assistant exists in discussion) ---
+    if coding:
+        ai_item = payload.rubric.get("ai_collaboration")
+        ai_text = ai_item.summary.lower() if ai_item else ""
+        claims_no_ai = bool(
+            re.search(
+                r"\bno (ai|copilot)\b|did not use (ai|the assistant|copilot)|"
+                r"without (any )?(ai|assistance|the assistant|copilot)|"
+                r"no (ai|copilot) (assistance|usage|use|help)|\bindependently\b",
+                text_all,
+            )
         )
-    )
-    mentions_ai_in_feedback = bool(re.search(r"\bai\b|copilot|assistant", ai_text))
-    if pasted_count > 0 and (claims_no_ai or not mentions_ai_in_feedback):
-        issues.append(
-            f"copilot grounding: {pasted_count} pasted AI snippet(s) in ground truth but debrief "
-            "claims no AI use or omits AI from ai_collaboration feedback"
+        mentions_ai_in_feedback = bool(re.search(r"\bai\b|copilot|assistant", ai_text))
+        if pasted_count > 0 and (claims_no_ai or not mentions_ai_in_feedback):
+            issues.append(
+                f"copilot grounding: {pasted_count} pasted AI snippet(s) in ground truth but debrief "
+                "claims no AI use or omits AI from ai_collaboration feedback"
+            )
+        claims_ai_used = bool(
+            re.search(
+                r"\b(used|using|leveraged|relied)\b[^.]{0,40}\b(ai|copilot|assistant)\b"
+                r"|\bai assistance\b|\bcopilot usage\b",
+                text_all,
+            )
         )
-    claims_ai_used = bool(
-        re.search(
-            r"\b(used|using|leveraged|relied)\b[^.]{0,40}\b(ai|copilot|assistant)\b"
-            r"|\bai assistance\b|\bcopilot usage\b",
-            text_all,
-        )
-    )
-    if copilot_calls == 0 and claims_ai_used:
-        issues.append(
-            "copilot grounding: debrief claims AI/copilot usage but ground truth shows zero copilot calls"
-        )
+        if copilot_calls == 0 and claims_ai_used:
+            issues.append(
+                "copilot grounding: debrief claims AI/copilot usage but ground truth shows zero copilot calls"
+            )
 
     # --- verdict vs category average ---
     if fractions:
@@ -121,7 +144,7 @@ def check_hard_facts(
     return issues
 
 
-def overall_score(payload: DebriefPayload) -> float | None:
+def overall_score(payload: DebriefPayload, mode: str = "coding") -> float | None:
     """Map the rubric onto 0.0–1.0 (mean of score/max over required categories).
 
     Returns None when no required category is present with a usable max —
@@ -129,7 +152,7 @@ def overall_score(payload: DebriefPayload) -> float | None:
     """
     fractions = [
         payload.rubric[name].score / payload.rubric[name].max
-        for name in REQUIRED_RUBRIC
+        for name in required_rubric(mode)
         if name in payload.rubric and payload.rubric[name].max > 0
     ]
     if not fractions:

@@ -1,8 +1,9 @@
 """Live-interview schema guards + problem-bank seeding (Phase 1).
 
 Pins the two Postgres-portability guards on the models (callable JSON
-default, plain-String status) and proves the code-sourced bank seeds
-idempotently with a starter + harness + case IDs for every language.
+default, plain-String status) and proves the code-sourced dual-mode bank seeds
+idempotently: a starter + harness + case IDs for every coding language, and a
+statement-only scenario for every discussion slug.
 """
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
@@ -12,6 +13,14 @@ from sqlalchemy.types import String as SAString
 from app.db.live_interview import LiveProblem, LiveSession
 from app.live_interview.problems import BANK_DIR, CASE_IDS, PROBLEMS, harness_for
 from app.live_interview.seed import seed_live_problems
+
+# The four starter scenarios the role-first lobby ships.
+DISCUSSION_SLUGS = {
+    "notification-webhook-system",
+    "rag-pipeline-architecture",
+    "realtime-dashboard-architecture",
+    "production-latency-incident",
+}
 
 
 def _session():
@@ -33,6 +42,17 @@ def test_seed_is_idempotent_and_complete():
             row = db.get(LiveProblem, slug)
             assert row is not None
             assert row.title == spec["title"]
+            assert row.mode == spec["mode"] == (
+                "discussion" if slug in DISCUSSION_SLUGS else "coding"
+            )
+            assert row.statement.strip(), slug
+            if spec["mode"] == "discussion":
+                # No editor, no runner: nothing to start from and no case
+                # contract to validate against.
+                assert row.starter_code == {}
+                assert row.test_harness == {}
+                assert harness_for(slug) == {}
+                continue
             assert set(row.starter_code) == {"python", "javascript", "cpp"}
             assert all(row.starter_code.values())
             harness = row.test_harness

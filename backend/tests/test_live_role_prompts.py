@@ -1,0 +1,160 @@
+"""Prompt assembly for role context and the two interview modes.
+
+The machine still chooses *which* directive fires; these tests pin how it is
+worded: a role's stack is part of the cacheable static block and actively
+frames the probing directives, discussion mode swaps code material for the
+scratchpad, and the debrief schema names the mode's rubric keys.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from app.db.live_interview import LiveProblem  # noqa: E402
+from app.live_interview.prompts import (  # noqa: E402
+    debrief_messages,
+    directive_text,
+    interviewer_messages,
+    notepad_summary,
+    problem_block,
+    role_block,
+)
+from app.live_interview.state import Notepad  # noqa: E402
+
+ROLE = {
+    "source": "job",
+    "job_id": 12,
+    "title": "Backend Engineer",
+    "company": "Acme",
+    "skills": ["Redis", "REST APIs"],
+}
+
+
+def _problem(mode="coding") -> LiveProblem:
+    return LiveProblem(
+        id="demo-problem",
+        title="Design a Sliding-Window Rate Limiter",
+        statement="Design a limiter for an API gateway.",
+        difficulty="medium",
+        mode=mode,
+        starter_code={"python": "def solve():\n    pass\n"},
+    )
+
+
+def test_role_block_is_capped_and_says_nothing_without_a_role():
+    assert role_block(None) == ""
+    assert role_block({"title": ""}) == ""
+    assert role_block({"title": " \n "}) == ""
+
+    line = role_block(ROLE)
+    assert line == "INTERVIEW FOR: Backend Developer | Expected stack: Redis, REST APIs"
+
+    huge = role_block(
+        {
+            "title": "T" * 200,
+            "company": "C" * 200,
+            "skills": [f"S{index}" + "x" * 60 for index in range(20)],
+        }
+    )
+    # 80-char title + 80-char company + six 40-char skills, plus the labels.
+    assert len(huge) <= 480
+    stack = huge.split("| Expected stack: ", 1)[1]
+    assert len(stack.split(",")) == 6
+    assert all(len(part.strip()) <= 40 for part in stack.split(","))
+
+
+def test_problem_block_carries_the_role_in_the_static_prefix():
+    block = problem_block(_problem(), ROLE)
+    assert block.startswith("PROBLEM: Design a Sliding-Window Rate Limiter")
+    assert "INTERVIEW FOR: Backend Developer" in block
+    assert problem_block(_problem(), None) == (
+        "PROBLEM: Design a Sliding-Window Rate Limiter\nDesign a limiter for an API gateway."
+    )
+
+
+def test_role_frames_probing_directives_but_not_the_signoff():
+    framed = directive_text("CALIBRATION_PROBE", "coding", ROLE)
+    assert "this role's stack" in framed
+    assert "Redis" in framed
+    assert "this role's stack" not in directive_text("FINAL_SIGNOFF", "coding", ROLE)
+    assert "this role's stack" not in directive_text("CALIBRATION_PROBE", "coding", None)
+
+
+def test_discussion_directives_talk_about_design_not_code():
+    coding = directive_text("ASK_APPROACH", "coding")
+    discussion = directive_text("ASK_APPROACH", "discussion")
+    assert "outline their approach" in coding
+    assert "architecture" in discussion
+    assert coding != discussion
+    # Unknown directives fall back to the coding text rather than crashing.
+    assert directive_text("SOMETHING_NEW", "discussion") == "SOMETHING_NEW"
+
+
+def test_interviewer_messages_keep_the_static_prefix_order():
+    messages = interviewer_messages(
+        "CALIBRATION_PROBE",
+        _problem(),
+        [{"role": "user", "content": "hello"}],
+        "PHASE: INTRO",
+        "hello",
+        role_context=ROLE,
+        mode="coding",
+    )
+    assert messages[0]["role"] == "system"
+    assert messages[1]["role"] == "system"
+    assert "INTERVIEW FOR" in messages[1]["content"]
+    assert "this role's stack" in messages[-1]["content"]
+
+
+def test_discussion_notepad_summary_shows_scratchpad_not_code():
+    notepad = Notepad.model_validate({
+        "code_state": {"language": "notes", "current_code": "requirements: idempotent retries"}
+    })
+    summary = notepad_summary(notepad, 1200, mode="discussion")
+    assert "CANDIDATE SCRATCHPAD NOTES" in summary
+    assert "requirements: idempotent retries" in summary
+    assert "AI assistant usage" not in summary
+    assert "Last test run" not in summary
+
+    coding_summary = notepad_summary(notepad, 1200, mode="coding")
+    assert "Latest code" in coding_summary
+    assert "AI assistant usage" in coding_summary
+
+
+@pytest.mark.parametrize(
+    ("mode", "required", "forbidden"),
+    [
+        ("coding", "problem_solving", "architecture_depth"),
+        ("discussion", "architecture_depth", "problem_solving"),
+    ],
+)
+def test_debrief_schema_names_the_mode_rubric(mode, required, forbidden):
+    messages = debrief_messages(
+        _problem(mode),
+        [],
+        Notepad(),
+        execution_enabled=False,
+        mode=mode,
+        role_context=ROLE,
+    )
+    prompt = messages[-1]["content"]
+    assert f'"{required}"' in prompt
+    assert f'"{forbidden}"' not in prompt
+    assert "INTERVIEW FOR: Backend Developer" in prompt
+
+
+def test_discussion_debrief_reads_notes_instead_of_code():
+    notepad = Notepad.model_validate({
+        "code_state": {"language": "notes", "current_code": "queue: retries with backoff"}
+    })
+    prompt = debrief_messages(
+        _problem("discussion"), [], notepad, execution_enabled=False, mode="discussion"
+    )[-1]["content"]
+    assert "queue: retries with backoff" in prompt
+    assert "TEST RUNS" not in prompt
+    assert "AI ASSISTANT LOG" not in prompt
+    assert "spoken system-design" in prompt

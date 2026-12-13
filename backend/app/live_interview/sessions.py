@@ -7,6 +7,7 @@ eligibility check -> persist -> charge_for_success, delete-on-charge-failure.
 Grading runs inline inside GET /debrief polls — no post-response tasks.
 """
 import logging
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -32,7 +33,16 @@ from .common import eval_locks, get_owned_live_session, start_lock
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
 from .limiter import check_live_start_limits
-from .problems import match_problem_slug, problem_in_band
+from .problems import (
+    DISCUSSION,
+    ROLE_CATALOG,
+    ROLE_SKILLS_KEY,
+    best_problem_for_role,
+    problem_in_band,
+    rank_problems,
+    recommended_mode,
+    role_skills,
+)
 from .schemas import (
     AiAssistUsedEvent,
     CodeRunEvent,
@@ -42,6 +52,7 @@ from .schemas import (
     EventBatch,
     ExecuteRequest,
     ProblemOut,
+    RoleOut,
     SessionCreated,
 )
 from .state import CodeState, CopilotEntry, Notepad, edit_notepad
@@ -52,15 +63,179 @@ router = APIRouter(prefix="/api/live-interview", tags=["Live Interview"])
 
 MAX_DEBRIEF_ATTEMPTS = 2
 
+# Free-text roles end up in a prompt, so they are sanitised on write: no
+# control characters, no newlines that could fake a new section, bounded length.
+ROLE_TEXT_LIMIT = 80
+ROLE_SKILL_LIMIT = 40
+ROLE_SKILLS_MAX = 10
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_role_text(value: object, limit: int = ROLE_TEXT_LIMIT) -> str:
+    text = _CONTROL_RE.sub(" ", str(value or ""))
+    return " ".join(text.split())[:limit]
+
+
+def _clean_role_skills(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        values = [part for part in raw.split(",")]
+    elif isinstance(raw, (list, tuple)):
+        values = list(raw)
+    else:
+        values = []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        skill = _clean_role_text(value, ROLE_SKILL_LIMIT)
+        if not skill:
+            continue
+        key = skill.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(skill)
+        if len(cleaned) >= ROLE_SKILLS_MAX:
+            break
+    return cleaned
+
+
+def _skill_names(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [
+        str(s.get("name", "")) if isinstance(s, dict) else str(s)
+        for s in raw
+    ]
+
+
+def _resolve_job_role(job: Job) -> dict:
+    """Snapshot a posting into the role context the session will carry."""
+    return {
+        "source": "job",
+        "job_id": job.id,
+        "title": _clean_role_text(job.title),
+        "company": _clean_role_text(getattr(job.employer, "company_name", None)),
+        "skills": _clean_role_skills(
+            _skill_names(job.required_skills) + _skill_names(job.optional_skills)
+        ),
+    }
+
+
+def _catalog_role(title: str) -> Optional[dict]:
+    """Exact catalog hit (case-insensitive); free text keeps its own title."""
+    for name, spec in ROLE_CATALOG.items():
+        if name.lower() == str(title or "").strip().lower():
+            return {
+                "source": "manual",
+                "job_id": None,
+                "title": name,
+                "company": None,
+                "skills": _clean_role_skills(spec[ROLE_SKILLS_KEY]),
+                "role_families": list(spec["role_families"]),
+            }
+    return None
+
+
+def _manual_role(role_title: object, role_skills: object = None) -> Optional[dict]:
+    title = _clean_role_text(role_title)
+    if not title:
+        return None
+    role = _catalog_role(title)
+    if role is not None:
+        if role_skills:
+            role["skills"] = _clean_role_skills(role_skills) or role_skills(role)
+        return role
+    return {
+        "source": "manual",
+        "job_id": None,
+        "title": title,
+        "company": None,
+        "skills": _clean_role_skills(role_skills),
+    }
+
+
+def _resume_role(applicant) -> Optional[dict]:
+    """The resume's target role as a role context, or None.
+
+    Only the displayed/ranked role: whether the *suggested problem* is in the
+    caller's difficulty band is a separate rule (see _suggested_slug).
+    """
+    try:
+        parsed = applicant.parsed_record
+        if parsed is None:
+            return None
+        from ..resume.profile_view import summary_fields
+
+        fields = summary_fields(parsed)
+        title = _clean_role_text(fields.get("target_role"))
+        if not title:
+            return None
+        skills = [
+            str(s.get("name", "")) if isinstance(s, dict) else str(s)
+            for s in (fields.get("skills") or [])
+        ]
+        return {
+            "source": "resume",
+            "job_id": None,
+            "title": title,
+            "company": None,
+            "skills": _clean_role_skills(skills),
+        }
+    except Exception:
+        logger.debug("live-interview resume role lookup failed", exc_info=True)
+        return None
+
+
+def _role_out(role: Optional[dict]) -> Optional[RoleOut]:
+    if not role:
+        return None
+    return RoleOut(
+        source=str(role.get("source") or "manual"),
+        title=str(role.get("title") or ""),
+        company=role.get("company") or None,
+        job_id=role.get("job_id"),
+        skills=role_skills(role),
+    )
+
+
+def _session_role(session: LiveSession) -> Optional[RoleOut]:
+    ctx = session.role_context or {}
+    if not ctx and not session.role_title:
+        return None
+    return RoleOut(
+        source=str(session.role_source or ctx.get("source") or "manual"),
+        title=str(session.role_title or ctx.get("title") or ""),
+        company=ctx.get("company") or None,
+        job_id=session.job_id or ctx.get("job_id"),
+        skills=role_skills(ctx),
+    )
+
+
+def _session_context(session: LiveSession) -> dict:
+    """Mode + role block every session surface carries (workspace, results)."""
+    role = _session_role(session)
+    return {
+        "mode": session.mode or "coding",
+        "role": role.model_dump() if role else None,
+    }
+
+
+def _later_rows(db: DBSession, rows: list[dict]) -> None:
+    """Kept for readability at call sites: ranked rows are already ordered."""
+    rows.sort(key=lambda row: (-int(row.get("score") or 0),))
+
 
 def _problem_out(problem: LiveProblem) -> ProblemOut:
     return ProblemOut(
         id=problem.id, title=problem.title,
         statement=problem.statement, difficulty=problem.difficulty,
+        mode=problem.mode or "coding",
     )
 
 
-def _created_response(session: LiveSession, problem: LiveProblem, language: str) -> SessionCreated:
+def _created_response(
+    session: LiveSession, problem: LiveProblem, language: str
+) -> SessionCreated:
     return SessionCreated(
         session_id=session.id,
         status=session.status,
@@ -68,6 +243,8 @@ def _created_response(session: LiveSession, problem: LiveProblem, language: str)
         language=language,
         problem=_problem_out(problem),
         initial_code=problem.starter_code or {},
+        mode=session.mode or problem.mode or "coding",
+        role=_session_role(session),
         execution_enabled=execution_enabled(),
     )
 
@@ -77,9 +254,9 @@ def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
     never a gate — and never a mislevelled one. The matched problem must
     sit inside the caller's experience band (the same junior/mid/senior
     rule the learning path applies to its LeetCode pool); an out-of-band
-    match suggests nothing rather than mislevelling the student. The
-    ``?job_id=`` bridge deliberately skips this filter: an explicit role
-    defines what is needed. None when nothing matches."""
+    match suggests nothing rather than mislevelling the student. An explicit
+    role (job or manual) deliberately skips this filter: a role defines what
+    is needed. None when nothing matches."""
     try:
         parsed = applicant.parsed_record
         if parsed is None:
@@ -87,37 +264,17 @@ def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
         from ..resume.profile_view import summary_fields
 
         fields = summary_fields(parsed)
-        haystack = " ".join(
-            [str(fields.get("target_role") or "")]
-            + [str(s.get("name", "")) if isinstance(s, dict) else str(s) for s in (fields.get("skills") or [])]
-        )
         level = str(fields.get("experience_level") or "junior")
     except Exception:
         logger.debug("live-interview suggestion lookup failed", exc_info=True)
         return None
-    slug = match_problem_slug(haystack)
+    role = _resume_role(applicant)
+    if role is None:
+        return None
+    slug = best_problem_for_role(role)
     if slug is not None and not problem_in_band(level, slug):
         return None
     return slug
-
-
-def _job_suggested_slug(job: Job) -> Optional[str]:
-    """Problem hint from a job's title and skill lists — same rules, so
-    "Practice for this role" suggests a problem the role actually needs."""
-    def skill_names(raw) -> list:
-        if not isinstance(raw, list):
-            return []
-        return [
-            str(s.get("name", "")) if isinstance(s, dict) else str(s)
-            for s in raw
-        ]
-
-    haystack = " ".join(
-        [str(job.title or "")]
-        + skill_names(job.required_skills)
-        + skill_names(job.optional_skills)
-    )
-    return match_problem_slug(haystack)
 
 
 @router.get("/problems")
@@ -125,18 +282,22 @@ def list_problems(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
     job_id: Optional[int] = None,
+    role_title: Optional[str] = None,
+    role_skills: Optional[str] = None,
 ):
-    """Problem bank for the lobby picker (+ execution flag + soft hint).
+    """Bank + role ranking for the role-first lobby.
 
-    ``job_id`` makes the hint role-aware (the "Practice for this role"
-    bridge): the job must pass ``active_job_criteria`` — a hidden or
-    expired job is not suggestible — and answers 404 when it does not,
-    mirroring the public job-detail route. A job that matches no problem
-    falls back to the resume hint, still a suggestion, never a gate.
+    Role precedence: ``job_id`` (validated with ``active_job_criteria`` — a
+    hidden or expired job answers 404, mirroring the public job-detail route)
+    -> ``role_title`` (catalog hit or free text) -> the applicant's parsed
+    resume ``target_role`` -> no role at all. ``ranked`` carries a reason per
+    item built from the tags that actually matched; ``match_strength`` says
+    ``general`` when nothing did, never a fabricated stack. ``suggested_slug``
+    stays as the resume/job coding hint for older clients.
     """
     applicant = _get_applicant(current_user, db)
-    suggested = None
-    suggested_for_job = False
+    job = None
+    role = None
     if job_id is not None:
         job = (
             db.query(Job)
@@ -145,11 +306,34 @@ def list_problems(
         )
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
-        suggested = _job_suggested_slug(job)
-        suggested_for_job = suggested is not None
+        role = _resolve_job_role(job)
+    elif role_title:
+        role = _manual_role(role_title, role_skills)
+    if role is None:
+        role = _resume_role(applicant)
+
+    if job is not None or (role is not None and role.get("source") == "manual"):
+        role_slug = best_problem_for_role(role)
+        suggested = role_slug
+        suggested_for_job = bool(role_slug) and role.get("source") == "job"
+    else:
+        suggested = None
+        suggested_for_job = False
     if suggested is None:
+        # No skill tag matched the role (or there is no role): the resume hint
+        # stays honest as a fallback, exactly as it did before the role work.
         suggested = _suggested_slug(applicant, db)
+
+    ranked_all = rank_problems(role)
+    by_id = {row["id"]: row for row in ranked_all}
+    order = {row["id"]: index for index, row in enumerate(ranked_all)}
     rows = db.query(LiveProblem).order_by(LiveProblem.id).all()
+    rows.sort(key=lambda problem: order.get(problem.id, len(order)))
+    ranked = [
+        {**by_id[problem.id], "mode": problem.mode or by_id[problem.id]["mode"]}
+        for problem in rows
+        if problem.id in by_id
+    ]
     return {
         "problems": [
             {
@@ -157,9 +341,17 @@ def list_problems(
                 "title": p.title,
                 "difficulty": p.difficulty,
                 "duration_sec": p.duration_sec,
+                "mode": p.mode or "coding",
             }
             for p in rows
         ],
+        "ranked": ranked,
+        "role": _role_out(role).model_dump() if role else None,
+        "roles": [
+            {"name": name, "families": list(spec["role_families"])}
+            for name, spec in ROLE_CATALOG.items()
+        ],
+        "recommended_mode": recommended_mode(role),
         "execution_enabled": execution_enabled(),
         "suggested_slug": suggested,
         "suggested_for_job": suggested_for_job,
@@ -170,18 +362,47 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     problem = db.get(LiveProblem, data.problem_slug)
     if problem is None:
         raise HTTPException(status_code=404, detail=f"problem '{data.problem_slug}' not found")
-    if data.language not in (problem.starter_code or {}):
-        raise HTTPException(
-            status_code=400,
-            detail=f"no starter code for language '{data.language}' on problem '{problem.id}'",
+    mode = problem.mode or "coding"
+    if mode == DISCUSSION:
+        # No editor, no runner: the workspace's notes pane speaks "notes".
+        language = "notes"
+    else:
+        language = data.language
+        if language not in (problem.starter_code or {}):
+            raise HTTPException(
+                status_code=400,
+                detail=f"no starter code for language '{language}' on problem '{problem.id}'",
+            )
+
+    # Role snapshot: a job wins over the manual fields; both are sanitised
+    # above. No resume fallback here — a session only carries a role the
+    # student actually chose, so a role-less create behaves as before.
+    role = None
+    if data.job_id is not None:
+        job = (
+            db.query(Job)
+            .filter(Job.id == data.job_id, *active_job_criteria(utcnow()))
+            .first()
         )
+        if job is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        role = _resolve_job_role(job)
+    else:
+        role = _manual_role(data.role_title, data.role_skills)
+    role_context = None
+    if role is not None:
+        role_context = {
+            key: role.get(key)
+            for key in ("job_id", "title", "company", "skills", "source")
+        }
 
     # Reuse CREATED or ACTIVE (Phase 3 guard): refreshing between create and
     # start must land on the same paid session, never a second 10-credit
     # charge. A still-unstarted CREATED session adopts the caller's latest
-    # problem/language in place (notepad reset) so nobody is silently
-    # dropped into the wrong problem; an ACTIVE session is already running
-    # and is returned untouched (the lobby offers Resume for it).
+    # problem/language/mode/role in place (notepad reset) so nobody is
+    # silently dropped into the wrong interview; an ACTIVE session is already
+    # running and is returned untouched (the lobby offers Resume, or Abandon
+    # and start new with the credit warning).
     existing = (
         db.query(LiveSession)
         .filter(
@@ -194,20 +415,29 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     if existing is not None:
         existing_problem = db.get(LiveProblem, existing.problem_id)
         assert existing_problem is not None
-        language = Notepad(**(existing.notepad or {})).code_state.language
-        if existing.status == "created" and (
-            existing.problem_id != problem.id or language != data.language
-        ):
-            existing.problem_id = problem.id
-            existing.duration_sec = problem.duration_sec
-            existing.notepad = Notepad(
-                code_state=CodeState(language=data.language)
-            ).model_dump(mode="json")
-            db.commit()
-            db.refresh(existing)
-            existing_problem = problem
-            language = data.language
-        return _created_response(existing, existing_problem, language)
+        existing_language = Notepad(**(existing.notepad or {})).code_state.language
+        if existing.status == "created":
+            changed = (
+                existing.problem_id != problem.id
+                or existing_language != language
+                or (existing.mode or "coding") != mode
+                or (existing.role_context or None) != role_context
+            )
+            if changed:
+                existing.problem_id = problem.id
+                existing.duration_sec = problem.duration_sec
+                existing.mode = mode
+                existing.job_id = role_context.get("job_id") if role_context else None
+                existing.role_source = role_context.get("source") if role_context else None
+                existing.role_title = role_context.get("title") if role_context else None
+                existing.role_context = role_context
+                existing.notepad = Notepad(
+                    code_state=CodeState(language=language)
+                ).model_dump(mode="json")
+                db.commit()
+                db.refresh(existing)
+            return _created_response(existing, problem, language)
+        return _created_response(existing, existing_problem, existing_language)
 
     check_live_start_limits(applicant.id, db)
 
@@ -228,7 +458,12 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
         applicant_id=applicant.id,
         problem_id=problem.id,
         duration_sec=problem.duration_sec,
-        notepad=Notepad(code_state=CodeState(language=data.language)).model_dump(mode="json"),
+        mode=mode,
+        job_id=role_context.get("job_id") if role_context else None,
+        role_source=role_context.get("source") if role_context else None,
+        role_title=role_context.get("title") if role_context else None,
+        role_context=role_context,
+        notepad=Notepad(code_state=CodeState(language=language)).model_dump(mode="json"),
     )
     db.add(session)
     db.commit()
@@ -240,7 +475,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             "full_interview",
             cost,
             reference_type="live_interview_session",
-            description=f"Started live interview ({problem.id}, {data.language})",
+            description=f"Started live interview ({problem.id}, {mode}, {language})",
         )
     except Exception:
         logger.error("Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True)
@@ -258,7 +493,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
         )
 
     db.refresh(session)
-    return _created_response(session, problem, data.language)
+    return _created_response(session, problem, language)
 
 
 @router.post("/sessions", response_model=SessionCreated)
@@ -338,6 +573,7 @@ def get_active_session(
         .order_by(LiveTurn.id)
         .all()
     ]
+    role_out = _session_role(session)
     return {
         "status": session.status,
         "session_id": session.id,
@@ -345,6 +581,8 @@ def get_active_session(
         "initial_code": (problem.starter_code or {}) if problem else {},
         "language": notepad.code_state.language,
         "code": notepad.code_state.current_code,
+        "mode": session.mode or (problem.mode if problem else "coding") or "coding",
+        "role": role_out.model_dump() if role_out else None,
         "phase": str(notepad.phase),
         "remaining_sec": max(0, session.duration_sec - elapsed),
         "duration_sec": session.duration_sec,
@@ -393,6 +631,9 @@ def get_live_history(
             "problem_id": p.id,
             "problem_title": p.title,
             "difficulty": p.difficulty,
+            "mode": s.mode or p.mode or "coding",
+            "role_title": s.role_title,
+            "role_context": s.role_context,
             "overall_score": s.overall_score,
             "created_at": s.created_at.isoformat() if s.created_at else None,
             "started_at": s.started_at.isoformat() if s.started_at else None,
@@ -464,6 +705,11 @@ def execute_code(
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
+    if session.mode and session.mode != "coding":
+        raise HTTPException(
+            status_code=400,
+            detail="Code execution is not available in discussion mode.",
+        )
     if session.status != "active":
         raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
     if not execution_enabled():
@@ -557,42 +803,43 @@ def get_debrief(
     assert session is not None
 
     if session.status == "abandoned":
-        return {"session_id": session.id, "status": "ABANDONED"}
+        return {"session_id": session.id, "status": "ABANDONED", **_session_context(session)}
 
     row = db.get(LiveDebrief, session.id)
     if row is not None and "error" not in (row.payload or {}):
-        return {"session_id": session.id, "status": "READY", **(row.payload or {})}
+        return {"session_id": session.id, "status": "READY", **_session_context(session), **(row.payload or {})}
     if session.status != "evaluating":
-        return {"session_id": session.id, "status": "PENDING"}
+        return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
 
     attempts = _error_attempts(row)
     if row is not None and "error" in (row.payload or {}) and attempts >= MAX_DEBRIEF_ATTEMPTS:
         return {
             "session_id": session.id,
             "status": "ERROR",
+            **_session_context(session),
             "message": (row.payload or {}).get("error"),
         }
 
     _eval_handle, lock = eval_locks.acquire_handle(session.id)
     if not lock.acquire(blocking=False):
-        return {"session_id": session.id, "status": "PENDING"}
+        return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
     try:
         try:
             payload_obj = grade_debrief(db, session)
         except DebriefGradeError as exc:
             _store_error(db, session.id, str(exc), attempts + 1)
-            return {"session_id": session.id, "status": "ERROR", "message": str(exc)[:500]}
+            return {"session_id": session.id, "status": "ERROR", **_session_context(session), "message": str(exc)[:500]}
         except Exception:
             logger.exception("live debrief grading crashed for %s", session.id)
             _store_error(db, session.id, "evaluation crashed unexpectedly", attempts + 1)
-            return {"session_id": session.id, "status": "ERROR", "message": "evaluation crashed unexpectedly"}
+            return {"session_id": session.id, "status": "ERROR", **_session_context(session), "message": "evaluation crashed unexpectedly"}
 
         payload = payload_obj.model_dump(mode="json")
         if row is not None:
             db.delete(row)
         db.add(LiveDebrief(session_id=session.id, payload=payload))
         db.flush()
-        session.overall_score = rubric_overall_score(payload_obj)
+        session.overall_score = rubric_overall_score(payload_obj, session.mode or "coding")
         session.status = "ready"
         session.completed_at = utcnow()
         db.commit()
@@ -605,7 +852,7 @@ def get_debrief(
         generate_live_ai_guru_profile(applicant.id, db, latest_session_id=session.id)
     except Exception:
         logger.exception("live AI Guru refresh failed for applicant %s", applicant.id)
-    return {"session_id": session.id, "status": "READY", **payload}
+    return {"session_id": session.id, "status": "READY", **_session_context(session), **payload}
 
 
 @router.post("/{session_id}/retry-eval")

@@ -259,6 +259,9 @@ def test_problems_listing_suggests_from_resume_without_gating(env):
         "word-frequency", "bracket-validation", "top-k-stream",
         "event-bus", "build-order", "ttl-lru-cache", "preemptive-scheduler",
         "streaming-median", "top-customers", "ring-buffer",
+        # Discussion scenarios share the bank, the picker is mode-aware.
+        "notification-webhook-system", "rag-pipeline-architecture",
+        "realtime-dashboard-architecture", "production-latency-incident",
     }
     assert body["execution_enabled"] is False
     # Mid-level record + "Cache" skill -> the medium LRU problem.
@@ -588,3 +591,192 @@ def test_history_lists_sessions(env):
     assert rows[0]["session_id"] == sid
     assert rows[0]["problem_title"] == "Design an LRU Cache"
     assert rows[0]["overall_score"] is None
+
+
+# ---------------------------------------------------------------------------
+# Role context and dual mode
+# ---------------------------------------------------------------------------
+
+
+def test_problems_returns_the_role_and_ranked_reasons(env):
+    db = env["db"]
+    job = _add_job(
+        db,
+        title="Backend Engineer",
+        required_skills=[{"name": "Redis", "level": "advanced"},
+                         {"name": "REST APIs", "level": "advanced"}],
+    )
+
+    body = env["client"].get(f"/api/live-interview/problems?job_id={job.id}").json()
+
+    assert body["role"]["source"] == "job"
+    assert body["role"]["title"] == "Backend Engineer"
+    assert body["role"]["company"] == "Bridge Corp"
+    assert set(body["role"]["skills"]) == {"Redis", "REST APIs"}
+    assert body["recommended_mode"] == "coding"
+    top = body["ranked"][0]
+    assert top["match_strength"] == "role"
+    assert top["matched_skills"]
+    assert "role" in top["why"].lower()
+    # Every returned problem carries its mode, so the lobby can split the bank.
+    assert {p["mode"] for p in body["problems"]} == {"coding", "discussion"}
+
+
+def test_manual_role_ranks_the_bank_for_that_role(env):
+    body = env["client"].get(
+        "/api/live-interview/problems?role_title=Frontend%20Engineer"
+    ).json()
+
+    assert body["role"]["source"] == "manual"
+    assert body["role"]["title"] == "Frontend Engineer"
+    # The catalog supplies the skill tags for a catalog role.
+    assert body["role"]["skills"]
+    assert body["recommended_mode"] == "coding"
+    frontend = [row for row in body["ranked"] if row["id"] == "event-bus"][0]
+    assert frontend["matched_skills"], frontend
+
+
+def test_create_snapshots_the_role_and_a_job_delete_cannot_rewrite_it(env):
+    db = env["db"]
+    job = _add_job(
+        db,
+        title="Backend Engineer",
+        required_skills=[{"name": "Redis", "level": "advanced"}],
+    )
+
+    created = env["client"].post(
+        "/api/live-interview/sessions",
+        json={"problem_slug": "lru-cache", "language": "python", "job_id": job.id},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["mode"] == "coding"
+    assert body["role"]["source"] == "job"
+    assert body["role"]["title"] == "Backend Engineer"
+    assert body["role"]["job_id"] == job.id
+
+    # The posting disappears after the interview started, but the session keeps
+    # the role it was created for.
+    db.delete(job)
+    db.commit()
+
+    active = env["client"].get("/api/live-interview/active").json()
+    assert active["role"]["title"] == "Backend Engineer"
+    assert active["role"]["source"] == "job"
+    history = env["client"].get("/api/live-interview/history").json()
+    assert history[0]["role_title"] == "Backend Engineer"
+    assert history[0]["role_context"]["skills"] == ["Redis"]
+
+
+def test_role_input_is_sanitised_before_it_reaches_a_prompt(env):
+    long_title = "Backend\nEngineer\x00 " + "x" * 200
+    skills = ["redis", "Redis"] + [f"Skill {index}" for index in range(12)]
+
+    created = env["client"].post(
+        "/api/live-interview/sessions",
+        json={
+            "problem_slug": "rate-limiter",
+            "language": "python",
+            "role_title": long_title,
+            "role_skills": skills,
+        },
+    )
+    assert created.status_code == 200, created.text
+    role = created.json()["role"]
+
+    assert role["title"].startswith("Backend Engineer")
+    assert "\n" not in role["title"] and "\x00" not in role["title"]
+    assert len(role["title"]) <= 80
+    assert len(role["skills"]) == 10
+    assert all(len(skill) <= 40 for skill in role["skills"])
+    # Case-insensitive dedupe: "redis" and "Redis" are one tag.
+    assert sum(1 for skill in role["skills"] if skill.lower() == "redis") == 1
+
+
+def test_discussion_mode_creates_with_notes_and_blocks_code_tools(env):
+    created = env["client"].post(
+        "/api/live-interview/sessions",
+        json={"problem_slug": "rag-pipeline-architecture"},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["mode"] == "discussion"
+    assert body["language"] == "notes"
+    assert body["problem"]["mode"] == "discussion"
+    assert body["initial_code"] == {}
+
+    sid = body["session_id"]
+    assert env["client"].post(f"/api/live-interview/{sid}/start").status_code == 200
+    copilot = env["client"].post(
+        f"/api/live-interview/{sid}/copilot", json={"prompt": "help"}
+    )
+    assert copilot.status_code == 400
+    assert "discussion" in copilot.json()["detail"].lower()
+    execute = env["client"].post(
+        f"/api/live-interview/{sid}/execute", json={"code": "print(1)"}
+    )
+    assert execute.status_code == 400
+    assert "discussion" in execute.json()["detail"].lower()
+
+
+def test_a_created_session_adopts_role_and_mode_in_place(env):
+    first = _create(env["client"], "rate-limiter")
+    assert first.status_code == 200
+    sid = first.json()["session_id"]
+    credits_before = _credits(env["db"], env["applicant"].id)
+
+    second = env["client"].post(
+        "/api/live-interview/sessions",
+        json={
+            "problem_slug": "rag-pipeline-architecture",
+            "role_title": "ML / AI Engineer",
+        },
+    )
+    assert second.status_code == 200, second.text
+    body = second.json()
+    # Same unstarted session, upgraded in place: no second charge.
+    assert body["session_id"] == sid
+    assert body["mode"] == "discussion"
+    assert body["problem"]["id"] == "rag-pipeline-architecture"
+    assert body["role"]["title"] == "ML / AI Engineer"
+    assert _credits(env["db"], env["applicant"].id) == credits_before
+
+
+def test_an_active_session_is_not_rewritten_by_a_new_role(env):
+    sid = _started_session(env, "rate-limiter")
+    before = env["client"].get("/api/live-interview/active").json()
+
+    created = env["client"].post(
+        "/api/live-interview/sessions",
+        json={
+            "problem_slug": "production-latency-incident",
+            "role_title": "Site Reliability Engineer",
+        },
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["session_id"] == sid
+    assert body["mode"] == "coding"
+    assert body["problem"]["id"] == "rate-limiter"
+    assert body["role"] is None
+
+    after = env["client"].get("/api/live-interview/active").json()
+    assert after["mode"] == before["mode"] == "coding"
+    assert after["role"] is None
+
+
+def test_debrief_poll_names_the_mode_and_role(env):
+    created = env["client"].post(
+        "/api/live-interview/sessions",
+        json={
+            "problem_slug": "notification-webhook-system",
+            "role_title": "Platform / DevOps Engineer",
+        },
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+
+    body = env["client"].get(f"/api/live-interview/{sid}/debrief").json()
+    assert body["status"] == "PENDING"
+    assert body["mode"] == "discussion"
+    assert body["role"]["title"] == "Platform / DevOps Engineer"

@@ -145,3 +145,66 @@ def test_parse_json_object_rejects_truncated_and_non_object():
         parse_json_object('[1, 2, 3]')
     with pytest.raises(ValueError, match="invalid JSON"):
         parse_json_object("")
+
+# ---------------------------------------------------------------------------
+# Discussion mode: rubric vocabulary and grounding
+# ---------------------------------------------------------------------------
+
+
+def _discussion_payload(**overrides):
+    base = {
+        "executive_summary": "A structured design conversation with clear trade-offs.",
+        "rubric": {
+            name: {"score": 3, "max": 5, "summary": "Evidence from the transcript supports this."}
+            for name in (
+                "problem_framing",
+                "architecture_depth",
+                "tradeoffs_edge_cases",
+                "communication",
+            )
+        },
+        "key_moments": [
+            {"id": "m1", "timestamp": "02:00", "headline": "Scoped the system", "code_diff": "", "note": "Clear start."}
+        ],
+        "study_plan": [{"title": "Queues", "detail": "Rehearse backpressure trade-offs."}],
+    }
+    base.update(overrides)
+    return DebriefPayload(**base)
+
+
+def test_discussion_rubric_is_required_instead_of_the_coding_one():
+    ctx = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    assert check_hard_facts(_discussion_payload(), ctx, mode="discussion") == []
+
+    # A coding rubric is not a discussion debrief: the four required keys are
+    # missing, so the corrective retry gets a concrete reason.
+    coding_shaped = _debrief_payload()
+    issues = check_hard_facts(coding_shaped, ctx, mode="discussion")
+    assert any("problem_framing" in issue for issue in issues)
+
+
+def test_discussion_skips_execution_and_copilot_grounding():
+    ctx = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    # Claims that would fail coding grounding are irrelevant here: no code ran
+    # and no assistant existed.
+    payload = _discussion_payload(
+        executive_summary="All tests passed and the candidate used the AI assistant throughout."
+    )
+    payload.rubric["architecture_depth"].score = 5
+    assert check_hard_facts(payload, ctx, mode="discussion") == []
+    assert any("execution grounding" in issue for issue in check_hard_facts(payload, ctx))
+
+
+def test_overall_score_uses_the_mode_rubric():
+    discussion = _discussion_payload()
+    for item in discussion.rubric.values():
+        item.score = 2
+    assert overall_score(discussion, mode="discussion") == pytest.approx(0.4)
+
+    coding = _debrief_payload()
+    for item in coding.rubric.values():
+        item.score = 4
+    assert overall_score(coding, mode="coding") == pytest.approx(0.8)
+    # The discussion mapping sees only the shared "communication" key here, so
+    # the coding form is not silently scored as a discussion result.
+    assert overall_score(_discussion_payload(), mode="discussion") == pytest.approx(0.6)

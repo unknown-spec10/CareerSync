@@ -44,7 +44,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/prompts.py` | Interviewer/directive/coach-copilot/debrief prompts; cache-ordered assembly |
 | `backend/app/live_interview/evaluation.py` | `check_hard_facts` grounding, defensive JSON parsing, rubric→overall mapping (pure) |
 | `backend/app/live_interview/debrief.py` | Poll-driven grading service (llm_router call + corrective retry) |
-| `backend/app/live_interview/problems.py` + `bank/` | The ordered registry (metadata, `CASE_IDS`, `HINT_KEYWORDS` vocabulary, `match_problem_slug`, seniority bands) over the file-backed bank: one directory per slug — the statement, three starters, three harnesses — loaded at import so a missing file fails the boot |
+| `backend/app/live_interview/problems.py` + `bank/` | The ordered registry over the file-backed bank: per item `mode`, `role_families` and `skills` tags, the `CASE_IDS` contract for coding, the role catalog/aliases and the tag ranking (`rank_problems`, `recommended_mode`), plus the seniority bands. One directory per slug — statement plus three starters/harnesses for coding, statement only for a discussion scenario — loaded at import so a missing file fails the boot |
 | `backend/app/live_interview/seed.py` | Idempotent bank upsert into `live_problems`; the container entrypoint runs it on every boot so a replica restored from before the bank shipped still serves a full picker |
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
 | `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
@@ -57,32 +57,43 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/db/live_interview.py` | ORM models: problems, sessions, turns, events, debriefs |
 | `frontend/src/features/interview/hooks/useLiveInterview.js` | Session state machine client: turns, idle/snapshot triggers, barge-in, resume |
 | `frontend/src/features/interview/components/Interview.jsx` | Workspace (statement/editor/drawer/sidebar, end dialog) |
-| `frontend/src/features/interview/components/EditorPane.jsx` | Self-hosted Monaco pane (bundled instance + worker, no CDN) |
+| `frontend/src/features/interview/components/ScratchpadPane.jsx` | Discussion-mode notes pane: same 20 s `CODE_SNAPSHOT` plumbing with `language: "notes"`, no Monaco |
+| `frontend/src/features/interview/components/EditorPane.jsx` | Self-hosted Monaco pane (lazy chunk; bundled instance + worker, no CDN) |
 | `frontend/src/features/interview/audio/ttsAdapter.js` | Phase 1 TTS seam: `speechSynthesis` sentence playback (Kokoro later) |
 
 ## How it works
 
-1. **Problems** — `GET /api/live-interview/problems` returns the bank plus
-   `execution_enabled` and a non-blocking `suggested_slug` soft hint derived
-   from the parsed resume when one exists. With `?job_id=` (the
-   "Practice for this role" bridge from the job-detail page) the hint is
-   derived from the job's title and skill lists instead — the job must pass
-   `active_job_criteria` (hidden/expired jobs answer 404, mirroring the
-   public job-detail route) and a job that matches no problem falls back to
-   the resume hint. The rule set is data next to the problems
-   (`HINT_KEYWORDS` in `problems.py`): whole-token matches with a plural
-   fold, explicit aliases (`fastapi`, `redis`) instead of substring
-   accidents, and dict order as precedence. The resume hint is
-   **seniority-banded** with the same rule the learning path applies to its
-   LeetCode pool (junior → easy; mid-level → easy+medium; senior →
-   medium+hard, via `RESUME_HINT_BANDS`): an out-of-band match suggests
-   nothing rather than mislevelling the student, while the job bridge
-   deliberately skips the filter — an explicit role defines what is
-   needed. There is no resume gate.
-2. **Create** — `POST /sessions` (student role) validates problem/language,
-   then under a per-applicant lock **reuses** the caller's CREATED or ACTIVE
-   session when one exists (a still-CREATED session adopts a changed
-   problem/language in place, notepad reset). Otherwise it enforces start
+1. **Problems and role ranking** — `GET /api/live-interview/problems`
+   returns the bank (each item carries its `mode`), the `ranked` rows with an
+   honest `why` built from the tags that matched, the resolved `role`,
+   `recommended_mode` and the `roles` catalog. Role precedence:
+   `?job_id=` (validated with `active_job_criteria`; hidden or expired jobs
+   answer 404, mirroring the public job-detail route) → `?role_title=`
+   (plus `role_skills`; a catalog hit or free text) → the parsed resume's
+   `target_role` → no role at all. Ranking is explicit-tag, never substring:
+   every bank entry declares `role_families` and `skills`; a family match
+   scores 2 and each matched skill 2 (at most three), ties break in registry
+   order, and no match at all returns the canonical order with
+   `match_strength: "general"` rather than a fabricated stack. The
+   compatibility `suggested_slug` requires a real **skill** match (a
+   family-only match is not a suggestion), falls back to the resume hint when
+   a role matches nothing, and the resume hint stays **seniority-banded**
+   with the same rule the learning path applies to its LeetCode pool
+   (junior → easy; mid-level → easy+medium; senior → medium+hard, via
+   `RESUME_HINT_BANDS`): an out-of-band match suggests nothing rather than
+   mislevelling the student. An explicit role skips that band deliberately.
+   There is no resume gate.
+2. **Create** — `POST /sessions` (student role) validates the chosen item and
+   derives the session `mode` from it (`coding` | `discussion`; a discussion
+   item has no starters and defaults the language to `notes`). It then
+   snapshots the role — `job_id` wins over the manual `role_title`/
+   `role_skills`, free-text fields are sanitised (control characters
+   stripped, title/company capped at 80, at most 10 skills of 40 chars) —
+   and stores an immutable `{job_id, title, company, skills, source}` context
+   on the session; deleting or expiring the job later never rewrites it.
+   Under a per-applicant lock it **reuses** the caller's CREATED or ACTIVE
+   session (a still-CREATED session adopts a changed problem, language, mode
+   and role in place with a notepad reset). Otherwise it enforces start
    limits, checks credit eligibility for the flat live cost
    (`CREDIT_CONFIG["LIVE_INTERVIEW_COST"]`, 10), persists a CREATED session,
    then `charge_for_success("full_interview", 10)`. A failed charge deletes
@@ -96,49 +107,70 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 5. **Turn** — `POST /{id}/turn` (SSE) holds a per-session turn lock for the
    whole stream. Preparation applies any barge-in annotation, advances the
    phase clock, selects exactly one directive via `machine.py`, commits the
-   candidate turn, and assembles prompts (system → static problem block →
-   transcript tail of 6 → volatile notepad summary + directive). The stream
-   emits `state_sync`, `token`, `sentence` (TTS frames), then persists the
-   interviewer turn + turn-owned Notepad fields in one commit and emits
-   `turn_complete`. An aborted/errored stream drops the in-memory Notepad
-   changes. The lock is released in a `finally`; the SSE bridge stops the
-   provider-producer thread promptly on disconnect, so a barge-in follow-up
-   never stalls behind an abandoned stream.
+   candidate turn, and assembles prompts (system → static problem **and role**
+   block → transcript tail of 6 → volatile notepad summary + directive). The
+   role line is classified through `core.role_taxonomy.resolve_role`, never
+   interpolated: the student sees their own title and company in the UI, while
+   the prompt receives the canonical role plus the staged skills. The
+   machine stays deterministic and role-blind; `prompts.directive_text` only
+   *phrases* the chosen directive for the session's mode, and adds the role's
+   stack to the probing directives (calibration, approach, implementation,
+   complexity, edge cases) — never to hints or the sign-off. Discussion
+   sessions use the same five phases with design wording and the scratchpad
+   notes in place of code. The stream emits `state_sync`, `token`,
+   `sentence` (TTS frames), then persists the interviewer turn + turn-owned
+   Notepad fields in one commit and emits `turn_complete`. An
+   aborted/errored stream drops the in-memory Notepad changes. The lock is
+   released in a `finally`; the SSE bridge stops the provider-producer thread
+   promptly on disconnect, so a barge-in follow-up never stalls behind an
+   abandoned stream.
 6. **Copilot** — `POST /{id}/copilot` (SSE) runs outside the turn lock under
    the coach-mode system prompt: at most one directional hint, no full
    solutions or core algorithms. A completed stream auto-logs the prompt to
    the Notepad `copilot_log` (what the debrief audits) and a pacing event.
-7. **Execute** — `POST /{id}/execute` answers **503** while `RUNNER_URL` is
-   unset (the UI hides Run off the same `execution_enabled` flag). When a
-   runner exists it forwards code + the problem's harness to
-   `POST /internal/run`, records the run, and reports
-   `should_trigger_interviewer` after ≥3 consecutive failures. The runner
-   validates case IDs host-side and recomputes pass/fail; sandbox totals are
-   never trusted. Implementing the Cloud Run sandbox executor is a later
-   phase behind this seam.
+   Discussion sessions answer **400**: there is no assistant in that mode, so
+   the client can never open a stream the rubric does not score.
+7. **Execute** — `POST /{id}/execute` answers **400** in discussion mode
+   (nothing to run) and **503** while `RUNNER_URL` is unset (the UI hides Run
+   off the same `execution_enabled` flag). When a runner exists it forwards
+   code + the problem's harness to `POST /internal/run`, records the run, and
+   reports `should_trigger_interviewer` after ≥3 consecutive failures. The
+   runner validates case IDs host-side and recomputes pass/fail; sandbox
+   totals are never trusted. Implementing the Cloud Run sandbox executor is a
+   later phase behind this seam.
 8. **End** — `POST /{id}/end` locks the session into EVALUATING and records
    the final code. Nothing is scheduled after the response.
 9. **Debrief** — `GET /{id}/debrief` is the worker: while EVALUATING with
    attempts left it grades **inline in the poll request** (per-session eval
-   lock; concurrent polls read PENDING). Grading calls `llm_router` with
+   lock; concurrent polls read PENDING). Grading uses the session's mode: the
+   rubric keys are `problem_solving`/`code_quality`/`communication`/
+   `ai_collaboration` for coding and `problem_framing`/`architecture_depth`/
+   `tradeoffs_edge_cases`/`communication` for discussion, and the prompt
+   carries the role snapshot so strengths and gaps are framed against it.
+   It calls `llm_router` with
    `json_object`, `max_tokens=4000`, sticky per-session
    `x-opencode-session`, and explicit `reasoning_effort="low"` (the one
    call-site opt-in that overrides the deploy's reasoning-off default), then
-   defensively parses JSON and runs `check_hard_facts` — with execution
-   grounding skipped while execution is disabled — allowing one silent
-   corrective retry. Success stores the payload, sets
-   `overall_score = mean(rubric)/5`, status READY, `completed_at`, and
-   regenerates the AI Guru profile (best-effort). Failure stores a retryable
+   defensively parses JSON and runs `check_hard_facts` — which validates the
+   mode's rubric keys, skips execution grounding while execution is disabled,
+   and skips the execution and copilot checks entirely in discussion mode
+   (neither tool exists there) — allowing one silent corrective retry.
+   Success stores the payload, sets
+   `overall_score = mean(rubric of that mode)/5`, status READY,
+   `completed_at`, and regenerates the AI Guru profile (best-effort). The
+   response carries `mode` and `role` so the results page renders its header
+   and rubric without a second read. Failure stores a retryable
    `{error, _eval_attempts}` row; `POST /{id}/retry-eval` resets it (409
    unless an error row exists). Poll sequentially client-side: the frontend
    schedules each 1.5s tick after the prior response settles, with a 130s
    timeout override so inline grading is never aborted mid-flight.
 10. **Abandon/resume** — `POST /{id}/abandon` discards CREATED/ACTIVE without
     evaluation. `GET /active` returns the caller's latest CREATED/ACTIVE
-    session with full UI state (transcript, phase, remaining clock,
-    active-language code); the workspace auto-starts a CREATED session on
-    resume so a refresh never 409s the first turn. Only the active
-    language's last code snapshot survives a resume.
+    session with full UI state (transcript, phase, remaining clock, mode,
+    role, active-language code or scratchpad); the workspace auto-starts a
+    CREATED session on resume so a refresh never 409s the first turn. Only
+    the active language's last snapshot survives a resume, and a discussion
+    session always resumes on `notes`.
 11. **Voice** — STT is browser `SpeechRecognition` (click-to-talk; final
     transcript auto-sends on stop) with the Groq `POST /api/interview/transcribe`
     route as fallback. TTS speaks backend `sentence` frames through a
@@ -148,8 +180,8 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 
 | Table | Written by this package |
 |---|---|
-| `live_problems` | Seeded bank (statements, starters, harnesses) |
-| `live_sessions` | Status, duration, Notepad JSON, `overall_score`, timestamps |
+| `live_problems` | Seeded bank: statements, mode, starters/harnesses for coding (empty for discussion) |
+| `live_sessions` | Status, mode, role snapshot (`job_id`, `role_source`, `role_title`, `role_context`), duration, Notepad JSON, `overall_score`, timestamps |
 | `live_turns` | Candidate/interviewer transcript turns |
 | `live_session_events` | Telemetry (`CODE_SNAPSHOT`, `AI_ASSIST_USED`, `CODE_RUN`, `COPILOT`) |
 | `live_debriefs` | Debrief payload or retryable error row |
@@ -173,9 +205,15 @@ the debrief via the adapters) is unchanged in shape.
   consumes a digest of the whole debrief (all rubric scores/summaries, key
   moments, study plan, attempted problem) plus a deterministic Python
   rubric→level `skill_gaps` map (`backend/app/live_interview/adapters.py`).
-  Charge and idempotency semantics are unchanged.
+  `adapters.RUBRIC_LABELS` covers both rubrics, and a session with a role
+  passes that `role_title` into the generator as the path's `target_role`,
+  so the plan closes the gaps the debrief found *for the role interviewed
+  for* rather than the resume's older target. Charge and idempotency
+  semantics are unchanged.
 - **AI Guru:** `GET /api/interview/ai-guru` (and `/api/live-interview/ai-guru`)
-  serve the stored profile; generation happens at debrief finalize.
+  serve the stored profile; generation happens at debrief finalize and the
+  prompt now includes each session's `mode` and `role`, so a discussion round
+  is not read as failed coding.
 
 ## Configuration
 
@@ -213,14 +251,21 @@ activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
   unset → 503, Run button hidden, execution grounding skipped in grading).
 - Kokoro TTS is deferred; Phase 1 voice is browser-native only
   (`speechSynthesis` + `SpeechRecognition`, Chrome/Edge STT).
-- The problem bank is the thirteen seeded coding problems across all three
-  difficulty bands (2 easy at 30 min, 8 medium and 3 hard at 45 min; the phase
-  machine scales to each problem's `duration_sec`). Content lives as real
-  files under `bank/<slug>/` — the statement, the three starters and the
-  three harnesses — with `problems.py` as the slim ordered registry, so
-  adding one is a directory plus three registry rows, no schema change. All
-  batch-B and batch-C harnesses were verified end-to-end against reference
-  solutions (all 30 language runs green, re-verified after the bank/ move).
+- The bank is thirteen coding problems plus four discussion scenarios. Coding
+  spans all three difficulty bands (2 easy at 30 min, 8 medium and 3 hard at
+  45 min; the phase machine scales to each item's `duration_sec`); the
+  discussion scenarios are statement-only system-design and incident prompts.
+  Content lives as real files under `bank/<slug>/`, with `problems.py` as the
+  slim ordered registry, so adding one is a directory plus a registry row, no
+  schema change. All batch-B and batch-C coding harnesses were verified
+  end-to-end against reference solutions (30 language runs, re-verified after
+  the bank/ move).
+- The role snapshot is whatever the student chose at create time. A job that
+  expires mid-session keeps its name on the session (by design), and a deleted
+  job leaves `job_id` pointing nowhere meaningful but the JSON snapshot intact.
+- Discussion mode has no code execution and no assistant, so its rubric cannot
+  speak to either; the copilot and execute routes answer 400 rather than
+  pretending.
 - Live sessions are demo-profile ephemeral like everything else (SQLite in
   `/tmp` on the single Cloud Run instance).
 
@@ -232,8 +277,8 @@ activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
 | Change Notepad shape or mutation doorway | `backend/app/live_interview/state.py` |
 | Change interviewer/copilot/debrief wording | `backend/app/live_interview/prompts.py` |
 | Change debrief grounding or score mapping | `backend/app/live_interview/evaluation.py`, `backend/app/live_interview/debrief.py` |
-| Add or edit a problem/harness | one `bank/<slug>/` directory (statement + starters + harnesses) plus its registry, `HINT_KEYWORDS` and `CASE_IDS` rows in `backend/app/live_interview/problems.py` |
+| Add or edit a problem/scenario, its tags or the ranking | one `bank/<slug>/` directory (statement + starters/harnesses for coding, statement only for discussion) plus its registry row (mode, families, skills), `CASE_IDS` for coding, and the catalog/aliases when the role vocabulary grows — all in `backend/app/live_interview/problems.py` |
 | Change pacing or caps | `backend/app/config.py` (`LIVE_INTERVIEW_CONFIG`, `INTERVIEW_LIMITS`) |
 | Change a route or its auth | `backend/app/live_interview/sessions.py`, `backend/app/live_interview/turns.py` |
-| Change the workspace client | `frontend/src/features/interview/hooks/useLiveInterview.js`, `frontend/src/features/interview/components/Interview.jsx` |
+| Change the workspace client | `frontend/src/features/interview/hooks/useLiveInterview.js`, `frontend/src/features/interview/components/Interview.jsx` (coding editor vs `ScratchpadPane.jsx`) |
 | Change TTS/STT behaviour | `frontend/src/features/interview/audio/ttsAdapter.js`, `frontend/src/features/interview/hooks/useBrowserSpeech.js` |

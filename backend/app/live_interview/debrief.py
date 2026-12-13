@@ -83,8 +83,16 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
         .all()
     )
     enabled = execution_enabled()
+    mode = session.mode or problem.mode or "coding"
     ctx = build_grading_context(db, session, notepad)
-    messages = debrief_messages(problem, transcript, notepad, execution_enabled=enabled)
+    messages = debrief_messages(
+        problem,
+        transcript,
+        notepad,
+        execution_enabled=enabled,
+        mode=mode,
+        role_context=session.role_context,
+    )
 
     issues: list[str] = []
     errors: list[str] = []
@@ -129,7 +137,7 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
             logger.exception("live debrief grading crashed for %s", session.id)
             raise DebriefGradeError("evaluation crashed unexpectedly")
 
-        issues = check_hard_facts(payload_obj, ctx, execution_enabled=enabled)
+        issues = check_hard_facts(payload_obj, ctx, execution_enabled=enabled, mode=mode)
         if not issues:
             return payload_obj
         if attempt == 0:

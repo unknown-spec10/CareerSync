@@ -5,7 +5,9 @@ callers pass those directly instead of hand-built dicts, so a field rename
 fails loudly here instead of silently defaulting.
 """
 
+from ..core.role_taxonomy import resolve_role
 from ..db.live_interview import LiveProblem, LiveTurn
+from .problems import role_skills
 from .state import Notepad
 
 INTERVIEWER_SYSTEM = """You are a senior software engineer conducting a live 45-minute technical interview.
@@ -34,6 +36,86 @@ DIRECTIVES: dict[str, str] = {
     "INVITE_QUESTION": "We are near the end of the time. Invite exactly one question from the candidate about the role or the process.",
     "FINAL_SIGNOFF": "Give a neutral sign-off: thank them for their time, say the debrief will be available shortly, and end the interview. Do not evaluate them.",
 }
+
+# Discussion mode reuses the same directives and the same deterministic phase
+# machine: only the wording changes, because there is no editor and no runner
+# to react to.
+DISCUSSION_DIRECTIVES: dict[str, str] = {
+    "OPENING": "Open the interview: one-line introduction, confirm the role and the system-design format, and say that they can use the notes pane to structure their answer. Then ask if they're ready to look at the scenario.",
+    "CALIBRATION_PROBE": "Ask one short scoping question about the scenario: who uses the system, what the success criteria are, or what is explicitly out of scope.",
+    "CLARIFY_REQUIREMENTS": "Have the candidate state the requirements and constraints in their own words: scale, latency, consistency, budget. Ask one clarifying question only if something is genuinely ambiguous.",
+    "ASK_APPROACH": "Ask them to outline the high-level architecture and the data flow end to end before drilling into any component.",
+    "PROBE_IMPLEMENTATION": "React briefly to their latest answer, then go one level deeper on one component: its data model, its interface, or its failure behaviour.",
+    "PROBE_COMPLEXITY": "Ask where this design breaks first as traffic grows, and which trade-off they are choosing there.",
+    "PROBE_EDGE_CASES": "Ask about one concrete failure mode their design may mishandle: a dependency outage, a split brain, a burst, or a partial write.",
+    "AUDIT_AI_CODE": "The candidate used the AI assistant. Ask them to defend the part they took from it as if they had written it.",
+    "HINT_L1": "The candidate appears stuck. Ask them to verbalize their current model of the system. No hints yet.",
+    "HINT_L2": "They are still stuck. Give a directional nudge: point at the layer or component to think about, not the answer.",
+    "HINT_L3": "Give the conceptual unblock so they can keep moving. Keep it short; do not design the system for them.",
+    "FORCE_PIVOT": "Move on from this sub-topic: acknowledge briefly and pivot to the next area you wanted to cover.",
+    "INVITE_QUESTION": "We are near the end of the time. Invite exactly one question from the candidate about the role or the process.",
+    "FINAL_SIGNOFF": "Give a neutral sign-off: thank them for their time, say the debrief will be available shortly, and end the interview. Do not evaluate them.",
+}
+
+# Directives that should actively frame around the role's stack rather than
+# treating it as background colour. The phase machine still decides *which*
+# directive fires; the role only phrases it.
+ROLE_PROBE_DIRECTIVES = {
+    "CALIBRATION_PROBE",
+    "ASK_APPROACH",
+    "PROBE_IMPLEMENTATION",
+    "PROBE_COMPLEXITY",
+    "PROBE_EDGE_CASES",
+}
+
+ROLE_TITLE_CAP = 80
+ROLE_SKILL_CAP = 40
+ROLE_SKILLS_SHOWN = 6
+
+
+def role_block(role_context: dict | None) -> str:
+    """Static, sanitised role line for the cacheable prompt prefix.
+
+    The title is **classified, never interpolated**: ``core.role_taxonomy``
+    exists because a resume title can carry an employer, dates or page
+    markers, and those must not reach a prompt. The student still sees their
+    own wording in the UI; the model sees the canonical role plus the staged
+    skills, which are capped here again so a legacy row written before the
+    sanitiser cannot lengthen the prefix.
+    """
+    if not role_context:
+        return ""
+    raw_title = str(role_context.get("title") or "").strip()
+    if not raw_title:
+        return ""
+    title = resolve_role(raw_title)
+    skills = [
+        skill.strip()[:ROLE_SKILL_CAP]
+        for skill in role_skills(role_context)
+        if skill.strip()
+    ][:ROLE_SKILLS_SHOWN]
+    line = f"INTERVIEW FOR: {title}"
+    if skills:
+        line += f" | Expected stack: {', '.join(skills)}"
+    return line
+
+
+def directive_text(directive: str, mode: str = "coding", role_context: dict | None = None) -> str:
+    """Wording for one machine directive, framed by mode and role.
+
+    The machine chooses the directive; this chooses how it is asked. A role's
+    skills join only the probing directives, never the sign-off or the hints.
+    """
+    table = DISCUSSION_DIRECTIVES if mode == "discussion" else DIRECTIVES
+    text = table.get(directive) or DIRECTIVES.get(directive) or directive
+    skills = [
+        skill.strip()[:ROLE_SKILL_CAP]
+        for skill in role_skills(role_context)
+        if skill.strip()
+    ][:3]
+    if skills and directive in ROLE_PROBE_DIRECTIVES:
+        text += f" Frame it around this role's stack: {', '.join(skills)}."
+    return text
 
 COPILOT_SYSTEM = """You are an AI coding assistant inside a live technical interview workspace.
 The candidate is solving this problem:
@@ -78,10 +160,11 @@ DEBRIEF_SYSTEM = """You are an expert technical interview evaluator. You review 
 of a mock interview and produce a fair, evidence-based debrief.
 
 You MUST output exactly one valid JSON object and nothing else — no markdown fences,
-no commentary before or after. The object must match this exact shape (this is a
-minimal example with placeholder values; fill in real evidence-based values):
-
-{"executive_summary": "One or two sentence overall assessment.", "rubric": {"problem_solving": {"score": 3, "max": 5, "summary": "Evidence-based feedback."}, "code_quality": {"score": 3, "max": 5, "summary": "Evidence-based feedback."}, "communication": {"score": 3, "max": 5, "summary": "Evidence-based feedback."}, "ai_collaboration": {"score": 3, "max": 5, "summary": "Evidence-based feedback about AI assistant use."}}, "key_moments": [{"id": "m1", "timestamp": "04:12", "headline": "What happened", "code_diff": "", "note": "Why it matters."}], "study_plan": [{"title": "Topic", "detail": "Concrete next step."}, {"title": "Topic", "detail": "Concrete next step."}, {"title": "Topic", "detail": "Concrete next step."}]}
+no commentary before or after. The user message names the rubric categories this
+session was scored on (a coding interview and a system-design discussion use
+different ones): use exactly those keys, each with "score" (0-5), "max" and a
+concrete "summary". Every claim must be traceable to the transcript or the notes;
+never invent code, test runs or tool usage that the session does not contain.
 """
 
 CODE_CAP = 2000  # chars of current code injected into prompts
@@ -93,10 +176,16 @@ def _code_block(code: str) -> str:
     return f"```\n{code}\n```" if code else "(no code yet)"
 
 
-def problem_block(problem: LiveProblem) -> str:
+def problem_block(problem: LiveProblem, role_context: dict | None = None) -> str:
     """Static per-problem block — identical on every turn of a session, so it
-    sits right after INTERVIEWER_SYSTEM and extends the cacheable prefix."""
-    return f"PROBLEM: {problem.title}\n{problem.statement[:800]}"
+    sits right after INTERVIEWER_SYSTEM and extends the cacheable prefix.
+
+    The role line is part of the same static block: it is snapshotted at
+    session create, so the prefix stays cacheable for the whole interview.
+    """
+    block = f"PROBLEM: {problem.title}\n{problem.statement[:800]}"
+    role_line = role_block(role_context)
+    return f"{block}\n{role_line}" if role_line else block
 
 
 def interviewer_messages(
@@ -105,33 +194,46 @@ def interviewer_messages(
     transcript_tail: list[dict[str, str]],
     notepad_summary: str,
     candidate_text: str,
+    role_context: dict | None = None,
+    mode: str = "coding",
 ) -> list[dict[str, str]]:
     # Order matters for automatic prefix caching: static system + static
-    # problem block first (stable ~350tok prefix), then the sliding tail,
-    # with the volatile summary+directive+candidate text last.
+    # problem/role block first (stable prefix), then the sliding tail, with
+    # the volatile summary+directive+candidate text last.
+    instruction = directive_text(directive, mode=mode, role_context=role_context)
     user = (
         f"{notepad_summary}\n\n"
-        f"DIRECTIVE: {directive}\n\nCandidate says: {candidate_text or '(nothing said)'}"
+        f"DIRECTIVE: {instruction}\n\nCandidate says: {candidate_text or '(nothing said)'}"
     )
     return [
         {"role": "system", "content": INTERVIEWER_SYSTEM},
-        {"role": "system", "content": problem_block(problem)},
+        {"role": "system", "content": problem_block(problem, role_context)},
         *transcript_tail,
         {"role": "user", "content": user},
     ]
 
 
-def notepad_summary(notepad: Notepad, remaining_sec: int) -> str:
+def notepad_summary(notepad: Notepad, remaining_sec: int, mode: str = "coding") -> str:
     """Compact rendering of the *dynamic* Notepad state (the static problem
     block is sent separately — see problem_block)."""
     code = notepad.code_state
+    head = (
+        f"PHASE: {notepad.phase} | time remaining: {max(remaining_sec, 0) // 60} min\n"
+        f"Probe depth so far: {notepad.probe_depth} | hint level: {notepad.hint_level}\n"
+    )
+    if mode == "discussion":
+        notes = code.current_code[:CODE_CAP]
+        return (
+            head
+            + "CANDIDATE SCRATCHPAD NOTES:\n"
+            + (f"```\n{notes}\n```" if notes else "(no notes yet)")
+        )
     run = notepad.execution_state.last_run
     copilot = notepad.copilot_log
     unaudited = sum(1 for e in copilot if e.snippet_copied and not e.audited)
     return (
-        f"PHASE: {notepad.phase} | time remaining: {max(remaining_sec, 0) // 60} min\n"
-        f"Probe depth so far: {notepad.probe_depth} | hint level: {notepad.hint_level}\n"
-        f"Language: {code.language}. Latest code:\n{_code_block(code.current_code)}\n"
+        head
+        + f"Language: {code.language}. Latest code:\n{_code_block(code.current_code)}\n"
         f"Last test run: {run.passed} passed / {run.failed} failed"
         f"{' — ' + run.error_summary if run.error_summary else ''}\n"
         f"AI assistant usage: {len(copilot)} prompts, {unaudited} pasted snippets not yet audited."
@@ -182,41 +284,59 @@ def debrief_messages(
     transcript: list[LiveTurn],
     notepad: Notepad,
     execution_enabled: bool = True,
+    mode: str = "coding",
+    role_context: dict | None = None,
 ) -> list[dict[str, str]]:
     convo = "\n".join(
         f"{'Candidate' if t.role == 'candidate' else 'Interviewer'}: {t.text}" for t in transcript
     )
-    copilot = _format_copilot_log(notepad)
-    ex = notepad.execution_state
+    rubric_keys = (
+        ("problem_framing", "architecture_depth", "tradeoffs_edge_cases", "communication")
+        if mode == "discussion"
+        else ("problem_solving", "code_quality", "communication", "ai_collaboration")
+    )
     schema = (
         '{"executive_summary": string, '
-        '"rubric": {"problem_solving": {"score": 0-5, "max": 5, "summary": string}, '
-        '"code_quality": {...}, "communication": {...}, "ai_collaboration": {...}}, '
+        '"rubric": {' + ", ".join(f'"{key}": {{"score": 0-5, "max": 5, "summary": string}}' for key in rubric_keys) + "}, "
         '"key_moments": [{"id": string, "timestamp": string, "headline": string, '
         '"code_diff": string, "note": string}], '
         '"study_plan": [{"title": string, "detail": string}]}'
     )
-    # Phase 1 ships Run-less (no runner configured): the debrief must not
-    # penalise a zero run count it imposed itself. check_hard_facts applies
-    # the matching guard server-side (evaluation.py).
-    test_runs_line = (
-        f"TEST RUNS: {ex.total_runs} total, last run {ex.last_run.passed} passed / {ex.last_run.failed} failed"
-        if execution_enabled
-        else "TEST RUNS: code execution was DISABLED this session; no runs exist. "
-        "Do not score execution, and do not claim tests were run or not run."
-    )
+    role_line = role_block(role_context)
+    role_section = f"\n{role_line}\nFrame strengths and gaps against this role.\n" if role_line else ""
+
+    if mode == "discussion":
+        material = (
+            "This was a spoken system-design / discussion interview: there is no code and no "
+            "test runner. Judge the reasoning, the architecture and the trade-offs they argued, "
+            "not implementation details.\n\n"
+            f"CANDIDATE SCRATCHPAD NOTES (final):\n{_code_block(notepad.code_state.current_code)}"
+        )
+    else:
+        copilot = _format_copilot_log(notepad)
+        ex = notepad.execution_state
+        # Phase 1 ships Run-less (no runner configured): the debrief must not
+        # penalise a zero run count it imposed itself. check_hard_facts applies
+        # the matching guard server-side (evaluation.py).
+        test_runs_line = (
+            f"TEST RUNS: {ex.total_runs} total, last run {ex.last_run.passed} passed / {ex.last_run.failed} failed"
+            if execution_enabled
+            else "TEST RUNS: code execution was DISABLED this session; no runs exist. "
+            "Do not score execution, and do not claim tests were run or not run."
+        )
+        material = (
+            f"CANDIDATE CODE (final):\n{_code_block(notepad.code_state.current_code)}\n\n"
+            f"{test_runs_line}\nAI ASSISTANT LOG:\n{copilot or '(none)'}"
+        )
+
     user = f"""Evaluate this mock interview.
 
 PROBLEM: {problem.title}
+{role_section}
 TRANSCRIPT:
 {convo[:12000]}
 
-CANDIDATE CODE (final):
-{_code_block(notepad.code_state.current_code)}
-
-{test_runs_line}
-AI ASSISTANT LOG:
-{copilot or '(none)'}
+{material}
 
 Score each rubric category 0-5 in 0.5 increments with concrete evidence-based summaries.
 Give 3-5 key moments anchored to timestamps in the transcript, and exactly 3 study-plan items.

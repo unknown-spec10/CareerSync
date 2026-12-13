@@ -959,7 +959,10 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
     from ..resume.profile_view import target_role as _target_role
 
     parsed_record = applicant.parsed_record
-    target_role = _target_role(parsed_record)
+    # A role the student actually interviewed for wins over the resume's
+    # target role: the path is meant to close the gaps the debrief found in
+    # that interview.
+    target_role = str(session.role_title or "").strip() or _target_role(parsed_record)
     experience_level = _experience_level(parsed_record)
 
     # The read phase is over. `check_eligibility`'s writes were committed above and
