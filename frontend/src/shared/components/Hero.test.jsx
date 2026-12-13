@@ -70,20 +70,20 @@ describe('Hero', () => {
     expect(screen.getByText('REGISTER_PAGE')).toBeInTheDocument()
   })
 
-  it('quotes the interview credit range, not a flat 10-credit price', () => {
+  it('quotes the flat live-interview price, not the retired written-flow range', () => {
     render(
       <MemoryRouter>
         <Hero />
       </MemoryRouter>
     )
 
-    // CREDIT_CONFIG["FULL_MOCK_INTERVIEW_COST"] = 10 is only the default for a
-    // 10-question round; the charge is the requested question count (5/10/15).
+    // The live engine charges CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10 once
+    // at session create; the retired per-question pricing is gone.
     expect(
-      screen.getByText('5–15 credits by question count (default 10)')
+      screen.getByText('10 credits — a live mock interview')
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(/10 credits — a full mock interview/)
+      screen.queryByText(/5–15 credits by question count/)
     ).not.toBeInTheDocument()
   })
 })

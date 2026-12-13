@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -17,13 +16,12 @@ import EducationSection from '../components/EducationSection'
 import ExperienceSection from '../components/ExperienceSection'
 import ResumeSection from '../components/ResumeSection'
 import SkillsSection from '../components/SkillsSection'
-import CreditsSection from '../components/CreditsSection'
 import SecuritySection from '../components/SecuritySection'
 
 /**
  * My Profile — composition only.
  *
- * Data comes from `useProfileOverview` (identity, parsed resume, credits,
+ * Data comes from `useProfileOverview` (identity, parsed resume,
  * scorecard job list), `useResumeUpload` (upload + parse poll),
  * `useScorecard` (job-keyed ATS grade) and `usePreviewToken` (preview token,
  * toggle, download). Every section below renders one of those and owns the
@@ -48,12 +46,11 @@ export default function StudentProfile() {
   // ref is what stops a second submit that arrives before React re-renders.
   const savingProfileRef = useRef(false)
 
-  const overview = useProfileOverview({ toast, editing })
+  const overview = useProfileOverview({ editing })
   const {
     profile,
     accountActive,
     resumeData,
-    creditInfo,
     recommendations,
     hasParsedResume,
   } = overview.data
@@ -167,10 +164,9 @@ export default function StudentProfile() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-canvas">
-        <motion.div
-          animate={{ rotate: 360 }}
-          transition={{ duration: 2, repeat: Infinity }}
-          className="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-pill"
+        <div
+          className="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-pill animate-spin"
+          aria-hidden="true"
         />
       </div>
     )
@@ -181,7 +177,7 @@ export default function StudentProfile() {
       <div className="min-h-screen flex items-center justify-center bg-canvas px-4">
         <div
           role="alert"
-          className="w-full max-w-md rounded-panel border border-red-200 bg-red-50 p-6 text-red-700 shadow-soft-sm dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+          className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm"
         >
           <h1 className="font-display text-title text-ink">Your profile could not be loaded</h1>
           <p className="mt-2 text-caption">{error}</p>
@@ -290,14 +286,6 @@ export default function StudentProfile() {
             />
 
             <SkillsSection skills={mergedSkills} />
-
-            <CreditsSection
-              creditInfo={creditInfo}
-              creditsError={overview.creditsError}
-              loadingCredits={overview.loadingCredits}
-              onRetryCredits={overview.refreshCredits}
-              onViewHistory={() => navigate('/dashboard/credits/transactions')}
-            />
 
             <SecuritySection accountActive={accountActive} toast={toast} />
           </div>

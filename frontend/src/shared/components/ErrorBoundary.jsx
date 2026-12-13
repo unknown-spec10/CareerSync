@@ -217,8 +217,8 @@ class ErrorBoundary extends React.Component {
                 aria-live="polite"
                 className={`text-caption font-semibold ${
                   this.state.reportStatus === 'failed'
-                    ? 'text-red-600 dark:text-red-400'
-                    : 'text-green-700 dark:text-green-400'
+                    ? 'text-error-ink'
+                    : 'text-success-ink'
                 } ${this.state.reportStatus ? '' : 'sr-only'}`}
               >
                 {this.state.reportStatus === 'copied'

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import StudentDashboard from './StudentDashboard'
 
@@ -99,18 +98,16 @@ describe('StudentDashboard — recommendation display', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows the top 10 recommended jobs as cards without inline more_matches expansion', async () => {
+  it('shows the top recommended jobs as cards and points to the board for the rest', async () => {
     renderDashboard()
 
     expect(await screen.findByText('Dash Job 1')).toBeInTheDocument()
-    expect(screen.getByText('Dash Job 10')).toBeInTheDocument()
-    expect(screen.queryByText('Dash Job 11')).not.toBeInTheDocument()
-    expect(screen.queryByText('Dash Job 12')).not.toBeInTheDocument()
+    expect(screen.getByText('Dash Job 5')).toBeInTheDocument()
+    expect(screen.queryByText('Dash Job 6')).not.toBeInTheDocument()
     // more_matches must not expand inline on the dashboard.
     expect(screen.queryByText('Dash Job 101')).not.toBeInTheDocument()
     expect(screen.queryByText(/show .* more matches/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/show less/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^see more$/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /view all/i })).toHaveAttribute('href', '/jobs')
   })
 
   it('accepts TXT resumes in the upload dialog, matching its field label', async () => {
@@ -124,11 +121,22 @@ describe('StudentDashboard — recommendation display', () => {
     expect(input.getAttribute('accept').split(',')).toEqual(['.pdf', '.docx', '.txt'])
   })
 
-  it('navigates to the Jobs page (/jobs) on See more', async () => {
+  it('shows a first-run checklist and only offers actions for the missing steps', async () => {
     renderDashboard()
 
-    await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
-    expect(await screen.findByText('Jobs page marker')).toBeInTheDocument()
+    expect(await screen.findByText('Get set up')).toBeInTheDocument()
+    // The fixture has a parsed resume and recommendations, but no mock yet.
+    expect(screen.getByText('Upload your resume').className).toMatch(/line-through/)
+    expect(screen.queryByRole('button', { name: /^Upload$/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Run your first mock interview').className).not.toMatch(/line-through/)
+    expect(screen.getByRole('link', { name: 'Start' })).toHaveAttribute('href', '/dashboard/interview')
+  })
+
+  it('links View all to the jobs board', async () => {
+    renderDashboard()
+
+    const link = await screen.findByRole('link', { name: /view all/i })
+    expect(link).toHaveAttribute('href', '/jobs')
   })
 
   it('keeps the right rail (interview readiness + recent applications) sticky on desktop only', async () => {
@@ -507,5 +515,119 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument()
     expect(screen.queryByText('File is too large')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('StudentDashboard — interview readiness card', () => {
+  const scoredSession = {
+    session_id: 'sess-scored',
+    status: 'ready',
+    problem_id: 'lru-cache',
+    problem_title: 'LRU Cache',
+    difficulty: 'medium',
+    overall_score: 0.76,
+    created_at: '2026-12-01T10:00:00',
+    started_at: '2026-12-01T10:01:00',
+    completed_at: '2026-12-01T10:46:00',
+  }
+
+  const mockHistory = (sessions) => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: sessions })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    clearQueryCache()
+    seedSession()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('derives the readiness copy from the real history read, never invented prose', async () => {
+    mockHistory([
+      { ...scoredSession },
+      {
+        session_id: 'sess-active',
+        status: 'active',
+        problem_id: 'rate-limiter',
+        problem_title: 'Design a Sliding-Window Rate Limiter',
+        difficulty: 'medium',
+        overall_score: null,
+        created_at: '2026-12-10T10:00:00',
+        started_at: '2026-12-10T10:01:00',
+        completed_at: null,
+      },
+    ])
+
+    renderDashboard()
+
+    // One scored, READY session; the ACTIVE row counts for neither.
+    expect(await screen.findByText(/Latest scored debrief: 76% on LRU Cache/)).toBeInTheDocument()
+    expect(screen.getByText('1')).toBeInTheDocument()
+    // The retired written-flow prose must never come back.
+    expect(screen.queryByText(/communication index/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/behavioral questions/i)).not.toBeInTheDocument()
+    // The latest scored debrief is reachable from the card.
+    expect(screen.getByRole('link', { name: /open latest debrief/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/results/sess-scored'
+    )
+  })
+
+  it('says there are no interviews yet when the history read is genuinely empty', async () => {
+    mockHistory([])
+
+    renderDashboard()
+
+    expect(await screen.findByText(/No live interviews yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Latest scored debrief/i)).not.toBeInTheDocument()
+  })
+
+  it('does not claim a score when sessions exist but none is graded', async () => {
+    mockHistory([
+      {
+        session_id: 'sess-ready-unscored',
+        status: 'ready',
+        problem_id: 'rate-limiter',
+        problem_title: 'Design a Sliding-Window Rate Limiter',
+        difficulty: 'medium',
+        overall_score: null,
+        created_at: '2026-12-10T10:00:00',
+        started_at: '2026-12-10T10:01:00',
+        completed_at: '2026-12-10T10:46:00',
+      },
+    ])
+
+    renderDashboard()
+
+    expect(await screen.findByText(/No scored debrief yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
   })
 })

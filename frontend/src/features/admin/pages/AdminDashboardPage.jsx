@@ -16,6 +16,7 @@ import AdminPageHeader from '../components/AdminPageHeader'
 import AdminStatCard from '../components/AdminStatCard'
 import AdminPagination from '../components/AdminPagination'
 import EmptyState from '../../../shared/components/EmptyState'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
@@ -27,9 +28,6 @@ import {
 } from '../api/adminApi'
 
 const AUDIT_PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
-
-const errorBannerClass =
-  'flex items-start gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
 
 export default function AdminDashboardPage() {
   const [overview, setOverview] = useState(null)
@@ -170,16 +168,12 @@ export default function AdminDashboardPage() {
       ) : (
         <>
           {loadError && (
-            <div className={`mb-6 ${errorBannerClass}`} role="alert">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">Overview unavailable</p>
-                <p className="mt-0.5 text-[11px]">{loadError}</p>
-              </div>
-              <button type="button" onClick={loadDashboard} className="app-btn-secondary app-btn-sm">
-                Retry
-              </button>
-            </div>
+            <ErrorNotice
+              className="mb-6"
+              title="Overview unavailable"
+              message={loadError}
+              onRetry={loadDashboard}
+            />
           )}
 
           {overview && (
@@ -218,16 +212,16 @@ export default function AdminDashboardPage() {
                 to="/admin/jobs"
                 className={`group mt-6 flex flex-col gap-3 rounded-card border p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                   !overview || pendingJobs > 0
-                    ? 'border-amber-200 bg-amber-50 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15'
-                    : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100/70 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/15'
+                    ? 'border-warning/25 bg-warning/10 hover:bg-warning/15'
+                    : 'border-success/25 bg-success/10 hover:bg-success/15'
                 }`}
               >
                 <div className="flex items-start gap-3">
                   <span
                     className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-card ${
                       !overview || pendingJobs > 0
-                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
-                        : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        ? 'bg-warning/15 text-warning-ink'
+                        : 'bg-success/15 text-success-ink'
                     }`}
                   >
                     {!overview || pendingJobs > 0 ? (
@@ -363,16 +357,11 @@ export default function AdminDashboardPage() {
                   <div role="tabpanel" id="admin-audit-panel" aria-labelledby="admin-audit-tab">
                     {auditError && (
                       <div className="border-b border-hairline p-4">
-                        <div className={errorBannerClass} role="alert">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-semibold">Audit log unavailable</p>
-                            <p className="mt-0.5 text-[11px]">{auditError}</p>
-                          </div>
-                          <button type="button" onClick={loadDashboard} className="app-btn-secondary app-btn-sm">
-                            Retry
-                          </button>
-                        </div>
+                        <ErrorNotice
+                          title="Audit log unavailable"
+                          message={auditError}
+                          onRetry={loadDashboard}
+                        />
                       </div>
                     )}
                     {audit.logs.length === 0 ? (
@@ -453,16 +442,11 @@ export default function AdminDashboardPage() {
                       // A failed read is not an empty configuration: report it
                       // inline with a retry instead of the empty state.
                       <div className="p-4">
-                        <div className={errorBannerClass} role="alert">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-semibold">Configuration unavailable</p>
-                            <p className="mt-0.5 text-[11px]">{configError}</p>
-                          </div>
-                          <button type="button" onClick={loadConfig} className="app-btn-secondary app-btn-sm">
-                            Retry
-                          </button>
-                        </div>
+                        <ErrorNotice
+                          title="Configuration unavailable"
+                          message={configError}
+                          onRetry={loadConfig}
+                        />
                       </div>
                     ) : configLoading ? (
                       // A pending read is not an empty configuration either: the

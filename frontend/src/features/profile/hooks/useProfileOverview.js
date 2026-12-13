@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
-import { loadCurrentUser, loadCredits } from '../../../shared/api/queries'
+import { loadCurrentUser } from '../../../shared/api/queries'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
@@ -102,7 +102,7 @@ export const profileApplicantKey = (resumeData) =>
  * Recommendations are keyed on `resumeData.applicant_id` (the opaque string),
  * so they load once when the id appears, not once per parse-poll tick.
  */
-export function useProfileOverview({ toast, editing = false }) {
+export function useProfileOverview({ editing = false }) {
   const [profile, setProfile] = useState(EMPTY_PROFILE)
   const [resumeData, setResumeData] = useState(null)
   const [recommendations, setRecommendations] = useState([])
@@ -111,29 +111,20 @@ export function useProfileOverview({ toast, editing = false }) {
   // from the cached read, whose `error` the cache clears when a retry starts.
   const [resumeError, setResumeError] = useState(null)
 
-  // `toast.error` is a stable callback, while the `toast` object itself is new
-  // on every render. Depending on the callback keeps the error effects stable.
-  const notifyError = toast.error
-
   // Read through a ref: the seeding effect must know whether the page is
   // currently editing without re-seeding just because that flag toggled.
   const editingRef = useRef(editing)
   editingRef.current = editing
 
-  // Identity and credits are the shared reads from `shared/api/queries.js`; this
-  // page only renders them (and reports their failures through its own channels).
+  // Identity is the shared read from `shared/api/queries.js`; this page only
+  // renders it (and reports its failure through its own channel). The wallet is
+  // owned by the shell and the credits drawer, so this page never reads it.
   const {
     data: user,
     error: userError,
     loading: userLoading,
     refetch: refetchUser,
   } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser)
-
-  const {
-    data: credits,
-    error: creditsError,
-    refetch: refetchCredits,
-  } = useCachedQuery(CACHE_KEYS.credits, loadCredits)
 
   // `profile` stays an editable draft — the page writes field edits and the
   // avatar URL into it — so the shared entry seeds it instead of rendering
@@ -173,17 +164,6 @@ export function useProfileOverview({ toast, editing = false }) {
     console.error('Error fetching profile:', userError)
   }, [userError])
 
-  useEffect(() => {
-    if (!creditsError) return
-    console.error('Error fetching credit info:', creditsError)
-    // With no balance to show, the credit card renders its own error + Retry;
-    // a failed refresh behind an already-rendered balance uses the toast channel
-    // so one failure is never reported twice.
-    if (credits) {
-      notifyError(getApiError(creditsError, 'Could not load your credit balance.'))
-    }
-  }, [creditsError, credits, notifyError])
-
   const refreshProfile = useCallback(() => refetchUser(), [refetchUser])
 
   const refreshRecommendations = useCallback(async (applicantKey) => {
@@ -217,32 +197,26 @@ export function useProfileOverview({ toast, editing = false }) {
     }
   }, [])
 
-  const refreshCredits = useCallback(() => refetchCredits(), [refetchCredits])
-
   // A cache entry that was already failing when this page mounted (e.g. the
   // layout's read) is not retried automatically. Capture that once so the page
   // attempts its own read instead of showing the alert for a read it never made.
   const userNeedsRetry = useRef(Boolean(userError))
-  const creditsNeedRetry = useRef(Boolean(creditsError))
 
-  // Mount: the parsed resume is page-local and always read. Identity and credits
-  // are read by their cached queries above, which fetch only when the shared
-  // entry is missing or stale — so mounting this page does not duplicate the
-  // layout's request for the same keys.
+  // Mount: the parsed resume is page-local and always read. Identity is read by
+  // its cached query above, which fetches only when the shared entry is missing
+  // or stale — so mounting this page does not duplicate the layout's request.
   useEffect(() => {
     if (userNeedsRetry.current) refetchUser()
-    if (creditsNeedRetry.current) refetchCredits()
     refreshResume()
-  }, [refetchUser, refetchCredits, refreshResume])
+  }, [refetchUser, refreshResume])
 
-  // The page alert's Retry. Re-reads every section, including the shared keys:
+  // The page alert's Retry. Re-reads every section, including the shared key:
   // the cache deliberately does not retry a failed read on its own.
   const reload = useCallback(() => {
     setLoadingResumeData(true)
     refetchUser()
-    refetchCredits()
     refreshResume()
-  }, [refetchUser, refetchCredits, refreshResume])
+  }, [refetchUser, refreshResume])
 
   // `applicant_id` (opaque) is the only input: the parse poll replaces the
   // resume object every few seconds and those copies carry the same opaque id,
@@ -259,7 +233,6 @@ export function useProfileOverview({ toast, editing = false }) {
       profile,
       accountActive: user ? user.is_active !== false : true,
       resumeData,
-      creditInfo: credits ?? null,
       recommendations,
       hasParsedResume: hasParsedResumeData(resumeData),
     },
@@ -268,15 +241,10 @@ export function useProfileOverview({ toast, editing = false }) {
     // read, so a cached identity paints immediately instead of flashing a spinner.
     loading: userLoading,
     loadingResumeData,
-    // The credit card distinguishes "still reading" (undefined) from a settled
-    // read with no payload (null), so neither becomes an endless spinner.
-    loadingCredits: credits === undefined && !creditsError,
-    creditsError,
     error,
     reload,
     refreshProfile,
     refreshResume,
-    refreshCredits,
     refreshRecommendations,
   }
 }

@@ -1,5 +1,4 @@
 import { useRef } from 'react'
-import { motion } from 'framer-motion'
 import { AlertTriangle, Download, Eye, FileText, Upload } from 'lucide-react'
 import ScorecardSection from './ScorecardSection'
 
@@ -41,8 +40,8 @@ export default function ResumeSection({
   return (
     <section id="resume" className="surface-card p-8">
       <div className="flex items-center gap-3 mb-6">
-        <div className="w-8 h-8 bg-orange-100 dark:bg-orange-500/15 rounded-pill flex items-center justify-center">
-          <Upload className="w-5 h-5 text-orange-600 dark:text-orange-400" />
+        <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
+          <Upload className="w-5 h-5 text-primary-600 dark:text-primary-400" />
         </div>
         <h3 className="app-section-title">Resume</h3>
       </div>
@@ -51,10 +50,10 @@ export default function ResumeSection({
         <div
           className={`mb-6 rounded-card border px-4 py-3 text-caption font-medium ${
             statusType === 'success'
-              ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300'
+              ? 'border-success/25 bg-success/10 text-success-ink'
               : statusType === 'error'
-                ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
-                : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300'
+                ? 'border-error/25 bg-error/10 text-error-ink'
+                : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
           }`}
         >
           {statusMessage}
@@ -83,10 +82,10 @@ export default function ResumeSection({
 
           {/* Resume File Info & Preview Toggle */}
           <div className="mt-6 pt-6 border-t border-hairline">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-card border border-hairline bg-surface-sunken p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-card border border-hairline p-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-red-100 dark:bg-red-500/15 rounded-card flex items-center justify-center flex-shrink-0">
-                  <FileText className="w-5 h-5 text-red-600 dark:text-red-400" />
+                <div className="w-10 h-10 rounded-card bg-primary-500/10 flex items-center justify-center flex-shrink-0">
+                  <FileText className="w-5 h-5 text-primary-600 dark:text-primary-400" />
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-caption font-semibold text-ink truncate max-w-[200px] sm:max-w-md">
@@ -133,7 +132,7 @@ export default function ResumeSection({
             {preview.error && (
               <p
                 role="alert"
-                className="mt-3 flex items-start gap-2 text-caption text-red-700 dark:text-red-300"
+                className="mt-3 flex items-start gap-2 text-caption text-error-ink"
               >
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{preview.error}</span>
@@ -141,17 +140,13 @@ export default function ResumeSection({
             )}
 
             {preview.data.showPreview && preview.data.previewUrl && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs"
-              >
+              <div className="app-reveal mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs">
                 <iframe
                   src={preview.data.previewUrl}
                   className="w-full h-[600px] border-none bg-surface-sunken"
                   title="Resume Preview"
                 />
-              </motion.div>
+              </div>
             )}
           </div>
         </div>

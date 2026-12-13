@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { Mail, CheckCircle, ArrowLeft } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -55,24 +54,14 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex items-center justify-center px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="w-full max-w-md"
-      >
+      <div className="app-reveal w-full max-w-md">
         <div className="surface-card overflow-hidden">
           <div className="p-8">
             {/* Header */}
             <div className="text-center mb-8">
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
-                className="w-16 h-16 rounded-card border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4"
-              >
+              <div className="w-16 h-16 rounded-card border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4">
                 <Mail className="w-8 h-8 text-primary-600 dark:text-primary-400" />
-              </motion.div>
+              </div>
               <h1 className="app-page-title mb-2">
                 Forgot Password?
               </h1>
@@ -125,11 +114,7 @@ export default function ForgotPasswordPage() {
                 </div>
               </form>
             ) : (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="text-center py-8"
-              >
+              <div className="text-center py-8">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
                   <CheckCircle className="w-8 h-8 text-success" />
                 </div>
@@ -143,11 +128,11 @@ export default function ForgotPasswordPage() {
                 <p className="text-caption text-ink-subtle">
                   Redirecting to password reset page...
                 </p>
-              </motion.div>
+              </div>
             )}
           </div>
         </div>
-      </motion.div>
+      </div>
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>
   )

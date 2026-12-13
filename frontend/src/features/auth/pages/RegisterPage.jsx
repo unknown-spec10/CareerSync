@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import {
   Mail, Lock, User, Phone, AlertTriangle,
   CheckCircle, KeyRound, Eye, EyeOff, Sparkles, Sun, Moon, ArrowRight
@@ -99,8 +98,6 @@ export default function RegisterPage() {
       <div className="hidden md:flex md:w-1/2 lg:w-3/5 bg-primary-950 relative overflow-hidden flex-col justify-between p-12 border-r border-hairline">
         {/* Background decoration */}
         <div className="absolute inset-0 bg-grid-pattern opacity-10 pointer-events-none" />
-        <div className="absolute -top-40 -right-40 w-96 h-96 bg-indigo-500/10 rounded-pill blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-primary-500/10 rounded-pill blur-3xl pointer-events-none" />
 
         {/* Logo and Brand */}
         <div className="z-10 flex items-center space-x-3">
@@ -113,9 +110,9 @@ export default function RegisterPage() {
           <div>
             <h1 className="font-display text-4xl lg:text-5xl font-extrabold text-white leading-[1.05] tracking-[-0.03em] mb-4">
               Launch Your<br />
-              <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">Career Journey.</span>
+              <span className="text-primary-300">Career Journey.</span>
             </h1>
-            <p className="text-slate-400 text-body-lg">
+            <p className="text-white/70 text-body-lg">
               Parse your resume, match against approved job listings, and practise interviews with structured feedback.
             </p>
           </div>
@@ -129,7 +126,7 @@ export default function RegisterPage() {
             ].map(stat => (
               <div key={stat.label} className="bg-primary-900/40 border border-white/10 rounded-card p-4 text-center">
                 <p className="font-display text-2xl font-bold leading-none text-white">{stat.value}</p>
-                <p className="text-caption text-slate-400 mt-1.5">{stat.label}</p>
+                <p className="text-caption text-white/70 mt-1.5">{stat.label}</p>
               </div>
             ))}
           </div>
@@ -137,17 +134,17 @@ export default function RegisterPage() {
           {/* Feature cards */}
           <div className="space-y-3">
             {[
-              { color: 'primary', title: 'Offline resume parsing', desc: 'Your file is parsed on the server without an LLM or network call.' },
-              { color: 'indigo', title: 'Skill roadmaps', desc: 'A learning path generated from the gaps in your own profile.' },
-              { color: 'blue', title: 'Interview practice', desc: 'Answer by voice or text and get a structured score breakdown.' }
+              { title: 'Offline resume parsing', desc: 'Your file is parsed on the server without an LLM or network call.' },
+              { title: 'Skill roadmaps', desc: 'A learning path generated from the gaps in your own profile.' },
+              { title: 'Interview practice', desc: 'Answer by voice or text and get a structured score breakdown.' }
             ].map(feat => (
  <div key={feat.title} className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card hover:border-white/20 transition-colors">
-                <div className={`p-2.5 rounded-card h-fit shrink-0 border ${feat.color === 'primary' ? 'bg-primary-500/10 border-primary-500/20 text-primary-400' : feat.color === 'indigo' ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'}`}>
+                <div className="p-2.5 rounded-card h-fit shrink-0 border bg-primary-500/10 border-primary-500/20 text-primary-300">
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div>
                   <h4 className="font-display font-bold text-white text-caption">{feat.title}</h4>
-                  <p className="text-slate-400 text-[11px] mt-0.5">{feat.desc}</p>
+                  <p className="text-white/70 text-[11px] mt-0.5">{feat.desc}</p>
                 </div>
               </div>
             ))}
@@ -156,11 +153,11 @@ export default function RegisterPage() {
 
         {/* Footer */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
-          <div className="flex items-center gap-2 text-slate-400 text-caption">
+          <div className="flex items-center gap-2 text-white/70 text-caption">
             <Sparkles className="w-4 h-4 text-primary-400" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
-          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
+          <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
       </div>
 
@@ -174,7 +171,7 @@ export default function RegisterPage() {
  className="absolute top-6 right-6 p-2.5 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-ink hover:border-hairline-strong transition-all cursor-pointer z-50 shadow-soft-xs"
           aria-label="Toggle Theme"
         >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-amber-500" />}
+          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
         </button>
 
         <div className="w-full max-w-md mx-auto">
@@ -195,24 +192,18 @@ export default function RegisterPage() {
 
           {/* Error Banner */}
           {error && (
-            <motion.div
+            <div
               role="alert"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-5 p-4 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-start space-x-3 text-rose-600 dark:text-rose-400 text-caption font-medium"
+              className="mb-5 p-4 bg-error/10 border border-error/20 rounded-card flex items-start space-x-3 text-error-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink" />
               <span>{error}</span>
-            </motion.div>
+            </div>
           )}
 
           {/* ─── Verification Step ─── */}
           {success && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="space-y-6"
-            >
+            <div className="app-reveal space-y-6">
               {/* The form is replaced by this step, so it is the only thing that
                   can tell a screen-reader user the signup landed. */}
               <div className="text-center" role="status">
@@ -276,7 +267,7 @@ export default function RegisterPage() {
               <p className="text-center text-caption text-ink-subtle">
                 Didn&apos;t receive it? Check your spam folder.
               </p>
-            </motion.div>
+            </div>
           )}
 
           {/* ─── Registration Form ─── */}

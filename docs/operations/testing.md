@@ -91,7 +91,7 @@ collects and passes.
 | `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production; the entrypoint's required secrets match the nine the Cloud Run deploy mounts |
 | `test_file_type_router.py` | Text / columnar / scanned PDF detection, with pdfplumber mocked |
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
-| `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history |
+| `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history, job-aware problem hint (override, resume fallback, hidden-job 404), and the resume hint's experience-band filter (junior gets no mislevelled suggestion; senior excludes easy) |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |
 | `test_local_embedder.py` | MiniLM ONNX encoder: 384 dimensions, determinism, cache, stale-dimension invalidation, parity vectors; applicant cache variants (`document` / `_skills`) with one writer, variant-scoped reads, and no explainer vector read |
 | `test_model_agnostic_swap.py` | Changing the `MODEL_*` slots changes provider and model with no code edit |
@@ -146,6 +146,7 @@ collects and passes.
 | `test_live_evaluation.py` | Debrief grounding facts (execution guard when the runner is disabled), rubric-to-overall mapping, defensive JSON parsing |
 | `test_live_state.py` | Notepad doorway: persist, rollback on exception, 404 unknown session, sequential edits lose nothing |
 | `test_live_seed.py` | Problem-bank seeding parity (starter + harness + case IDs per language), plain-String status and callable JSON default guards |
+| `test_live_problem_hints.py` | Role-aware problem-hint matcher: keyword rows stay honest with the bank, the measured demo-board coverage floor (**all 20 jobs** after batch C; the five board-unreachable slugs — merge-intervals, word-frequency, ttl-lru-cache, preemptive-scheduler, streaming-median — stay honestly resume-reachable only), whole-token matching with plural fold (substring traps like "rapid" never fire), cache-family and rate-family precedence, and the resume-hint difficulty bands following the learning path's junior/mid/senior rule |
 | `test_ai_guru_transaction.py` | AI Guru profile generation calls the provider with no open transaction and persists the same payload, and the evaluator enters it without re-opening the transaction its completion commit closed |
 | `test_learning_path.py` | Duration parsing, video candidate scoring, daily caps, credit policy, end-to-end diagnose→retrieve→assemble→hydrate generation, and no DB transaction held across provider/network calls |
 | `test_learning_path_idempotency.py` | Session idempotency runs before eligibility and the daily cap: a 0-credit student gets an existing path back (or a trashed one restored) with no charge, while a 0-credit student with no path still gets 402 |
@@ -274,10 +275,9 @@ guard that keeps `GET /api/student/applications/jobs` to its one owner,
 across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
 the controls a screen reader could not reach — the auth outcome banners, the password-visibility
 toggle names, the interview controls and the learning-path actions — and
-`src/test/shellChunk.test.js` is the static guard that keeps framer-motion out of the entry chunk:
-it follows the static imports from `src/app/App.jsx` and allows only the `MotionConfig` config
-export, so a new eager importer of the animation runtime fails the suite instead of quietly growing
-the first download.
+`src/test/shellChunk.test.js` is the static guard that keeps animation in CSS: it fails if any
+source file imports `framer-motion`, if `package.json` declares it again, or if the `.app-reveal`
+utility loses its `prefers-reduced-motion` opt-out.
 
 `npm run lint` is part of the same gate and runs with `--max-warnings 0`. It enforces
 `no-unused-vars`, `no-undef`, `react/jsx-no-undef` and `react-hooks/exhaustive-deps` as errors (plus
@@ -316,9 +316,8 @@ fixtures. The database the suites use comes from the application package:
   network service.
 
 **Frontend.** `frontend/src/test/setup.js` loads the jest-dom matchers, unmounts React trees
-after each test, stubs `matchMedia`, `ResizeObserver`, `IntersectionObserver` and
-`scrollIntoView`, and replaces framer-motion with passthrough components (portal children do
-not mount under jsdom, and animation is not what is under test).
+after each test, and stubs `matchMedia`, `ResizeObserver`, `IntersectionObserver` and
+`scrollIntoView`.
 
 The rule for feature tests is to mock the HTTP boundary, not component internals:
 `vi.mock('../../../shared/api/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))`,

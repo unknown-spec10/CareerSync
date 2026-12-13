@@ -9,10 +9,10 @@ const icons = {
 }
 
 const colors = {
-  success: 'bg-green-500/10 border-green-500/30 text-green-700 dark:text-green-400',
-  error: 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-400',
-  warning: 'bg-yellow-500/10 border-yellow-500/30 text-yellow-700 dark:text-yellow-400',
-  info: 'bg-blue-500/10 border-blue-500/30 text-blue-700 dark:text-blue-400'
+  success: 'bg-success/10 border-success/30 text-success-ink',
+  error: 'bg-error/10 border-error/30 text-error-ink',
+  warning: 'bg-warning/10 border-warning/30 text-warning-ink',
+  info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300'
 }
 
 export function Toast({ message, type = 'info', duration = 3000, onClose }) {

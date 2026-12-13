@@ -44,6 +44,11 @@ module.exports = {
         "warning": "#f59e0b",
         "success": "#10b981",
         "error": "#f43f5e",
+        // Readable text colours for labels on a status wash. Var-backed so
+        // light and dark flip together; defined in index.css.
+        "success-ink": "var(--color-success-ink)",
+        "warning-ink": "var(--color-warning-ink)",
+        "error-ink": "var(--color-error-ink)",
         "interactive-purple": "#a855f7",
         "secondary": "#4b5e8a",
       },
@@ -79,11 +84,8 @@ module.exports = {
         "stack": "1.5rem"
       },
       fontFamily: {
-        // index.html loads exactly these families. `editorial` (Playfair
-        // Display) is scoped to the debrief page title, per its Stitch design;
-        // everything else uses the app pairing below.
+        // index.html loads exactly these two families.
         "display": ["Hanken Grotesk", "Inter", "sans-serif"],
-        "editorial": ['"Playfair Display"', "Georgia", "serif"],
         "body": ["Inter", "sans-serif"],
         "mono": ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
       },

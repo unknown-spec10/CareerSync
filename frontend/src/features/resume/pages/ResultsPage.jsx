@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { 
   ArrowLeft, User, Mail, Phone, GraduationCap, Briefcase, 
   Award, TrendingUp, AlertTriangle, CheckCircle
@@ -54,9 +53,9 @@ export default function ResultsPage() {
     return (
       <div className="flex items-center justify-center py-16">
         <div role="alert" className="surface-card p-6 max-w-md">
-          <div className="flex items-center space-x-3 text-red-600 mb-4">
+          <div className="flex items-center space-x-3 text-error-ink mb-4">
             <AlertTriangle className="w-8 h-8" aria-hidden="true" />
-            <h2 className="font-display text-title font-semibold text-red-600">Error Loading Results</h2>
+            <h2 className="font-display text-title font-semibold text-error-ink">Error Loading Results</h2>
           </div>
           <p className="text-ink-muted mb-4">{error}</p>
           <button type="button" onClick={() => navigate('/')} className="app-btn-primary w-full">
@@ -97,9 +96,7 @@ export default function ResultsPage() {
     <div className="relative pb-8">
       <div className="mx-auto w-full max-w-container-max">
         {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
+        <div
           className="mb-8"
         >
           <button type="button"
@@ -112,23 +109,21 @@ export default function ResultsPage() {
           <div className="flex items-center justify-between">
             <h1 className="app-page-title">Resume Analysis Results</h1>
           </div>
-        </motion.div>
+        </div>
 
         {/* Parse Flags Display */}
         {flags && flags.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-card bg-amber-50 border border-amber-200 p-6 mb-8"
+          <div
+            className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
           >
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-amber-500 flex-shrink-0 mt-1" />
+              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" />
               <div className="flex-1">
-                <h3 className="font-semibold text-amber-800 mb-2">Parse Issues Detected</h3>
+                <h3 className="font-semibold text-warning-ink mb-2">Parse Issues Detected</h3>
                 <ul className="space-y-1">
                   {flags.map((flag, idx) => (
                     <li key={idx} className="text-caption text-ink-muted flex items-start space-x-2">
-                      <span className="text-amber-500 mt-0.5">•</span>
+                      <span className="text-warning-ink mt-0.5">•</span>
                       <span>{flag}</span>
                     </li>
                   ))}
@@ -140,17 +135,14 @@ export default function ResultsPage() {
                 )}
               </div>
             </div>
-          </motion.div>
+          </div>
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Left Column - Personal & Education — sticky rail on lg+ (static below lg where the layout stacks) */}
           <div className="lg:col-span-1 space-y-6 lg:sticky lg:top-6 self-start">
             {/* Personal Information */}
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.1 }}
+            <div
               className="surface-card p-6"
             >
               <div className="flex items-center space-x-2 mb-4">
@@ -175,14 +167,11 @@ export default function ResultsPage() {
                   </div>
                 )}
               </div>
-            </motion.div>
+            </div>
 
             {/* Education */}
             {education.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.2 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
@@ -208,14 +197,11 @@ export default function ResultsPage() {
                     </div>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Confidence Score */}
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.3 }}
+            <div
               className="surface-card p-6"
             >
               <div className="flex items-center space-x-2 mb-4">
@@ -230,17 +216,14 @@ export default function ResultsPage() {
                   {confidence ? 'Overall Accuracy' : 'Not available'}
                 </p>
               </div>
-            </motion.div>
+            </div>
           </div>
 
           {/* Right Column - Skills, Experience, Projects */}
           <div className="lg:col-span-2 space-y-6">
             {/* Skills */}
             {skills.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
@@ -257,15 +240,12 @@ export default function ResultsPage() {
                     </span>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Experience */}
             {experience.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
@@ -281,15 +261,12 @@ export default function ResultsPage() {
                     </div>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Projects */}
             {projects.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
@@ -304,7 +281,7 @@ export default function ResultsPage() {
                     </div>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
           </div>
         </div>

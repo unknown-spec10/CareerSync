@@ -85,11 +85,7 @@ export default function BypassModal({
             disabled={recalcLoading || (creditsBalance !== null && creditsBalance < bypassCost)}
             onClick={onConfirmBypass}
             aria-busy={recalcLoading}
-            className={`app-btn-primary flex-1 border text-sm ${
-              recalcLoading || (creditsBalance !== null && creditsBalance < bypassCost)
-                ? 'bg-surface-sunken border-hairline text-ink-subtle cursor-not-allowed shadow-none'
-                : 'bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500 hover:from-amber-600 hover:via-orange-600 hover:to-yellow-600 border-amber-400 text-white shadow-amber-500/10'
-            }`}
+            className="app-btn-primary flex-1 text-sm"
           >
             {recalcLoading
               ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
@@ -99,11 +95,10 @@ export default function BypassModal({
         </div>
       )}
     >
-      {/* Gold accent kept from the old panel, now inside the dialog body. */}
-      <div className="mb-4 h-1.5 w-full rounded-pill bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500" aria-hidden="true" />
+      <div className="mb-4 h-1.5 w-full rounded-pill bg-primary-500/70" aria-hidden="true" />
 
       <div className="mb-4 flex items-center gap-3">
-        <div className="rounded-card border border-warning/20 bg-warning/10 p-2.5 text-warning shadow-soft-xs">
+        <div className="rounded-card border border-warning/25 bg-warning/10 p-2.5 text-warning-ink shadow-soft-xs">
           <Zap className="w-6 h-6 animate-pulse" aria-hidden="true" />
         </div>
         <p className="text-caption text-ink-muted">Bypass active recommendation cooldown</p>

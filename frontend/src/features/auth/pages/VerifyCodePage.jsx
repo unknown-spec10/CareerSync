@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -57,11 +56,7 @@ export default function VerifyCodePage() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex items-center justify-center px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md"
-      >
+      <div className="app-reveal w-full max-w-md">
         <div className="text-center mb-8">
           <KeyRound className="w-16 h-16 text-primary-600 dark:text-primary-400 mx-auto mb-4" />
           <h1 className="app-page-title mb-2">Verify Your Email</h1>
@@ -70,9 +65,9 @@ export default function VerifyCodePage() {
 
         <div className="surface-card p-6">
           {status === 'error' && (
-            <div role="alert" className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-center space-x-2">
-              <AlertTriangle className="w-5 h-5 text-rose-500 dark:text-rose-400" />
-              <span className="text-rose-600 dark:text-rose-400 text-caption font-medium">{message}</span>
+            <div role="alert" className="mb-4 p-3 bg-error/10 border border-error/20 rounded-card flex items-center space-x-2">
+              <AlertTriangle className="w-5 h-5 text-error-ink" />
+              <span className="text-error-ink text-caption font-medium">{message}</span>
             </div>
           )}
           {status === 'success' && (
@@ -149,7 +144,7 @@ export default function VerifyCodePage() {
             </Link>
           </div>
         </div>
-      </motion.div>
+      </div>
     </div>
   )
 }

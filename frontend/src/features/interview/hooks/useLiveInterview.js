@@ -59,6 +59,9 @@ export default function useLiveInterview() {
   const [draft, setDraft] = useState('')
   const [problems, setProblems] = useState([])
   const [suggestedSlug, setSuggestedSlug] = useState(null)
+  // 'job' when the suggestion came from the role the student entered through
+  // (the job→interview bridge), 'resume' when it came from the parsed resume.
+  const [suggestionSource, setSuggestionSource] = useState('resume')
   const [executionEnabled, setExecutionEnabled] = useState(false)
   const [history, setHistory] = useState([])
 
@@ -233,12 +236,19 @@ export default function useLiveInterview() {
     void runTurnRef.current('USER_MESSAGE', '')
   }, [])
 
-  const loadProblems = useCallback(async () => {
+  const loadProblems = useCallback(async (jobId = null) => {
     try {
-      const { data } = await api.get(`${LIVE_BASE}/problems`)
+      // The job-aware hint (the "Practice for this role" bridge) is a soft
+      // suggestion server-side; a hidden job answers 404 and lands in the
+      // catch below, leaving the lobby's previous problem selection intact.
+      const url = jobId
+        ? `${LIVE_BASE}/problems?job_id=${encodeURIComponent(jobId)}`
+        : `${LIVE_BASE}/problems`
+      const { data } = await api.get(url)
       setProblems(data.problems || [])
       setExecutionEnabled(!!data.execution_enabled)
       setSuggestedSlug(data.suggested_slug || null)
+      setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
       return data
     } catch {
       return null
@@ -692,6 +702,7 @@ export default function useLiveInterview() {
     executionEnabled,
     problems,
     suggestedSlug,
+    suggestionSource,
     history,
     activity,
     notify,

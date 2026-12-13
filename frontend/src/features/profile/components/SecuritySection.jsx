@@ -96,27 +96,27 @@ export default function SecuritySection({ accountActive, toast }) {
     <>
       <section id="security" className="surface-card p-8">
         <div className="flex items-center gap-3 mb-8">
-          <div className="w-8 h-8 bg-red-100 dark:bg-red-500/15 rounded-pill flex items-center justify-center">
-            <Lock className="w-5 h-5 text-red-600 dark:text-red-400" />
+          <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
+            <Lock className="w-5 h-5 text-primary-600 dark:text-primary-400" />
           </div>
           <h3 className="app-section-title">Security & Account</h3>
         </div>
 
         <div className="space-y-6">
-          <div className="p-6 bg-green-50 rounded-card border border-green-200 dark:border-green-500/30 dark:bg-green-500/10">
+          <div className="p-6 rounded-card border border-hairline">
             <div className="flex items-center justify-between">
               <div>
                 <p className="app-label">Account Status</p>
-                <p className={`text-title mt-1 ${accountActive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                <p className={`text-title mt-1 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`}>
                   {accountActive ? 'Active' : 'Deactivated'}
                 </p>
               </div>
-              <CheckCircle className={`w-8 h-8 ${accountActive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`} />
+              <CheckCircle className={`w-8 h-8 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`} />
             </div>
           </div>
 
           {/* Change Password */}
-          <form onSubmit={handleChangePassword} className="p-6 rounded-card border border-hairline bg-surface-sunken">
+          <form onSubmit={handleChangePassword} className="p-6 rounded-card border border-hairline">
             <h4 className="font-bold text-ink mb-6">Change Password</h4>
             <div className="space-y-4">
               <div>
@@ -188,7 +188,7 @@ export default function SecuritySection({ accountActive, toast }) {
               {passwordError && (
                 <p
                   role="alert"
-                  className="rounded-card border border-red-200 bg-red-50 p-3 text-caption font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                  className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
                 >
                   {passwordError}
                 </p>
@@ -206,14 +206,14 @@ export default function SecuritySection({ accountActive, toast }) {
           </form>
 
           {/* Danger Zone */}
-          <div className="p-6 bg-red-50 rounded-card border border-red-200 dark:border-red-500/30 dark:bg-red-500/10">
-            <h4 className="font-bold text-red-900 dark:text-red-200 mb-4">Danger Zone</h4>
+          <div className="p-6 rounded-card border border-error/25 bg-error/5">
+            <h4 className="font-bold text-error-ink mb-4">Danger Zone</h4>
             <button type="button"
               onClick={() => setDeactivateDialogOpen(true)}
               disabled={!accountActive}
               className={`w-full px-6 py-3 text-white rounded-card transition font-semibold ${
                 accountActive
-                  ? 'bg-red-600 hover:bg-red-700 shadow-soft-xs'
+                  ? 'bg-error hover:bg-error/90 shadow-soft-xs'
                   : 'bg-surface-sunken text-ink-subtle cursor-not-allowed'
               }`}
             >

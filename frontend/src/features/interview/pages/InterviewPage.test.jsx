@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
-
 import useLiveInterview from '../hooks/useLiveInterview'
 import InterviewPage from './InterviewPage'
 
@@ -15,6 +14,7 @@ const baseState = (overrides = {}) => ({
     { id: 'lru-cache', title: 'Design an LRU Cache', difficulty: 'medium', duration_sec: 2700 },
   ],
   suggestedSlug: 'lru-cache',
+  suggestionSource: 'resume',
   executionEnabled: false,
   history: [],
   loadProblems: vi.fn().mockResolvedValue({ problems: [], execution_enabled: false, suggested_slug: 'lru-cache' }),
@@ -63,5 +63,33 @@ describe('InterviewPage (live lobby)', () => {
     await user.click(await screen.findByRole('button', { name: 'Join Interview' }))
     expect(state.join).toHaveBeenCalledWith('python', 'lru-cache')
     expect(await screen.findByText('WORKSPACE_MARKER')).toBeInTheDocument()
+  })
+
+  it('passes a ?job= bridge entry to loadProblems and labels the suggestion by role', async () => {
+    // The "Practice for this role" bridge: the job id reaches the problems
+    // read, and a job-derived suggestion is labelled as such in the picker.
+    const state = baseState({
+      suggestedSlug: 'rate-limiter',
+      suggestionSource: 'job',
+      loadProblems: vi.fn().mockResolvedValue({
+        problems: [],
+        execution_enabled: false,
+        suggested_slug: 'rate-limiter',
+        suggested_for_job: true,
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview?job=12']}>
+        <Routes>
+          <Route path="/dashboard/interview" element={<InterviewPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByLabelText('Problem')).toHaveValue('rate-limiter')
+    expect(state.loadProblems).toHaveBeenCalledWith(12)
+    expect(screen.getByText(/suggested for this role/)).toBeInTheDocument()
+    expect(screen.queryByText(/suggested for you/)).not.toBeInTheDocument()
   })
 })

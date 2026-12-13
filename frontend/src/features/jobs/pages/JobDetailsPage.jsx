@@ -1,9 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { motion } from 'framer-motion'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -232,7 +231,7 @@ export default function JobDetailsPage() {
   if (loadError) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center px-4">
-        <div role="alert" className="w-full max-w-md rounded-panel border border-red-200 bg-red-50 p-6 text-red-700 shadow-soft-sm dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+        <div role="alert" className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm">
           <h1 className="font-display text-title text-ink">This job could not be loaded</h1>
           <p className="mt-2 text-caption">{loadError}</p>
           <div className="mt-5 flex flex-wrap gap-3">
@@ -289,9 +288,7 @@ export default function JobDetailsPage() {
   return (
     <div className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}>
       <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
+        <div
           className="mb-8"
         >
           <button type="button"
@@ -301,15 +298,13 @@ export default function JobDetailsPage() {
             <ArrowLeft className="h-4 w-4 shrink-0" />
             <span>Back to Jobs</span>
           </button>
-        </motion.div>
+        </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Left Column — sticky rail on lg+ (static below lg where the layout stacks to one column) */}
           <div className="lg:col-span-1 space-y-6 lg:sticky lg:top-6 self-start">
             {/* Job Info */}
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
+            <div
               className="surface-card p-6"
             >
               <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-pill flex items-center justify-center mb-4 mx-auto">
@@ -352,13 +347,10 @@ export default function JobDetailsPage() {
                   </div>
                 )}
               </div>
-            </motion.div>
+            </div>
 
             {/* Requirements */}
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.1 }}
+            <div
               className="surface-card p-6"
             >
               <div className="flex items-center space-x-2 mb-4">
@@ -381,14 +373,11 @@ export default function JobDetailsPage() {
                   </div>
                 )}
               </div>
-            </motion.div>
+            </div>
 
             {/* Employer Info */}
             {employer && (
-              <motion.div
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.2 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
@@ -401,37 +390,31 @@ export default function JobDetailsPage() {
                     <p className="text-caption text-ink-muted">Based in {employer.location_city}</p>
                   )}
                 </div>
-              </motion.div>
+              </div>
             )}
           </div>
 
           {/* Right Column - Details */}
           <div className="lg:col-span-2 space-y-6">
             {/* Description */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
+            <div
               className="surface-card p-6"
             >
               <h2 className="app-section-title mb-4">Job Description</h2>
-              <div className="text-body text-ink-muted leading-relaxed bg-surface-sunken rounded-card p-5 border border-hairline">
+              <div className="text-body text-ink-muted leading-relaxed">
                 <JobDescription>{job?.description || 'No description available.'}</JobDescription>
               </div>
-            </motion.div>
+            </div>
 
             {/* Required Skills */}
             {job?.required_skills && job.required_skills.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4 }}
+              <div
                 className="surface-card p-6"
               >
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="app-section-title">Required Skills</h2>
                   {skillsReady && totalCount > 0 && (
-                    <span className="text-caption font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-pill border border-emerald-200 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    <span className="text-caption font-semibold bg-success/10 text-success-ink px-3 py-1 rounded-pill border border-success/25">
                       {matchedCount} / {totalCount} Matched
                     </span>
                   )}
@@ -439,8 +422,8 @@ export default function JobDetailsPage() {
 
                 {skillsReady && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
-                    <span className="flex items-center text-emerald-600 dark:text-emerald-400 font-medium">
-                      <Check className="w-4 h-4 mr-1 text-emerald-600 dark:text-emerald-400 flex-shrink-0" /> Matched Skill
+                    <span className="flex items-center text-success-ink font-medium">
+                      <Check className="w-4 h-4 mr-1 text-success-ink flex-shrink-0" /> Matched Skill
                     </span>
                     <span className="flex items-center text-ink-muted font-medium">
                       <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" /> Missing Skill
@@ -467,13 +450,13 @@ export default function JobDetailsPage() {
                           !isStudent 
                             ? 'bg-primary-50 border-primary-100 text-primary-700 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-primary-300' 
                             : matched
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                              ? 'bg-success/10 border-success/25 text-success-ink'
                               : 'bg-surface-sunken border-hairline text-ink-muted'
                         }`}
                       >
                         {skillsReady && (
                           matched 
-                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink flex-shrink-0" />
                             : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
                         )}
                         <span>{skillName}</span>
@@ -484,15 +467,12 @@ export default function JobDetailsPage() {
                     )
                   })}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Optional Skills */}
             {job?.optional_skills && job.optional_skills.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.5 }}
+              <div
                 className="surface-card p-6"
               >
                 <h2 className="app-section-title mb-4">Nice to Have</h2>
@@ -517,15 +497,12 @@ export default function JobDetailsPage() {
                     )
                   })}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Tags */}
             {metadata?.tags && metadata.tags.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.6 }}
+              <div
                 className="surface-card p-6"
               >
                 <h2 className="app-section-title mb-4">Tags</h2>
@@ -539,7 +516,7 @@ export default function JobDetailsPage() {
                     </span>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             {/* Skills enrichment failure — the job itself loaded, so this is a
@@ -564,17 +541,14 @@ export default function JobDetailsPage() {
             )}
 
             {/* Apply Button */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.7 }}
+            <div
             >
               {hasApplied ? (
                 <button type="button"
                   disabled
-                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
                 >
-                  <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                  <CheckCircle className="w-5 h-5 text-success-ink flex-shrink-0" />
                   Applied for this Position
                 </button>
               ) : (
@@ -588,7 +562,20 @@ export default function JobDetailsPage() {
                   <span>Apply for this Position</span>
                 </button>
               )}
-            </motion.div>
+              {/* Job→interview bridge: the interview engine is job-blind at
+                  create time, so this link is a *suggestion* — the lobby
+                  pre-picks a problem whose skills match this role, and the
+                  student can still choose any problem before joining. */}
+              {isStudent && (
+                <button type="button"
+                  onClick={() => navigate(`/dashboard/interview?job=${jobId}`)}
+                  className="app-btn-secondary mt-3 inline-flex h-11 w-full items-center justify-center gap-2"
+                >
+                  <Mic className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>Practice interview for this role</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

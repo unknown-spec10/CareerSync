@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Sun, Moon } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { oauthRedirectUrl } from '../../../shared/api/endpoints'
@@ -344,10 +343,8 @@ export default function LoginPage() {
       
       {/* Left visual panel */}
       <div className="hidden md:flex md:w-1/2 lg:w-3/5 bg-primary-950 relative overflow-hidden flex-col justify-between p-12 border-r border-hairline">
-        {/* Background Grid Pattern & Gradients */}
+        {/* Background Grid Pattern */}
         <div className="absolute inset-0 bg-grid-pattern opacity-10 pointer-events-none" />
-        <div className="absolute -top-40 -left-40 w-96 h-96 bg-primary-500/10 rounded-pill blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-indigo-500/10 rounded-pill blur-3xl pointer-events-none" />
         
         {/* Logo and Brand */}
         <div className="z-10 flex items-center space-x-3">
@@ -360,41 +357,41 @@ export default function LoginPage() {
           <div>
             <h1 className="font-display text-4xl lg:text-5xl font-extrabold text-white leading-[1.05] tracking-[-0.03em] mb-4">
               Align Your Talent.<br />
-              <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">Sync Your Future.</span>
+              <span className="text-primary-300">Sync Your Future.</span>
             </h1>
-            <p className="text-slate-400 text-body-lg">
+            <p className="text-white/70 text-body-lg">
               Unlock a premium suite of intelligent career tools designed to accelerate alignment between candidates and employers.
             </p>
           </div>
 
           <div className="space-y-4">
  <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
-              <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-400 rounded-card h-fit shrink-0">
+              <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
                 <h4 className="font-display font-bold text-white text-base">Smart Resume Parser</h4>
-                <p className="text-slate-400 text-caption">Convert raw resumes into structured talent insights, matching exact skills and credentials.</p>
+                <p className="text-white/70 text-caption">Convert raw resumes into structured talent insights, matching exact skills and credentials.</p>
               </div>
             </div>
 
  <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
-              <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 rounded-card h-fit shrink-0">
+              <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
                 <h4 className="font-display font-bold text-white text-base">High-Fidelity AI Interviews</h4>
-                <p className="text-slate-400 text-caption">Practice in a real-time conversational session with semantic performance tracking.</p>
+                <p className="text-white/70 text-caption">Practice in a real-time conversational session with semantic performance tracking.</p>
               </div>
             </div>
 
  <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
-              <div className="p-3 bg-blue-500/10 border border-blue-500/20 text-blue-400 rounded-card h-fit shrink-0">
+              <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
                 <h4 className="font-display font-bold text-white text-base">Intelligent Pathways & Matching</h4>
-                <p className="text-slate-400 text-caption">Generate visual skill roadmaps and evaluate applicant suitability scores for role profiles.</p>
+                <p className="text-white/70 text-caption">Generate visual skill roadmaps and evaluate applicant suitability scores for role profiles.</p>
               </div>
             </div>
           </div>
@@ -402,11 +399,11 @@ export default function LoginPage() {
 
         {/* Footer info */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
-          <div className="flex items-center gap-2 text-slate-400 text-caption">
+          <div className="flex items-center gap-2 text-white/70 text-caption">
             <Sparkles className="w-4 h-4 text-primary-400" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
-          <span className="text-[10px] text-slate-500 tracking-[0.14em] font-semibold uppercase">Demo build</span>
+          <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>
         </div>
       </div>
 
@@ -420,7 +417,7 @@ export default function LoginPage() {
  className="absolute top-6 right-6 p-2.5 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-ink hover:border-hairline-strong transition-all cursor-pointer z-50 shadow-soft-xs"
           aria-label="Toggle Theme"
         >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-amber-500" />}
+          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
         </button>
 
         <div className="w-full max-w-md mx-auto">
@@ -437,25 +434,21 @@ export default function LoginPage() {
           </div>
 
           {message && (
-            <motion.div
+            <div
               role="status"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-6 p-4 bg-success/10 border border-success/20 rounded-card flex items-start space-x-3 text-success text-caption font-medium"
+              className="mb-6 p-4 bg-success/10 border border-success/20 rounded-card flex items-start space-x-3 text-success-ink text-caption font-medium"
             >
-              <CheckCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-success" />
+              <CheckCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-success-ink" />
               <span>{message}</span>
-            </motion.div>
+            </div>
           )}
 
           {error && (
-            <motion.div
+            <div
               role="alert"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-card flex items-start space-x-3 text-rose-600 dark:text-rose-400 text-caption font-medium"
+              className="mb-6 p-4 bg-error/10 border border-error/20 rounded-card flex items-start space-x-3 text-error-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" aria-hidden="true" />
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink" aria-hidden="true" />
               <div>
                 <span>{error}</span>
                 {unverifiedEmail && (
@@ -467,7 +460,7 @@ export default function LoginPage() {
                   </Link>
                 )}
               </div>
-            </motion.div>
+            </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">

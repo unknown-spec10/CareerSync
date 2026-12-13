@@ -21,7 +21,7 @@ const renderApplications = (initialEntries = ['/apps']) =>
     </MemoryRouter>
   )
 
-describe('MyApplicationsPage — sticky rail contract', () => {
+describe('MyApplicationsPage — board layout contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // The page shares one applications entry with the shell and the job board;
@@ -41,20 +41,20 @@ describe('MyApplicationsPage — sticky rail contract', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps the right sidebar rail sticky on desktop only', async () => {
+  it('gives the kanban the full width with the supporting cards below it', async () => {
     renderApplications()
 
     await screen.findByText('Upcoming Interviews')
-    // The rail is the <aside> beside the kanban pane (no layout engine
-    // needed — asserts the Tailwind sticky contract, not computed position).
-    const rail = screen.getByText('Upcoming Interviews').closest('aside')
-    expect(rail).not.toBeNull()
-    expect(rail.className).toMatch(/lg:sticky/)
-    expect(rail.className).toMatch(/lg:top-6/)
-    expect(rail.className).toMatch(/(^|\s)self-start(\s|$)/)
-    // Must NOT be unconditionally sticky: below the lg breakpoint the
-    // layout stacks, so only the `lg:` variant may exist.
-    expect(rail.className).not.toMatch(/(^|\s)sticky(\s|$)/)
+    const support = screen.getByText('Upcoming Interviews').closest('aside')
+    expect(support).not.toBeNull()
+
+    // The aside is no longer a sticky 30% rail; it sits below the board as a
+    // two-up grid, so the five lanes get the full content width.
+    expect(support.className).toMatch(/md:grid-cols-2/)
+    expect(support.className).not.toMatch(/lg:sticky|lg:top-6|lg:w-\[30%\]/)
+
+    const board = screen.getByText('Applied').closest('.w-full')
+    expect(board.className).not.toMatch(/lg:w-\[70%\]/)
   })
 
   it('routes Prepare with AI Coach to the live interview coach page', async () => {

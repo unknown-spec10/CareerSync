@@ -45,14 +45,14 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, notifications (derived from the shared `applications` read; no private fetch), logout |
 | `frontend/src/shared/components/ErrorBoundary.jsx` | The only class component; catches render errors |
 | `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region) |
-| `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx` | The two status/empty primitives: `StatusBadge` (`variant` admin/lane/compact × five tones) and `EmptyState` (icon/title/description/action). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
+| `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx`, `ErrorNotice.jsx` | The status/empty/error primitives: `StatusBadge` (`size` xs/sm/md × five tones), `EmptyState` (icon/title/description/action) and `ErrorNotice` (title/message + optional Retry; every page uses it instead of hand-rolling the error banner). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
 | `frontend/src/shared/api/endpoints.js` | The registry for the five non-axios endpoints (two live-interview SSE streams, the OAuth redirect, the resume preview and download URLs). A drift analyzer cannot see a `fetch` call written inline; it can see this file |
 | `frontend/src/shared/components/Modal.jsx`, `ConfirmDialog.jsx` | Native `<dialog>` primitives |
 | `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `audio/` (TTS adapter) |
 | `frontend/src/features/profile/` | `StudentProfile.jsx` is composition only (~240 lines); data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`. It used to be a single 1,400-line page with 30 `useState` and two `exhaustive-deps` suppressions. The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
 | `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read and owns the status write (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
 | `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `#`–`###` headings, `**bold**`, `` `code` ``, protocol-allowlisted links (`http`/`https`/root-relative only), `- `/`* ` and ordered list items, `>` blockquotes and blank-line paragraphs into React elements, and every other construct — images, code fences, tables, raw HTML, unsafe hrefs — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. |
-| `frontend/src/test/setup.js` | Vitest setup: jest-dom, framer-motion passthrough, browser API stubs |
+| `frontend/src/test/setup.js` | Vitest setup: jest-dom, browser API stubs |
 | `frontend/vite.config.mjs`, `frontend/vendorChunks.mjs` | Dev server, API base resolution, env injection, and the vendor chunk split (the rules live in `vendorChunks.mjs` so they can be unit-tested) |
 | `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias. Vitest is pinned to 3.x while the app builds on Vite 5 (`^5.1.4`): Vitest 4 requires Vite ≥6 internally, which would install a second, nested Vite 8 beside the app's Vite 5. The full suite was verified green on both majors (470 tests, Dec 2026); 3.x is the coherent pairing until the app's Vite major moves, at which point Vitest 4 should be restored with it |
 | `frontend/Dockerfile`, `frontend/nginx.conf` | Build-time API base, SPA fallback, CSP origin |
@@ -63,8 +63,8 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
 ## How it works
 
 1. **Boot** — `frontend/src/app/main.jsx` calls `createRoot(...).render(<App />)` with no
-   `StrictMode`. `App` wraps `ErrorBoundary` → `MotionConfig reducedMotion="user"` →
-   `BrowserRouter` → `AppContent`, and calls `useTheme()` so the theme applies on every route, auth
+   `StrictMode`. `App` wraps `ErrorBoundary` → `BrowserRouter` → `AppContent`, and calls `useTheme()`
+   so the theme applies on every route, auth
    screens included. The theme preference is `system` (follow the OS, store nothing), `light` or
    `dark`; it is reflected onto two surfaces at once — the `.dark` class that Tailwind reads, and
    `<meta name="color-scheme">`, which themes everything the browser paints itself (scrollbars,
@@ -105,10 +105,15 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    decoded from the payload, and role membership. Failure redirects to `/login` or to the user's own
    dashboard; a role with no portal resolves to `/no-portal` (never a student route its guard would
    reject and leave blank); while checking it renders `LoadingTransition`.
-8. **Layout data** — `DashboardLayout` builds role-specific nav (7 student links, 3 admin links),
+8. **Layout data** — `DashboardLayout` builds role-specific nav in three student groups (Overview,
+   Job search, Practice — 6 links; Profile is reached from the user card, which keeps the list inside
+   the sidebar's visible area) and 3 admin links,
    reads the student wallet from the shared `credits` cache entry (`GET /api/credits/balance` through
    `loadCredits`; see item 23 — there is no timer poll: a credit mutation invalidates the key and a
-   hidden tab revalidates it once when it becomes visible), derives
+   hidden tab revalidates it once when it becomes visible), opens the **credits drawer**
+   (`shared/components/CreditsDrawer.jsx`) from that wallet, which owns every balance state — ready,
+   first-read loading, failed read with Retry, and the 404 onboarding case — plus the plan, the
+   per-action costs and the last four ledger rows, derives
    notifications client-side (welcome, low credits, application count), and logs out by clearing
    storage and deleting the axios default header.
 9. **Base URL** — `API_BASE_URL` in `frontend/src/shared/api/api.js` is
@@ -371,17 +376,15 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   shared `Navbar` and `Footer` suppress their Log In / Sign Up / Create Account controls on `/`,
   and the hero no longer renders an email capture form or pricing CTAs. Those controls remain on
   every other public page. `View Demo` and `Start Practice` use the same handler as the hero CTA.
-- **The framer-motion runtime left the entry chunk.** The four shell components (`App`, `Hero`,
-  `Navbar`, `LoadingTransition`) used to import `motion`/`AnimatePresence` for a mount fade and a
-  menu, although no `layout`/`layoutId` exists anywhere in `src/`. The shell now animates in CSS —
-  `.app-reveal`, `.app-collapse`, `.app-loading-overlay` and `.app-loading-label` in
-  `frontend/src/app/index.css` — and the `motion.*` runtime is a shared chunk (**110.49 kB raw /
-  36.36 kB gzip**) loaded only by the lazily opened pages that still use it. The entry keeps just
-  the config-only `MotionConfig` export so `reducedMotion="user"` stays global; it costs
-  **+1.44 kB raw / +0.59 kB gzip** over the CSS-only entry (293.66 → 295.10 kB raw, 91.90 → 92.49 kB
-  gzip), against 114 kB raw for the runtime. Entry chunk before → after: **408.93 kB raw / 129.61 kB
-  gzip → 295.10 kB raw / 92.49 kB gzip** (−27.8% raw). The mobile menu stays mounted and closes by
-  collapsing its grid row, so both directions animate; `inert` keeps the closed panel out of the tab
+- **framer-motion is gone from the codebase.** The four shell components (`App`, `Hero`,
+  `Navbar`, `LoadingTransition`) and every page used to import `motion`/`AnimatePresence` for mount
+  fades, a menu panel and card enter/exit. All of it is now CSS: `.app-reveal` (staggered with
+  `--reveal-delay`), `.app-collapse`, `.app-loading-overlay` and `.app-loading-label` in
+  `frontend/src/app/index.css`; spinners use Tailwind's `animate-spin`; the ATS dial transitions
+  `stroke-dashoffset`. The dependency is uninstalled — there is no `motion.*` chunk left to load,
+  and `frontend/src/test/shellChunk.test.js` fails if a source file imports it again or if
+  `package.json` declares it. The mobile menu stays mounted and closes by collapsing its grid row,
+  so both directions animate; `inert` keeps the closed panel out of the tab
   order. `frontend/src/test/shellChunk.test.js` walks the static import graph from `App.jsx` and
   fails if any framer-motion export other than `MotionConfig` becomes reachable from the entry.
 - **Vendor code sits in long-lived chunks.** `frontend/vendorChunks.mjs` (wired into
@@ -390,10 +393,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   `react-router-dom` + `@remix-run` into `vendor-router` (**21.57 / 8.03**) and `axios` into
   `vendor-axios` (**36.28 / 14.69**). Before → after for the app-owned entry: **295.10 kB raw /
   92.49 kB gzip → 95.27 kB raw / 25.41 kB gzip**. A deploy that only changes app code now re-hashes
-  the entry alone; the vendor URLs stay in the browser cache. `framer-motion` is deliberately not a
-  manual chunk — the entry imports `MotionConfig`, so chunking the package would make the whole
-  ~110 kB runtime an eager dependency — and Lucide is left to Rollup's per-icon shared chunks, which
-  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins both exclusions.
+  the entry alone; the vendor URLs stay in the browser cache. `framer-motion` was deliberately never
+  a manual chunk (the entry imported its config export, so chunking the package would have made the
+  whole ~110 kB runtime an eager dependency); the package has since been removed entirely, so there
+  is no such chunk to exclude. Lucide is left to Rollup's per-icon shared chunks, which
+  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins the exclusions.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
@@ -440,12 +444,10 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - The base `:focus-visible` ring is an outline plus offset — it must not set `border-radius`, which
   visibly deformed pill controls while focused.
 - Reduced motion is honoured in CSS (loops stop, active-work spinners slow down, spatial movement is
-  removed), including the shell's own entrance animations: `frontend/src/app/index.css` declares the
-  `prefers-reduced-motion: reduce` override for `.app-reveal`, `.app-loading-overlay` and
-  `.app-loading-label`, so the hero, the loading overlay and the mobile menu show their end state
-  immediately. The lazily loaded pages that still use `motion.*` honour the same preference through
-  `MotionConfig reducedMotion="user"` in `App.jsx`; that is the config-only export, so it does not
-  bring the runtime back into the entry chunk.
+  removed), including the shell's and the pages' entrance animations: `frontend/src/app/index.css`
+  declares the `prefers-reduced-motion: reduce` override for `.app-reveal`, `.app-loading-overlay`
+  and `.app-loading-label`, so the hero, the loading overlay, the mobile menu and every page that
+  uses `.app-reveal` show their end state immediately. No JavaScript animation library is involved.
 
 ## Known gaps
 
@@ -482,5 +484,5 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 | Change base-URL resolution, auth headers, 401 behaviour | `frontend/src/shared/api/api.js` |
 | Change retry policy | `frontend/src/shared/utils/apiRetry.js` |
 | Change API base or dev proxy | `frontend/vite.config.mjs`, `frontend/Dockerfile`, `frontend/nginx.conf` |
-| Change test environment or framer-motion passthrough | `frontend/vitest.config.mjs`, `frontend/src/test/setup.js` |
+| Change test environment or browser stubs | `frontend/vitest.config.mjs`, `frontend/src/test/setup.js` |
 | Add a feature | a new directory under `frontend/src/features/`, plus a route in `frontend/src/app/App.jsx` |

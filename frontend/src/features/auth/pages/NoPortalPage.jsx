@@ -24,8 +24,8 @@ export default function NoPortalPage() {
   return (
     <div className="mx-auto flex min-h-[60vh] w-full max-w-md flex-col justify-center px-4 py-24">
       <div className="surface-card p-8 text-center">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-pill bg-amber-100 dark:bg-amber-500/15">
-          <ShieldAlert className="h-6 w-6 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-pill bg-warning/10">
+          <ShieldAlert className="h-6 w-6 text-warning-ink" aria-hidden="true" />
         </div>
         <p className="eyebrow">Account</p>
         <h1 className="app-page-title mt-2">No portal for this role</h1>

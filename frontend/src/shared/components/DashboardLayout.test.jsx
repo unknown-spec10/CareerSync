@@ -25,10 +25,27 @@ function seedSession(user) {
   sessionStorage.setItem('_secure_token', enc('token'))
 }
 
-function mockServer({ credits, me = STUDENT }) {
+function mockServer({ credits, me = STUDENT, creditsFailures = 0 }) {
+  let balanceReads = 0
   api.get.mockImplementation((url) => {
     if (url === '/api/auth/me') return Promise.resolve({ data: me })
-    if (url === '/api/credits/balance') return Promise.resolve({ data: credits })
+    if (url === '/api/credits/balance') {
+      balanceReads += 1
+      if (balanceReads <= creditsFailures) {
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Wallet service offline' } },
+        })
+      }
+      return Promise.resolve({ data: credits })
+    }
+    if (url === '/api/credits/transactions') {
+      return Promise.resolve({
+        data: [
+          { id: 1, transaction_type: 'spend', activity_type: 'full_interview', amount: -10, created_at: '2026-12-12T10:00:00Z' },
+          { id: 2, transaction_type: 'refill', activity_type: 'weekly_refill', amount: 45, created_at: '2026-12-10T09:00:00Z' },
+        ],
+      })
+    }
     if (url === '/api/student/applications/jobs') {
       return Promise.resolve({ data: { applications: [] } })
     }
@@ -66,21 +83,96 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     vi.restoreAllMocks()
   })
 
+  it('quotes only the per-action costs the backend returns', async () => {
+    mockServer({
+      credits: {
+        current_credits: 42,
+        weekly_limit: 60,
+        costs: { full_interview: 10, learning_path: 10 },
+      },
+    })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await act(async () => wallet.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('10 credits per live mock · 10 credits per learning path')
+    // Retired per-question pricing must not reappear anywhere.
+    expect(dialog).not.toHaveTextContent(/deep career analyses/i)
+    expect(dialog).not.toHaveTextContent(/question count/i)
+  })
+
+  it('treats a missing balance as onboarding, not a failure', async () => {
+    // loadCredits maps the 404 to null: the drawer must explain the next step
+    // and must not offer a Retry that can only answer 404 again.
+    mockServer({ credits: null })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await waitFor(() => expect(wallet).toHaveTextContent('No credits yet'))
+    await act(async () => wallet.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('No credits yet')
+    expect(dialog).not.toHaveTextContent('Could not load your credit balance')
+    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+  })
+
+  it('surfaces a failed balance read with a working Retry', async () => {
+    mockServer({
+      credits: { current_credits: 42, weekly_limit: 60 },
+      creditsFailures: 1,
+    })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await waitFor(() => expect(wallet).toHaveTextContent('Unavailable'))
+    await act(async () => wallet.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Wallet service offline')
+
+    const retry = screen.getByRole('button', { name: /^retry$/i })
+    await act(async () => retry.click())
+
+    await waitFor(() => expect(dialog).toHaveTextContent('42'))
+    expect(dialog).not.toHaveTextContent('Wallet service offline')
+  })
+
+  it('opens the credits drawer from the wallet with balance and recent activity', async () => {
+    mockServer({ credits: { current_credits: 90, weekly_limit: 60, next_refill_days: 2, next_refill_hours: 4 } })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await act(async () => wallet.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('credits available')
+    expect(dialog).toHaveTextContent('60 per week')
+    // Carried-over balance is explained rather than rendered as "90 / 60".
+    expect(dialog).toHaveTextContent(/carried over/i)
+    expect(await screen.findByText('Full Interview')).toBeInTheDocument()
+    expect(screen.getByText('Weekly Refill')).toBeInTheDocument()
+    expect(screen.getByText('−10')).toBeInTheDocument()
+    expect(screen.getByText('+45')).toBeInTheDocument()
+  })
+
   it('updates the wallet when another surface invalidates the credits key', async () => {
     mockServer({ credits: { current_credits: 60, weekly_limit: 100 } })
     renderLayout()
 
     await screen.findByText('AI Credits')
-    expect(screen.getByText('/ 100')).toBeInTheDocument()
+    expect(screen.getByText('available · 100/week')).toBeInTheDocument()
 
     // UpgradePage completed a plan change elsewhere; the server now reports
     // the refilled allowance.
     mockServer({ credits: { current_credits: 300, weekly_limit: 300 } })
     act(() => invalidate('credits'))
 
-    await waitFor(() => expect(screen.getByText('/ 300')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
     // The stale value never disappears while the revalidation is in flight.
-    expect(screen.queryByText('/ 100')).not.toBeInTheDocument()
+    expect(screen.queryByText('available · 100/week')).not.toBeInTheDocument()
   })
 
   it('reuses the cached session and wallet on a remount inside the ttl', async () => {
@@ -117,7 +209,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
 
     await waitFor(() => expect(screen.getByText('Nine Rivers')).toBeInTheDocument())
     expect(screen.queryByText('Sam Scholar')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('/ 300')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
     // Exactly one read of each resource for the new session: the layout no
     // longer detects a mismatch and re-reads /api/auth/me (F7).
     expect(meCalls()).toBe(2)

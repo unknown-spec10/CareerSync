@@ -36,7 +36,7 @@ const PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
 const TRANSACTION_LIMIT = 100
 
 const errorBannerClass =
-  'mb-4 flex items-start gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+  'mb-4 flex items-start gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink'
 
 export default function AdminUsersPage() {
   const { toasts, removeToast, success: showSuccess, error: showError } = useToast()
@@ -290,9 +290,9 @@ export default function AdminUsersPage() {
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
                   <th scope="col" className="px-4 py-3 font-semibold">User</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Role</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Role</th>
                   <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Joined</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Joined</th>
                   <th scope="col" className="px-4 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -319,13 +319,13 @@ export default function AdminUsersPage() {
                           {user.email}
                         </p>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-[11px] capitalize text-ink-muted">
+                      <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] capitalize text-ink-muted md:table-cell">
                         {user.role}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <AdminStatusBadge status={user.is_active ? 'active' : 'inactive'} />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted">
+                      <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted md:table-cell">
                         {formatDate(user.created_at)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
@@ -343,18 +343,18 @@ export default function AdminUsersPage() {
                             type="button"
                             onClick={() => openToggleDialog(user)}
                             aria-label={`${user.is_active ? 'Deactivate' : 'Reactivate'} ${user.email}`}
-                            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border px-3 text-xs font-semibold transition-colors ${
+                            title={`${user.is_active ? 'Deactivate' : 'Reactivate'} ${user.email}`}
+                            className={`inline-flex h-9 w-9 items-center justify-center rounded-card border transition-colors ${
                               user.is_active
-                                ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/15'
-                                : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/15'
+                                ? 'border-error/25 bg-error/10 text-error-ink hover:bg-error/15'
+                                : 'border-success/25 bg-success/10 text-success-ink hover:bg-success/15'
                             }`}
                           >
                             {user.is_active ? (
-                              <UserX className="h-3.5 w-3.5" aria-hidden="true" />
+                              <UserX className="h-4 w-4" aria-hidden="true" />
                             ) : (
-                              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <UserCheck className="h-4 w-4" aria-hidden="true" />
                             )}
-                            {user.is_active ? 'Deactivate' : 'Reactivate'}
                           </button>
                         </div>
                       </td>
@@ -471,7 +471,7 @@ export default function AdminUsersPage() {
                   ) : (
                     <>
                       {!drawerApplicantId && (
-                        <div className="mt-4 rounded-card border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                        <div className="mt-4 rounded-card border border-warning/25 bg-warning/10 p-3 text-[11px] text-warning-ink">
                           No applicant profile was found for this user, so an applicant id cannot be resolved.
                           Credit adjustments require a linked applicant profile.
                         </div>
@@ -574,8 +574,8 @@ export default function AdminUsersPage() {
                             <p
                               className={`text-caption font-bold ${
                                 Number(tx.amount) >= 0
-                                  ? 'text-emerald-700 dark:text-emerald-300'
-                                  : 'text-red-700 dark:text-red-300'
+                                  ? 'text-success-ink'
+                                  : 'text-error-ink'
                               }`}
                             >
                               {Number(tx.amount) > 0 ? '+' : ''}

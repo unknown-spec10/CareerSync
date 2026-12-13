@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion'
 import {
   Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight,
 } from 'lucide-react'
@@ -9,44 +8,39 @@ import EmptyState from '../../../shared/components/EmptyState'
 // Lane definitions. Order is the rendered column order and the order the
 // status→lane mapping is applied in. Kept local: no module imports the lane or
 // label tables, so they are an implementation detail of this board.
+//
+// Colour is carried by the dot and the count badge only; every lane header
+// keeps the same hairline, so five lanes do not read as five products.
 const LANES = [
   {
     id: 'applied',
     label: 'Applied',
     dotClass: 'bg-ink-subtle',
     tone: 'neutral',
-    headerBorder: 'border-hairline',
-    topBorder: '',
     emptyIcon: Send,
     emptyText: 'No applications yet',
   },
   {
     id: 'interviewing',
     label: 'Interviewing',
-    dotClass: 'bg-blue-500',
+    dotClass: 'bg-primary-500',
     tone: 'info',
-    headerBorder: 'border-blue-200 dark:border-blue-800',
-    topBorder: 'border-t-4 border-t-blue-500',
     emptyIcon: Calendar,
     emptyText: 'No active interviews',
   },
   {
     id: 'offered',
     label: 'Offered',
-    dotClass: 'bg-emerald-500',
+    dotClass: 'bg-success',
     tone: 'success',
-    headerBorder: 'border-emerald-200 dark:border-emerald-800',
-    topBorder: 'border-t-4 border-t-emerald-500',
     emptyIcon: PartyPopper,
     emptyText: 'No offers yet — keep going!',
   },
   {
     id: 'rejected',
     label: 'Rejected',
-    dotClass: 'bg-rose-500',
+    dotClass: 'bg-error',
     tone: 'danger',
-    headerBorder: 'border-rose-200 dark:border-rose-800',
-    topBorder: 'border-t-4 border-t-rose-500',
     emptyIcon: XCircle,
     emptyText: 'No rejections — great!',
   },
@@ -55,8 +49,6 @@ const LANES = [
     label: 'Closed',
     dotClass: 'bg-ink-subtle',
     tone: 'neutral',
-    headerBorder: 'border-hairline',
-    topBorder: '',
     emptyIcon: CheckCircle,
     emptyText: 'Nothing accepted or withdrawn yet',
   },
@@ -162,35 +154,20 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
   const isClosed = laneId === 'closed'
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, delay: index * 0.05 }}
-      className={`relative overflow-hidden surface-card p-4 transition-all duration-200 group cursor-default hover:border-hairline-strong ${
+    <div
+      className={`app-reveal relative overflow-hidden surface-card p-4 transition-all duration-200 group cursor-default hover:border-hairline-strong ${
         isRejected ? 'opacity-70 dark:opacity-60' : ''
       }`}
+      style={{ '--reveal-delay': `${index * 50}ms` }}
     >
-      {/* Column-specific top border accent */}
-      {isInterviewing && (
-        <>
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 to-blue-400 rounded-t-panel" />
-          <div className="absolute inset-0 bg-gradient-to-br from-blue-50/50 to-transparent dark:from-blue-900/10 pointer-events-none rounded-panel" />
-        </>
-      )}
-      {isOffered && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-t-panel" />
-      )}
-      {isRejected && (
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-rose-500 to-rose-400 rounded-t-panel" />
-      )}
-
+      {/* Column header divider is uniform: the lane dot carries the colour. */}
       <div className="relative z-10">
         {/* Header row */}
         <div className="flex items-start justify-between gap-2 mb-3 min-w-0">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CompanyLogo company={app.company || app.company_name} />
             <div className="min-w-0 flex-1">
-              <h4 className="font-semibold text-caption text-ink leading-tight truncate" title={app.job_title || app.title}>
+              <h4 className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
                 {app.job_title || app.title || 'Untitled role'}
               </h4>
               <p className="text-caption text-ink-muted truncate" title={app.company || app.company_name}>
@@ -202,7 +179,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
 
         {/* Status / date info */}
         {isInterviewing && (
-          <div className="flex items-center gap-1.5 text-caption text-blue-600 dark:text-blue-400 mb-3">
+          <div className="flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3">
             <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{statusLabel}</span>
           </div>
@@ -210,7 +187,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
         {isClosed && (
           <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
             {String(app.status).toLowerCase() === 'accepted' ? (
-              <CheckCircle className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+              <CheckCircle className="w-3.5 h-3.5 text-success-ink" aria-hidden="true" />
             ) : (
               <XCircle className="w-3.5 h-3.5 text-ink-subtle" aria-hidden="true" />
             )}
@@ -218,13 +195,13 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
           </div>
         )}
         {isOffered && (
-          <div className="flex items-center gap-1.5 text-caption text-emerald-600 dark:text-emerald-400 mb-3">
+          <div className="flex items-center gap-1.5 text-caption text-success-ink mb-3">
             <PartyPopper className="w-3.5 h-3.5" />
             <span>Offer Received!</span>
           </div>
         )}
         {isRejected && (
-          <div className="flex items-center gap-1.5 text-caption text-rose-500 dark:text-rose-400 mb-3">
+          <div className="flex items-center gap-1.5 text-caption text-error-ink mb-3">
             <XCircle className="w-3.5 h-3.5" />
             <span>Not Selected</span>
           </div>
@@ -252,7 +229,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
                 onClick={() => onStatusChange(app.application_id, 'accepted')}
                 disabled={statusPending}
                 aria-busy={statusPending}
-                className="flex-1 text-caption font-semibold py-2 rounded-card border border-emerald-500 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Accept
               </button>
@@ -267,14 +244,14 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
             </div>
           ) : (
             <div className="flex justify-end">
-              <Link to={`/job/${app.job_id}`} className="flex items-center gap-1 text-caption text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium transition-colors">
+              <Link to={`/job/${app.job_id}`} className="flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors">
                 View Details <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
           )}
         </div>
       </div>
-    </motion.div>
+    </div>
   )
 }
 
@@ -306,13 +283,13 @@ export default function ApplicationTracker({
             className="flex flex-col gap-3"
           >
             {/* Column Header */}
-            <div className={`flex items-center justify-between pb-3 border-b ${lane.headerBorder}`}>
+            <div className="flex items-center justify-between pb-3 border-b border-hairline">
               <h3 className="font-semibold text-caption text-ink flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-pill ${lane.dotClass}`} />
                 {lane.label}
               </h3>
               <StatusBadge
-                variant="lane"
+                size="sm"
                 tone={lane.tone}
                 label={loading ? '—' : grouped[lane.id].length}
               />

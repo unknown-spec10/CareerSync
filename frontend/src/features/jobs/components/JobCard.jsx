@@ -1,5 +1,4 @@
 import React from 'react'
-import { motion } from 'framer-motion'
 import {
   Briefcase,
   MapPin,
@@ -13,6 +12,15 @@ import {
 } from 'lucide-react'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import JobDescription from './JobDescription'
+
+// One chip language for the card. Metadata (location, work type, experience,
+// CGPA) and skills share the same two tones: a neutral chip, and a "matched"
+// chip drawn from the shared success tokens (the same green StatusBadge uses).
+const CHIP_BASE =
+  'inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium transition-colors'
+const CHIP_ON = 'border-success/25 bg-success/10 text-success-ink'
+const CHIP_OFF = 'border-hairline bg-surface-sunken text-ink-muted'
+const SKILL_CHIP = 'inline-flex items-center rounded-pill border px-2 py-0.5 text-[10px] font-semibold'
 
 const JobCard = React.memo(({
   job,
@@ -30,15 +38,9 @@ const JobCard = React.memo(({
   }
 
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -20 }}
-      className="surface-card surface-card-interactive p-6 flex flex-col h-full relative overflow-hidden group"
+    <div
+      className="app-reveal surface-card surface-card-interactive p-6 flex flex-col h-full relative overflow-hidden group"
     >
-      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary-500/0 via-indigo-500/0 to-purple-500/0 group-hover:from-primary-500 group-hover:via-indigo-500 group-hover:to-purple-500 transition-all duration-300" />
-
       <div className="flex justify-between items-start mb-3 gap-4">
         <div className="flex-1 mr-2">
           <div className="flex items-start gap-3 mb-1.5">
@@ -66,39 +68,23 @@ const JobCard = React.memo(({
         return (
           <>
             <div className="flex flex-wrap gap-2 mb-3">
-              <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
-                showLocGreen
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                  : 'bg-surface-sunken border-hairline text-ink-muted'
-              }`}>
-                <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-emerald-500' : 'text-ink-subtle'}`} />
+              <div className={`${CHIP_BASE} ${showLocGreen ? CHIP_ON : CHIP_OFF}`}>
+                <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
                 <span>{job.location_city || 'Remote'}{job.location_state ? `, ${job.location_state}` : ''}</span>
               </div>
-              <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium capitalize transition-all ${
-                showWorkTypeGreen
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                  : 'bg-surface-sunken border-hairline text-ink-muted'
-              }`}>
-                <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-emerald-500' : 'text-ink-subtle'}`} />
+              <div className={`${CHIP_BASE} capitalize ${showWorkTypeGreen ? CHIP_ON : CHIP_OFF}`}>
+                <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
                 <span>{job.work_type || 'Full-time'}</span>
               </div>
               {job.min_experience_years !== null && job.min_experience_years !== undefined && (
-                <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
-                  isExpMatched
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                    : 'bg-surface-sunken border-hairline text-ink-muted'
-                }`}>
-                  <Sparkles className={`w-3.5 h-3.5 ${isExpMatched ? 'text-emerald-500' : 'text-ink-subtle'}`} />
+                <div className={`${CHIP_BASE} ${isExpMatched ? CHIP_ON : CHIP_OFF}`}>
+                  <Sparkles className={`w-3.5 h-3.5 ${isExpMatched ? 'text-success-ink' : 'text-ink-subtle'}`} />
                   <span>{job.min_experience_years}+ years</span>
                 </div>
               )}
               {job.min_cgpa && (
-                <div className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-pill border font-medium transition-all ${
-                  isCgpaMatched
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                    : 'bg-surface-sunken border-hairline text-ink-muted'
-                }`}>
-                  <Award className={`w-3.5 h-3.5 ${isCgpaMatched ? 'text-emerald-500' : 'text-ink-subtle'}`} />
+                <div className={`${CHIP_BASE} ${isCgpaMatched ? CHIP_ON : CHIP_OFF}`}>
+                  <Award className={`w-3.5 h-3.5 ${isCgpaMatched ? 'text-success-ink' : 'text-ink-subtle'}`} />
                   <span>CGPA {job.min_cgpa}+</span>
                 </div>
               )}
@@ -125,13 +111,9 @@ const JobCard = React.memo(({
                     return (
                       <span
                         key={skillName}
-                        className={`text-[10px] px-2 py-0.5 rounded-pill font-semibold border transition-all inline-flex items-center ${
-                          isMatched
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                            : 'bg-surface-sunken border-hairline text-ink-muted'
-                        }`}
+                        className={`${SKILL_CHIP} ${isMatched ? CHIP_ON : CHIP_OFF}`}
                       >
-                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />}
+                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-success-ink flex-shrink-0" />}
                         {skillName}
                       </span>
                     )
@@ -171,9 +153,9 @@ const JobCard = React.memo(({
           {isApplied ? (
             <button type="button"
               disabled
-              className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+              className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-success/25 bg-success/10 px-3 text-xs font-bold text-success-ink"
             >
-              <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0" />
               Applied
             </button>
           ) : (
@@ -200,7 +182,7 @@ const JobCard = React.memo(({
           </button>
         )}
       </div>
-    </motion.div>
+    </div>
   )
 })
 JobCard.displayName = 'JobCard'

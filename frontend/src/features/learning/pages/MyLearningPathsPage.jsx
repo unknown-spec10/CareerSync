@@ -2,9 +2,10 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, AlertTriangle } from 'lucide-react'
+import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -163,25 +164,11 @@ const MyLearningPathsPage = () => {
             </div>
 
             {loadError ? (
-                <div
-                    role="alert"
-                    className="flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
-                >
-                    <span className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>
-                            <span className="block font-semibold">Could not load your learning paths</span>
-                            <span className="mt-1 block">{loadError}</span>
-                        </span>
-                    </span>
-                    <button
-                        type="button"
-                        onClick={fetchPaths}
-                        className="app-btn-secondary app-btn-sm shrink-0"
-                    >
-                        Retry
-                    </button>
-                </div>
+                <ErrorNotice
+                    title="Could not load your learning paths"
+                    message={loadError}
+                    onRetry={fetchPaths}
+                />
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
                     <Target className="w-16 h-16 text-ink-subtle mx-auto mb-4" />
@@ -197,7 +184,7 @@ const MyLearningPathsPage = () => {
                     </button>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                     {activePaths.map((path) => (
                         <div
                             key={path.id}
@@ -206,9 +193,9 @@ const MyLearningPathsPage = () => {
                             <div className="p-6">
                                 <div className="flex justify-between items-center mb-4">
                                     <span className={`px-2.5 py-0.5 rounded-pill text-caption font-bold border ${
-                                        path.status === 'completed' 
-                                            ? 'bg-success/10 border-success/20 text-success' 
-                                            : 'bg-primary-50 border-primary-200 text-primary-700 dark:bg-primary-500/10 dark:border-primary-500/30 dark:text-primary-300'
+                                        path.status === 'completed'
+                                            ? 'bg-success/10 border-success/25 text-success-ink'
+                                            : 'bg-primary-500/10 border-primary-500/25 text-primary-700 dark:text-primary-300'
                                     }`}>
                                         {path.status === 'completed' ? 'Completed' : 'Active'}
                                     </span>
@@ -229,19 +216,22 @@ const MyLearningPathsPage = () => {
 
                                 {path.priority_skills && path.priority_skills.length > 0 && (
                                     <div className="mb-4">
-                                        <p className="app-label block mb-2">Focus Skills</p>
-                                        <div className="flex flex-wrap gap-1">
+                                        <p className="app-label mb-2 block">Focus Skills</p>
+                                        {/* Skills arrive as full sentences, so they are a
+                                            list — a pill would stretch into a blob. */}
+                                        <ul className="flex flex-col gap-1.5">
                                             {path.priority_skills.slice(0, 3).map((skill, idx) => (
-                                                <span key={idx} className="px-2 py-0.5 bg-surface-sunken border border-hairline text-ink-muted text-caption rounded-pill font-medium">
-                                                    {skill}
-                                                </span>
+                                                <li key={idx} className="flex items-start gap-2 text-caption leading-relaxed text-ink-muted">
+                                                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-pill bg-ink-subtle" aria-hidden="true" />
+                                                    <span className="line-clamp-2">{skill}</span>
+                                                </li>
                                             ))}
-                                            {path.priority_skills.length > 3 && (
-                                                <span className="px-2 py-0.5 bg-surface-sunken border border-hairline text-ink-subtle text-caption rounded-pill font-medium">
-                                                    +{path.priority_skills.length - 3}
-                                                </span>
-                                            )}
-                                        </div>
+                                        </ul>
+                                        {path.priority_skills.length > 3 && (
+                                            <p className="mt-1.5 text-caption text-ink-subtle">
+                                                +{path.priority_skills.length - 3} more
+                                            </p>
+                                        )}
                                     </div>
                                 )}
 
@@ -291,10 +281,10 @@ const MyLearningPathsPage = () => {
             {!loadError && deletedPaths.length > 0 && (
                 <div className="mt-16 pt-8 border-t border-hairline">
                     <h2 className="app-section-title mb-6 flex items-center gap-2">
-                        <Trash2 className="text-error" size={22} />
+                        <Trash2 className="text-error-ink" size={22} />
                         Trash & Recovery (Soft Deleted)
                     </h2>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                         {deletedPaths.map((path) => {
                             // Countdown from the row's `deleted_at`, not from JSON. A
                             // legacy row whose stored date was unreadable keeps a NULL
@@ -315,7 +305,7 @@ const MyLearningPathsPage = () => {
                                 >
                                     <div>
                                         <h3 className="text-caption font-bold text-ink-subtle mb-1">Learning Path #{path.id}</h3>
-                                        <p className="text-caption text-error font-semibold mb-4 flex items-center gap-1.5">
+                                        <p className="text-caption text-error-ink font-semibold mb-4 flex items-center gap-1.5">
                                             <Clock className="w-3.5 h-3.5" />
                                             {remainingDays === null
                                                 ? 'No deletion date recorded; kept until the next cleanup'

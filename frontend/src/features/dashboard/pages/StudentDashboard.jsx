@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import {
   Briefcase, Clock, CheckCircle, Upload, MapPin,
   Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle
@@ -50,8 +49,10 @@ export default function StudentDashboard() {
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
 
-  // Interview Stats
-  const [completedInterviewsCount, setCompletedInterviewsCount] = useState(0)
+  // Interview history rows. The readiness card derives its count and the
+  // latest scored debrief from the same read — `null` means the read
+  // failed or never ran, which is not the same as "no interviews yet".
+  const [interviewSessions, setInterviewSessions] = useState(null)
 
   const fetchAll = useCallback(async ({ showLoader = true } = {}) => {
     try {
@@ -138,9 +139,7 @@ export default function StudentDashboard() {
         }
 
         if (interviewResult.status === 'fulfilled') {
-          const sessions = interviewResult.value.data || []
-          const completed = sessions.filter(s => ['completed', 'ready'].includes(s.status?.toLowerCase())).length
-          setCompletedInterviewsCount(completed)
+          setInterviewSessions(interviewResult.value.data || [])
         } else {
           failures.push('your interview history')
         }
@@ -250,6 +249,44 @@ export default function StudentDashboard() {
     return { label: key.replace(/_/g, ' '), score: Math.round(value) }
   })()
 
+  // Readiness is derived from the same history read the page already makes —
+  // never invented. History is newest first, so the first scored row is the
+  // latest debrief. `ready` is the live engine's completed status; the retired
+  // written-flow `completed` no longer exists in this endpoint's rows.
+  const completedInterviewsCount = (interviewSessions ?? []).filter(
+    (s) => s.status?.toLowerCase() === 'ready'
+  ).length
+  const latestScored = (interviewSessions ?? []).find((s) => s.overall_score != null) ?? null
+
+  // First-run checklist. Every `done` flag is a signal this page already
+  // loads — nothing is inferred from the absence of a failed read.
+  const onboardingSteps = [
+    {
+      key: 'resume',
+      label: 'Upload your resume',
+      hint: 'Powers matching, the ATS check and interview prep.',
+      done: scoreTotal !== null,
+      onClick: () => openUploadForm(),
+      actionLabel: 'Upload',
+    },
+    {
+      key: 'matches',
+      label: 'Review your recommended roles',
+      hint: 'See which roles fit your skills and location.',
+      done: totalRecommendations > 0,
+      to: '/jobs',
+      actionLabel: 'View',
+    },
+    {
+      key: 'mock',
+      label: 'Run your first mock interview',
+      hint: 'Get a debrief, a rubric score and a learning path.',
+      done: completedInterviewsCount > 0,
+      to: '/dashboard/interview',
+      actionLabel: 'Start',
+    },
+  ]
+
   const renderRecommendationCard = (rec, index) => {
     // Never invent a match percentage: a missing score renders as "—".
     const rawMatchScore = rec.match_score ?? rec.score
@@ -327,7 +364,7 @@ export default function StudentDashboard() {
         <div>
           <button type="button" 
             onClick={openUploadForm}
-            className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2"
+            className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
           >
             <Upload className="h-4 w-4 shrink-0" />
             <span>Upload New Resume</span>
@@ -339,7 +376,7 @@ export default function StudentDashboard() {
       {loadError && (
         <div
           role="alert"
-          className="mb-lg flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between"
+          className="mb-lg flex flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink sm:flex-row sm:items-center sm:justify-between"
         >
           <span className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -351,16 +388,57 @@ export default function StudentDashboard() {
         </div>
       )}
 
+      {/* First-run checklist: only rendered while something is still missing. */}
+      {!loading && applicantLoaded && onboardingSteps.some((step) => !step.done) && (
+        <section aria-labelledby="onboarding-heading" className="surface-card mb-xl p-lg">
+          <div className="mb-md">
+            <h2 id="onboarding-heading" className="app-section-title">Get set up</h2>
+            <p className="mt-1 text-caption text-ink-muted">
+              Three steps, then this dashboard is built from your own data.
+            </p>
+          </div>
+          <ul className="flex flex-col divide-y divide-hairline">
+            {onboardingSteps.map((step, index) => (
+              <li key={step.key} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-pill text-caption font-semibold ${
+                      step.done
+                        ? 'bg-success/10 text-success-ink'
+                        : 'border border-hairline bg-surface-sunken text-ink-subtle'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {step.done ? <CheckCircle className="h-4 w-4" /> : index + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className={`text-caption font-semibold ${step.done ? 'text-ink-muted line-through' : 'text-ink'}`}>
+                      {step.label}
+                    </p>
+                    {!step.done && <p className="text-[11px] text-ink-subtle">{step.hint}</p>}
+                  </div>
+                </div>
+                {!step.done && (step.to ? (
+                  <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
+                    {step.actionLabel}
+                  </Link>
+                ) : (
+                  <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
+                    {step.actionLabel}
+                  </button>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Bento Grid Layout. The onboarding prompt is only for a successful,
           genuinely empty applicant read — a failed read shows the alert above
           and never contradicts it with "Create Your Profile". */}
       {!hasProfile ? (
         showCreateProfile && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="my-8 p-12 rounded-panel border border-dashed border-hairline-strong bg-surface-raised text-center shadow-soft-sm"
-          >
+          <div className="app-reveal my-8 p-12 rounded-panel border border-dashed border-hairline-strong bg-surface-raised text-center shadow-soft-sm">
             <div className="w-16 h-16 rounded-panel border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4">
               <Upload className="w-8 h-8 text-primary-600 dark:text-primary-400" />
             </div>
@@ -374,7 +452,7 @@ export default function StudentDashboard() {
             >
               Get Started
             </button>
-          </motion.div>
+          </div>
         )
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg mb-xl items-start">
@@ -384,8 +462,6 @@ export default function StudentDashboard() {
             
             {/* Resume Health Score Card */}
             <div className="surface-card p-lg relative overflow-hidden group">
-              <div className="absolute -top-24 -right-24 w-64 h-64 bg-primary-fixed-dim/20 rounded-pill blur-[80px] opacity-20 group-hover:opacity-40 transition-opacity duration-500"></div>
-              
               <div className="flex flex-col md:flex-row items-center gap-lg relative z-10">
                 {/* Circular Score Indicator */}
                 <div className="w-36 h-36 shrink-0 relative flex items-center justify-center">
@@ -470,17 +546,9 @@ export default function StudentDashboard() {
                   No match recommendations generated yet. Try refreshing or upload a different resume.
                 </div>
               ) : (
-                <>
-                  <div className="flex flex-col gap-sm">
-                    {recommendations.slice(0, 10).map(renderRecommendationCard)}
-                  </div>
-                  <button type="button"
-                    onClick={() => navigate('/jobs')}
-                    className="w-full py-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
-                  >
-                    See more
-                  </button>
-                </>
+                <div className="flex flex-col gap-sm">
+                  {recommendations.slice(0, 5).map(renderRecommendationCard)}
+                </div>
               )}
             </div>
 
@@ -511,9 +579,23 @@ export default function StudentDashboard() {
                 </span>
               </div>
               <p className="font-body text-caption text-ink-muted mb-md leading-relaxed">
-                Your communication index is climbing! The AI recommends practicing behavioral questions and system scalability concepts.
+                {interviewSessions == null
+                  ? 'Your interview history is unavailable right now.'
+                  : interviewSessions.length === 0
+                    ? 'No live interviews yet. A scored session feeds your matches and learning paths.'
+                    : latestScored
+                      ? `Latest scored debrief: ${Math.round(latestScored.overall_score * 100)}% on ${latestScored.problem_title ?? 'your last session'}.`
+                      : 'No scored debrief yet — your latest session has not been graded.'}
               </p>
-              <button type="button" 
+              {latestScored && (
+                <Link
+                  to={`/dashboard/interview/results/${latestScored.session_id}`}
+                  className="mb-md block px-4 py-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline flex items-center gap-1"
+                >
+                  Open latest debrief
+                </Link>
+              )}
+              <button type="button"
                 onClick={() => navigate('/dashboard/interview')}
                 className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2"
               >
@@ -545,19 +627,19 @@ export default function StudentDashboard() {
                     }
 
                     return (
-                      <div key={app.id || index} className="flex items-center justify-between py-2 border-b border-hairline pb-sm last:border-0 last:pb-0">
-                        <div className="flex items-center gap-sm">
-                          <div className={`w-2 h-2 rounded-pill ${dotColor}`}></div>
-                          <div>
-                            <p className="font-body text-caption font-semibold text-ink truncate max-w-[120px]">
+                      <div key={app.id || index} className="flex items-center justify-between gap-3 py-2 border-b border-hairline pb-sm last:border-0 last:pb-0">
+                        <div className="flex min-w-0 items-center gap-sm">
+                          <div className={`h-2 w-2 shrink-0 rounded-pill ${dotColor}`}></div>
+                          <div className="min-w-0">
+                            <p className="truncate font-body text-caption font-semibold text-ink">
                               {app.company || app.job?.company || 'Company'}
                             </p>
-                            <p className="text-[11px] text-ink-muted truncate max-w-[120px]">
+                            <p className="truncate text-[11px] text-ink-muted">
                               {app.job_title || app.job?.title || 'Job Title'}
                             </p>
                           </div>
                         </div>
-                        <StatusBadge variant="compact" tone={tone} label={status} />
+                        <StatusBadge size="xs" tone={tone} label={status} className="shrink-0" />
                       </div>
                     )
                   })}
@@ -587,7 +669,7 @@ export default function StudentDashboard() {
           {error && (
             <div
               role="alert"
-              className="bg-rose-500/10 text-rose-600 dark:text-rose-400 p-3 rounded-card text-caption font-semibold border border-rose-500/20"
+              className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
             >
               {error}
             </div>
@@ -597,10 +679,10 @@ export default function StudentDashboard() {
               role={statusType === 'error' ? 'alert' : 'status'}
               className={`rounded-card border p-3 text-caption font-semibold ${
                 statusType === 'success'
-                  ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300'
+                  ? 'border-success/25 bg-success/10 text-success-ink'
                   : statusType === 'error'
-                    ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20'
-                    : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300'
+                    ? 'bg-error/10 text-error-ink border-error/25'
+                    : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
               }`}
             >
               {statusMessage}
@@ -619,8 +701,8 @@ export default function StudentDashboard() {
             />
           </div>
           {selectedResume && (
-            <div className="text-caption text-success font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-              <CheckCircle className="w-4 h-4 text-success" aria-hidden="true" />
+            <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
+              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
               <span>Selected: {selectedResume.name}</span>
             </div>
           )}

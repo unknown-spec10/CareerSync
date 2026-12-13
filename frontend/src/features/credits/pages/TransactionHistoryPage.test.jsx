@@ -229,9 +229,9 @@ describe('TransactionHistoryPage', () => {
     expect(screen.queryByText('+100')).not.toBeInTheDocument()
 
     const amountClass = (text) => screen.getByText(text).className
-    expect(amountClass('-1')).toContain('text-red-600')
-    expect(amountClass('-100')).toContain('text-red-600')
-    expect(amountClass('+10')).toContain('text-green-600')
+    expect(amountClass('-1')).toContain('text-error-ink')
+    expect(amountClass('-100')).toContain('text-error-ink')
+    expect(amountClass('+10')).toContain('text-success-ink')
 
     // Summary uses the same signed amounts as the rows, so a negative bonus
     // reduces the bonus total rather than being silently flipped positive.

@@ -84,7 +84,7 @@ export default function Evaluating({ sid, onReady }) {
           <button
             type="button"
             onClick={() => void onRetry()}
-            className="inline-flex items-center gap-xs px-lg py-sm rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity"
+            className="app-btn-primary app-btn-sm"
           >
             <RefreshCw size={16} aria-hidden="true" />
             <span>Retry Evaluation</span>

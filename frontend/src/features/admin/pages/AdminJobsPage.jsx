@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Briefcase, Check, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { Briefcase, Check, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import AdminPageHeader from '../components/AdminPageHeader'
 import AdminPagination from '../components/AdminPagination'
 import AdminStatusBadge from '../components/AdminStatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useToast } from '../../../shared/hooks/useToast'
 import { PAGINATION } from '../../../shared/constants/constants'
@@ -15,9 +16,6 @@ import { approveAdminJob, getAdminJobs, rejectAdminJob } from '../api/adminApi'
 
 const PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
 const STATUS_OPTIONS = ['pending', 'approved', 'rejected', 'expired']
-
-const errorBannerClass =
-  'mb-4 flex items-start gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
 
 export default function AdminJobsPage() {
   const { toasts, removeToast, success: showSuccess, error: showError } = useToast()
@@ -139,10 +137,7 @@ export default function AdminJobsPage() {
       </div>
 
       {loadError && (
-        <div className={errorBannerClass} role="alert">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{loadError}</span>
-        </div>
+        <ErrorNotice className="mb-4" message={loadError} />
       )}
 
       <div className="overflow-hidden rounded-panel border border-hairline bg-surface-raised shadow-soft-sm">
@@ -176,11 +171,11 @@ export default function AdminJobsPage() {
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
                   <th scope="col" className="px-4 py-3 font-semibold">Role</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Company</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Location</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Company</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Location</th>
                   <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Posted</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Expires</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Posted</th>
+                  <th scope="col" className="hidden px-4 py-3 font-semibold lg:table-cell">Expires</th>
                   <th scope="col" className="px-4 py-3 text-right font-semibold">Decision</th>
                 </tr>
               </thead>
@@ -198,19 +193,19 @@ export default function AdminJobsPage() {
                         Job #{job.id}
                       </p>
                     </td>
-                    <td className="px-4 py-3 text-[11px] text-ink-muted">
+                    <td className="hidden px-4 py-3 text-[11px] text-ink-muted md:table-cell">
                       {job.company_name || '—'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted">
+                    <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted md:table-cell">
                       {job.location_city || '—'}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
                       <AdminStatusBadge status={job.status} />
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted">
+                    <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted md:table-cell">
                       {formatDate(job.created_at)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted">
+                    <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted lg:table-cell">
                       {formatDate(job.expires_at)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
@@ -220,7 +215,7 @@ export default function AdminJobsPage() {
                             type="button"
                             onClick={() => setConfirmAction({ job, action: 'approve' })}
                             aria-label={`Approve ${job.title}`}
-                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/15"
+                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-success/25 bg-success/10 px-3 text-xs font-semibold text-success-ink transition-colors hover:bg-success/15"
                           >
                             <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             Approve
@@ -229,7 +224,7 @@ export default function AdminJobsPage() {
                             type="button"
                             onClick={() => setConfirmAction({ job, action: 'reject' })}
                             aria-label={`Reject ${job.title}`}
-                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/15"
+                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-error/25 bg-error/10 px-3 text-xs font-semibold text-error-ink transition-colors hover:bg-error/15"
                           >
                             <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             Reject

@@ -34,7 +34,7 @@ const renderAiGuru = () =>
     </MemoryRouter>
   )
 
-describe('AiGuruPage — sticky rail contract', () => {
+describe('AiGuruPage — layout and naming contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -45,20 +45,32 @@ describe('AiGuruPage — sticky rail contract', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps the role-readiness rail sticky on desktop only', async () => {
+  it('uses the AI Guru name, not the retired "living candidate model" label', async () => {
     renderAiGuru()
 
-    await screen.findByText('Role Tier Readiness')
-    // The rail is the right-column div; .closest climbs to it first (no
-    // layout engine needed — asserts the Tailwind sticky contract, not
-    // computed position).
-    const rail = screen.getByText('Role Tier Readiness').closest('.space-y-8')
-    expect(rail).not.toBeNull()
-    expect(rail.className).toMatch(/lg:sticky/)
-    expect(rail.className).toMatch(/lg:top-6/)
-    expect(rail.className).toMatch(/(^|\s)self-start(\s|$)/)
-    // Must NOT be unconditionally sticky: below the lg breakpoint the
-    // layout collapses to one column, so only the `lg:` variant may exist.
-    expect(rail.className).not.toMatch(/(^|\s)sticky(\s|$)/)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'AI Guru' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Living Candidate/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Living Persona/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Living Model/i)).not.toBeInTheDocument()
+  })
+
+  it('keeps readiness and trajectories as stacked full-width sections (no sticky rail)', async () => {
+    renderAiGuru()
+
+    await screen.findByText('Role readiness')
+    const readiness = screen.getByText('Role readiness').closest('section')
+    const trajectories = screen.getByText('Skill trajectories').closest('section')
+    expect(readiness).not.toBeNull()
+    expect(trajectories).not.toBeNull()
+
+    // One flat column: both sections are siblings in the same stack.
+    expect(readiness.parentElement).toBe(trajectories.parentElement)
+
+    const hasStickyRail = [...document.querySelectorAll('*')].some((el) =>
+      /(^|\s)sticky(\s|$)|lg:sticky/.test(typeof el.className === 'string' ? el.className : '')
+    )
+    expect(hasStickyRail).toBe(false)
   })
 })

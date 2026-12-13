@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { motion } from 'framer-motion'
 import { Check, Sparkles, ArrowRight, Zap, Loader2, AlertTriangle } from 'lucide-react'
 
 import api from '../../../shared/api/api'
@@ -70,11 +69,7 @@ export default function UpgradePage() {
         <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
 
         {/* Hero Section */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="text-center max-w-2xl mx-auto mb-12"
-        >
+        <div>
           <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-overline uppercase text-primary mb-4 shadow-soft-xs">
             <Zap className="w-3.5 h-3.5" />
             Pricing & Quotas
@@ -86,11 +81,11 @@ export default function UpgradePage() {
             Credits pay for full mock interviews and generated learning paths. Both plans use the same
             per-action costs — the plan only changes how many credits you get each week.
           </p>
-          <p className="mt-4 inline-flex items-center gap-2 rounded-pill border border-amber-200 bg-amber-50 px-3 py-1 text-caption font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+          <p className="mt-4 inline-flex items-center gap-2 rounded-pill border border-warning/25 bg-warning/10 px-3 py-1 text-caption font-semibold text-warning-ink">
             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
             Demo build — switching plans is instant and takes no payment. No card details are collected.
           </p>
-        </motion.div>
+        </div>
 
         {/* Loading Skeleton */}
         {loading ? (
@@ -102,7 +97,7 @@ export default function UpgradePage() {
         ) : loadError ? (
           <div
             role="alert"
-            className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
+            className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink sm:flex-row sm:items-start sm:justify-between"
           >
             <span className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -124,12 +119,7 @@ export default function UpgradePage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
             
             {/* FREE TIER CARD */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05 }}
-              className={`relative flex flex-col surface-card p-6 ${!balance?.is_premium ? '' : 'opacity-75'}`}
-            >
+            <div className={`relative flex flex-col surface-card p-6 ${!balance?.is_premium ? '' : 'opacity-75'}`}>
               {!balance?.is_premium && (
                 <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-surface-sunken text-ink-muted rounded-pill">
                   Current Plan
@@ -138,9 +128,9 @@ export default function UpgradePage() {
               <div className="mb-5">
                 <span className="eyebrow">Basic Tier</span>
                 <h3 className="text-title-lg text-ink mt-1">Free Student</h3>
-                <div className="flex items-baseline gap-1 mt-3">
-                  <span className="text-display-lg text-ink">$0</span>
-                  <span className="text-caption text-ink-subtle font-semibold">/ month</span>
+                <div className="flex items-baseline gap-1.5 mt-3">
+                  <span className="text-display-lg text-ink">60</span>
+                  <span className="text-caption text-ink-subtle font-semibold">credits / week</span>
                 </div>
               </div>
 
@@ -150,7 +140,7 @@ export default function UpgradePage() {
                 </div>
                 {[
                   { text: '60 weekly practice credits' },
-                  { text: '10 credits per 10-question mock interview' },
+                  { text: '10 credits per live mock interview' },
                   { text: '10 credits per generated learning path' },
                   { text: '5 credits to refresh recommendations inside the cooldown' },
                   { text: 'Resume parsing and ATS scorecard at no credit cost' },
@@ -181,26 +171,18 @@ export default function UpgradePage() {
                   <span>Current Active Plan</span>
                 </button>
               )}
-            </motion.div>
+            </div>
 
             {/* PRO TIER CARD — premium dark price card (intentional white text) */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
+            <div
               className={`relative flex flex-col rounded-panel p-6 border bg-primary-800 text-white shadow-soft-lg overflow-hidden ${
                 balance?.is_premium ? 'border-primary-400' : 'border-primary-700'
               }`}
             >
               {balance?.is_premium && (
-                <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-primary-700 text-white rounded-pill animate-pulse">
+                <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-primary-700 text-white rounded-pill">
                   Current Plan
                 </div>
-              )}
-              
-              {/* Premium Glow effect */}
-              {balance?.is_premium && (
-                <div className="absolute top-0 right-0 w-24 h-24 bg-primary-500/10 rounded-pill blur-2xl -z-10" />
               )}
               
               <div className="mb-5">
@@ -209,9 +191,9 @@ export default function UpgradePage() {
                   <Sparkles className="w-3.5 h-3.5 text-warning" />
                 </div>
                 <h3 className="text-title-lg mt-1">Practice Pro</h3>
-                <div className="flex items-baseline gap-1 mt-3">
-                  <span className="text-display-lg">Pro</span>
-                  <span className="text-caption text-white/60 font-semibold">/ demo toggle</span>
+                <div className="flex items-baseline gap-1.5 mt-3">
+                  <span className="text-display-lg">300</span>
+                  <span className="text-caption text-white/60 font-semibold">credits / week</span>
                 </div>
               </div>
 
@@ -250,7 +232,7 @@ export default function UpgradePage() {
                   <span>Activate Pro (demo)</span>
                 </button>
               )}
-            </motion.div>
+            </div>
 
           </div>
         )}

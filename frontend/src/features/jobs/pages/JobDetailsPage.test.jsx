@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -412,5 +412,52 @@ describe('JobDetailsPage — apply failure paths', () => {
       screen.queryByRole('button', { name: /apply for this position/i })
     ).not.toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('JobDetailsPage — practice-interview bridge', () => {
+  function ShowJobParam() {
+    const [params] = useSearchParams()
+    return <div data-testid="job-param">{params.get('job') ?? 'none'}</div>
+  }
+
+  it('links a student into the live lobby with this job as the suggestion source', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/job/5']}>
+        <Routes>
+          <Route path="/job/:jobId" element={<JobDetailsPage />} />
+          <Route path="/dashboard/interview" element={<ShowJobParam />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /practice interview for this role/i })
+    )
+
+    // The bridge carries the job id so the lobby's problem hint is role-aware.
+    expect(await screen.findByTestId('job-param')).toHaveTextContent('5')
+  })
+
+  it('hides the bridge from signed-out visitors', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    await screen.findByText('Backend Developer')
+    expect(
+      screen.queryByRole('button', { name: /practice interview for this role/i })
+    ).not.toBeInTheDocument()
   })
 })

@@ -8,8 +8,8 @@ export default function SkillsSection({ skills }) {
   return (
     <section id="skills" className="surface-card p-8">
       <div className="flex items-center gap-3 mb-2">
-        <div className="w-8 h-8 bg-purple-100 dark:bg-purple-500/15 rounded-pill flex items-center justify-center">
-          <Code className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+        <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
+          <Code className="w-5 h-5 text-primary-600 dark:text-primary-400" />
         </div>
         <h3 className="app-section-title">Skills & Tech Stack</h3>
       </div>

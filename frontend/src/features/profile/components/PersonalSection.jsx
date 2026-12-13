@@ -11,8 +11,8 @@ export default function PersonalSection({ profile, editing, onChange }) {
   return (
     <section id="personal" className="surface-card p-8">
       <div className="flex items-center gap-3 mb-6">
-        <div className="w-8 h-8 bg-blue-100 dark:bg-blue-500/15 rounded-pill flex items-center justify-center">
-          <User className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+        <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
+          <User className="w-5 h-5 text-primary-600 dark:text-primary-400" />
         </div>
         <h3 className="app-section-title">Personal Information</h3>
       </div>

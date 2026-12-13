@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion'
 import { AlertTriangle, Award, CheckCircle, Sparkles } from 'lucide-react'
 
 const BREAKDOWN_LABELS = {
@@ -28,7 +27,7 @@ export default function ScorecardSection({
   return (
     <>
       {error && !scorecard && !loading && (
-        <div role="alert" className="mb-8 flex flex-col gap-3 rounded-card border border-amber-200 bg-amber-50 p-4 text-caption text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 sm:flex-row sm:items-center sm:justify-between">
+        <div role="alert" className="mb-8 flex flex-col gap-3 rounded-card border border-warning/25 bg-warning/10 p-4 text-caption text-warning-ink sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
@@ -44,8 +43,8 @@ export default function ScorecardSection({
       )}
 
       {scorecard && (
-        <div className="mb-8 p-6 rounded-panel border border-hairline bg-surface-sunken shadow-soft-xs">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline">
+        <div className="mb-8 p-6 rounded-panel border border-hairline">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline min-w-0">
             <div>
               <h4 className="text-title text-ink flex items-center gap-2">
                 <Award className="w-5 h-5 text-warning" />
@@ -53,14 +52,16 @@ export default function ScorecardSection({
               </h4>
               <p className="text-caption text-ink-muted mt-1">Rule-based deterministic keyword & format optimizer</p>
             </div>
-            {/* Selector */}
-            <div className="flex items-center gap-2">
-              <label htmlFor="scoring-mode" className="app-label">Scoring Mode:</label>
+            {/* Selector. The option labels are long job titles, so the select
+                must not size itself to its widest option — that is what made
+                the whole profile page scroll sideways. */}
+            <div className="flex min-w-0 items-center gap-2">
+              <label htmlFor="scoring-mode" className="app-label shrink-0">Scoring Mode:</label>
               <select
                 id="scoring-mode"
                 value={selectedJobId}
                 onChange={(e) => onSelectJob(e.target.value)}
-                className="app-input w-auto pr-8"
+                className="app-input w-auto min-w-0 max-w-[22rem] pr-8"
               >
                 <option value="">General Scan (Market Demand)</option>
                 {recommendations.map((rec) => (
@@ -74,10 +75,9 @@ export default function ScorecardSection({
 
           {loading ? (
             <div className="flex items-center justify-center py-12">
-              <motion.div
-                animate={{ rotate: 360 }}
-                transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
-                className="w-8 h-8 border-3 border-primary-500 border-t-transparent rounded-pill"
+              <div
+                className="w-8 h-8 border-3 border-primary-500 border-t-transparent rounded-pill animate-spin"
+                aria-hidden="true"
               />
             </div>
           ) : (
@@ -94,17 +94,15 @@ export default function ScorecardSection({
                       className="stroke-hairline-strong fill-none"
                       strokeWidth="10"
                     />
-                    <motion.circle
+                    <circle
                       cx="72"
                       cy="72"
                       r="56"
-                      className="fill-none"
+                      className="fill-none transition-[stroke-dashoffset] duration-700 motion-reduce:transition-none"
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={2 * Math.PI * 56}
-                      initial={{ strokeDashoffset: 2 * Math.PI * 56 }}
-                      animate={{ strokeDashoffset: 2 * Math.PI * 56 - (scorecard.total / 100) * 2 * Math.PI * 56 }}
-                      transition={{ duration: 1 }}
+                      strokeDashoffset={2 * Math.PI * 56 - (scorecard.total / 100) * 2 * Math.PI * 56}
                       style={{ stroke: scoreColor(scorecard.total) }}
                     />
                   </svg>
@@ -164,14 +162,14 @@ export default function ScorecardSection({
                             key={`sugg-${sugg.slice(0, 30)}-${idx}`}
                             className={`flex items-start gap-2 p-2 rounded-card text-caption ${
                               isPositive
-                                ? 'bg-emerald-50/50 text-emerald-800 border border-emerald-100/50 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                                : 'bg-amber-50/50 text-amber-800 border border-amber-100/50 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
+                                ? 'bg-success/10 text-success-ink border border-success/25'
+                                : 'bg-warning/10 text-warning-ink border border-warning/25'
                             }`}
                           >
                             {isPositive ? (
-                              <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" />
+                              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0 mt-0.5" />
                             ) : (
-                              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                              <AlertTriangle className="w-4 h-4 text-warning-ink flex-shrink-0 mt-0.5" />
                             )}
                             <span className="leading-tight">{sugg}</span>
                           </div>

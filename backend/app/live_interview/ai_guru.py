@@ -34,7 +34,7 @@ Generate an updated, cumulative candidate profile JSON. It MUST merge previous k
 
 Strictest Rules for JSON Output:
 1. Return ONLY valid JSON. No markdown boxes, no backticks (```json ... ```), no introductory or concluding text.
-2. In 'summary', write a high-level living model of the candidate that captures their actual persona: how they explain technical concepts (conceptual vs. system design), how they handle time pressure, their communication strengths, and how their style shifts under probing.
+2. In 'summary', write a high-level behavioural profile of the candidate that captures their actual persona: how they explain technical concepts (conceptual vs. system design), how they handle time pressure, their communication strengths, and how their style shifts under probing.
 3. In 'strengths', list 3-5 bulleted technical and behavioral strengths.
 4. In 'weaknesses', list 3-5 technical gaps or behavioral habits needing improvement (e.g. struggles under time pressure, lacks examples in code design).
 5. In 'answer_patterns', perform an in-depth behavioral analysis focusing on:

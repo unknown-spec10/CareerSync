@@ -38,7 +38,6 @@ export default function Hero() {
       {/* Hairline grid + ambient light — static, low contrast. */}
       <div className="pointer-events-none absolute inset-0 z-0 bg-grid-hairline opacity-70" />
       <div className="pointer-events-none absolute -top-56 left-1/2 z-0 h-[640px] w-[900px] -translate-x-1/2 hero-glow-primary" />
-      <div className="pointer-events-none absolute -right-24 top-44 z-0 h-[520px] w-[520px] hero-glow-accent" />
 
       {/* --- HERO SECTION --- */}
       <section className="landing-shell relative z-10 grid grid-cols-1 items-center gap-14 pb-16 pt-14 sm:pt-20 lg:grid-cols-12 lg:gap-10 lg:pb-24 lg:pt-28">
@@ -52,7 +51,7 @@ export default function Hero() {
 
           <h1 className="font-display text-display-2xl text-balance text-ink transition-colors">
             Your Professional Journey,{' '}
-            <span className="bg-gradient-to-r from-primary-700 via-primary-600 to-indigo-600 bg-clip-text text-transparent dark:from-primary-300 dark:via-primary-400 dark:to-indigo-300">
+            <span className="text-primary-700 dark:text-primary-300">
               Precisely Synchronized.
             </span>
           </h1>
@@ -83,8 +82,6 @@ export default function Hero() {
           className="app-reveal relative mx-auto w-full max-w-sm lg:col-span-5 lg:ml-auto lg:mr-0"
           style={{ '--reveal-delay': '120ms' }}
         >
-          <div className="absolute inset-0 rounded-hero bg-gradient-to-br from-primary-500/15 via-transparent to-indigo-500/15 blur-2xl" />
-
           <div className="relative select-none rounded-hero border border-hairline bg-surface-raised p-5 shadow-soft-lg">
             {/* Career Match Engine header */}
             <div className="flex items-center justify-between border-b border-hairline pb-3.5">
@@ -97,7 +94,7 @@ export default function Hero() {
                   <p className="mt-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-ink-subtle">Illustrative preview</p>
                 </div>
               </div>
-              <span className="rounded-pill border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400">
+              <span className="rounded-pill border border-success/25 bg-success/10 px-2 py-0.5 text-[10px] font-bold text-success-ink">
                 96% Match
               </span>
             </div>
@@ -134,7 +131,7 @@ export default function Hero() {
 
             {/* Verified badge */}
             <div className="absolute -right-3 -top-3 flex rotate-3 items-center gap-1.5 rounded-card border border-hairline bg-surface-overlay p-2.5 shadow-soft">
-              <CheckCircle className="h-4 w-4 text-emerald-500" />
+              <CheckCircle className="h-4 w-4 text-success-ink" />
               <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-ink-muted">Resume Verified</span>
             </div>
           </div>
@@ -155,7 +152,7 @@ export default function Hero() {
           <Reveal className="md:col-span-2" delay={0.05}>
             <div className="surface-card surface-card-interactive group relative flex h-full min-h-[300px] flex-col justify-between overflow-hidden p-7">
               <div className="z-10 max-w-md space-y-4">
-                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-indigo-600 dark:text-indigo-400">
+                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-primary-600 dark:text-primary-400">
                   <Brain className="h-5 w-5" />
                 </div>
                 <h3 className="font-display text-title-lg text-ink">Deep Semantic Skills Mapping</h3>
@@ -190,7 +187,6 @@ export default function Hero() {
           {/* Card 2: Technical Interview Ready */}
           <Reveal delay={0.1}>
             <div className="relative flex h-full min-h-[300px] flex-col justify-between overflow-hidden rounded-panel border border-primary-700/40 bg-primary-800 p-7 text-white shadow-soft-sm">
-              <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-pill bg-primary-500/20 blur-3xl" />
               <div className="relative space-y-4">
                 <div className="inline-flex rounded-card border border-primary-600/50 bg-primary-900/70 p-3 text-primary-100">
                   <Shield className="h-5 w-5" />
@@ -214,7 +210,7 @@ export default function Hero() {
           <Reveal delay={0.05}>
             <div className="surface-card surface-card-interactive flex h-full min-h-[260px] flex-col justify-between p-7">
               <div className="space-y-4">
-                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-emerald-600 dark:text-emerald-400">
+                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-primary-600 dark:text-primary-400">
                   <Compass className="h-5 w-5" />
                 </div>
                 <h3 className="font-display text-title-lg text-ink">Dynamic Learning Paths</h3>
@@ -229,7 +225,7 @@ export default function Hero() {
           <Reveal className="md:col-span-2" delay={0.1}>
             <div className="surface-card surface-card-interactive flex h-full min-h-[260px] flex-col items-center justify-between gap-6 p-7 sm:flex-row">
               <div className="max-w-md space-y-4">
-                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-amber-600 dark:text-amber-400">
+                <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-primary-600 dark:text-primary-400">
                   <Target className="h-5 w-5" />
                 </div>
                 <h3 className="font-display text-title-lg text-ink">Portfolio Optimization</h3>
@@ -302,7 +298,7 @@ export default function Hero() {
                   </p>
                   <p className="text-caption font-medium text-ink-subtle">The default account in this demo.</p>
                   <ul className="space-y-2.5 pt-2 text-caption font-medium text-ink-muted">
-                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5–15 credits by question count (default 10)</li>
+                    <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 10 credits — a live mock interview</li>
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 10 credits — a learning path</li>
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5 credits — refreshing recommendations inside the cooldown</li>
                   </ul>
@@ -316,7 +312,6 @@ export default function Hero() {
             {/* Pro Tier (demo) */}
             <Reveal delay={0.06}>
               <div className="relative flex h-full min-h-[350px] flex-col justify-between overflow-hidden rounded-panel border border-primary-700/40 bg-primary-800 p-7 text-white shadow-soft-lg">
-                <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-pill bg-primary-500/20 blur-3xl" />
                 <div className="relative space-y-4">
                   <span className="inline-block rounded-pill border border-primary-600/50 bg-primary-900/70 px-3 py-1 text-overline text-primary-100">Pro (demo)</span>
                   <p className="font-display text-4xl font-extrabold leading-none tracking-tight">
@@ -345,10 +340,7 @@ export default function Hero() {
       {/* --- CTA BOTTOM BANNER --- */}
       <section className="landing-shell relative z-10 py-section">
         <Reveal>
-          <div className="relative overflow-hidden rounded-hero border border-primary-700/30 bg-gradient-to-br from-primary-800 via-primary-700 to-indigo-800 px-6 py-12 text-center shadow-soft-xl sm:px-12 sm:py-14 dark:from-primary-900 dark:via-primary-800 dark:to-indigo-900">
-            <div className="pointer-events-none absolute -left-24 -top-28 h-72 w-72 rounded-pill bg-primary-400/20 blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-32 -right-20 h-80 w-80 rounded-pill bg-indigo-400/15 blur-3xl" />
-
+          <div className="relative overflow-hidden rounded-hero border border-primary-700/30 bg-primary-800 px-6 py-12 text-center shadow-soft-xl sm:px-12 sm:py-14 dark:bg-primary-900">
             <div className="relative space-y-6">
               <h2 className="font-display text-display-xl text-balance text-white">
                 Start Your Transition Today

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
-import { BookOpen, ExternalLink, Video, Target, Check, AlertTriangle } from 'lucide-react'
+import { BookOpen, ExternalLink, Video, Target, Check, AlertTriangle, ArrowLeft, ArrowRight } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
@@ -101,7 +101,7 @@ const LearningPathPage = () => {
       <div className="min-h-screen bg-canvas flex items-center justify-center px-4 text-ink font-body">
         <div
           role="alert"
-          className="w-full max-w-md rounded-panel border border-red-200 bg-red-50 p-6 text-red-700 shadow-soft-sm dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+          className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm"
         >
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
@@ -126,15 +126,6 @@ const LearningPathPage = () => {
       </div>
     )
   }
-
-  const colors = [
-    { circle: 'bg-purple-500', text: 'text-purple-700' },
-    { circle: 'bg-blue-500', text: 'text-blue-700' },
-    { circle: 'bg-teal-500', text: 'text-teal-700' },
-    { circle: 'bg-pink-500', text: 'text-pink-700' },
-    { circle: 'bg-red-500', text: 'text-red-700' },
-    { circle: 'bg-amber-500', text: 'text-amber-700' }
-  ]
 
   // A paid path can still be a template when AI generation was unavailable.
   // The backend reports that through `generation_source`; an absent field
@@ -168,7 +159,9 @@ const LearningPathPage = () => {
       return [{
         type: 'milestone',
         week: entry.week || `Week ${index + 1}`,
-        title: entry.skill_focus || entry.action || `Week ${index + 1}`,
+        // `title` is the short label the generator writes for the stage card;
+        // older paid paths predate it, so fall back to the sentence field.
+        title: entry.title || entry.skill_focus || entry.action || `Week ${index + 1}`,
         description: entry.action || '',
         whyRecommended: entry.why_recommended || '',
         whatItAchieves: entry.what_it_achieves || ''
@@ -247,9 +240,10 @@ const LearningPathPage = () => {
         <div className="mb-12">
           <button type="button"
             onClick={() => navigate(-1)}
-            className="text-ink-muted hover:text-ink mb-4 flex items-center text-caption font-medium transition-colors"
+            className="mb-4 flex items-center gap-1.5 text-caption font-medium text-ink-muted transition-colors hover:text-ink"
           >
-            ← Go Back
+            <ArrowLeft size={14} aria-hidden="true" />
+            Go Back
           </button>
           <p className="eyebrow mb-2">Learning</p>
           <h1 className="app-page-title flex items-center gap-3 mb-2">
@@ -279,10 +273,13 @@ const LearningPathPage = () => {
         )}
 
         {/* Main Learning Pathway */}
-        <div className="surface-card p-8 md:p-12 mb-12">
-          <h2 className="app-section-title mb-12 text-center">
+        <div className="surface-card p-6 md:p-10 mb-12">
+          <h2 className="app-section-title mb-2">
             {isTemplateFallback ? 'Learning Journey' : 'Your Personalized Learning Journey'}
           </h2>
+          <p className="app-page-subtitle mb-10">
+            Work through the steps in order — each one builds on the previous one.
+          </p>
           {Array.isArray(learningPath?.recommended_courses) &&
             learningPath.recommended_courses.length === 0 && (
               <p
@@ -293,153 +290,121 @@ const LearningPathPage = () => {
               </p>
             )}
 
-          <div className="relative">
-            {/* SVG for connecting lines */}
-            <svg className="absolute inset-0 w-full h-full" style={{ pointerEvents: 'none' }}>
-              <defs>
-                <marker id="arrowhead" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
-                  <polygon points="0 0, 10 3, 0 6" className="fill-hairline-strong" />
-                </marker>
-              </defs>
-              {/* Connecting paths between items */}
-              {allItems.length > 1 && (
-                <>
-                  {/* Top row connections */}
-                  {allItems.length > 1 && (
-                    <line x1="25%" y1="200" x2="75%" y2="200" className="stroke-hairline-strong" strokeWidth="3" markerEnd="url(#arrowhead)" />
-                  )}
-                  {/* Middle connections */}
-                  {allItems.length > 3 && (
-                    <>
-                      <line x1="75%" y1="200" x2="75%" y2="400" className="stroke-hairline-strong" strokeWidth="3" markerEnd="url(#arrowhead)" />
-                      <line x1="75%" y1="400" x2="25%" y2="400" className="stroke-hairline-strong" strokeWidth="3" markerEnd="url(#arrowhead)" />
-                    </>
-                  )}
-                  {/* Bottom connections */}
-                  {allItems.length > 5 && (
-                    <>
-                      <line x1="25%" y1="400" x2="25%" y2="600" className="stroke-hairline-strong" strokeWidth="3" markerEnd="url(#arrowhead)" />
-                      <line x1="25%" y1="600" x2="75%" y2="600" className="stroke-hairline-strong" strokeWidth="3" markerEnd="url(#arrowhead)" />
-                    </>
-                  )}
-                </>
-              )}
-            </svg>
+          {displayItems.length > 0 ? (
+            <ol className="flex flex-col">
+              {displayItems.map((item, idx) => {
+                const isLast = idx === displayItems.length - 1
+                const kindLabel = item.type === 'milestone'
+                  ? (item.week || 'Milestone')
+                  : item.type === 'course' ? 'Learn' : item.type === 'project' ? 'Build' : item.type === 'practice' ? 'Practice' : 'Review'
 
-            {/* Items Grid */}
-            {displayItems.length > 0 ? (
-              <div className="relative z-10 grid grid-cols-3 gap-12" style={{ minHeight: displayItems.length > 3 ? '700px' : '300px' }}>
-                {displayItems.map((item, idx) => {
-                  const colorScheme = colors[idx % colors.length]
-                  const row = Math.floor(idx / 3)
+                return (
+                  <li key={idx} className="relative flex gap-4 md:gap-6">
+                    {!isLast && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0 left-5 top-12 w-px bg-hairline md:left-6"
+                      />
+                    )}
+                    <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-pill bg-primary-600 text-caption font-bold tabular-nums text-white md:h-12 md:w-12 dark:bg-primary-500">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <div className={`min-w-0 flex-1 ${isLast ? '' : 'pb-10'}`}>
+                      <p className="eyebrow mb-1">{kindLabel}</p>
+                      <h4 className="text-title text-ink">
+                        {item.title}
+                      </h4>
+                      {item.description && (
+                        <p className="mt-1 text-caption leading-relaxed text-ink-muted">
+                          {item.description}
+                        </p>
+                      )}
+                      {item.whyRecommended && (
+                        <p className="mt-3 rounded-card border border-hairline bg-surface-sunken px-3 py-2 text-caption text-ink-muted">
+                          <span className="font-semibold text-ink">Why recommended: </span>
+                          {item.whyRecommended}
+                        </p>
+                      )}
+                      {item.whatItAchieves && (
+                        <p className="mt-2 rounded-card border border-hairline bg-surface-sunken px-3 py-2 text-caption text-ink-muted">
+                          <span className="font-semibold text-ink">What it achieves: </span>
+                          {item.whatItAchieves}
+                        </p>
+                      )}
 
-                  return (
-                    <div key={idx} className={`flex flex-col items-center ${row > 0 ? 'mt-32' : ''}`}>
-                      <div className={`${colorScheme.circle} text-white rounded-pill w-20 h-20 flex items-center justify-center text-title-lg font-bold mb-4 shadow-soft-sm`}>
-                        {String(idx + 1).padStart(2, '0')}
-                      </div>
-
-                      <div className="rounded-card border border-hairline bg-surface-sunken p-6 text-center max-w-xs w-full">
-                        <h3 className={`${colorScheme.text} font-bold text-overline uppercase tracking-wide mb-2`}>
-                          {item.type === 'milestone'
-                            ? (item.week || 'Milestone')
-                            : item.type === 'course' ? 'Learn' : item.type === 'project' ? 'Build' : item.type === 'practice' ? 'Practice' : 'Review'}
-                        </h3>
-                        <h4 className="text-ink font-bold text-body mb-2 line-clamp-2">
-                          {item.title}
-                        </h4>
-                        {item.description && (
-                          <p className={`text-ink-muted text-caption mb-4 ${item.type === 'milestone' ? '' : 'line-clamp-2'}`}>
-                            {item.description}
-                          </p>
-                        )}
-                        {item.whyRecommended && (
-                          <p className="mb-4 rounded-card border border-hairline bg-surface-raised px-3 py-2 text-left text-caption text-ink-muted">
-                            <span className="font-semibold text-ink">Why recommended: </span>
-                            {item.whyRecommended}
-                          </p>
-                        )}
-                        {item.whatItAchieves && (
-                          <p className="mb-4 rounded-card border border-hairline bg-surface-raised px-3 py-2 text-left text-caption text-ink-muted">
-                            <span className="font-semibold text-ink">What it achieves: </span>
-                            {item.whatItAchieves}
-                          </p>
-                        )}
-
-                        {/* YouTube Player or Thumbnail Preview */}
-                        {item.type === 'course' && item.video_id && (
-                          <div className="mb-4">
-                            <button
-                              type="button"
-                              aria-label={`Play ${item.title}`}
-                              className="relative group/thumb cursor-pointer overflow-hidden rounded-card border border-hairline shadow-soft-xs block w-full"
-                              onClick={() => setActiveLightboxVideo(item)}
-                            >
-                              {(item.thumbnail_url || item.thumbnail) ? (
-                                <img
-                                  src={item.thumbnail_url || item.thumbnail}
-                                  alt={item.title}
-                                  loading="lazy"
-                                  decoding="async"
-                                  width="480"
-                                  height="360"
-                                  className="w-full h-40 object-cover group-hover/thumb:scale-105 transition-transform duration-300"
-                                />
-                              ) : (
-                                <div
-                                  aria-hidden="true"
-                                  className="flex h-40 w-full items-center justify-center bg-gradient-to-br from-surface-sunken via-surface-raised to-surface-sunken text-ink-subtle"
-                                >
-                                  <Video size={40} />
-                                </div>
-                              )}
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 group-hover/thumb:bg-black/50 transition-colors">
-                                <div className="bg-surface-overlay text-primary-600 dark:text-primary-400 rounded-pill p-3 shadow-soft group-hover/thumb:scale-110 transition-transform">
-                                  <Video size={24} className="fill-current" aria-hidden="true" />
-                                </div>
-                              </div>
-                            </button>
-                          </div>
-                        )}
-
-                        {item.type === 'milestone' ? null : item.type === 'course' ? (
-                          item.video_id ? (
-                            <button
-                              type="button"
-                              onClick={() => setActiveLightboxVideo(item)}
-                              className={`inline-flex items-center px-4 py-2 ${colorScheme.circle} text-white rounded-card text-caption font-medium hover:shadow-soft transition-all w-full justify-center`}
-                            >
-                              Play Video
-                              <Video size={14} className="ml-2" aria-hidden="true" />
-                            </button>
-                          ) : null
-                        ) : item.url ? (
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`inline-flex items-center px-4 py-2 ${colorScheme.circle} text-white rounded-card text-caption font-medium hover:shadow-soft transition-shadow w-full justify-center`}
+                      {/* YouTube Player or Thumbnail Preview */}
+                      {item.type === 'course' && item.video_id && (
+                        <div className="mt-4 max-w-md">
+                          <button
+                            type="button"
+                            aria-label={`Play ${item.title}`}
+                            className="relative group/thumb block w-full cursor-pointer overflow-hidden rounded-card border border-hairline shadow-soft-xs"
+                            onClick={() => setActiveLightboxVideo(item)}
                           >
-                            {item.type === 'project' ? 'View Project' : 'Solve Problem'}
-                            <ExternalLink size={14} className="ml-2" aria-hidden="true" />
-                          </a>
-                        ) : null}
-                      </div>
+                            {(item.thumbnail_url || item.thumbnail) ? (
+                              <img
+                                src={item.thumbnail_url || item.thumbnail}
+                                alt={item.title}
+                                loading="lazy"
+                                decoding="async"
+                                width="480"
+                                height="360"
+                                className="h-40 w-full object-cover transition-transform duration-300 group-hover/thumb:scale-105"
+                              />
+                            ) : (
+                              <div
+                                aria-hidden="true"
+                                className="flex h-40 w-full items-center justify-center bg-gradient-to-br from-surface-sunken via-surface-raised to-surface-sunken text-ink-subtle"
+                              >
+                                <Video size={40} />
+                              </div>
+                            )}
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/40 transition-colors group-hover/thumb:bg-black/50">
+                              <div className="rounded-pill bg-surface-overlay p-3 text-primary-600 shadow-soft transition-transform group-hover/thumb:scale-110 dark:text-primary-400">
+                                <Video size={24} className="fill-current" aria-hidden="true" />
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+                      )}
+
+                      {item.type === 'milestone' ? null : item.type === 'course' ? (
+                        item.video_id ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveLightboxVideo(item)}
+                            className="app-btn-secondary app-btn-sm mt-4 inline-flex items-center gap-2"
+                          >
+                            Play Video
+                            <Video size={14} aria-hidden="true" />
+                          </button>
+                        ) : null
+                      ) : item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="app-btn-secondary app-btn-sm mt-4 inline-flex items-center gap-2"
+                        >
+                          {item.type === 'project' ? 'View Project' : 'Solve Problem'}
+                          <ExternalLink size={14} aria-hidden="true" />
+                        </a>
+                      ) : null}
                     </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="relative z-10 rounded-panel border border-dashed border-hairline-strong bg-surface-sunken px-6 py-16 text-center">
-                <BookOpen className="mx-auto mb-4 text-ink-subtle" size={32} />
-                <h3 className="text-title text-ink mb-2">Your learning path is ready</h3>
-                <p className="mx-auto max-w-2xl text-body text-ink-muted">
-                  The path was generated, but no course, project, or practice items were returned yet.
-                  Use the focus areas below to continue manually.
-                </p>
-              </div>
-            )}
-          </div>
+                  </li>
+                )
+              })}
+            </ol>
+          ) : (
+            <div className="rounded-panel border border-dashed border-hairline-strong bg-surface-sunken px-6 py-16 text-center">
+              <BookOpen className="mx-auto mb-4 text-ink-subtle" size={32} />
+              <h3 className="text-title text-ink mb-2">Your learning path is ready</h3>
+              <p className="mx-auto max-w-2xl text-body text-ink-muted">
+                The path was generated, but no course, project, or practice items were returned yet.
+                Use the focus areas below to continue manually.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Focus Areas */}
@@ -462,23 +427,26 @@ const LearningPathPage = () => {
 
         {/* Progress Tips */}
         <div className="rounded-panel border border-success/20 bg-success/10 p-8">
-          <h3 className="text-title text-ink mb-4">📚 Learning Tips</h3>
+          <h3 className="mb-4 flex items-center gap-2 text-title text-ink">
+            <BookOpen size={20} className="text-success-ink" aria-hidden="true" />
+            Learning Tips
+          </h3>
           <ul className="space-y-3 text-body text-ink-muted">
             <li className="flex items-start">
-              <span className="text-success font-bold mr-3">→</span>
+              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
               <span>Follow the pathway in order. Each step builds on the previous one</span>
             </li>
             <li className="flex items-start">
-              <span className="text-success font-bold mr-3">→</span>
+              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
               <span>Complete courses first, then build projects to apply what you've learned</span>
             </li>
             <li className="flex items-start">
-              <span className="text-success font-bold mr-3">→</span>
+              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
               <span>Use practice problems to test your knowledge and identify weak areas</span>
             </li>
             {!hasGeneratedStages && (
               <li className="flex items-start">
-                <span className="text-success font-bold mr-3">→</span>
+                <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
                 <span>Spend 2-4 weeks on each module before moving to the next</span>
               </li>
             )}

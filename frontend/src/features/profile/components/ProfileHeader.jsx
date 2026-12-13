@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { motion } from 'framer-motion'
 import { AlertTriangle, Camera, Edit2, Trash2, Upload, User } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -173,15 +172,14 @@ export default function ProfileHeader({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap gap-3 mt-6">
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
+          <button
+            type="button"
             onClick={onToggleEdit}
             className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
           >
             <Edit2 className="h-4 w-4 shrink-0" />
             {editing ? 'Cancel' : 'Edit Profile'}
-          </motion.button>
+          </button>
           <label
             role="button"
             tabIndex={0}
@@ -201,15 +199,15 @@ export default function ProfileHeader({
             />
           </label>
           {editing && (
-            <motion.button
-              whileHover={{ scale: 1.02 }}
+            <button
+              type="button"
               onClick={onSaveProfile}
               disabled={savingProfile}
               aria-busy={savingProfile}
               className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
             >
               Save Changes
-            </motion.button>
+            </button>
           )}
         </div>
 
@@ -220,7 +218,7 @@ export default function ProfileHeader({
             role={statusType === 'error' ? 'alert' : 'status'}
             className={`mt-4 flex items-start gap-2 rounded-card border px-3 py-2 text-caption ${
               statusType === 'error'
-                ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+                ? 'border-error/25 bg-error/10 text-error-ink'
                 : 'border-hairline bg-surface-sunken text-ink-muted'
             }`}
           >

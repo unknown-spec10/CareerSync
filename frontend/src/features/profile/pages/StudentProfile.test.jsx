@@ -149,20 +149,6 @@ describe('StudentProfile', () => {
     expect(api.get).toHaveBeenCalledWith('/api/student/profile')
   })
 
-  it('quotes only real credit prices instead of inventing deep-analysis counts', async () => {
-    renderPage()
-
-    // The interview cost depends on question count, so the price line names the
-    // 10-question reference price and states the real 5–15 range.
-    expect(
-      await screen.findByText(
-        '10 credits per 10-question mock interview (5–15 by question count) · 10 credits per learning path'
-      )
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/deep career analyses/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Tokens remaining/i)).not.toBeInTheDocument()
-  })
-
   it('shows a rejected header upload inline instead of silently swallowing it', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
@@ -252,22 +238,21 @@ describe('StudentProfile', () => {
     expect(await screen.findByTitle('Resume Preview')).toBeInTheDocument()
   })
 
-  it('reads identity and credits from the shared cache instead of fetching its own copies', async () => {
-    // First visit populates the shared `user`/`credits` entries the layout owns.
+  it('reads identity from the shared cache and never fetches credits itself', async () => {
+    // The shell owns both the identity and the wallet; the profile is a
+    // composition surface and must not become a second read path for either.
     const first = renderPage()
     expect(await screen.findByDisplayValue('Ada Lovelace')).toBeInTheDocument()
-    expect(screen.getByText('42')).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/auth/me')
-    expect(api.get).toHaveBeenCalledWith('/api/credits/balance')
+    expect(api.get).not.toHaveBeenCalledWith('/api/credits/balance')
     first.unmount()
 
     api.get.mockClear()
     renderPage()
 
     // A warm entry is rendered in place: mounting this page is not a second
-    // request path for either key.
+    // request path for the key.
     expect(await screen.findByDisplayValue('Ada Lovelace')).toBeInTheDocument()
-    expect(screen.getByText('42')).toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalledWith('/api/auth/me')
     expect(api.get).not.toHaveBeenCalledWith('/api/credits/balance')
   })
@@ -476,51 +461,6 @@ describe('StudentProfile', () => {
       expect(screen.queryByText('Your profile could not be loaded')).not.toBeInTheDocument()
     })
     expect(screen.queryByText('Identity service offline')).not.toBeInTheDocument()
-  })
-
-  it('treats a 404 wallet read as "no credits yet", not a failed balance', async () => {
-    // The shared loader maps this 404 to null. The profile must render the
-    // onboarding guidance, not the failure banner with a Retry that can only
-    // answer 404 again.
-    creditsQueue = [
-      () =>
-        Promise.reject({
-          response: { status: 404, data: { detail: 'Credit balance not found' } },
-        }),
-    ]
-
-    renderPage()
-
-    expect(
-      await screen.findByText('No credits yet — upload a resume to get started')
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Could not load your credit balance')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
-  })
-
-  it('shows a credits error with a Retry instead of spinning forever', async () => {
-    creditsQueue = [
-      () =>
-        Promise.reject({
-          response: { status: 500, data: { detail: 'Wallet service offline' } },
-        }),
-    ]
-    const user = userEvent.setup()
-
-    renderPage()
-
-    expect(await screen.findByText('Wallet service offline')).toBeInTheDocument()
-    expect(screen.queryByText('Loading credit information...')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /^retry$/i }))
-
-    expect(await screen.findByText('42')).toBeInTheDocument()
-    await waitFor(() => {
-      expect(screen.queryByText('Wallet service offline')).not.toBeInTheDocument()
-    })
-    expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/credits/balance')
-    ).toHaveLength(2)
   })
 
   it('keeps the saved location on screen after Save without a page reload', async () => {

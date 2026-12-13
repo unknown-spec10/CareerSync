@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, User, Sparkles, BookOpen, Briefcase, LogOut,
+  LayoutDashboard, Sparkles, BookOpen, Briefcase, LogOut,
   Menu, X, Bell, Sun, Moon, Coins, ChevronRight, ChevronLeft, Shield,
   ShieldCheck, Users, ClipboardList
 } from 'lucide-react'
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
+import CreditsDrawer from './CreditsDrawer'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
@@ -41,6 +42,7 @@ export default function DashboardLayout({ children }) {
   const [user, setUser] = useState(() => secureStorage.getItem('user'))
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [creditsOpen, setCreditsOpen] = useState(false)
   // Theme lives in one place: the shared hook owns the class, the
   // <meta name="color-scheme"> hint, persistence and cross-tab sync.
   const { theme, toggleTheme } = useTheme()
@@ -62,7 +64,12 @@ export default function DashboardLayout({ children }) {
   // own request. The requests themselves (and what a failure looks like) live
   // in `shared/api/queries.js`, which every consumer of these keys imports.
   const { data: freshUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser)
-  const { data: cachedCredits, refetch: refetchCredits } = useCachedQuery(
+  const {
+    data: cachedCredits,
+    error: creditsError,
+    loading: creditsLoading,
+    refetch: refetchCredits,
+  } = useCachedQuery(
     CACHE_KEYS.credits,
     loadCredits,
     { enabled: isStudent }
@@ -272,33 +279,58 @@ export default function DashboardLayout({ children }) {
     navigate('/login')
   }
 
-  // Get navigation links based on user role
-  const getNavLinks = () => {
+  // Navigation is grouped by what the user is trying to do. Profile is not a
+  // nav destination: it is opened from the user card, which keeps six items in
+  // the sidebar instead of seven — seven did not fit above the wallet on a
+  // laptop height and silently scrolled two links out of sight.
+  const getNavGroups = () => {
     if (!user) return []
 
     switch (user.role) {
       case 'student':
         return [
-          { to: '/student/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-          { to: '/jobs', label: 'Recommended Jobs', icon: Briefcase },
-          { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
-          { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
-          { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
-          { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
-          { to: '/student/profile', label: 'Profile Settings', icon: User }
+          {
+            label: 'Overview',
+            links: [{ to: '/student/dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+          },
+          {
+            label: 'Job search',
+            links: [
+              { to: '/jobs', label: 'Recommended Jobs', icon: Briefcase },
+              { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
+            ],
+          },
+          {
+            label: 'Practice',
+            links: [
+              { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
+              { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
+              { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
+            ],
+          },
         ]
       case 'admin':
         return [
-          { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-          { to: '/admin/users', label: 'Users', icon: Users },
-          { to: '/admin/jobs', label: 'Jobs', icon: ShieldCheck }
+          {
+            label: null,
+            links: [
+              { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { to: '/admin/users', label: 'Users', icon: Users },
+              { to: '/admin/jobs', label: 'Jobs', icon: ShieldCheck },
+            ],
+          },
         ]
       default:
         return []
     }
   }
 
-  const navLinks = getNavLinks()
+  const navGroups = getNavGroups()
+  const isNavLinkActive = (link) => (
+    (location.pathname + location.search) === link.to
+    || (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1]))
+    || (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
+  )
 
   // Dynamic styling variables for credit wallet
   const currentCredits = credits?.current_credits ?? 0
@@ -337,94 +369,130 @@ export default function DashboardLayout({ children }) {
           </button>
         </div>
 
-        {/* User Card */}
-        {user && (
-          <div className={`flex items-center mb-lg bg-surface-sunken rounded-card border border-hairline transition-all duration-300 ${collapsed ? 'justify-center p-2' : 'p-sm'}`}>
-            {user.profile_picture_url ? (
-              <img
-                src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
-                alt="User Avatar"
-                loading="lazy"
-                decoding="async"
-                width="40"
-                height="40"
-                className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
-                {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+        {/* User Card — for students this is the way into Profile settings. */}
+        {user && (() => {
+          const cardClass = `flex items-center mb-md bg-surface-sunken rounded-card border border-hairline transition-colors duration-200 ${collapsed ? 'justify-center p-2' : 'p-sm'}`
+          const cardBody = (
+            <>
+              {user.profile_picture_url ? (
+                <img
+                  src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  width="40"
+                  height="40"
+                  className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
+                  {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+                </div>
+              )}
+              <div className={`min-w-0 transition-all duration-300 overflow-hidden ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-sm'}`}>
+                <p className="font-body text-caption font-semibold text-ink truncate">{user.name || 'Alex Chen'}</p>
+                <p className="text-overline text-ink-subtle truncate">{user.role}</p>
               </div>
-            )}
-            <div className={`min-w-0 transition-all duration-300 overflow-hidden ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-sm'}`}>
-              <p className="font-body text-caption font-semibold text-ink truncate">{user.name || 'Alex Chen'}</p>
-              <p className="text-overline text-ink-subtle truncate">{user.role}</p>
-            </div>
-          </div>
-        )}
+            </>
+          )
+          return user.role === 'student' ? (
+            <Link
+              to="/student/profile"
+              aria-label="Profile settings"
+              title={collapsed ? 'Profile settings' : undefined}
+              className={`${cardClass} hover:border-hairline-strong`}
+            >
+              {cardBody}
+            </Link>
+          ) : (
+            <div className={cardClass}>{cardBody}</div>
+          )
+        })()}
 
-        {/* Navigation links */}
-        <nav className="flex-1 space-y-1 overflow-y-auto no-scrollbar min-h-0">
-          {navLinks.map((link) => {
-            const Icon = link.icon
-            const active = (location.pathname + location.search) === link.to || 
-                           (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1])) ||
-                           (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
-            return (
-              <Link
-                key={link.to}
-                to={link.to}
-                className={`relative group flex items-center py-3 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
-                  active
-                    ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
- : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
-                  {link.label}
-                </span>
-                {collapsed && (
-                  <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                    {link.label}
-                  </div>
-                )}
-              </Link>
-            )
-          })}
+        {/* Navigation links, grouped by intent */}
+        <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+          {navGroups.map((group, groupIndex) => (
+            <div
+              key={group.label || `group-${groupIndex}`}
+              className={groupIndex > 0 ? 'mt-2 border-t border-hairline pt-2' : ''}
+            >
+              {group.label && !collapsed && (
+                <p className="mb-0.5 px-md text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {group.links.map((link) => {
+                  const Icon = link.icon
+                  const active = isNavLinkActive(link)
+                  return (
+                    <Link
+                      key={link.to}
+                      to={link.to}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative group flex items-center py-2 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
+                        active
+                          ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
+                          : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                      } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" />
+                      <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
+                        {link.label}
+                      </span>
+                      {collapsed && (
+                        <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                          {link.label}
+                        </div>
+                      )}
+                    </Link>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        {/* Sidebar Wallet */}
-        {user?.role === 'student' && credits && (
-          <div className={`relative group/wallet rounded-card border border-hairline bg-surface-sunken mb-sm mt-md shadow-soft-xs transition-all duration-300 ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}>
-            <div className="flex justify-between items-center mb-xs w-full">
-              {!collapsed && <span className="text-overline text-ink-subtle">AI Credits</span>}
-              <Coins className={`h-4 w-4 text-warning ${collapsed ? 'mx-auto' : ''}`} />
-            </div>
-            {collapsed ? (
-              <div className="text-[11px] font-bold text-ink text-center">
-                {currentCredits}
+        {/* Sidebar Wallet — the canonical entry to the credits drawer */}
+        {user?.role === 'student' && (
+          <div className="relative group/wallet">
+            <button
+              type="button"
+              onClick={() => setCreditsOpen(true)}
+              aria-haspopup="dialog"
+              aria-label="View AI credits"
+              className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
+            >
+              <div className="flex justify-between items-center mb-xs w-full">
+                {!collapsed && <span className="text-overline text-ink-subtle">AI Credits</span>}
+                <Coins className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
               </div>
-            ) : (
-              <>
-                <div className="flex items-baseline gap-xs mb-xs">
-                  <span className="font-display text-title font-bold text-ink">{currentCredits}</span>
-                  <span className="font-body text-[11px] text-ink-subtle">/ {limitCredits}</span>
-                </div>
-                <div className="w-full bg-hairline rounded-pill h-1.5 mb-sm overflow-hidden">
-                  <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                </div>
-                <Link
-                  to="/dashboard/upgrade"
-                  className="app-btn-secondary app-btn-sm w-full cursor-pointer"
-                >
-                  Refill Quota
-                </Link>
-              </>
-            )}
-            
+              {credits ? (
+                collapsed ? (
+                  <div className="text-[11px] font-bold text-ink text-center">
+                    {currentCredits}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-baseline gap-1.5 mb-xs">
+                      <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
+                      <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
+                    </div>
+                    <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
+                      <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
+                    </div>
+                  </>
+                )
+              ) : (
+                <p className={`text-caption font-semibold ${creditsError ? 'text-error-ink' : 'text-ink-subtle'} ${collapsed ? 'text-center text-[10px]' : ''}`}>
+                  {creditsError ? 'Unavailable' : creditsLoading ? 'Loading…' : 'No credits yet'}
+                </p>
+              )}
+            </button>
+
             {collapsed && (
               <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                Credits: {currentCredits} / {limitCredits}
+                {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
               </div>
             )}
           </div>
@@ -445,7 +513,7 @@ export default function DashboardLayout({ children }) {
               </>
             ) : (
               <>
-                <Sun className="w-5 h-5 text-amber-500 shrink-0" />
+                <Sun className="w-5 h-5 shrink-0" />
                 <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                   Light Theme
                 </span>
@@ -461,7 +529,7 @@ export default function DashboardLayout({ children }) {
           
           <button type="button"
             onClick={handleLogout}
- className={`relative group/logout w-full flex items-center py-2.5 text-rose-600 dark:text-rose-400 rounded-card transition-colors text-left hover:bg-rose-50 dark:hover:bg-rose-500/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+ className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
             <LogOut className="w-5 h-5 shrink-0" />
             <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
@@ -521,7 +589,7 @@ export default function DashboardLayout({ children }) {
                 aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 md:hidden"
               >
-                {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5 text-amber-500" />}
+                {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
               </button>
 
               {/* Dynamic Notification Bell */}
@@ -574,7 +642,7 @@ export default function DashboardLayout({ children }) {
                             let typeColor = 'bg-primary-500/10 text-primary'
                             if (notif.type === 'warning') typeColor = 'bg-warning/10 text-warning'
                             if (notif.type === 'success') typeColor = 'bg-success/10 text-success'
-                            if (notif.type === 'interview') typeColor = 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
+                            if (notif.type === 'interview') typeColor = 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
 
                             return (
  <div key={notif.id} className="p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer">
@@ -660,46 +728,64 @@ export default function DashboardLayout({ children }) {
                 </button>
               </div>
 
-              {/* Nav links */}
-              <nav className="flex-1 space-y-1 overflow-y-auto no-scrollbar min-h-0">
-                {navLinks.map((link) => {
-                  const Icon = link.icon
-                  const active = (location.pathname + location.search) === link.to || 
-                                 (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1])) ||
-                                 (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
-                  return (
-                    <Link
-                      key={link.to}
-                      to={link.to}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className={`flex items-center gap-md px-md py-3 rounded-card transition-colors duration-200 ${
-                        active
-                          ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
- : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                      }`}
-                    >
-                      <Icon className="w-5 h-5 shrink-0" />
-                      <span className="font-body text-sm">{link.label}</span>
-                    </Link>
-                  )
-                })}
+              {/* Nav links, grouped by intent */}
+              <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+                {navGroups.map((group, groupIndex) => (
+                  <div
+                    key={group.label || `m-group-${groupIndex}`}
+                    className={groupIndex > 0 ? 'mt-3 border-t border-hairline pt-3' : ''}
+                  >
+                    {group.label && (
+                      <p className="mb-1 px-md text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                        {group.label}
+                      </p>
+                    )}
+                    <div className="space-y-0.5">
+                      {group.links.map((link) => {
+                        const Icon = link.icon
+                        const active = isNavLinkActive(link)
+                        return (
+                          <Link
+                            key={link.to}
+                            to={link.to}
+                            onClick={() => setMobileMenuOpen(false)}
+                            aria-current={active ? 'page' : undefined}
+                            className={`flex items-center gap-md px-md py-2.5 rounded-card transition-colors duration-200 ${
+                              active
+                                ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
+                                : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                            }`}
+                          >
+                            <Icon className="w-5 h-5 shrink-0" />
+                            <span className="font-body text-sm">{link.label}</span>
+                          </Link>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
               </nav>
 
-              {/* Wallet (Mobile) */}
+              {/* Wallet (Mobile) — opens the same credits drawer */}
               {user?.role === 'student' && credits && (
-                <div className="rounded-card p-md mb-sm mt-md border border-hairline bg-surface-sunken">
+                <button
+                  type="button"
+                  onClick={() => { setMobileMenuOpen(false); setCreditsOpen(true) }}
+                  aria-haspopup="dialog"
+                  className="w-full rounded-card p-md mb-sm mt-md border border-hairline bg-surface-raised text-left"
+                >
                   <div className="flex justify-between items-center mb-xs">
                     <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins className="h-4 w-4 text-warning" />
+                    <Coins className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                   </div>
-                  <div className="flex items-baseline gap-xs mb-xs">
-                    <span className="font-display text-title font-bold text-ink">{currentCredits}</span>
-                    <span className="font-body text-[11px] text-ink-subtle">/ {limitCredits}</span>
+                  <div className="flex items-baseline gap-1.5 mb-xs">
+                    <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
+                    <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
                   </div>
                   <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
                     <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
                   </div>
-                </div>
+                </button>
               )}
 
               {/* Footer (Mobile) */}
@@ -715,7 +801,7 @@ export default function DashboardLayout({ children }) {
                     </>
                   ) : (
                     <>
-                      <Sun className="w-5 h-5 text-amber-500" />
+                      <Sun className="w-5 h-5" />
                       <span className="font-body text-sm">Light Theme</span>
                     </>
                   )}
@@ -725,7 +811,7 @@ export default function DashboardLayout({ children }) {
                     setMobileMenuOpen(false)
                     handleLogout()
                   }}
- className="w-full flex items-center gap-md px-md py-2.5 text-rose-600 dark:text-rose-400 rounded-card text-left hover:bg-rose-50 dark:hover:bg-rose-500/10"
+ className="w-full flex items-center gap-md px-md py-2.5 text-error-ink rounded-card text-left hover:bg-error/10"
                 >
                   <LogOut className="w-5 h-5 shrink-0" />
                   <span className="font-body text-sm font-semibold">Logout</span>
@@ -734,6 +820,15 @@ export default function DashboardLayout({ children }) {
           </div>
         </dialog>
       )}
+
+      <CreditsDrawer
+        isOpen={creditsOpen}
+        onClose={() => setCreditsOpen(false)}
+        credits={credits}
+        creditsError={creditsError}
+        creditsLoading={creditsLoading}
+        onRetry={refetchCredits}
+      />
 
     </div>
   )

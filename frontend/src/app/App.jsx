@@ -1,6 +1,5 @@
 import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
-import { MotionConfig } from 'framer-motion'
 import Navbar from '../shared/components/Navbar'
 import Hero from '../shared/components/Hero'
 import DashboardRouter from './DashboardRouter'
@@ -312,16 +311,9 @@ function App() {
 
   return (
     <ErrorBoundary>
-      {/* `MotionConfig` is the config-only export (~0.6 kB raw); importing it
-          here does not pull the `motion.*` runtime into the entry chunk — that
-          stays in the shared chunk the lazily loaded pages pull in. It keeps
-          `reducedMotion="user"` global, so every lazy page honours the OS
-          preference, while the shell itself animates in CSS (app/index.css). */}
-      <MotionConfig reducedMotion="user">
-        <Router>
-          <AppContent />
-        </Router>
-      </MotionConfig>
+      <Router>
+        <AppContent />
+      </Router>
     </ErrorBoundary>
   )
 }

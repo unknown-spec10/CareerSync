@@ -170,7 +170,7 @@ export default function Navbar() {
             {/* Right Area: Theme Toggle & Login/Signup */}
             <div className="hidden items-center gap-2.5 md:flex">
               <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4 text-amber-500" />}
+                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
 
               {user ? (
@@ -202,7 +202,7 @@ export default function Navbar() {
             {/* Mobile menu toggle */}
             <div className="flex items-center gap-2 md:hidden">
               <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4 text-amber-500" />}
+                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
               <button type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}

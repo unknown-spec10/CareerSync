@@ -37,8 +37,8 @@ export default function ConfirmDialog({
     >
       <div className="flex items-start gap-3">
         {destructive && (
-          <div className="w-10 h-10 rounded-card bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-5 h-5 text-red-600" />
+          <div className="w-10 h-10 rounded-card bg-error/10 border border-error/25 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5 text-error-ink" />
           </div>
         )}
         <p className="text-sm text-ink-muted leading-relaxed">{message}</p>
@@ -61,7 +61,7 @@ export default function ConfirmDialog({
           autoFocus={!destructive}
           className={
             destructive
-              ? 'inline-flex h-9 items-center justify-center gap-2 rounded-card border border-transparent bg-red-600 px-4 text-xs font-semibold text-white shadow-soft-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60'
+              ? 'inline-flex h-9 items-center justify-center gap-2 rounded-card border border-transparent bg-error px-4 text-xs font-semibold text-white shadow-soft-xs transition-colors hover:bg-error/90 disabled:cursor-not-allowed disabled:opacity-60'
               : 'app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60'
           }
         >

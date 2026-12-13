@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
-import { ArrowDown, Gift, Clock, Filter, RefreshCw, AlertTriangle } from 'lucide-react'
+import { ArrowDown, Gift, Clock, Filter, RefreshCw } from 'lucide-react'
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
+import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
 
 const TransactionHistoryPage = () => {
   const [transactions, setTransactions] = useState([])
@@ -36,26 +37,19 @@ const TransactionHistoryPage = () => {
     return tx.transaction_type === filter
   })
 
-  // The ledger stores the real sign (spends and negative adjustments are
-  // negative). Never infer a credit from `transaction_type` alone: a bonus can
-  // be a debit. A `spend` row is always a debit even if an older row carries a
-  // positive magnitude.
-  const amountOf = (tx) => {
-    const value = Number(tx?.amount)
-    return Number.isFinite(value) ? value : 0
-  }
-
-  const isDebit = (tx) => amountOf(tx) < 0 || tx?.transaction_type === 'spend'
+  const amountOf = creditAmount
+  const isDebit = isCreditDebit
+  const getActivityLabel = creditActivityLabel
 
   const getTypeIcon = (type, tx) => {
-    if (isDebit(tx)) return <ArrowDown className="w-5 h-5 text-red-500" />
+    if (isDebit(tx)) return <ArrowDown className="w-5 h-5 text-error-ink" />
     switch (type) {
       case 'spend':
-        return <ArrowDown className="w-5 h-5 text-red-500" />
+        return <ArrowDown className="w-5 h-5 text-error-ink" />
       case 'refill':
-        return <RefreshCw className="w-5 h-5 text-green-500" />
+        return <RefreshCw className="w-5 h-5 text-success-ink" />
       case 'bonus':
-        return <Gift className="w-5 h-5 text-yellow-500" />
+        return <Gift className="w-5 h-5 text-warning-ink" />
       default:
         return <Clock className="w-5 h-5 text-ink-subtle" />
     }
@@ -63,32 +57,18 @@ const TransactionHistoryPage = () => {
 
   const getTypeColor = (type, tx) => {
     if (isDebit(tx)) {
-      return 'text-red-600 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-500/10 dark:border-red-500/30'
+      return 'text-error-ink bg-error/10 border-error/25'
     }
     switch (type) {
       case 'spend':
-        return 'text-red-600 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-500/10 dark:border-red-500/30'
+        return 'text-error-ink bg-error/10 border-error/25'
       case 'refill':
-        return 'text-green-600 bg-green-50 border-green-200 dark:text-green-300 dark:bg-green-500/10 dark:border-green-500/30'
+        return 'text-success-ink bg-success/10 border-success/25'
       case 'bonus':
-        return 'text-yellow-600 bg-yellow-50 border-yellow-200 dark:text-yellow-300 dark:bg-yellow-500/10 dark:border-yellow-500/30'
+        return 'text-warning-ink bg-warning/10 border-warning/25'
       default:
         return 'text-ink-muted bg-surface-sunken border-hairline'
     }
-  }
-
-  const getActivityLabel = (activityType) => {
-    const labels = {
-      full_interview: 'Full Interview',
-      micro_session: 'Micro Practice',
-      coding_question: 'Coding Question',
-      project_idea: 'Project Idea',
-      weekly_refill: 'Weekly Refill',
-      improvement_bonus: 'Improvement Bonus',
-      admin_adjustment: 'Admin Adjustment',
-      initial_credit: 'Initial Credits'
-    }
-    return labels[activityType] || activityType
   }
 
   if (loading) {
@@ -144,25 +124,12 @@ const TransactionHistoryPage = () => {
       </div>
 
       {loadError && (
-        <div
-          role="alert"
-          className="mb-6 flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 text-caption text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 sm:flex-row sm:items-start sm:justify-between"
-        >
-          <span className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              <span className="block font-semibold">Could not load your credit history</span>
-              <span className="mt-1 block">{loadError}</span>
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={fetchTransactions}
-            className="app-btn-secondary app-btn-sm shrink-0"
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorNotice
+          className="mb-6"
+          title="Could not load your credit history"
+          message={loadError}
+          onRetry={fetchTransactions}
+        />
       )}
 
       {/* Transactions List */}
@@ -171,11 +138,9 @@ const TransactionHistoryPage = () => {
         {filteredTransactions.length > 0 ? (
           <div className="divide-y divide-hairline">
             {filteredTransactions.map((tx) => (
-              <motion.div
+              <div
                 key={tx.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
- className="p-4 hov-surface transition-colors"
+                className="app-reveal p-4 hov-surface transition-colors"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-4 flex-1">
@@ -204,8 +169,8 @@ const TransactionHistoryPage = () => {
                     <div
                       className={`text-title-lg font-bold ${
                         isDebit(tx)
-                          ? 'text-red-600 dark:text-red-400'
-                          : 'text-green-600 dark:text-green-400'
+                          ? 'text-error-ink'
+                          : 'text-success-ink'
                       }`}
                     >
                       {isDebit(tx) ? '-' : '+'}
@@ -216,7 +181,7 @@ const TransactionHistoryPage = () => {
                     </div>
                   </div>
                 </div>
-              </motion.div>
+              </div>
             ))}
           </div>
         ) : (
@@ -241,30 +206,30 @@ const TransactionHistoryPage = () => {
 
       {/* Summary Card */}
       {!loadError && transactions.length > 0 && (
-        <div className="mt-6 rounded-panel bg-primary-800 p-6 text-white shadow-soft-sm">
-          <h3 className="text-title mb-4">Summary</h3>
+        <div className="surface-card mt-6 p-6">
+          <h3 className="app-section-title mb-4">Summary</h3>
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <div className="text-caption text-white/80">Total Spent</div>
-              <div className="text-title-lg font-bold">
+              <div className="text-caption text-ink-muted">Total Spent</div>
+              <div className="text-title-lg font-bold text-ink">
                 {transactions
                   .filter(tx => tx.transaction_type === 'spend')
                   .reduce((sum, tx) => sum + Math.abs(amountOf(tx)), 0)}
               </div>
             </div>
             <div>
-              <div className="text-caption text-white/80">Total Refilled</div>
-              <div className="text-title-lg font-bold">
+              <div className="text-caption text-ink-muted">Total Refilled</div>
+              <div className="text-title-lg font-bold text-ink">
                 {transactions
                   .filter(tx => tx.transaction_type === 'refill')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
             </div>
             <div>
-              <div className="text-caption text-white/80">Total Bonuses</div>
+              <div className="text-caption text-ink-muted">Total Bonuses</div>
               {/* Bonuses keep their ledger sign: a negative bonus row is a debit,
                   not a positive contribution to this total. */}
-              <div className="text-title-lg font-bold">
+              <div className="text-title-lg font-bold text-ink">
                 {transactions
                   .filter(tx => tx.transaction_type === 'bonus')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}

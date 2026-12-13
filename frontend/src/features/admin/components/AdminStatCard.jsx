@@ -1,8 +1,12 @@
 const TONES = {
-  primary: 'bg-primary-500/10 text-primary',
-  amber: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300',
-  emerald: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300',
-  rose: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300',
+  primary: 'bg-primary-500/10 text-primary-600 dark:text-primary-400',
+  warning: 'bg-warning/10 text-warning-ink',
+  success: 'bg-success/10 text-success-ink',
+  danger: 'bg-error/10 text-error-ink',
+  // Legacy names kept so existing call sites keep working.
+  amber: 'bg-warning/10 text-warning-ink',
+  emerald: 'bg-success/10 text-success-ink',
+  rose: 'bg-error/10 text-error-ink',
 }
 
 export default function AdminStatCard({ label, value, hint, icon: Icon, tone = 'primary' }) {

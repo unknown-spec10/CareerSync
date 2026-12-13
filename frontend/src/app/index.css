@@ -15,7 +15,9 @@
      is consumed through a Tailwind token (bg-canvas, text-ink, …) so the
      landing page reads as one intentional system in both themes. */
   --color-canvas: #faf7f2;
-  --color-surface-sunken: #f3eee6;
+  /* A well, not a slab: only ~4% off the canvas, so a large inset panel reads
+     as a subtle recess instead of a beige block dropped into a light page. */
+  --color-surface-sunken: #f7f3ec;
   --color-surface-raised: #fffdf9;
   --color-surface-overlay: #ffffff;
   --color-hairline: rgba(23, 27, 33, 0.09);
@@ -24,6 +26,14 @@
   --color-ink-muted: #59626f;
   --color-ink-subtle: #7d8794;
   --color-nav: rgba(250, 247, 242, 0.82);
+
+  /* ---- Status ink -------------------------------------------------------
+     The flat status swatches in tailwind.config (success/warning/error) are
+     wash and border colours. Text needs its own ink: these are the readable
+     light-theme values for a label sitting on a 10% wash of the same hue. */
+  --color-success-ink: #047857;
+  --color-warning-ink: #b45309;
+  --color-error-ink: #be123c;
 
   /* Soft, layered elevation. Light mode keeps a hint of warm ink in the
      shadow so depth feels considered rather than grey. */
@@ -83,6 +93,12 @@
   --color-ink-muted: #a6b3c4;
   --color-ink-subtle: #7e8ca0;
   --color-nav: rgba(10, 14, 20, 0.78);
+
+  /* Status ink, flipped: the same hues at a lighter stop so they stay legible
+     on the dark canvas and on their own low-alpha washes. */
+  --color-success-ink: #34d399;
+  --color-warning-ink: #fbbf24;
+  --color-error-ink: #fb7185;
 
   /* Depth survives in dark via soft ambient falloff + a hairline top
      highlight, which reads as material rather than as a missing shadow. */

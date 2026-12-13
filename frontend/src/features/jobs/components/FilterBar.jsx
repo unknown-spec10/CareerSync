@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion'
 import {
   Search,
   FilterX
@@ -7,10 +6,12 @@ import {
 // Compact single-row filter toolbar for the jobs listing.
 // Controlled entirely via props; owns no state.
 //
-// Layout: ONE flex-wrap row — keyword search (grows) + location input +
-// work-type select + sort select + reset icon-button. At desktop widths
-// everything fits on one line; on narrow mobile the search takes its own
-// full-width line (basis-full) and the compact controls wrap below it.
+// Layout: a grid, not a wrapping flex row. The old `flex flex-wrap` let the
+// flex-1 keyword field absorb the free space and push the reset button onto a
+// line of its own — an icon marooned under the search box. A grid cannot do
+// that: below lg it is two columns (search spans both, then location+type,
+// then sort+reset), and from lg it is one row of five tracks. The reset
+// button keeps its own auto-width track and aligns to the end.
 // The former Skills field is merged into the keyword input: a keyword
 // matches when EITHER the old title/company/description check OR the old
 // skills check would have matched (union — see JobsPage.matchesFilters
@@ -46,15 +47,11 @@ export default function FilterBar({
       data-testid="jobs-filter-toolbar"
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="surface-card rounded-panel px-3 py-2 flex flex-wrap items-center gap-2"
-      >
+      <div className="surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto] lg:items-center">
         {/* Keyword search: covers titles, companies, descriptions AND skills
-            (merged union of the old `q` + `skills` fields). Full-width on
-            its own line on narrow mobile, grows to fill the row on desktop. */}
-        <div className="relative basis-full sm:basis-0 sm:flex-1 sm:min-w-[180px] min-w-0">
+            (merged union of the old `q` + `skills` fields). Full width on its
+            own row below lg, the flexible track from lg. */}
+        <div className="relative col-span-2 min-w-0 lg:col-span-1">
           <Search className="w-4 h-4 text-ink-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -66,26 +63,25 @@ export default function FilterBar({
           />
         </div>
 
-        {/* Location filter — full row on narrow mobile so it never collapses
-            to a one-letter field beside the selects. */}
-        <div className="relative basis-full min-w-0 sm:basis-auto sm:flex-none">
+        {/* Location filter */}
+        <div className="relative col-span-1 min-w-0">
           <input
             type="text"
             aria-label="Location filter"
             placeholder="Location"
             value={filters.location}
             onChange={(e) => updateFilter('location', e.target.value)}
-            className="app-input-sm w-full sm:w-32"
+            className="app-input-sm w-full"
           />
         </div>
 
         {/* Work Type Selection */}
-        <div className="relative min-w-0">
+        <div className="relative col-span-1 min-w-0">
           <select
             aria-label="Work type filter"
             value={filters.work_type}
             onChange={(e) => updateFilter('work_type', e.target.value)}
-            className="app-input-sm w-auto max-w-[8.5rem] !px-2 sm:max-w-none sm:!px-3"
+            className="app-input-sm w-full"
           >
             <option value="">All Work Types</option>
             <option value="remote">Remote</option>
@@ -95,12 +91,12 @@ export default function FilterBar({
         </div>
 
         {/* Sorting */}
-        <div className="relative min-w-0">
+        <div className="relative col-span-1 min-w-0">
           <select
             aria-label="Sort jobs"
             value={filters.sort}
             onChange={(e) => updateFilter('sort', e.target.value)}
-            className="app-input-sm w-auto max-w-[8.5rem] !px-2 sm:max-w-none sm:!px-3"
+            className="app-input-sm w-full"
           >
             {showApplicantFeatures && (
               <option value="relevance">Sort: Relevance</option>
@@ -119,7 +115,7 @@ export default function FilterBar({
           disabled={activeFilterCount === 0}
           title={activeFilterCount > 0 ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}` : 'No active filters'}
           aria-label="Reset filters"
-          className="relative inline-flex items-center justify-center p-2 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
+          className="relative col-span-1 inline-flex items-center justify-center justify-self-end p-2 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <FilterX className="w-4 h-4" />
           {activeFilterCount > 0 && (
@@ -131,7 +127,7 @@ export default function FilterBar({
             </span>
           )}
         </button>
-      </motion.div>
+      </div>
     </div>
   )
 }

@@ -1,0 +1,248 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, ArrowDown, Gift, RefreshCw } from 'lucide-react'
+import Modal from './Modal'
+import api from '../api/api'
+import { getApiError } from '../utils/apiError'
+import { creditActivityLabel, creditAmount, isCreditDebit } from '../utils/credits'
+
+const PREVIEW_ROWS = 4
+
+/**
+ * The single place to see credits: balance, weekly allowance, per-action costs,
+ * plan and recent ledger rows. Opened from the sidebar wallet (and the mobile
+ * wallet).
+ *
+ * It owns every state the balance read can be in, so no other page has to:
+ * - ready          the normal view
+ * - loading        first read in flight (a background revalidation is not this)
+ * - error          the read failed; the real reason plus a Retry wired to the
+ *                  shared `refetch`
+ * - no balance     404, i.e. a student with no applicant row yet. That is
+ *                  onboarding, not a failure: no Retry that can only repeat it.
+ */
+export default function CreditsDrawer({
+  isOpen,
+  onClose,
+  credits,
+  creditsError,
+  creditsLoading = false,
+  onRetry,
+}) {
+  const [transactions, setTransactions] = useState(null)
+  const [historyError, setHistoryError] = useState('')
+
+  const isReady = Boolean(credits) && !creditsError
+  // `useCachedQuery` stores the thrown Error, not a string.
+  const creditsErrorMessage = creditsError
+    ? (creditsError.message || String(creditsError))
+    : ''
+
+  useEffect(() => {
+    if (!isOpen || !isReady || transactions !== null || historyError) return undefined
+    let alive = true
+    api
+      .get('/api/credits/transactions')
+      .then(({ data }) => {
+        if (alive) setTransactions(Array.isArray(data) ? data : [])
+      })
+      .catch((err) => {
+        if (alive) setHistoryError(getApiError(err, 'Could not load your credit history.'))
+      })
+    return () => {
+      alive = false
+    }
+  }, [isOpen, isReady, transactions, historyError])
+
+  const retryHistory = () => {
+    setHistoryError('')
+    setTransactions(null)
+  }
+
+  const balance = credits?.current_credits ?? 0
+  const weeklyLimit = credits?.weekly_limit ?? 0
+  const isPremium = Boolean(credits?.is_premium)
+  const refillDays = credits?.next_refill_days
+  const refillHours = credits?.next_refill_hours
+  const hasRefill = Number.isFinite(refillDays) || Number.isFinite(refillHours)
+  const carriesOver = weeklyLimit > 0 && balance > weeklyLimit
+  const fillPercent = weeklyLimit > 0 ? Math.min(100, Math.max(0, (balance / weeklyLimit) * 100)) : 0
+  const barTone = fillPercent >= 50 ? 'bg-success' : fillPercent >= 25 ? 'bg-warning' : 'bg-error'
+
+  // Only quote prices the backend actually returns; never invent a cost.
+  const costs = [
+    typeof credits?.costs?.full_interview === 'number'
+      ? `${credits.costs.full_interview} credits per live mock`
+      : null,
+    typeof credits?.costs?.learning_path === 'number'
+      ? `${credits.costs.learning_path} credits per learning path`
+      : null,
+  ].filter(Boolean)
+
+  const renderBody = () => {
+    if (creditsError) {
+      return (
+        <div role="alert" className="flex flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink">
+          <span className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block font-semibold">Could not load your credit balance</span>
+              <span className="mt-1 block">{creditsErrorMessage}</span>
+            </span>
+          </span>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm self-start">
+              Retry
+            </button>
+          )}
+        </div>
+      )
+    }
+
+    if (creditsLoading && !credits) {
+      return (
+        <div className="flex flex-col gap-3" aria-hidden="true">
+          <div className="h-10 w-32 animate-pulse rounded-card bg-surface-sunken" />
+          <div className="h-2 w-full animate-pulse rounded-pill bg-surface-sunken" />
+          <div className="h-9 w-full animate-pulse rounded-card bg-surface-sunken" />
+        </div>
+      )
+    }
+
+    if (!credits) {
+      return (
+        <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+          <p className="text-caption font-semibold text-ink">No credits yet</p>
+          <p className="mt-1 text-caption text-ink-muted">
+            Upload a resume to set up your profile and receive your weekly credits.
+          </p>
+          <Link to="/student/profile" onClick={onClose} className="app-btn-secondary app-btn-sm mt-3">
+            Go to profile
+          </Link>
+        </div>
+      )
+    }
+
+    return (
+      <>
+        <div>
+          <div className="flex items-baseline gap-2">
+            <span className="font-display text-display-lg font-bold tabular-nums text-ink">{balance}</span>
+            <span className="text-caption text-ink-muted">credits available</span>
+          </div>
+          <p className="mt-1 text-caption text-ink-subtle">
+            {weeklyLimit > 0 ? `${weeklyLimit} per week` : 'Weekly allowance unavailable'}
+            {hasRefill ? ` · next refill in ${refillDays ?? 0}d ${refillHours ?? 0}h` : ''}
+          </p>
+          {weeklyLimit > 0 && (
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
+              <div className={`h-full rounded-pill ${barTone}`} style={{ width: `${fillPercent}%` }} />
+            </div>
+          )}
+          {costs.length > 0 && (
+            <p className="mt-2 text-caption text-ink-subtle">{costs.join(' · ')}</p>
+          )}
+          {carriesOver && (
+            <p className="mt-2 text-caption text-ink-subtle">
+              Above the weekly allowance — this includes credits carried over from earlier weeks.
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-card border border-hairline px-4 py-3">
+          <div className="min-w-0">
+            <p className="app-label">Plan</p>
+            <p className="truncate text-caption font-semibold text-ink">
+              {isPremium ? 'Practice Pro (demo)' : 'Free Student'}
+            </p>
+          </div>
+          <Link to="/dashboard/upgrade" onClick={onClose} className="app-btn-secondary app-btn-sm shrink-0">
+            Change plan
+          </Link>
+        </div>
+
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="app-label">Recent activity</p>
+            <Link
+              to="/dashboard/credits/transactions"
+              onClick={onClose}
+              className="text-caption font-semibold text-primary-700 hover:underline dark:text-primary-300"
+            >
+              View all
+            </Link>
+          </div>
+
+          {historyError ? (
+            <div className="flex items-start gap-2 rounded-card border border-error/25 bg-error/10 p-3 text-caption text-error-ink">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{historyError}</span>
+              <button type="button" onClick={retryHistory} className="shrink-0 font-semibold underline">
+                Retry
+              </button>
+            </div>
+          ) : transactions === null ? (
+            <div className="flex flex-col gap-3" aria-hidden="true">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="h-9 animate-pulse rounded-card bg-surface-sunken" />
+              ))}
+            </div>
+          ) : transactions.length === 0 ? (
+            <p className="text-caption text-ink-muted">No credit activity yet.</p>
+          ) : (
+            <ul className="divide-y divide-hairline">
+              {transactions.slice(0, PREVIEW_ROWS).map((tx, index) => {
+                const debit = isCreditDebit(tx)
+                const amount = Math.abs(creditAmount(tx))
+                const Icon = tx.transaction_type === 'refill' ? RefreshCw : tx.transaction_type === 'bonus' ? Gift : ArrowDown
+                const createdAt = tx.created_at ? new Date(tx.created_at) : null
+                return (
+                  <li
+                    key={tx.id ?? `${tx.created_at ?? index}-${index}`}
+                    className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-card border ${
+                          debit
+                            ? 'border-error/25 bg-error/10 text-error-ink'
+                            : 'border-success/25 bg-success/10 text-success-ink'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-caption font-semibold text-ink">
+                          {creditActivityLabel(tx.activity_type)}
+                        </p>
+                        {createdAt && (
+                          <p className="truncate text-[11px] text-ink-subtle">
+                            {createdAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 text-caption font-semibold tabular-nums ${
+                        debit ? 'text-error-ink' : 'text-success-ink'
+                      }`}
+                    >
+                      {debit ? '−' : '+'}
+                      {amount}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} size="md" title="AI Credits">
+      <div className="flex flex-col gap-5">{renderBody()}</div>
+    </Modal>
+  )
+}

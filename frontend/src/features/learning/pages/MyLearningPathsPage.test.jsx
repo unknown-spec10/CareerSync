@@ -84,7 +84,7 @@ describe('MyLearningPathsPage', () => {
     expect(screen.getByText('Learning Path #11')).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
     expect(screen.getByText('Python')).toBeInTheDocument()
-    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getByText('+1 more')).toBeInTheDocument()
     expect(screen.getByText('40% Complete')).toBeInTheDocument()
     expect(screen.queryByText('No Active Learning Paths Yet')).not.toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/applicant/7')

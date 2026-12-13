@@ -19,7 +19,7 @@ export default function AdminStatusBadge({ status, label }) {
   const entry = STATUS[key]
   return (
     <StatusBadge
-      variant="admin"
+      size="md"
       tone={entry?.tone || 'neutral'}
       label={label || entry?.label || status || '—'}
     />

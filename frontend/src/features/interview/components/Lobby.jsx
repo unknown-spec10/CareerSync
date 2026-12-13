@@ -63,7 +63,7 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
   )
 }
 
-export default function Lobby({ iv, onJoin }) {
+export default function Lobby({ iv, onJoin, jobId = null }) {
   const [language, setLanguage] = useState('python')
   const [problemSlug, setProblemSlug] = useState('rate-limiter')
   const [error, setError] = useState('')
@@ -86,14 +86,17 @@ export default function Lobby({ iv, onJoin }) {
 
   useEffect(() => {
     void refreshResumable()
-    void iv.loadProblems().then((data) => {
+    // A job id in the URL means the student arrived through the
+    // "Practice for this role" bridge: the backend derives the suggestion
+    // from the job's skills, and the label says so.
+    void iv.loadProblems(jobId).then((data) => {
       const list = data?.problems || []
       if (data?.suggested_slug) setProblemSlug(data.suggested_slug)
       else if (list.length && !list.some((p) => p.id === problemSlug)) setProblemSlug(list[0].id)
     })
     void iv.refreshHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [jobId])
 
   const stopMeter = useCallback(() => {
     cancelAnimationFrame(rafRef.current)
@@ -211,7 +214,12 @@ export default function Lobby({ iv, onJoin }) {
             >
               {iv.problems.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.title} ({p.difficulty}){iv.suggestedSlug === p.id ? ' — suggested for you' : ''}
+                  {p.title} ({p.difficulty})
+                  {iv.suggestedSlug === p.id
+                    ? iv.suggestionSource === 'job'
+                      ? ' — suggested for this role'
+                      : ' — suggested for you'
+                    : ''}
                 </option>
               ))}
             </select>

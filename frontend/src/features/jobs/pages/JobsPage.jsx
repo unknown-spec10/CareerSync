@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
 import {
   Briefcase,
   MapPin,
@@ -8,7 +7,6 @@ import {
   Award,
   Building2,
   Sparkles,
-  AlertTriangle,
   FilterX,
   Check,
   CheckCircle,
@@ -26,6 +24,7 @@ import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch, formatBreakdownLabel } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
@@ -458,11 +457,8 @@ export default function JobsPage() {
       <div className="max-w-container-max mx-auto">
 
         {/* Header Row */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-6 gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
+        <div className="flex flex-col md:flex-row md:items-start md:justify-between mb-6 gap-4">
+          <div>
             <h1 className="app-page-title mb-xs">
               {showApplicantFeatures ? 'Recommended Match Roles' : 'Browse Listings'}
             </h1>
@@ -471,14 +467,10 @@ export default function JobsPage() {
                 ? 'Personalized career matches sorted by algorithmic suitability.'
                 : 'Discover opportunities that align with your career specifications.'}
             </p>
-          </motion.div>
+          </div>
 
           {showApplicantFeatures && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="flex items-center gap-2 flex-shrink-0"
-            >
+            <div className="flex items-center gap-2 flex-shrink-0">
               <Link
                 to="/dashboard/learning-paths"
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-2"
@@ -491,18 +483,14 @@ export default function JobsPage() {
                   type="button"
                   onClick={() => runRecommendations(false)}
                   disabled={recalcLoading}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-card font-bold transition-all text-sm shadow-soft-sm border duration-200 active:scale-95 cursor-pointer ${
-                    recalcLoading
-                      ? 'bg-surface-sunken border-hairline text-ink-subtle cursor-not-allowed'
-                      : 'bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500 hover:from-amber-600 hover:via-orange-600 hover:to-yellow-600 border-amber-400 text-white shadow-amber-500/20 hover:shadow-amber-500/30'
-                  }`}
+                  className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0 text-white" />}</span>
+                  <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
                   <span>Refresh Now ({bypassCost}c)</span>
                   <CooldownTimer
                     expiresAt={cooldownExpiresAt}
                     onCooldownEnd={handleCooldownEnd}
-                    className="ml-1 text-[10px] font-medium bg-black/25 px-2 py-0.5 rounded-pill font-mono text-amber-100"
+                    className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
                   />
                 </button>
               ) : (
@@ -510,13 +498,13 @@ export default function JobsPage() {
                   type="button"
                   onClick={() => runRecommendations(false)}
                   disabled={recalcLoading}
-                  className={`inline-flex items-center gap-2 font-semibold transition-all shadow-soft-xs cursor-pointer ${ recalcLoading ? 'bg-surface-sunken border-hairline text-ink-subtle cursor-not-allowed rounded-card border text-sm' : 'app-btn-secondary app-btn-sm !rounded-card !text-sm' }`}
+                  className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RefreshCcw className={`h-4 w-4 shrink-0 ${recalcLoading ? 'animate-spin' : ''}`} />
                   <span>Re-run AI</span>
                 </button>
               )}
-            </motion.div>
+            </div>
           )}
         </div>
 
@@ -529,41 +517,26 @@ export default function JobsPage() {
         />
 
         {fetchError && (
-          <div
-            role="alert"
-            className="mb-4 flex items-start gap-2 rounded-card border border-red-200 bg-red-50 p-3 text-caption text-red-700"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">{fetchError}</span>
-            <button
-              type="button"
-              onClick={retryFetch}
-              className="app-btn-secondary app-btn-sm shrink-0"
-            >
-              Retry
-            </button>
-          </div>
+          <ErrorNotice className="mb-4" message={fetchError} onRetry={retryFetch} />
         )}
 
         {/* scroll-mt keeps anchored/programmatic scrolls clear of the
             sticky header + FilterBar so the first row never clips underneath. */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scroll-mt-24 pt-1">
-          <AnimatePresence>
-            {displayJobs.map((job) => (
-              <JobCard
-                key={job.id}
-                job={job}
-                rec={recommendationDetailsByJobId[job.id] || null}
-                candidateCity={candidateCity}
-                candidateSkills={candidateSkills}
-                isApplied={appliedJobIds.has(job.id)}
-                isApplying={applyingIds.has(job.id)}
-                showApplicantFeatures={showApplicantFeatures}
-                onApply={handleApply}
-                onOpenDetails={handleOpenDetails}
-              />
-            ))}
-          </AnimatePresence>
+          {displayJobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              rec={recommendationDetailsByJobId[job.id] || null}
+              candidateCity={candidateCity}
+              candidateSkills={candidateSkills}
+              isApplied={appliedJobIds.has(job.id)}
+              isApplying={applyingIds.has(job.id)}
+              showApplicantFeatures={showApplicantFeatures}
+              onApply={handleApply}
+              onOpenDetails={handleOpenDetails}
+            />
+          ))}
         </div>
 
         {loading && (
@@ -629,9 +602,9 @@ export default function JobsPage() {
                 <button
                   type="button"
                   disabled
-                  className="h-11 flex-1 inline-flex items-center justify-center gap-2 px-4 bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
+                  className="h-11 flex-1 inline-flex items-center justify-center gap-2 px-4 border border-success/25 bg-success/10 text-success-ink font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
                 >
-                  <CheckCircle className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <CheckCircle className="h-5 w-5 shrink-0 text-success-ink" aria-hidden="true" />
                   <span>Applied</span>
                 </button>
               ) : (
@@ -690,7 +663,7 @@ export default function JobsPage() {
                   if (!recommendation) return null
 
                   return (
-                    <div className={`border rounded-panel p-5 space-y-4 ${recommendation?.is_fallback ? 'bg-amber-50/50 border-amber-200' : 'bg-surface-raised border-hairline'}`}>
+                    <div className={`border rounded-panel p-5 space-y-4 ${recommendation?.is_fallback ? 'bg-warning/5 border-warning/25' : 'bg-surface-raised border-hairline'}`}>
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <div className="flex items-center gap-2 mb-1">
@@ -706,7 +679,7 @@ export default function JobsPage() {
                         <ul className="space-y-2">
                           {explanationLines.slice(0, 4).map((line) => (
                             <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                              <CheckCircle className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" aria-hidden="true" />
+                              <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
                               <span>{line}</span>
                             </li>
                           ))}
@@ -738,18 +711,18 @@ export default function JobsPage() {
 
                           if (!skillsToRender || skillsToRender.length === 0) {
                             return (
-                              <div className="rounded-card border border-yellow-100 bg-yellow-50 p-4">
+                              <div className="rounded-card border border-warning/25 bg-warning/10 p-4">
                                 <div className="flex items-start gap-3">
-                                  <div className="flex-1 text-sm text-yellow-800">
+                                  <div className="flex-1 text-sm text-warning-ink">
                                     <div className="font-medium">No role-specific skills available</div>
-                                    <div className="text-xs text-yellow-800/90 mt-1">We couldn't find explicit skills for this job. You can re-run recommendations or update your profile to surface skill matches.</div>
+                                    <div className="text-xs text-warning-ink/90 mt-1">We couldn't find explicit skills for this job. You can re-run recommendations or update your profile to surface skill matches.</div>
                                     <div className="mt-3 flex gap-2">
                                       <button
                                         type="button"
                                         onClick={() => runRecommendations(false)}
                                         disabled={recalcLoading}
                                         aria-busy={recalcLoading}
-                                        className="px-3 py-1 bg-yellow-100 border border-yellow-200 rounded-card text-yellow-800 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="app-btn-secondary app-btn-sm"
                                       >
                                         Re-run Recommendations
                                       </button>
@@ -774,13 +747,13 @@ export default function JobsPage() {
                                   return (
                                     <span
                                       key={skillName}
-                                      className={`px-3 py-1 rounded-pill text-xs font-medium border transition-all inline-flex items-center ${
+                                      className={`px-3 py-1 rounded-pill text-xs font-medium border transition-colors inline-flex items-center ${
                                         isMatched
-                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-soft-xs'
-                                          : 'bg-primary-50 border-primary-100 text-primary-700'
+                                          ? 'bg-success/10 border-success/25 text-success-ink'
+                                          : 'bg-surface-sunken border-hairline text-ink-muted'
                                       }`}
                                     >
-                                      {isMatched && <Check className="w-3 h-3 mr-1 text-emerald-600 flex-shrink-0" aria-hidden="true" />}
+                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink flex-shrink-0" aria-hidden="true" />}
                                       {skillName}
                                     </span>
                                   )
@@ -796,45 +769,45 @@ export default function JobsPage() {
 
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                   {selectedJob.location_city && selectedJob.location_state && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-card p-4">
+                    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <MapPin className="w-5 h-5 text-blue-500" aria-hidden="true" />
+                        <MapPin className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Location</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.location_city}, {selectedJob.location_state}</p>
                     </div>
                   )}
                   {selectedJob.work_type && (
-                    <div className="bg-green-50 border border-green-200 rounded-card p-4">
+                    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Clock className="w-5 h-5 text-green-500" aria-hidden="true" />
+                        <Clock className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Work Type</span>
                       </div>
                       <p className="text-sm font-bold text-ink capitalize">{selectedJob.work_type}</p>
                     </div>
                   )}
                   {selectedJob.min_experience_years !== null && selectedJob.min_experience_years !== undefined && selectedJob.min_experience_years > 0 && (
-                    <div className="bg-purple-50 border border-purple-200 rounded-card p-4">
+                    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Sparkles className="w-5 h-5 text-purple-500" aria-hidden="true" />
+                        <Sparkles className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Experience</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.min_experience_years}+ years</p>
                     </div>
                   )}
                   {selectedJob.min_cgpa && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-card p-4">
+                    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Award className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                        <Award className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Min CGPA</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{selectedJob.min_cgpa}</p>
                     </div>
                   )}
                   {selectedJob.expires_at && (
-                    <div className="bg-red-50 border border-red-200 rounded-card p-4">
+                    <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Clock className="w-5 h-5 text-red-500" aria-hidden="true" />
+                        <Clock className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Expires</span>
                       </div>
                       <p className="text-sm font-bold text-ink">{new Date(selectedJob.expires_at).toLocaleDateString()}</p>
