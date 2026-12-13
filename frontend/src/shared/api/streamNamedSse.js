@@ -72,7 +72,20 @@ export async function streamNamedSse(endpointName, params, body, { signal, onEve
       throw new Error('HTTP 401')
     }
   }
-  if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
+  if (!resp.ok || !resp.body) {
+    // Carry the server's detail (e.g. the 429 pacing message) on an
+    // axios-shaped error so getApiError can surface it at the call site.
+    let data = null
+    try {
+      data = await resp.json()
+    } catch {
+      data = null
+    }
+    const error = new Error(`HTTP ${resp.status}`)
+    error.status = resp.status
+    error.response = { status: resp.status, data }
+    throw error
+  }
 
   const reader = resp.body.getReader()
   const decoder = new TextDecoder()

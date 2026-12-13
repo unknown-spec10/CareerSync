@@ -160,7 +160,12 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     resume's `target_role`, a catalog pick or free text), then the interview type, then the ranked
     recommendation and only then the setup form; changing either re-reads
     `GET /api/live-interview/problems` and re-ranks. `useLiveInterview` owns `mode`, `role`,
-    `ranked` and `roles`, and `join()` sends the role with the create so the session is *for* it.
+    `ranked`, `roles` and `needsProfile`, and `join()` sends the role with the create so the session
+    is *for* it. Before any resume exists the applicant row does not, so the routes 404:
+    `needsProfile` turns that into the "Add your resume to start" state with Start disabled, not an
+    empty bank. A pacing 429 on a turn (the server rejects it before storing) rolls back the
+    optimistic candidate bubble and returns the text to the composer, with the server's detail
+    shown in the transcript's notice.
     Coding sessions mount `EditorPane` behind `lazy()` — Monaco is its own chunk, requested only
     when a coding workspace renders, never on a discussion session (pinned by
     `src/test/monacoLazy.test.js`). Discussion sessions mount `ScratchpadPane` instead: one

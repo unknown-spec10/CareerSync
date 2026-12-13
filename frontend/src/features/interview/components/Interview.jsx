@@ -130,7 +130,7 @@ export default function Interview({ iv, onEnded }) {
     // the workspace header (found by real run).
     <div className="h-full overflow-hidden flex flex-col bg-canvas">
       {/* Central polite live region (content changes, never inserted). */}
-      <div aria-live="polite" className="visually-hidden">
+      <div aria-live="polite" className="sr-only">
         {iv.announcement}
       </div>
 

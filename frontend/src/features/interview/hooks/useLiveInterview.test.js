@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -20,6 +20,7 @@ vi.mock('./useAudioRecorder', () => ({
 
 import api from '../../../shared/api/api'
 import { invalidate } from '../../../shared/hooks/useCachedQuery'
+import { streamNamedSse } from '../../../shared/api/streamNamedSse'
 import useLiveInterview from './useLiveInterview'
 
 const activeState = (status) => ({
@@ -139,5 +140,91 @@ describe('useLiveInterview resume/join', () => {
 
     expect(result.current.session.role.company).toBe('Acme')
     expect(result.current.mode).toBe('coding')
+  })
+})
+
+describe('useLiveInterview lobby state and turn pacing', () => {
+  it('reports a missing applicant profile as needs-profile, not an empty bank', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+    })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.loadProblems({})
+    })
+
+    expect(result.current.needsProfile).toBe(true)
+  })
+
+  it('does not mistake a hidden job 404 for a missing profile', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Job not found.' } },
+    })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.loadProblems({ jobId: 999 })
+    })
+
+    expect(result.current.needsProfile).toBe(false)
+  })
+
+  it('clears needs-profile once the bank loads for an existing profile', async () => {
+    api.get
+      .mockRejectedValueOnce({
+        response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          problems: [],
+          ranked: [],
+          roles: [],
+          role: null,
+          recommended_mode: 'coding',
+          execution_enabled: false,
+        },
+      })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.loadProblems({})
+    })
+    await act(async () => {
+      await result.current.loadProblems({})
+    })
+
+    expect(result.current.needsProfile).toBe(false)
+  })
+
+  it('restores a 429-rejected reply instead of leaving a phantom turn', async () => {
+    api.post.mockResolvedValue({ data: {} })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    streamNamedSse.mockRejectedValueOnce(
+      Object.assign(new Error('HTTP 429'), {
+        status: 429,
+        response: {
+          status: 429,
+          data: { detail: 'Please wait 2s between interviewer turns.' },
+        },
+      })
+    )
+
+    await act(async () => {
+      result.current.send('and then once deletes its own key')
+    })
+
+    await waitFor(() => expect(result.current.notice).toContain('Please wait 2s'))
+    expect(
+      result.current.transcript.some(
+        (turn) => turn.role === 'candidate' && turn.text === 'and then once deletes its own key'
+      )
+    ).toBe(false)
+    expect(result.current.draft).toBe('and then once deletes its own key')
   })
 })

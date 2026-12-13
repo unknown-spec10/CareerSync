@@ -85,6 +85,22 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
   })
 
+  it('keeps the announcement live region visually hidden', async () => {
+    useLiveInterview.mockReturnValue(liveState({ announcement: 'Next question' }))
+    const { container } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const region = container.querySelector('[aria-live="polite"]')
+    expect(region).not.toBeNull()
+    expect(region).toHaveClass('sr-only')
+    expect(region).not.toHaveClass('visually-hidden')
+  })
+
   it('shows Run Code when execution is enabled', async () => {
     useLiveInterview.mockReturnValue(liveState({ executionEnabled: true }))
     render(

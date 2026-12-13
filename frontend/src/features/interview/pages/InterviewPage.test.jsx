@@ -157,4 +157,26 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(within(banner).getByRole('button', { name: /Abandon & start new/i })).toBeInTheDocument()
     expect(within(banner).getByText(/10 credits are not\s+refunded/i)).toBeInTheDocument()
   })
+
+  it('sends a profile-less student to set up a profile instead of claiming an empty bank', async () => {
+    useLiveInterview.mockReturnValue(
+      baseState({
+        role: null,
+        ranked: [],
+        problems: [],
+        needsProfile: true,
+        loadProblems: vi.fn().mockResolvedValue(null),
+      })
+    )
+    renderPage()
+
+    expect(await screen.findByText('Add your resume to start')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Go to profile/i })).toHaveAttribute(
+      'href',
+      '/student/profile'
+    )
+    expect(screen.getByRole('button', { name: 'Start the interview' })).toBeDisabled()
+    expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Reload the page/i)).not.toBeInTheDocument()
+  })
 })

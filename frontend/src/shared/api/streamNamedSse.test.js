@@ -84,4 +84,22 @@ describe('streamNamedSse', () => {
     expect(global.fetch.mock.calls).toHaveLength(2)
     expect(endSession).toHaveBeenCalled()
   })
+
+  it('exposes the server detail on a non-ok response (429 pacing)', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ detail: 'Please wait 2s between interviewer turns.' }),
+    }))
+
+    await expect(
+      streamNamedSse('liveTurn', { sessionId: 's1' }, { text: 'hi' }, { onEvent: () => {} })
+    ).rejects.toMatchObject({
+      status: 429,
+      response: {
+        status: 429,
+        data: { detail: 'Please wait 2s between interviewer turns.' },
+      },
+    })
+  })
 })

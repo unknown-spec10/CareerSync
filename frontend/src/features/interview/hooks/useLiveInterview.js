@@ -62,6 +62,10 @@ export default function useLiveInterview() {
   const [ranked, setRanked] = useState([])
   const [roles, setRoles] = useState([])
   const [role, setRole] = useState(null)
+  // A student with no Applicants row yet (nothing uploaded) gets 404s from
+  // every interview endpoint. The lobby must say so instead of calling the
+  // bank empty or telling them to reload.
+  const [needsProfile, setNeedsProfile] = useState(false)
   const [recommendedMode, setRecommendedMode] = useState('coding')
   const [mode, setMode] = useState('coding')
   const [suggestedSlug, setSuggestedSlug] = useState(null)
@@ -161,7 +165,8 @@ export default function useLiveInterview() {
       playingTurnIdRef.current = null
       const ac = new AbortController()
       turnAbortRef.current = ac
-      if (text) setTranscript((t) => [...t, { id: ++idRef.current, role: 'candidate', text, ts: clock() }])
+      const candidateId = text ? ++idRef.current : null
+      if (text) setTranscript((t) => [...t, { id: candidateId, role: 'candidate', text, ts: clock() }])
       let iviewId = 0
       let acc = ''
 
@@ -214,7 +219,15 @@ export default function useLiveInterview() {
         )
       } catch (err) {
         if (err?.name !== 'AbortError') {
-          notify('Connection hiccup — try saying that again.')
+          // A pacing rejection (429) happens before the server stores the
+          // turn, so the optimistic bubble is a phantom: take it back and
+          // put the text in the composer rather than pretending it was sent.
+          const status = err?.status ?? err?.response?.status
+          if (status === 429 && candidateId != null) {
+            setTranscript((t) => t.filter((turn) => turn.id !== candidateId))
+            setDraft((current) => (current ? current : text))
+          }
+          notify(getApiError(err, 'Connection hiccup — try saying that again.'))
           setPresence('listening')
         }
       } finally {
@@ -266,8 +279,13 @@ export default function useLiveInterview() {
       setExecutionEnabled(!!data.execution_enabled)
       setSuggestedSlug(data.suggested_slug || null)
       setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
+      setNeedsProfile(false)
       return data
-    } catch {
+    } catch (err) {
+      // Only the "no Applicants row yet" 404 is a setup state; a hidden job
+      // is also a 404 and must not be reported as a missing profile.
+      const detail = getApiError(err, '')
+      setNeedsProfile(err?.response?.status === 404 && /applicant profile not found/i.test(detail))
       return null
     }
   }, [])
@@ -756,6 +774,7 @@ export default function useLiveInterview() {
     ranked,
     roles,
     role,
+    needsProfile,
     recommendedMode,
     mode,
     suggestedSlug,

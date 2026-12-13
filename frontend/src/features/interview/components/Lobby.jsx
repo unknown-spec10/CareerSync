@@ -250,9 +250,13 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   const onJoinClick = async () => {
     setError('')
+    if (iv.needsProfile) {
+      setError('Add your resume to set up your profile first.')
+      return
+    }
     const slug = selectedSlug || rankedForMode[0]?.id
     if (!slug) {
-      setError('No interview is available yet. Reload the page and try again.')
+      setError('Choose a problem before starting.')
       return
     }
     try {
@@ -377,7 +381,11 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="app-label">Role</p>
-                {role ? (
+                {iv.needsProfile ? (
+                  <p className="mt-1 text-body text-ink-muted">
+                    No profile yet — add your resume to choose a role.
+                  </p>
+                ) : role ? (
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-body text-ink">
                     <Briefcase className="h-4 w-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                     <span className="font-semibold">{role.title}</span>
@@ -431,7 +439,18 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           {/* 3. Recommendation */}
           <div className="mb-6">
             <p className="app-label">{discussion ? 'Recommended scenario' : 'Recommended problem'}</p>
-            {loadingProblems ? (
+            {iv.needsProfile ? (
+              <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-4">
+                <p className="text-body font-semibold text-ink">Add your resume to start</p>
+                <p className="mt-1 text-caption text-ink-muted">
+                  Your resume creates the profile the question bank is matched against. Upload it
+                  and the recommended {discussion ? 'scenarios' : 'problems'} appear here.
+                </p>
+                <Link to="/student/profile" className="app-btn-secondary app-btn-sm mt-3">
+                  Go to profile
+                </Link>
+              </div>
+            ) : loadingProblems ? (
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
@@ -518,12 +537,19 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           {error && <ErrorNotice className="mb-4" message={error} />}
 
           <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
-            <button type="button" onClick={() => void onJoinClick()} className="app-btn-primary">
+            <button
+              type="button"
+              onClick={() => void onJoinClick()}
+              className="app-btn-primary"
+              disabled={iv.needsProfile}
+            >
               Start the interview
               <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
             <p className="text-caption text-ink-muted">
-              10 credits, charged once — turns and coach prompts are free.
+              {iv.needsProfile
+                ? 'The interview bank unlocks once your profile exists.'
+                : '10 credits, charged once — turns and coach prompts are free.'}
             </p>
           </div>
         </section>

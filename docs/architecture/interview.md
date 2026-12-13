@@ -82,7 +82,11 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    (junior → easy; mid-level → easy+medium; senior → medium+hard, via
    `RESUME_HINT_BANDS`): an out-of-band match suggests nothing rather than
    mislevelling the student. An explicit role skips that band deliberately.
-   There is no resume gate.
+   There is no role-match gate, but the `Applicants` row the ranking reads is
+   created by the resume upload: until it exists those routes answer 404 and
+   the lobby shows the add-resume setup state (with Start disabled) instead of
+   claiming the bank is empty. It returns to the ranked bank once a resume
+   exists.
 2. **Create** — `POST /sessions` (student role) validates the chosen item and
    derives the session `mode` from it (`coding` | `discussion`; a discussion
    item has no starters and defaults the language to `notes`). It then
@@ -123,7 +127,12 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    aborted/errored stream drops the in-memory Notepad changes. The lock is
    released in a `finally`; the SSE bridge stops the provider-producer thread
    promptly on disconnect, so a barge-in follow-up never stalls behind an
-   abandoned stream.
+   abandoned stream. Completed replies are announced through a polite,
+   visually hidden live region (`sr-only`), never a visible duplicate. The 2 s
+   turn-pacing guard answers **429 before the turn is stored**, so the client
+   rolls back its optimistic candidate bubble, restores the text to the
+   composer and surfaces the server's detail rather than leaving a phantom
+   reply.
 6. **Copilot** — `POST /{id}/copilot` (SSE) runs outside the turn lock under
    the coach-mode system prompt: at most one directional hint, no full
    solutions or core algorithms. A completed stream auto-logs the prompt to
