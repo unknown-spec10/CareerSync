@@ -197,10 +197,13 @@ async def register(
 
 @router.post("/api/auth/login", response_model=Token)
 async def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
     """Login and receive access token"""
+    rate_limit(request, max_requests=10, window=60)
+
     from ...db import User
 
     # Registration and OAuth both store a normalised email; normalise here too
@@ -224,6 +227,7 @@ async def login(
     from ...auth import LOGIN_METHOD_MISMATCH_MESSAGE, has_password
 
     if not has_password(user):
+        _record_failed_code_attempt(db, login_key)
         refuse_login("login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE)
 
     # Verify password
