@@ -251,7 +251,7 @@ export default function AdminUsersPage() {
             className="app-input w-full !pl-9"
           />
         </label>
-        <p className="text-caption text-ink-muted">
+        <p role="status" className="text-caption text-ink-muted">
           {total} account{total === 1 ? '' : 's'} matching the current search
         </p>
       </div>

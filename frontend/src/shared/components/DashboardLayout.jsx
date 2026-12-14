@@ -343,7 +343,7 @@ export default function DashboardLayout({ children }) {
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
       
       {/* --- DESKTOP SIDEBAR --- */}
-      <aside className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
+      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
         
         {/* Brand Header */}
         <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
@@ -410,7 +410,7 @@ export default function DashboardLayout({ children }) {
         })()}
 
         {/* Navigation links, grouped by intent */}
-        <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
           {navGroups.map((group, groupIndex) => (
             <div
               key={group.label || `group-${groupIndex}`}
@@ -731,7 +731,7 @@ export default function DashboardLayout({ children }) {
               </div>
 
               {/* Nav links, grouped by intent */}
-              <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+              <nav aria-label="Mobile navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
                 {navGroups.map((group, groupIndex) => (
                   <div
                     key={group.label || `m-group-${groupIndex}`}

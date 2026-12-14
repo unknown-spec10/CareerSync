@@ -18,6 +18,7 @@ import AdminPagination from '../components/AdminPagination'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
+import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
 import { PAGINATION } from '../../../shared/constants/constants'
@@ -316,45 +317,34 @@ export default function AdminDashboardPage() {
               </div>
 
               <section className="mt-6 overflow-hidden rounded-panel border border-hairline bg-surface-raised shadow-soft-sm">
-                <div
-                  role="tablist"
-                  aria-label="Admin reference tabs"
-                  className="flex gap-1 border-b border-hairline px-3 pt-3"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    id="admin-audit-tab"
-                    aria-selected={tab === 'audit'}
-                    aria-controls="admin-audit-panel"
-                    onClick={() => setTab('audit')}
-                    className={`rounded-t-card px-4 py-2 text-caption font-semibold transition-colors ${
-                      tab === 'audit'
-                        ? 'border-b-2 border-primary text-primary'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
+                <Tabs value={tab} onChange={setTab} idPrefix="admin">
+                  <TabList
+                    aria-label="Admin reference tabs"
+                    className="flex gap-1 border-b border-hairline px-3 pt-3"
                   >
-                    Audit log
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    id="admin-config-tab"
-                    aria-selected={tab === 'config'}
-                    aria-controls="admin-config-panel"
-                    onClick={() => setTab('config')}
-                    className={`rounded-t-card px-4 py-2 text-caption font-semibold transition-colors ${
-                      tab === 'config'
-                        ? 'border-b-2 border-primary text-primary'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    Configuration
-                  </button>
-                </div>
+                    <Tab
+                      value="audit"
+                      className={`rounded-t-card px-4 py-2 text-caption font-semibold transition-colors ${
+                        tab === 'audit'
+                          ? 'border-b-2 border-primary text-primary'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Audit log
+                    </Tab>
+                    <Tab
+                      value="config"
+                      className={`rounded-t-card px-4 py-2 text-caption font-semibold transition-colors ${
+                        tab === 'config'
+                          ? 'border-b-2 border-primary text-primary'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Configuration
+                    </Tab>
+                  </TabList>
 
-                {tab === 'audit' ? (
-                  <div role="tabpanel" id="admin-audit-panel" aria-labelledby="admin-audit-tab">
+                  <TabPanel value="audit">
                     {auditError && (
                       <div className="border-b border-hairline p-4">
                         <ErrorNotice
@@ -431,9 +421,8 @@ export default function AdminDashboardPage() {
                       onPageChange={changeAuditPage}
                       loading={auditLoading}
                     />
-                  </div>
-                ) : (
-                  <div role="tabpanel" id="admin-config-panel" aria-labelledby="admin-config-tab">
+                  </TabPanel>
+                  <TabPanel value="config">
                     <div className="flex items-center gap-2 border-b border-hairline bg-surface-sunken px-4 py-2 text-[11px] text-ink-muted">
                       <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Read-only view. Configuration changes must go through the backend.
@@ -504,8 +493,8 @@ export default function AdminDashboardPage() {
                         </table>
                       </div>
                     )}
-                  </div>
-                )}
+                  </TabPanel>
+                </Tabs>
               </section>
         </>
       )}

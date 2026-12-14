@@ -113,6 +113,7 @@ const TransactionHistoryPage = () => {
             {['all', 'spend', 'refill', 'bonus'].map(type => (
               <button type="button"
                 key={type}
+                aria-pressed={filter === type}
                 onClick={() => setFilter(type)}
                 className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
               >

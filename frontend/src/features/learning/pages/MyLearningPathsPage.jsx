@@ -7,6 +7,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import ProgressBar from '../../../shared/components/ProgressBar'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 
@@ -266,12 +267,12 @@ const MyLearningPathsPage = () => {
                                     </div>
                                 </div>
                             </div>
-                            <div className="bg-surface-sunken h-1 w-full">
-                                <div
-                                    className={`h-1 transition-all duration-500 ${path.status === 'completed' ? 'bg-success' : 'bg-primary-500'}`}
-                                    style={{ width: `${path.progress_percentage || 0}%` }}
-                                />
-                            </div>
+                            <ProgressBar
+                                value={path.progress_percentage || 0}
+                                label={`Learning Path #${path.id} progress`}
+                                className="bg-surface-sunken h-1 w-full"
+                                barClassName={`h-1 transition-all duration-500 ${path.status === 'completed' ? 'bg-success' : 'bg-primary-500'}`}
+                            />
                         </div>
                     ))}
                 </div>
