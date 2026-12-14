@@ -1,7 +1,7 @@
 """  
 Pydantic models for API request/response schemas
 """
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
 from enum import Enum
@@ -89,11 +89,41 @@ class RoadmapStage(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class LearningPathProgressUpdate(BaseModel):
+    """Toggle or set completion state for a single item in a learning path."""
+    item_key: str = Field(..., min_length=1, max_length=64)
+    completed: Optional[bool] = None
+
+    @field_validator("item_key")
+    @classmethod
+    def _strip_item_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("item_key must not be blank")
+        return cleaned
+
+
+class LearningPathTitleUpdate(BaseModel):
+    """Rename a learning path title."""
+    title: str = Field(..., min_length=1, max_length=160)
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Title must not be blank")
+        if len(cleaned) > 160:
+            raise ValueError("Title must be 160 characters or fewer")
+        return cleaned
+
+
 class LearningPathResponse(BaseModel):
     """Personalized learning path"""
     id: int
     applicant_id: int
     job_id: Optional[int] = None
+    title: Optional[str] = None
     generated_from: str
     # Interview sessions use UUIDs, and learning_paths.source_session_id is a
     # String(36) holding one. It was typed int here, which made every
@@ -110,6 +140,7 @@ class LearningPathResponse(BaseModel):
     priority_skills: Optional[List[str]]
     status: str
     progress_percentage: float
+    completed_items: List[str] = Field(default_factory=list)
     # Soft-delete bookkeeping is on the row, not inside `skill_gaps`. The list page
     # splits active vs. trash on these and computes the 30-day countdown from
     # `deleted_at`.
@@ -118,7 +149,23 @@ class LearningPathResponse(BaseModel):
     already_exists: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
-    
+
+    @field_validator("completed_items", mode="before")
+    @classmethod
+    def _default_completed_items(cls, value: Any) -> List[str]:
+        if value is None:
+            return []
+        return list(value)
+
+    @model_validator(mode="after")
+    def _ensure_display_title(self) -> "LearningPathResponse":
+        if not self.title or not self.title.strip():
+            from .learning.paths import build_default_title
+            self.title = build_default_title(
+                self.priority_skills, self.skill_gaps, path_id=self.id
+            )
+        return self
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -132,6 +179,7 @@ class LearningPathSummary(BaseModel):
     columns (they used to be smuggled through ``skill_gaps``).
     """
     id: int
+    title: Optional[str] = None
     skill_gaps: Dict[str, Any]
     priority_skills: Optional[List[str]]
     status: str
@@ -139,6 +187,15 @@ class LearningPathSummary(BaseModel):
     is_deleted: bool = False
     deleted_at: Optional[datetime] = None
     created_at: datetime
+
+    @model_validator(mode="after")
+    def _ensure_display_title(self) -> "LearningPathSummary":
+        if not self.title or not self.title.strip():
+            from .learning.paths import build_default_title
+            self.title = build_default_title(
+                self.priority_skills, self.skill_gaps, path_id=self.id
+            )
+        return self
 
     model_config = ConfigDict(from_attributes=True)
 

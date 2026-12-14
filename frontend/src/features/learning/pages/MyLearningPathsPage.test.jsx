@@ -27,6 +27,7 @@ const path = {
 const trashedPath = {
   ...path,
   id: 12,
+  title: 'System Design Trash Plan',
   status: 'completed',
   progress_percentage: 100,
   is_deleted: true,
@@ -81,8 +82,8 @@ describe('MyLearningPathsPage', () => {
     })
 
     expect(await screen.findByText('My Learning Paths')).toBeInTheDocument()
-    expect(screen.getByText('Learning Path #11')).toBeInTheDocument()
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByText('Python & SQL Learning Path')).toBeInTheDocument()
+    expect(screen.getAllByText('Active').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Python')).toBeInTheDocument()
     expect(screen.getByText('+1 more')).toBeInTheDocument()
     expect(screen.getByText('40% Complete')).toBeInTheDocument()
@@ -139,7 +140,7 @@ describe('MyLearningPathsPage', () => {
     const user = userEvent.setup()
 
     renderPage()
-    await screen.findByText('Learning Path #11')
+    await screen.findByText('Python & SQL Learning Path')
     await user.click(screen.getByRole('button', { name: /mark learning path as completed/i }))
 
     expect(await screen.findByText('Failed to complete path.')).toBeInTheDocument()
@@ -184,7 +185,7 @@ describe('MyLearningPathsPage', () => {
 
     await user.click(screen.getByRole('button', { name: /^retry$/i }))
 
-    expect(await screen.findByText('Learning Path #11')).toBeInTheDocument()
+    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
@@ -216,9 +217,9 @@ describe('MyLearningPathsPage', () => {
 
     // The active card is outside the trash section; the trashed one is inside it and
     // its countdown comes from the row's deleted_at (2 days ago -> 28 days left).
-    expect(screen.getByText('Learning Path #11')).toBeInTheDocument()
+    expect(screen.getByText('Python & SQL Learning Path')).toBeInTheDocument()
     const trashSection = trashHeading.closest('div')
-    expect(within(trashSection).getByText('Learning Path #12')).toBeInTheDocument()
+    expect(within(trashSection).getByText('System Design Trash Plan')).toBeInTheDocument()
     expect(
       within(trashSection).getByText(/Will be permanently deleted in 28 days/i)
     ).toBeInTheDocument()
@@ -241,7 +242,7 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
 
-    await user.click(await screen.findByText('Learning Path #11'))
+    await user.click(await screen.findByText('Python & SQL Learning Path'))
 
     expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
     // NOTE: the card is a clickable <div> wired to navigate(), not an <a href>,
@@ -257,7 +258,7 @@ describe('MyLearningPathsPage', () => {
     const user = userEvent.setup()
 
     renderPage()
-    await screen.findByText('Learning Path #11')
+    await screen.findByText('Python & SQL Learning Path')
     await user.click(screen.getByRole('button', { name: /delete learning path/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
@@ -279,7 +280,7 @@ describe('MyLearningPathsPage', () => {
     const user = userEvent.setup()
 
     renderPage()
-    await screen.findByText('Learning Path #11')
+    await screen.findByText('Python & SQL Learning Path')
     await user.click(screen.getByRole('button', { name: /delete learning path/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
@@ -316,7 +317,7 @@ describe('MyLearningPathsPage', () => {
     const user = userEvent.setup()
 
     renderPage()
-    await screen.findByText('Learning Path #11')
+    await screen.findByText('Python & SQL Learning Path')
     await user.click(screen.getByRole('button', { name: /delete learning path/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
@@ -333,5 +334,65 @@ describe('MyLearningPathsPage', () => {
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.post).toHaveBeenCalledWith('/api/learning-paths/11/delete')
     expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('renders In Progress badges and filters cards by search keyword and status', async () => {
+    seedApplicant()
+    const inProgressPath = {
+      ...path,
+      id: 21,
+      title: 'System Design & SQL Interview Prep',
+      status: 'in_progress',
+      progress_percentage: 38,
+      priority_skills: ['System Design', 'SQL'],
+    }
+    const completedPath = {
+      ...path,
+      id: 22,
+      title: 'React Frontend Architecture',
+      status: 'completed',
+      progress_percentage: 100,
+      priority_skills: ['React', 'Accessibility'],
+    }
+    const untitledFallback = {
+      ...path,
+      id: 23,
+      title: null,
+      status: 'active',
+      progress_percentage: 0,
+      priority_skills: [],
+      skill_gaps: {},
+    }
+    api.get.mockResolvedValue({ data: [inProgressPath, completedPath, untitledFallback] })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('System Design & SQL Interview Prep')).toBeInTheDocument()
+    expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
+    expect(screen.getByText('Learning Path #23')).toBeInTheDocument()
+
+    // Filter by status: In Progress
+    const filterGroup = screen.getByRole('group', { name: /filter by status/i })
+    await user.click(within(filterGroup).getByRole('button', { name: 'In Progress' }))
+
+    expect(screen.getByText('System Design & SQL Interview Prep')).toBeInTheDocument()
+    expect(screen.queryByText('React Frontend Architecture')).not.toBeInTheDocument()
+    expect(screen.queryByText('Learning Path #23')).not.toBeInTheDocument()
+
+    // Search with no match -> shows filtered empty state with Clear filters
+    const searchInput = screen.getByRole('searchbox', { name: /search learning paths/i })
+    await user.type(searchInput, 'Kubernetes')
+    expect(screen.getByText('No matching learning paths')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /clear filters/i }))
+    expect(screen.getByText('System Design & SQL Interview Prep')).toBeInTheDocument()
+    expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
+    expect(screen.getByText('Learning Path #23')).toBeInTheDocument()
+
+    // Search by keyword -> matches React card
+    await user.type(searchInput, 'react')
+    expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
+    expect(screen.queryByText('System Design & SQL Interview Prep')).not.toBeInTheDocument()
   })
 })

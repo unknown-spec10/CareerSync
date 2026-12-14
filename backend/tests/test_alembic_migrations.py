@@ -193,6 +193,43 @@ def test_upgrade_backfills_learning_path_generation_source(tmp_path):
         engine.dispose()
 
 
+def test_upgrade_0008_adds_learning_path_title_and_backfills_completed_items(tmp_path):
+    """A row written before 0008 gets nullable title and [] completed_items on upgrade."""
+    db_path = tmp_path / "progress_0008.db"
+    before = _run(
+        db_path,
+        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "0007",
+    )
+    assert before.returncode == 0, before.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')"
+        ))
+    engine.dispose()
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        columns = {c["name"]: c for c in inspect(engine).get_columns("learning_paths")}
+        assert str(columns["title"]["type"]) == "VARCHAR(160)"
+        assert columns["title"]["nullable"] is True
+        assert str(columns["completed_items"]["type"]) == "JSON"
+        assert columns["completed_items"]["nullable"] is False
+        with engine.connect() as connection:
+            row = connection.execute(
+                text("SELECT title, completed_items FROM learning_paths")
+            ).first()
+            assert row[0] is None
+            assert row[1] == "[]"
+    finally:
+        engine.dispose()
+
+
 def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
     """The baked/replicated demo file has the 0001 tables but not later ones."""
     db_path = tmp_path / "baseline.db"

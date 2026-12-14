@@ -158,9 +158,9 @@ def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
     assert result["already_exists"] is True
     assert result["id"] == existing.id
     assert set(result) == {
-        "id", "path_id", "already_exists", "skill_gaps", "recommended_courses",
+        "id", "path_id", "title", "already_exists", "skill_gaps", "recommended_courses",
         "recommended_projects", "practice_problems", "topics_outline",
-        "priority_skills", "status", "progress_percentage", "is_deleted",
+        "priority_skills", "status", "progress_percentage", "completed_items", "is_deleted",
         "deleted_at", "generation_source", "path",
     }
     db.refresh(account)

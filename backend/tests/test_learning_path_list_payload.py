@@ -37,6 +37,7 @@ ROW_COUNT = 50
 # and the trash split/countdown (the top-level is_deleted/deleted_at columns).
 SUMMARY_FIELDS = {
     "id",
+    "title",
     "skill_gaps",
     "priority_skills",
     "status",
@@ -220,7 +221,8 @@ def test_list_carries_every_field_the_list_page_renders(env):
     assert len(rows) == ROW_COUNT
     for row in rows:
         assert set(row) == SUMMARY_FIELDS, row
-        assert row["status"] in {"active", "completed"}
+        assert isinstance(row["title"], str) and row["title"]
+        assert row["status"] in {"active", "in_progress", "completed"}
         assert isinstance(row["priority_skills"], list)
         assert isinstance(row["progress_percentage"], (int, float))
         assert row["created_at"]

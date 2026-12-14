@@ -525,7 +525,7 @@ describe('learning-path cards are reachable by keyboard', () => {
       ['/dashboard/learning-paths']
     )
 
-    const link = await screen.findByRole('link', { name: /learning path #11/i })
+    const link = await screen.findByRole('link', { name: /python & sql learning path/i })
     expect(link).toHaveAttribute('href', '/dashboard/learning-path/11')
     // The toggle/delete buttons must stay outside the link: a button nested in
     // a link is invalid and its clicks would navigate.

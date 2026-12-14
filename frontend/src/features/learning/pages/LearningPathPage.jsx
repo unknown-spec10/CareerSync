@@ -1,11 +1,27 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
-import { BookOpen, ExternalLink, Video, Target, Check, AlertTriangle, ArrowLeft, ArrowRight } from 'lucide-react'
+import {
+  BookOpen,
+  ExternalLink,
+  Video,
+  Target,
+  Check,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Pencil,
+  X,
+} from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
 import { getApiError } from '../../../shared/utils/apiError'
+import {
+  buildLearningPathItems,
+  getLearningPathTitle,
+  getPathStatusMeta,
+} from '../utils/learningPathUtils'
 
 const LearningPathPage = () => {
   const { pathId } = useParams()
@@ -18,8 +34,15 @@ const LearningPathPage = () => {
   const [notFound, setNotFound] = useState(false)
   const [completing, setCompleting] = useState(false)
   const [activeLightboxVideo, setActiveLightboxVideo] = useState(null)
-  // Refs guard against a second click landing before the disabled state renders.
+  const [pendingItems, setPendingItems] = useState(() => new Set())
+  const [isEditingTitle, setIsEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
+  const [savingTitle, setSavingTitle] = useState(false)
+
+  // Refs guard against duplicate in-flight mutations before disabled state renders.
   const completingRef = useRef(false)
+  const pendingItemsRef = useRef(new Set())
+  const savingTitleRef = useRef(false)
   const toast = useToast()
 
   const fetchLearningPath = useCallback(async () => {
@@ -31,12 +54,6 @@ const LearningPathPage = () => {
       setLearningPath(response.data)
     } catch (error) {
       console.error('Error fetching learning path:', error)
-      // One channel: the inline card below. A toast here used to be unmounted by
-      // the redirect that followed, and bouncing to /dashboard/interview showed
-      // an unrelated "No sessions completed yet" screen. A failed read is not
-      // an empty path, so it must never fall through to the empty-state card.
-      // A deleted or unknown path is gone rather than unreadable: it gets the
-      // not-found screen, which has no Retry because a 404 can only repeat.
       if (error?.response?.status === 404) {
         setNotFound(true)
       } else {
@@ -58,13 +75,57 @@ const LearningPathPage = () => {
     try {
       const response = await api.post(`/api/learning-paths/${pathId}/complete`)
       setLearningPath(response.data)
-      toast.success("Congratulations! Learning path marked as completed.")
+      toast.success('Congratulations! Learning path marked as completed.')
     } catch (error) {
       console.error('Error completing learning path:', error)
       toast.error('Failed to mark learning path as completed.')
     } finally {
       completingRef.current = false
       setCompleting(false)
+    }
+  }
+
+  const startEditingTitle = () => {
+    const currentTitle = getLearningPathTitle(learningPath, {
+      fallback: 'Learning Pathway',
+      useSkillGaps: false,
+    })
+    setTitleDraft(currentTitle)
+    setIsEditingTitle(true)
+  }
+
+  const cancelEditingTitle = () => {
+    if (savingTitleRef.current) return
+    setIsEditingTitle(false)
+    setTitleDraft('')
+  }
+
+  const handleSaveTitle = async (e) => {
+    e.preventDefault()
+    if (savingTitleRef.current) return
+    const cleaned = titleDraft.replace(/\s+/g, ' ').trim()
+    if (!cleaned) {
+      toast.error('Title cannot be empty.')
+      return
+    }
+    if (cleaned.length > 160) {
+      toast.error('Title must be 160 characters or fewer.')
+      return
+    }
+
+    savingTitleRef.current = true
+    setSavingTitle(true)
+    try {
+      const response = await api.patch(`/api/learning-paths/${pathId}`, { title: cleaned })
+      setLearningPath(response.data)
+      setIsEditingTitle(false)
+      toast.success('Learning path title updated.')
+    } catch (error) {
+      console.error('Error renaming learning path:', error)
+      toast.error(getApiError(error, 'Failed to update learning path title.'))
+    } finally {
+      savingTitleRef.current = false
+      setSavingTitle(false)
     }
   }
 
@@ -127,136 +188,185 @@ const LearningPathPage = () => {
     )
   }
 
-  // A paid path can still be a template when AI generation was unavailable.
-  // The backend reports that through `generation_source`; an absent field
-  // (older rows) keeps the historical presentation. Never market a known
-  // fallback as a personalized AI roadmap.
   const TEMPLATE_FALLBACK_SOURCES = new Set(['template_fallback', 'template'])
   const isTemplateFallback = TEMPLATE_FALLBACK_SOURCES.has(learningPath?.generation_source)
 
-  // Interview-generated paths persist the paid week-by-week roadmap in
-  // `topics_outline` (backend/app/learning/generator.py maps the generated
-  // `roadmap_stages` onto that column), and the payload may expose
-  // `roadmap_stages` directly. Both hold stage objects: week, skill_focus,
-  // action, why_recommended.
-  const roadmapSource =
-    Array.isArray(learningPath?.roadmap_stages) && learningPath.roadmap_stages.length > 0
-      ? learningPath.roadmap_stages
-      : (Array.isArray(learningPath?.topics_outline) ? learningPath.topics_outline : [])
-
-  const isRoadmapStage = (entry) => Boolean(
-    entry && (entry.week || entry.skill_focus || entry.action || entry.why_recommended)
-  )
-
-  // Real week-by-week stages are the source of truth for pacing; a generic
-  // "2-4 weeks per module" rule must not be shown alongside them.
-  const hasGeneratedStages = roadmapSource.some(isRoadmapStage)
-
-  const roadmapItems = roadmapSource.flatMap((entry, index) => {
-    if (!entry) return []
-
-    if (isRoadmapStage(entry)) {
-      return [{
-        type: 'milestone',
-        week: entry.week || `Week ${index + 1}`,
-        // `title` is the short label the generator writes for the stage card;
-        // older paid paths predate it, so fall back to the sentence field.
-        title: entry.title || entry.skill_focus || entry.action || `Week ${index + 1}`,
-        description: entry.action || '',
-        whyRecommended: entry.why_recommended || '',
-        whatItAchieves: entry.what_it_achieves || ''
-      }]
-    }
-
-    // Older paths stored a topic tree (topic + subtopics) instead of stages.
-    const topicItems = []
-
-    if (entry.topic) {
-      topicItems.push({
-        type: 'topic',
-        title: entry.topic,
-        description: entry.why_it_matters || 'Core area to strengthen'
-      })
-    }
-
-    ;(entry.subtopics || []).forEach((subtopic) => {
-      if (!subtopic?.title) return
-      topicItems.push({
-        type: 'topic',
-        title: subtopic.title,
-        description: subtopic.details || entry.topic || 'Subtopic to review'
-      })
-    })
-
-    return topicItems
+  const { displayItems, skillGapEntries, hasGeneratedStages } = buildLearningPathItems(learningPath)
+  const displayTitle = getLearningPathTitle(learningPath, {
+    fallback: 'Learning Pathway',
+    useSkillGaps: false,
   })
 
-  // Combine all items into one learning pathway. Nothing is sliced here: the
-  // whole roadmap is the content the user paid credits for.
-  const allItems = [
-    ...roadmapItems,
-    ...(learningPath?.recommended_courses || []).map(course => ({
-      ...course,
-      type: 'course',
-      title: course.title,
-      description: course.focus_skills?.join(', ') || ''
-    })),
-    ...(learningPath?.recommended_projects || []).map(project => ({
-      ...project,
-      type: 'project',
-      title: project.title,
-      description: project.description || ''
-    })),
-    ...(learningPath?.practice_problems || []).map(problem => ({
-      ...problem,
-      type: 'practice',
-      title: problem.title,
-      description: problem.practice_focus
-        ? `${problem.platform} - ${problem.difficulty}. ${problem.practice_focus}`
-        : `${problem.platform} - ${problem.difficulty}`
-    })),
-  ]
+  const completedList = Array.isArray(learningPath?.completed_items)
+    ? learningPath.completed_items
+    : []
+  const completedSet = new Set(completedList)
+  const totalItemsCount = displayItems.length
+  const completedItemsCount = displayItems.filter((item) => completedSet.has(item.key)).length
+  const computedPercent = totalItemsCount > 0
+    ? Math.round((completedItemsCount / totalItemsCount) * 100)
+    : Math.round(learningPath?.progress_percentage || 0)
+  const statusMeta = getPathStatusMeta(learningPath?.status)
+  const firstUncheckedKey = displayItems.find((item) => !completedSet.has(item.key))?.key
 
-  // `skill_gaps` is the skill -> level map. Older rows carried soft-delete and
-  // session bookkeeping in the same JSON; the backend normaliser strips it, and this
-  // guard keeps a legacy row from rendering "is_deleted: true" as a skill.
-  const LEGACY_BOOKKEEPING_KEYS = new Set(['is_deleted', 'deleted_at', 'session_id'])
-  const skillGapEntries = Object.entries(learningPath?.skill_gaps || {}).filter(
-    ([skill]) => !LEGACY_BOOKKEEPING_KEYS.has(skill)
-  )
+  const handleToggleItem = async (item) => {
+    if (pendingItemsRef.current.has(item.key)) return
+    const previousPath = learningPath
+    const prevCompleted = Array.isArray(previousPath?.completed_items)
+      ? previousPath.completed_items
+      : []
+    const wasChecked = prevCompleted.includes(item.key)
+    const nextChecked = !wasChecked
+    const nextCompleted = nextChecked
+      ? [...prevCompleted, item.key]
+      : prevCompleted.filter((key) => key !== item.key)
 
-  const fallbackItems = skillGapEntries.slice(0, 6).map(([skill, level]) => ({
-    type: 'topic',
-    title: skill,
-    description: `${level} priority area`
-  }))
+    const validKeys = new Set(displayItems.map((entry) => entry.key))
+    const doneCount = nextCompleted.filter((key) => validKeys.has(key)).length
+    const nextProgress = totalItemsCount === 0
+      ? 0
+      : doneCount >= totalItemsCount
+        ? 100
+        : Math.round((doneCount / totalItemsCount) * 1000) / 10
+    const nextStatus = totalItemsCount === 0 || doneCount === 0
+      ? 'active'
+      : doneCount >= totalItemsCount
+        ? 'completed'
+        : 'in_progress'
 
-  const displayItems = allItems.length > 0 ? allItems : fallbackItems
+    pendingItemsRef.current.add(item.key)
+    setPendingItems(new Set(pendingItemsRef.current))
+    setLearningPath((current) => (current ? {
+      ...current,
+      completed_items: nextCompleted,
+      progress_percentage: nextProgress,
+      status: nextStatus,
+    } : current))
+
+    try {
+      const response = await api.patch(`/api/learning-paths/${pathId}/progress`, {
+        item_key: item.key,
+        completed: nextChecked,
+      })
+      setLearningPath(response.data)
+    } catch (error) {
+      console.error('Error updating learning path progress:', error)
+      setLearningPath(previousPath)
+      toast.error(getApiError(error, 'Failed to save progress. Please try again.'))
+    } finally {
+      pendingItemsRef.current.delete(item.key)
+      setPendingItems(new Set(pendingItemsRef.current))
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-canvas text-ink font-body py-12 px-4">
-      <div className="max-w-7xl mx-auto">
+    <div className="min-h-screen bg-canvas text-ink font-body py-10 px-4">
+      <div className="max-w-4xl mx-auto">
         {/* Header */}
-        <div className="mb-12">
-          <button type="button"
+        <section className="mb-8">
+          <button
+            type="button"
             onClick={() => navigate(-1)}
-            className="mb-4 flex items-center gap-1.5 text-caption font-medium text-ink-muted transition-colors hover:text-ink"
+            className="mb-4 inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted transition-colors hover:text-ink"
           >
-            <ArrowLeft size={14} aria-hidden="true" />
+            <ArrowLeft size={16} aria-hidden="true" />
             Go Back
           </button>
-          <p className="eyebrow mb-2">Learning</p>
-          <h1 className="app-page-title flex items-center gap-3 mb-2">
-            <BookOpen className="text-primary-600 dark:text-primary-400" size={32} />
-            Learning Pathway
-          </h1>
+          <p className="eyebrow mb-1.5">Learning</p>
+
+          {isEditingTitle ? (
+            <form onSubmit={handleSaveTitle} className="mb-2 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    cancelEditingTitle()
+                  }
+                }}
+                maxLength={160}
+                aria-label="Learning path title"
+                disabled={savingTitle}
+                autoFocus
+                className="app-input h-10 max-w-lg flex-1"
+              />
+              <button
+                type="submit"
+                disabled={savingTitle}
+                aria-busy={savingTitle}
+                className="app-btn-primary app-btn-sm"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={cancelEditingTitle}
+                disabled={savingTitle}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1"
+              >
+                <X size={14} aria-hidden="true" />
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <div className="mb-2 flex items-center gap-2.5">
+              <h1 className="app-page-title flex items-center gap-3">
+                <BookOpen className="shrink-0 text-primary-600 dark:text-primary-400" size={28} aria-hidden="true" />
+                <span>{displayTitle}</span>
+              </h1>
+              <button
+                type="button"
+                onClick={startEditingTitle}
+                aria-label="Edit learning path title"
+                title="Edit learning path title"
+                className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-primary-600 dark:hover:text-primary-400"
+              >
+                <Pencil size={18} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <p className="app-page-subtitle">
             Follow this structured learning path to build skills and close knowledge gaps
           </p>
-        </div>
 
-        {/* Provenance: a paid path can still be a template. Say so explicitly
-            instead of implying an AI-generated, personalized roadmap. */}
+          {/* Compact Raised Progress Summary Bar */}
+          {totalItemsCount > 0 && (
+            <div className="mt-6 rounded-card border border-hairline bg-surface-raised px-5 py-4 shadow-soft-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-caption font-semibold ${statusMeta.badgeClass}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-pill ${statusMeta.dotClass}`} aria-hidden="true" />
+                  {statusMeta.label}
+                </span>
+                <div className="flex items-center gap-3 text-caption font-medium tabular-nums">
+                  <span className="text-ink-muted">
+                    {completedItemsCount} of {totalItemsCount} items completed
+                  </span>
+                  <span className="font-semibold text-success-ink">{computedPercent}%</span>
+                </div>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Learning path progress"
+                aria-valuenow={computedPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-2 w-full overflow-hidden rounded-pill bg-surface-sunken"
+              >
+                <div
+                  className="h-full rounded-pill bg-success transition-all duration-300"
+                  style={{ width: `${computedPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Provenance: a paid path can still be a template. */}
         {isTemplateFallback && (
           <div
             role="status"
@@ -273,18 +383,23 @@ const LearningPathPage = () => {
         )}
 
         {/* Main Learning Pathway */}
-        <div className="surface-card p-6 md:p-10 mb-12">
-          <h2 className="app-section-title mb-2">
-            {isTemplateFallback ? 'Learning Journey' : 'Your Personalized Learning Journey'}
-          </h2>
-          <p className="app-page-subtitle mb-10">
-            Work through the steps in order — each one builds on the previous one.
-          </p>
+        <section className="surface-card p-6 md:p-8 mb-8">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
+            <h2 className="app-section-title">
+              {isTemplateFallback ? 'Learning Journey' : 'Your Personalized Learning Journey'}
+            </h2>
+            {totalItemsCount > 0 && (
+              <span className="text-caption font-medium text-ink-muted tabular-nums">
+                {totalItemsCount} {totalItemsCount === 1 ? 'step' : 'steps'}
+              </span>
+            )}
+          </div>
+
           {Array.isArray(learningPath?.recommended_courses) &&
             learningPath.recommended_courses.length === 0 && (
               <p
                 role="status"
-                className="mb-8 rounded-card border border-hairline bg-surface-sunken px-4 py-3 text-center text-caption text-ink-muted"
+                className="mb-6 rounded-card border border-hairline bg-surface-sunken px-4 py-3 text-center text-caption text-ink-muted"
               >
                 No videos available for this path.
               </p>
@@ -294,39 +409,86 @@ const LearningPathPage = () => {
             <ol className="flex flex-col">
               {displayItems.map((item, idx) => {
                 const isLast = idx === displayItems.length - 1
+                const isCompleted = completedSet.has(item.key)
+                const isUpNext = !isCompleted && item.key === firstUncheckedKey
+                const stepNum = String(idx + 1).padStart(2, '0')
                 const kindLabel = item.type === 'milestone'
                   ? (item.week || 'Milestone')
-                  : item.type === 'course' ? 'Learn' : item.type === 'project' ? 'Build' : item.type === 'practice' ? 'Practice' : 'Review'
+                  : item.type === 'course'
+                    ? 'Learn'
+                    : item.type === 'project'
+                      ? 'Build'
+                      : item.type === 'practice'
+                        ? 'Practice'
+                        : 'Review'
+
+                const badgeClasses = isCompleted
+                  ? 'bg-success/15 text-success-ink border border-success/25'
+                  : isUpNext
+                    ? 'bg-primary-600 text-white shadow-soft-xs dark:bg-primary-500'
+                    : 'bg-surface-sunken border border-hairline text-ink-muted'
 
                 return (
-                  <li key={idx} className="relative flex gap-4 md:gap-6">
+                  <li key={item.key} className="relative flex items-start gap-3 md:gap-4">
                     {!isLast && (
                       <span
                         aria-hidden="true"
-                        className="absolute bottom-0 left-5 top-12 w-px bg-hairline md:left-6"
+                        className="absolute bottom-0 left-[47px] top-10 w-px bg-hairline md:left-[51px]"
                       />
                     )}
-                    <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-pill bg-primary-600 text-caption font-bold tabular-nums text-white md:h-12 md:w-12 dark:bg-primary-500">
-                      {String(idx + 1).padStart(2, '0')}
+
+                    <div className="relative z-10 pt-2">
+                      <input
+                        type="checkbox"
+                        checked={isCompleted}
+                        disabled={pendingItems.has(item.key)}
+                        onChange={() => handleToggleItem(item)}
+                        aria-label={`Mark Step ${stepNum} ${item.title} as completed`}
+                        className="h-5 w-5 shrink-0 cursor-pointer rounded border border-hairline-strong bg-surface-raised accent-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                      />
+                    </div>
+
+                    <span
+                      className={`relative z-10 mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-caption font-bold tabular-nums transition-colors ${badgeClasses}`}
+                    >
+                      {stepNum}
                     </span>
-                    <div className={`min-w-0 flex-1 ${isLast ? '' : 'pb-10'}`}>
-                      <p className="eyebrow mb-1">{kindLabel}</p>
-                      <h4 className="text-title text-ink">
+
+                    <div className={`min-w-0 flex-1 pt-0.5 ${isLast ? '' : 'pb-8'}`}>
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <span className="rounded-pill bg-surface-sunken px-2.5 py-0.5 text-caption font-medium text-ink-muted">
+                          {kindLabel}
+                        </span>
+                        {isUpNext && (
+                          <span className="text-caption font-semibold text-primary-600 dark:text-primary-400">
+                            Up Next
+                          </span>
+                        )}
+                      </div>
+
+                      <h4
+                        className={`text-title transition-colors ${
+                          isCompleted
+                            ? 'text-ink-muted line-through decoration-hairline-strong'
+                            : 'text-ink'
+                        }`}
+                      >
                         {item.title}
                       </h4>
+
                       {item.description && (
                         <p className="mt-1 text-caption leading-relaxed text-ink-muted">
                           {item.description}
                         </p>
                       )}
                       {item.whyRecommended && (
-                        <p className="mt-3 rounded-card border border-hairline bg-surface-sunken px-3 py-2 text-caption text-ink-muted">
+                        <p className="mt-3 rounded-card border border-hairline bg-surface-sunken px-3.5 py-2.5 text-caption text-ink-muted">
                           <span className="font-semibold text-ink">Why recommended: </span>
                           {item.whyRecommended}
                         </p>
                       )}
                       {item.whatItAchieves && (
-                        <p className="mt-2 rounded-card border border-hairline bg-surface-sunken px-3 py-2 text-caption text-ink-muted">
+                        <p className="mt-2 rounded-card border border-hairline bg-surface-sunken px-3.5 py-2.5 text-caption text-ink-muted">
                           <span className="font-semibold text-ink">What it achieves: </span>
                           {item.whatItAchieves}
                         </p>
@@ -378,6 +540,16 @@ const LearningPathPage = () => {
                             Play Video
                             <Video size={14} aria-hidden="true" />
                           </button>
+                        ) : item.url ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="app-btn-secondary app-btn-sm mt-4 inline-flex items-center gap-2"
+                          >
+                            Open Course
+                            <ExternalLink size={14} aria-hidden="true" />
+                          </a>
                         ) : null
                       ) : item.url ? (
                         <a
@@ -405,13 +577,13 @@ const LearningPathPage = () => {
               </p>
             </div>
           )}
-        </div>
+        </section>
 
         {/* Focus Areas */}
         {skillGapEntries.length > 0 && (
-          <div className="surface-card p-8 mb-12">
-            <h2 className="app-section-title mb-6 flex items-center gap-3">
-              <Target size={28} className="text-warning" />
+          <div className="surface-card p-6 md:p-8 mb-8">
+            <h2 className="app-section-title mb-5 flex items-center gap-3">
+              <Target size={24} className="text-warning" aria-hidden="true" />
               Key Focus Areas
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -426,7 +598,7 @@ const LearningPathPage = () => {
         )}
 
         {/* Progress Tips */}
-        <div className="rounded-panel border border-success/20 bg-success/10 p-8">
+        <div className="rounded-panel border border-success/20 bg-success/10 p-6 md:p-8">
           <h3 className="mb-4 flex items-center gap-2 text-title text-ink">
             <BookOpen size={20} className="text-success-ink" aria-hidden="true" />
             Learning Tips
@@ -438,7 +610,7 @@ const LearningPathPage = () => {
             </li>
             <li className="flex items-start">
               <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
-              <span>Complete courses first, then build projects to apply what you've learned</span>
+              <span>Complete courses first, then build projects to apply what you&apos;ve learned</span>
             </li>
             <li className="flex items-start">
               <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
@@ -454,31 +626,37 @@ const LearningPathPage = () => {
         </div>
 
         {/* Action Buttons */}
-        <div className="mt-12 flex gap-4 justify-center">
-          <button type="button"
-            onClick={() => navigate('/dashboard')}
-            className="app-btn-primary"
-          >
-            Back to Dashboard
-          </button>
-          {learningPath?.status !== 'completed' && (
-            <button type="button"
-              onClick={handleMarkCompleted}
-              disabled={completing}
-              aria-busy={completing}
-              className="app-btn-primary flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+        <footer className="mt-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="app-btn-primary"
             >
-              <Check size={18} className="shrink-0" aria-hidden="true" />
-              <span>Mark Finished</span>
+              Back to Dashboard
             </button>
-          )}
-          <button type="button"
+            {learningPath?.status !== 'completed' && (
+              <button
+                type="button"
+                onClick={handleMarkCompleted}
+                disabled={completing}
+                aria-busy={completing}
+                className="app-btn-secondary flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Check size={18} className="shrink-0 text-success-ink" aria-hidden="true" />
+                <span>Mark Finished</span>
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
             onClick={() => navigate('/jobs')}
             className="app-btn-secondary"
           >
             Explore More Opportunities
           </button>
-        </div>
+        </footer>
+
         {/* Full Screen Theater Lightbox — native <dialog> via the shared Modal. */}
         <Modal
           isOpen={Boolean(activeLightboxVideo)}

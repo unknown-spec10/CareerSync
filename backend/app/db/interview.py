@@ -4,7 +4,7 @@ import uuid
 
 from sqlalchemy import (
     Integer, String, Text, DateTime, Float, JSON, Boolean, Enum,
-    ForeignKey, Index, UniqueConstraint, false,
+    ForeignKey, Index, UniqueConstraint, false, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -139,6 +139,7 @@ class LearningPath(Base):
     )
 
     # Path details
+    title: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     skill_gaps: Mapped[Any] = mapped_column(JSON, nullable=False)  # {"python": "weak", "dsa": "moderate", "dbms": "weak"}
     recommended_courses: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # [{"title": "...", "url": "...", "provider": "Udemy"}]
     recommended_projects: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # [{"title": "...", "description": "..."}]
@@ -161,6 +162,9 @@ class LearningPath(Base):
     # Status tracking
     status: Mapped[Optional[str]] = mapped_column(Enum('active', 'in_progress', 'completed', name='path_status'), default='active')
     progress_percentage: Mapped[Optional[float]] = mapped_column(Float, default=0.0)
+    completed_items: Mapped[List[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'"),
+    )
 
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
