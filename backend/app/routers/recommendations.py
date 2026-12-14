@@ -24,8 +24,9 @@ from ..auth import get_current_user
 from ..recommendation.presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
+    MORE_MATCHES_MAX_LIMIT,
     PRESENT_PURPOSES,
-    split_present,
+    present_top_n,
 )
 from .deps import authorize_applicant_access, resolve_applicant
 from ..core.time import utcnow
@@ -93,12 +94,46 @@ def cooldown_state(
     return last_computed, False, None
 
 
+def _serialize_recommendation(rec, job, employer, app_status_map: dict) -> dict:
+    """Shape one persisted (JobRecommendation, Job, Employer) row for the API."""
+    return {
+        "id": rec.id,
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "description": job.description,
+            "company": employer.company_name,
+            "location_city": job.location_city,
+            "location_state": job.location_state,
+            "work_type": job.work_type,
+            "required_skills": job.required_skills,
+            "min_experience_years": job.min_experience_years,
+            "min_cgpa": job.min_cgpa if hasattr(job, 'min_cgpa') else None,
+            "min_salary": job.min_salary if hasattr(job, 'min_salary') else None,
+            "max_salary": job.max_salary if hasattr(job, 'max_salary') else None,
+        },
+        "match_score": float(rec.score) if rec.score else 0,
+        "score": float(rec.score) if rec.score else 0,
+        "scoring_breakdown": rec.score_breakdown,
+        "explanation": rec.explanation,
+        "explain": rec.explain,
+        "status": rec.status,
+        # `is_saved` was serialised here but no code path ever wrote the
+        # column, so the field was permanently false and misled the client.
+        # It is removed until a real saved-jobs write path exists.
+        "application_status": app_status_map.get(job.id),
+        "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
+        "fallback_source": rec.fallback_source,
+    }
+
+
 @router.get("/api/recommendations/{applicant_id}")
 async def get_applicant_recommendations(
     applicant_id: str,
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
+    include_recommended: bool = True,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user)
 ):
@@ -107,8 +142,9 @@ async def get_applicant_recommendations(
     Accepts either DB numeric id or external applicant_id string and resolves to DB id.
     `purpose` selects the `recommended` top-slice size (`browse` = 20 for
     JobsPage, otherwise the default top 10); `more_offset`/`more_limit` page
-    the `more_matches` remainder. The ranked list is served once, split between
-    those two keys, and never repeated in full.
+    the `more_matches` remainder; `include_recommended=false` omits the top
+    slice when paging further matches. The ranked list is served once, split
+    between those two keys, and never repeated in full.
     """
     if purpose not in PRESENT_PURPOSES:
         raise HTTPException(status_code=400, detail=f"Unknown recommendation purpose: {purpose!r}")
@@ -124,93 +160,110 @@ async def get_applicant_recommendations(
     authorize_applicant_access(db, current_user, applicant)
 
     resolved_id = applicant.id
+    now = utcnow()
+    # H6b: a persisted row is not a public job. Rejected/expired listings must
+    # never resurface through this read, including in `more_matches`.
+    active_filters = (
+        JobRecommendation.applicant_id == resolved_id,
+        *active_job_criteria(now),
+    )
 
-    # Job recommendations. Bounded by the same cap the facade persists, so a row
-    # set written by an older build cannot inflate the payload.
-    job_recs = db.query(JobRecommendation, Job, Employer).join(
+    # Bounded total of active recommendations, capped at MAX_PERSISTED_RECOMMENDATIONS
+    # so a row set written by an older build cannot inflate the payload.
+    raw_total = db.query(func.count(JobRecommendation.id)).join(
         Job, JobRecommendation.job_id == Job.id
     ).join(
         Employer, Job.employer_id == Employer.id
-    ).filter(
-        JobRecommendation.applicant_id == resolved_id,
-        # H6b: a persisted row is not a public job. Rejected/expired listings must
-        # never resurface through this read, including in `more_matches`.
-        *active_job_criteria(utcnow()),
-    ).order_by(
-        desc(JobRecommendation.score)
-    ).limit(MAX_PERSISTED_RECOMMENDATIONS).all()
-    
+    ).filter(*active_filters).scalar() or 0
+    bounded_total = min(raw_total, MAX_PERSISTED_RECOMMENDATIONS)
+
+    top_n = present_top_n(purpose)
+    more_total = max(0, bounded_total - top_n)
+
+    try:
+        offset = max(0, int(more_offset or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = int(more_limit if more_limit is not None else MORE_MATCHES_DEFAULT_LIMIT)
+    except (TypeError, ValueError):
+        limit = MORE_MATCHES_DEFAULT_LIMIT
+    limit = max(0, min(limit, MORE_MATCHES_MAX_LIMIT))
+
+    rec_limit = min(top_n, bounded_total) if include_recommended else 0
+    effective_more_limit = min(limit, max(0, more_total - offset))
+
+    base_row_query = db.query(JobRecommendation, Job, Employer).join(
+        Job, JobRecommendation.job_id == Job.id
+    ).join(
+        Employer, Job.employer_id == Employer.id
+    ).filter(*active_filters).order_by(
+        desc(JobRecommendation.score),
+        JobRecommendation.id.asc(),
+    )
+
+    rec_rows = []
+    more_rows = []
+    if rec_limit > 0 and effective_more_limit > 0 and offset == 0:
+        combined_limit = min(top_n + effective_more_limit, MAX_PERSISTED_RECOMMENDATIONS)
+        combined_rows = base_row_query.limit(combined_limit).all()
+        rec_rows = combined_rows[:top_n]
+        more_rows = combined_rows[top_n:]
+    else:
+        if rec_limit > 0:
+            rec_rows = base_row_query.limit(rec_limit).all()
+        if effective_more_limit > 0:
+            more_rows = base_row_query.offset(top_n + offset).limit(effective_more_limit).all()
+
     # Cooldown Check
     last_computed, in_cooldown, cooldown_expires_at = cooldown_state(resolved_id, db)
 
     cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
     cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
 
-    # Fetch job applications to determine status tracker. An employer's read scope
-    # covers only applicants who applied to *their* jobs: exposing a competitor's
+    # Fetch job application statuses only for the fetched jobs. An employer's read
+    # scope covers only applicants who applied to *their* jobs: exposing a competitor's
     # application status through `application_status` leaks that employer's
     # pipeline. Students/admins keep the full map (they may see every application).
-    job_apps = db.query(JobApplication).filter(JobApplication.applicant_id == resolved_id).all()
-    employer_id = None
-    if getattr(current_user, "role", None) == "employer":
-        employer_id = db.query(Employer.id).filter(
-            Employer.user_id == current_user.id
-        ).scalar()
-    if employer_id is not None:
-        own_job_ids = {
-            row[0] for row in db.query(Job.id).filter(Job.employer_id == employer_id).all()
-        }
-        app_status_map = {
-            app.job_id: app.status for app in job_apps if app.job_id in own_job_ids
-        }
-    else:
-        app_status_map = {app.job_id: app.status for app in job_apps}
+    fetched_job_ids = {job.id for _, job, _ in (*rec_rows, *more_rows)}
+    app_status_map = {}
+    if fetched_job_ids:
+        target_job_ids = fetched_job_ids
+        if getattr(current_user, "role", None) == "employer":
+            employer_id = db.query(Employer.id).filter(
+                Employer.user_id == current_user.id
+            ).scalar()
+            if employer_id is not None:
+                target_job_ids = {
+                    row[0] for row in db.query(Job.id).filter(
+                        Job.employer_id == employer_id,
+                        Job.id.in_(fetched_job_ids),
+                    ).all()
+                }
+        if target_job_ids:
+            app_rows = db.query(JobApplication.job_id, JobApplication.status).filter(
+                JobApplication.applicant_id == resolved_id,
+                JobApplication.job_id.in_(target_job_ids),
+            ).all()
+            app_status_map = {job_id: status for job_id, status in app_rows}
 
-    full_recommendations = [
-            {
-                "id": rec.id,
-                "job": {
-                    "id": job.id,
-                    "title": job.title,
-                    "description": job.description,
-                    "company": employer.company_name,
-                    "location_city": job.location_city,
-                    "location_state": job.location_state,
-                    "work_type": job.work_type,
-                    "required_skills": job.required_skills,
-                    "min_experience_years": job.min_experience_years,
-                    "min_cgpa": job.min_cgpa if hasattr(job, 'min_cgpa') else None,
-                    "min_salary": job.min_salary if hasattr(job, 'min_salary') else None,
-                    "max_salary": job.max_salary if hasattr(job, 'max_salary') else None,
-                },
-                "match_score": float(rec.score) if rec.score else 0,
-                "score": float(rec.score) if rec.score else 0,
-                "scoring_breakdown": rec.score_breakdown,
-                "explanation": rec.explanation,
-                "explain": rec.explain,
-                "status": rec.status,
-                # `is_saved` was serialised here but no code path ever wrote the
-                # column, so the field was permanently false and misled the client.
-                # It is removed until a real saved-jobs write path exists.
-                "application_status": app_status_map.get(job.id),
-                "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
-                "fallback_source": rec.fallback_source,
-            } for rec, job, employer in job_recs
-        ]
-
-    # Presentation cut: top slice as `recommended`, the rest paged as
-    # `more_matches`. The ranked list is served once — a second full copy made
-    # the response half duplicate bytes.
-    split = split_present(full_recommendations, purpose, more_offset, more_limit)
+    recommended = [
+        _serialize_recommendation(rec, job, employer, app_status_map)
+        for rec, job, employer in rec_rows
+    ]
+    more_matches = [
+        _serialize_recommendation(rec, job, employer, app_status_map)
+        for rec, job, employer in more_rows
+    ]
 
     return {
-        "recommended": split["recommended"],
-        "more_matches": split["more_matches"],
-        "total": split["total"],
-        "recommended_count": split["recommended_count"],
-        "more_total": split["more_total"],
-        "more_offset": split["more_offset"],
-        "more_limit": split["more_limit"],
+        "recommended": recommended,
+        "more_matches": more_matches,
+        "total": bounded_total,
+        "recommended_count": len(recommended),
+        "more_total": more_total,
+        "more_offset": offset,
+        "more_limit": limit,
         "purpose": purpose,
         "last_computed_at": last_computed.isoformat() if last_computed else None,
         "cooldown_active": in_cooldown,

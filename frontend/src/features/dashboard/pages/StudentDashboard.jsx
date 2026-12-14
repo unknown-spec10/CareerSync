@@ -124,7 +124,7 @@ export default function StudentDashboard() {
       if (profileId) {
         const recTs = Date.now()
         const [recResult, interviewResult] = await Promise.allSettled([
-          api.get(`/api/recommendations/${profileId}?t=${recTs}`),
+          api.get(`/api/recommendations/${profileId}?more_limit=0&t=${recTs}`),
           api.get('/api/live-interview/history'),
         ])
 

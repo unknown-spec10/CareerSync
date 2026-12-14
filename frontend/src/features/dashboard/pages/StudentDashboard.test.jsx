@@ -108,6 +108,8 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText('Dash Job 101')).not.toBeInTheDocument()
     expect(screen.queryByText(/show .* more matches/i)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /view all/i })).toHaveAttribute('href', '/jobs')
+    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
+    expect(recCall[0]).toContain('more_limit=0')
   })
 
   it('accepts TXT resumes in the upload dialog, matching its field label', async () => {

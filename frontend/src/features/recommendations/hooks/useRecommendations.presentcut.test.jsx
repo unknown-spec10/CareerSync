@@ -184,6 +184,7 @@ describe('useRecommendations — presentation cut', () => {
     expect(result.current.moreMatches.map((r) => r.job.id)).toEqual([11, 12, 13])
     const pageCall = api.get.mock.calls.find(([url]) => url.includes('more_offset=2'))
     expect(pageCall[0]).toContain('purpose=browse')
+    expect(pageCall[0]).toContain('include_recommended=false')
     expect(result.current.canLoadMoreMatches).toBe(false)
   })
 

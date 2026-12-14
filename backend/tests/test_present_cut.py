@@ -11,13 +11,13 @@ import os
 import sys
 from unittest.mock import MagicMock, patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.core.time import utcnow
-from app.db import Applicant, Base, Employer, Job, JobRecommendation, User
+from app.db import Applicant, Base, Employer, Job, JobApplication, JobRecommendation, User
 from app.recommendation import service as service_module
 from app.recommendation.service import (
     MAX_PERSISTED_RECOMMENDATIONS,
@@ -401,3 +401,169 @@ def test_facade_browse_does_not_persist_or_reset_the_cooldown():
     assert persist_mock.call_count == 0       # but no row rewrite / cooldown reset
     assert result["purpose"] == "browse"
     assert result["total"] == 12
+
+
+def _trace_route_sql(db, applicant, user, **kwargs):
+    """Run GET /api/recommendations and capture executed SQL and row counts."""
+    engine = db.get_bind()
+    rec_queries = []
+    app_queries = []
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        stmt_lower = statement.lower()
+        if (
+            "from job_recommendations" in stmt_lower
+            and "join jobs" in stmt_lower
+            and "count(" not in stmt_lower
+        ):
+            rec_queries.append((statement, parameters))
+        elif "from job_applications" in stmt_lower:
+            app_queries.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        db.expire_all()
+        payload = _get_route(db, applicant, user, **kwargs)
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+
+    rows_loaded = 0
+    with engine.connect() as conn:
+        for stmt, params in rec_queries:
+            rows_loaded += len(conn.exec_driver_sql(stmt, params).fetchall())
+
+    return payload, rec_queries, app_queries, rows_loaded
+
+
+def test_route_more_limit_zero_materializes_only_top_slice():
+    db, applicant, user, _ = _seed_route_db(100)
+    payload, rec_queries, _, rows_loaded = _trace_route_sql(
+        db, applicant, user, more_limit=0
+    )
+
+    assert len(rec_queries) == 1
+    assert rows_loaded == 10
+    assert len(payload["recommended"]) == 10
+    assert payload["recommended_count"] == 10
+    assert payload["more_matches"] == []
+    assert payload["total"] == 100
+    assert payload["more_total"] == 90
+    assert payload["more_limit"] == 0
+
+
+def test_route_include_recommended_false_fetches_only_more_matches_window():
+    db, applicant, user, jobs = _seed_route_db(100)
+    payload, rec_queries, _, rows_loaded = _trace_route_sql(
+        db,
+        applicant,
+        user,
+        purpose="browse",
+        more_offset=50,
+        include_recommended=False,
+    )
+
+    assert len(rec_queries) == 1
+    assert rows_loaded == 30
+    assert payload["recommended"] == []
+    assert payload["recommended_count"] == 0
+    assert payload["total"] == 100
+    assert payload["more_total"] == 80
+    assert payload["more_offset"] == 50
+    assert len(payload["more_matches"]) == 30
+    # Offset 50 after top 20 starts at index 70 (0-based) through 99.
+    assert [e["job"]["id"] for e in payload["more_matches"]] == [j.id for j in jobs[70:100]]
+
+
+def test_route_contiguous_initial_load_uses_single_row_query():
+    db, applicant, user, _ = _seed_route_db(100)
+    payload, rec_queries, _, rows_loaded = _trace_route_sql(
+        db, applicant, user, purpose="browse"
+    )
+
+    assert len(rec_queries) == 1
+    assert rows_loaded == 70
+    assert len(payload["recommended"]) == 20
+    assert len(payload["more_matches"]) == 50
+    assert payload["total"] == 100
+    assert payload["more_total"] == 80
+
+
+def test_route_empty_slice_skips_row_and_application_queries():
+    db, applicant, user, _ = _seed_route_db(25)
+    payload, rec_queries, app_queries, rows_loaded = _trace_route_sql(
+        db,
+        applicant,
+        user,
+        more_offset=50,
+        more_limit=10,
+        include_recommended=False,
+    )
+
+    assert rec_queries == []
+    assert app_queries == []
+    assert rows_loaded == 0
+    assert payload["recommended"] == []
+    assert payload["more_matches"] == []
+    assert payload["total"] == 25
+    assert payload["more_total"] == 15
+
+
+def test_route_projects_job_application_columns_for_fetched_jobs_only():
+    db, applicant, user, jobs = _seed_route_db(20)
+    db.add(
+        JobApplication(
+            applicant_id=applicant.id,
+            job_id=jobs[0].id,
+            status="applied",
+            cover_letter="Long cover letter text",
+            employer_notes="Private notes",
+        )
+    )
+    db.add(
+        JobApplication(
+            applicant_id=applicant.id,
+            job_id=jobs[15].id,
+            status="interviewing",
+            cover_letter="Another cover letter",
+            employer_notes="More private notes",
+        )
+    )
+    db.commit()
+
+    payload, _, app_queries, _ = _trace_route_sql(db, applicant, user, more_limit=0)
+    assert len(app_queries) == 1
+    stmt_lower = app_queries[0][0].lower()
+    assert "job_applications.job_id" in stmt_lower
+    assert "job_applications.status" in stmt_lower
+    assert "cover_letter" not in stmt_lower
+    assert "employer_notes" not in stmt_lower
+    assert payload["recommended"][0]["application_status"] == "applied"
+    assert payload["recommended"][1]["application_status"] is None
+
+
+def test_route_tied_scores_paginate_deterministically():
+    db, applicant, user, jobs = _seed_route_db(30)
+    # Give all rows identical scores so tie-breaking by JobRecommendation.id is exercised.
+    db.query(JobRecommendation).filter(
+        JobRecommendation.applicant_id == applicant.id
+    ).update({JobRecommendation.score: 80.0})
+    db.commit()
+
+    page1 = _get_route(db, applicant, user, purpose="jobs", more_offset=0, more_limit=10)
+    page2 = _get_route(
+        db,
+        applicant,
+        user,
+        purpose="jobs",
+        more_offset=10,
+        more_limit=10,
+        include_recommended=False,
+    )
+    all_ids = [
+        e["job"]["id"]
+        for e in page1["recommended"] + page1["more_matches"] + page2["more_matches"]
+    ]
+    assert len(all_ids) == 30
+    assert len(set(all_ids)) == 30
+    assert all_ids == [j.id for j in jobs]
+

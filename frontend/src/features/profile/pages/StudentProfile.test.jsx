@@ -265,7 +265,7 @@ describe('StudentProfile', () => {
 
     await screen.findByDisplayValue('Ada Lovelace')
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith(`/api/recommendations/${opaque}`)
+      expect(api.get).toHaveBeenCalledWith(`/api/recommendations/${opaque}?more_limit=0`)
     })
     expect(api.get).not.toHaveBeenCalledWith('/api/recommendations/7')
   })
