@@ -510,7 +510,7 @@ export default function JobDetailsPage() {
                   {metadata.tags.map((tag, idx) => (
                     <span
                       key={idx}
-                      className="px-3 py-1 bg-success/10 border border-success/20 rounded-pill text-sm text-success"
+                      className="px-3 py-1 bg-success/10 border border-success/20 rounded-pill text-sm text-success-ink"
                     >
                       #{tag}
                     </span>

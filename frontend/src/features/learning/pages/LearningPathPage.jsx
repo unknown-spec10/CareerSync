@@ -418,7 +418,7 @@ const LearningPathPage = () => {
               {skillGapEntries.map(([skill, level]) => (
                 <div key={skill} className="rounded-card border border-hairline bg-surface-sunken p-4 text-center">
                   <p className="text-ink font-semibold capitalize">{skill}</p>
-                  <p className="text-caption text-warning mt-1 capitalize">{level}</p>
+                  <p className="text-caption text-warning-ink mt-1 capitalize">{level}</p>
                 </div>
               ))}
             </div>

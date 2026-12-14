@@ -117,7 +117,7 @@ export default function BypassModal({
             <CooldownTimer
               expiresAt={cooldownExpiresAt}
               onCooldownEnd={onCooldownEnd}
-              className="text-base font-extrabold text-warning mt-1 font-mono"
+              className="text-base font-extrabold text-warning-ink mt-1 font-mono"
             />
           </div>
           <div className="bg-surface-sunken border border-hairline rounded-card p-3 flex flex-col justify-between">
@@ -130,13 +130,13 @@ export default function BypassModal({
 
         <div className="p-4 bg-warning/10 border border-warning/20 rounded-card flex items-center justify-between shadow-soft-xs">
           <div className="flex items-center gap-2">
-            <Coins className="w-5 h-5 shrink-0 text-warning" aria-hidden="true" />
+            <Coins className="w-5 h-5 shrink-0 text-warning-ink" aria-hidden="true" />
             <div>
               <div className="text-caption font-bold text-ink">Bypass Refresh Cost</div>
               <div className="text-[10px] text-ink-subtle font-semibold">Instant recomputation</div>
             </div>
           </div>
-          <div className="text-title font-bold text-warning">
+          <div className="text-title font-bold text-warning-ink">
             -{bypassCost} Credits
           </div>
         </div>
@@ -146,16 +146,16 @@ export default function BypassModal({
             before the user dismisses it. */}
         {error && (
           <div role="alert" className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-error mt-0.5 shrink-0" aria-hidden="true" />
-            <p className="text-caption font-semibold text-error">{error}</p>
+            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="text-caption font-semibold text-error-ink">{error}</p>
           </div>
         )}
 
         {creditsBalance !== null && creditsBalance < bypassCost && (
           <div className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-error mt-0.5 shrink-0" aria-hidden="true" />
+            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
             <div>
-              <h4 className="text-caption font-bold text-error">Insufficient Credits</h4>
+              <h4 className="text-caption font-bold text-error-ink">Insufficient Credits</h4>
               <p className="text-[11px] text-ink-muted mt-0.5 leading-normal">
                 You need at least {bypassCost} credits to bypass this cooldown. Please wait for the cooldown or weekly refill to refresh.
               </p>

@@ -61,7 +61,7 @@ export default function ConfirmDialog({
           autoFocus={!destructive}
           className={
             destructive
-              ? 'inline-flex h-9 items-center justify-center gap-2 rounded-card border border-transparent bg-error px-4 text-xs font-semibold text-white shadow-soft-xs transition-colors hover:bg-error/90 disabled:cursor-not-allowed disabled:opacity-60'
+              ? 'app-btn-danger app-btn-sm inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60'
               : 'app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60'
           }
         >

@@ -642,8 +642,8 @@ export default function DashboardLayout({ children }) {
                         <div className="space-y-1">
                           {notifications.map((notif) => {
                             let typeColor = 'bg-primary-500/10 text-primary'
-                            if (notif.type === 'warning') typeColor = 'bg-warning/10 text-warning'
-                            if (notif.type === 'success') typeColor = 'bg-success/10 text-success'
+                            if (notif.type === 'warning') typeColor = 'bg-warning/10 text-warning-ink'
+                            if (notif.type === 'success') typeColor = 'bg-success/10 text-success-ink'
                             if (notif.type === 'interview') typeColor = 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
 
                             return (

@@ -191,7 +191,7 @@ export default function Navbar() {
                   </Link>
                   <Link 
                     to="/register" 
-                    className="inline-flex items-center rounded-full bg-primary-600 px-5 py-2.5 text-caption font-semibold text-white shadow-soft-xs transition-[background-color,box-shadow] duration-200 hover:bg-primary-700 hover:shadow-soft-sm dark:bg-primary-500 dark:hover:bg-primary-400"
+                    className="inline-flex items-center rounded-full bg-primary-600 px-5 py-2.5 text-caption font-semibold text-white shadow-soft-xs transition-[background-color,box-shadow] duration-200 hover:bg-primary-700 hover:shadow-soft-sm dark:bg-primary-500 dark:hover:bg-primary-600"
                   >
                     Sign Up
                   </Link>

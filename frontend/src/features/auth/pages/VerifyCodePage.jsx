@@ -72,8 +72,8 @@ export default function VerifyCodePage() {
           )}
           {status === 'success' && (
             <div role="status" className="mb-4 p-3 bg-success/10 border border-success/20 rounded-card flex items-center space-x-2">
-              <CheckCircle className="w-5 h-5 text-success" />
-              <span className="text-success text-caption font-medium">{message}</span>
+              <CheckCircle className="w-5 h-5 text-success-ink" />
+              <span className="text-success-ink text-caption font-medium">{message}</span>
             </div>
           )}
 
