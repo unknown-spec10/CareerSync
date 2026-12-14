@@ -152,6 +152,42 @@ describe('JobDescription', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('renders recursive inline markdown (bold inside link labels) without corrupting subsequent matches', () => {
+    const { container } = render(
+      <JobDescription>
+        {'Check [**Apply** now](https://example.com/apply) and **also** visit [docs](https://example.com/docs).'}
+      </JobDescription>
+    )
+
+    const links = Array.from(container.querySelectorAll('a'))
+    expect(links).toHaveLength(2)
+    expect(links[0].getAttribute('href')).toBe('https://example.com/apply')
+    expect(links[0].querySelector('strong')?.textContent).toBe('Apply')
+    expect(links[0].textContent).toBe('Apply now')
+    expect(links[1].getAttribute('href')).toBe('https://example.com/docs')
+    expect(links[1].textContent).toBe('docs')
+    const strongs = Array.from(container.querySelectorAll('strong')).map((s) => s.textContent)
+    expect(strongs).toEqual(['Apply', 'also'])
+  })
+
+  it('memoizes rendering when children are unchanged and updates when children change', () => {
+    const matchAllSpy = vi.spyOn(String.prototype, 'matchAll')
+    const { rerender, container } = render(<JobDescription>{SEEDED}</JobDescription>)
+
+    expect(JobDescription.$$typeof).toBe(Symbol.for('react.memo'))
+    const initialCalls = matchAllSpy.mock.calls.length
+    expect(initialCalls).toBeGreaterThan(0)
+
+    // Re-rendering with the exact same children skips re-parsing.
+    rerender(<JobDescription>{SEEDED}</JobDescription>)
+    expect(matchAllSpy.mock.calls.length).toBe(initialCalls)
+
+    // Updating children re-parses and renders the new content.
+    rerender(<JobDescription>{'Updated **description**'}</JobDescription>)
+    expect(matchAllSpy.mock.calls.length).toBeGreaterThan(initialCalls)
+    expect(container.querySelector('strong')?.textContent).toBe('description')
+  })
+
   // The reason this renderer exists: react-markdown + rehype-sanitize +
   // hast-util-sanitize were a 124 kB / 38.5 kB gzip chunk. Both the chunk and the
   // SafeMarkdown wrapper are gone; JobDescription is the only markdown path left.

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 let toastId = 0
 const MAX_VISIBLE = 4
@@ -48,7 +48,7 @@ export function useToast() {
   const warning = useCallback((message, duration) => addToast(message, 'warning', duration), [addToast])
   const info = useCallback((message, duration) => addToast(message, 'info', duration), [addToast])
 
-  return {
+  return useMemo(() => ({
     toasts,
     addToast,
     removeToast,
@@ -56,7 +56,7 @@ export function useToast() {
     error,
     warning,
     info
-  }
+  }), [toasts, addToast, removeToast, success, error, warning, info])
 }
 
 export default useToast

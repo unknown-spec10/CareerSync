@@ -18,6 +18,8 @@
 // is no `dangerouslySetInnerHTML` and no sanitizer to get wrong. This renderer is
 // only for job descriptions and keeps their deliberately narrow shape.
 
+import { memo, useMemo } from 'react'
+
 const HEADING_RE = /^(#{1,3})\s+(.*)$/
 const LIST_ITEM_RE = /^[-*]\s+(.*)$/
 const ORDERED_ITEM_RE = /^\d+[.)]\s+(.*)$/
@@ -132,10 +134,9 @@ function parseBlocks(source) {
 // Inline constructs: `**bold**`, `` `code` `` and `[label](href)` links. The
 // tokenizer only matches complete constructs, so an unbalanced `**` or an
 // unclosed `[` stays literal text instead of swallowing the rest of the line.
-// The regex is created per call: renderInline recurses for bold/link-label
-// inners, and a shared global regex would have its lastIndex reset beneath
-// the outer loop (an infinite re-match).
-const INLINE_RE_SOURCE = /(?:\*\*([^*]+?)\*\*)|(?:`([^`\n]+)`)|(?:\[([^\]]+)\]\(([^)\s]+)\))/.source
+// Iterated via String.prototype.matchAll, which clones the regex per call so
+// recursive renderInline calls for bold/link-label inners never share lastIndex.
+const INLINE_RE = /(?:\*\*([^*]+?)\*\*)|(?:`([^`\n]+)`)|(?:\[([^\]]+)\]\(([^)\s]+)\))/g
 
 function safeHref(href) {
   const trimmed = String(href || '').trim()
@@ -149,13 +150,13 @@ function safeHref(href) {
 }
 
 function renderInline(text) {
+  if (!text.includes('**') && !text.includes('`') && !text.includes('[')) {
+    return text
+  }
   const parts = []
   let last = 0
   let key = 0
-  const re = new RegExp(INLINE_RE_SOURCE, 'g')
-  let match
-  // eslint-disable-next-line no-cond-assign
-  while ((match = re.exec(text)) !== null) {
+  for (const match of text.matchAll(INLINE_RE)) {
     if (match.index > last) parts.push(text.slice(last, match.index))
     const [whole, bold, code, label, href] = match
     if (bold !== undefined) {
@@ -186,14 +187,13 @@ function renderInline(text) {
       }
     }
     last = match.index + whole.length
-    if (whole === '') re.lastIndex += 1
   }
   if (last < text.length) parts.push(text.slice(last))
   return parts.length > 0 ? parts : text
 }
 
-export default function JobDescription({ children }) {
-  const blocks = parseBlocks(children)
+const JobDescription = memo(function JobDescription({ children }) {
+  const blocks = useMemo(() => parseBlocks(children), [children])
 
   return (
     <>
@@ -244,4 +244,6 @@ export default function JobDescription({ children }) {
       })}
     </>
   )
-}
+})
+
+export default JobDescription

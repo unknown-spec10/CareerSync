@@ -39,7 +39,8 @@ import EmptyState from '../../../shared/components/EmptyState'
 export default function JobsPage() {
   const navigate = useNavigate()
   const toast = useToast()
-  const currentUser = secureStorage.getItem('user')
+  const { success: toastSuccess, error: toastError } = toast
+  const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const showApplicantFeatures = currentUser?.role === 'student'
 
   const [selectedJob, setSelectedJob] = useState(null)
@@ -189,12 +190,13 @@ export default function JobsPage() {
   }, [applicationsData])
 
   const handleApply = useCallback(async (jobId) => {
-    if (!currentUser) {
+    const user = secureStorage.getItem('user')
+    if (!user) {
       navigate('/login')
       return
     }
-    if (currentUser.role !== 'student') {
-      toast.error('Only students can apply to jobs.')
+    if (user.role !== 'student') {
+      toastError('Only students can apply to jobs.')
       return
     }
     // A job already in flight (double click, or a click while its request is
@@ -218,13 +220,13 @@ export default function JobsPage() {
       await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
-      toast.success('Application submitted. Track it in My Applications.')
+      toastSuccess('Application submitted. Track it in My Applications.')
       // The POST proved the application exists: hold the badge on through the
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
     } catch (error) {
       const status = error?.response?.status ?? null
-      toast.error(getApiError(error, 'Failed to apply'))
+      toastError(getApiError(error, 'Failed to apply'))
       if (status === 409) {
         // The server already holds this application (another tab, or a request
         // that raced this one). Flip the badge now so a second click cannot
@@ -248,7 +250,7 @@ export default function JobsPage() {
     // is what renders the badge) and is cleared when a read succeeds.
     invalidate(CACHE_KEYS.applications)
     await refetchApplications()
-  }, [currentUser, navigate, toast, refetchApplications])
+  }, [navigate, toastSuccess, toastError, refetchApplications])
 
   const handleOpenDetails = useCallback(async (job) => {
     try {
@@ -290,8 +292,8 @@ export default function JobsPage() {
     if (!job) return false
 
     // Keyword: old `q` title / company / description check first.
-    if (filters.q) {
-      const q = filters.q.toLowerCase()
+    if (debouncedFilters.q) {
+      const q = debouncedFilters.q.toLowerCase()
       const title = (job.title || '').toLowerCase()
       const company = (job.company || '').toLowerCase()
       const desc = (job.description || '').toLowerCase()
@@ -321,8 +323,8 @@ export default function JobsPage() {
     }
 
     // Location filter
-    if (filters.location) {
-      const locFilter = filters.location.toLowerCase()
+    if (debouncedFilters.location) {
+      const locFilter = debouncedFilters.location.toLowerCase()
       const city = (job.location_city || '').toLowerCase()
       const state = (job.location_state || '').toLowerCase()
       if (!city.includes(locFilter) && !state.includes(locFilter)) {
@@ -331,14 +333,14 @@ export default function JobsPage() {
     }
 
     // Work type filter
-    if (filters.work_type) {
-      if (job.work_type !== filters.work_type) {
+    if (debouncedFilters.work_type) {
+      if (job.work_type !== debouncedFilters.work_type) {
         return false
       }
     }
 
     return true
-  }, [filters.q, filters.location, filters.work_type])
+  }, [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type])
 
   const compareRecs = useCallback((a, b) => {
     const jobA = a.job || a
