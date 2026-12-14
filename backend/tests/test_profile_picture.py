@@ -88,11 +88,15 @@ def test_upload_profile_picture_success(mock_get_storage, client, db_session):
         data = response.json()
         assert data["status"] == "success"
         # Avatars are served through the media proxy, not the retired
-        # /static/... path. avatar_public_url() builds an absolute URL from
-        # settings.BACKEND_URL; assert both the exact value and the path shape.
-        expected_url = f"{(settings.BACKEND_URL or '').rstrip('/')}/api/media/avatar/999"
+        # /static/... path. avatar_public_url() builds an absolute HMAC-signed
+        # URL from settings.BACKEND_URL; assert both the exact value and shape.
+        from app.routers.media import avatar_public_url
+
+        expected_url = avatar_public_url(999)
         assert data["profile_picture_url"] == expected_url
-        assert urlparse(data["profile_picture_url"]).path == "/api/media/avatar/999"
+        parsed = urlparse(data["profile_picture_url"])
+        assert parsed.path == "/api/media/avatar/999"
+        assert parsed.query.startswith("sig=")
 
         # Verify database updated: the row stores the storage object key,
         # never the public URL (see the upload handler's comment).
