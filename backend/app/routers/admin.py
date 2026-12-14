@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..api_deps import get_db
 from ..auth import require_role
@@ -557,8 +557,6 @@ async def admin_list_jobs(
     skip, limit = _clamp_pagination(skip, limit)
     # joinedload: the response reads job.employer for every row; lazy loading
     # costs one round trip per row (~160 ms each → ~3.2 s for 20 rows).
-    from sqlalchemy.orm import joinedload
-
     base = db.query(Job).filter(Job.status == status_filter)
     total = base.count()
     jobs = (
@@ -586,6 +584,71 @@ async def admin_list_jobs(
             }
         )
     return {"jobs": out, "total": total}
+
+
+@router.get("/api/admin/jobs/{job_id}")
+async def admin_get_job_detail(
+    job_id: int,
+    current_user=Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+):
+    """Full job listing and employer trust details for admin moderation review."""
+    job = (
+        db.query(Job)
+        .options(joinedload(Job.employer), joinedload(Job.reviewer))
+        .filter(Job.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    employer = getattr(job, "employer", None)
+    reviewer = getattr(job, "reviewer", None)
+    created = getattr(job, "created_at", None)
+    expires = getattr(job, "expires_at", None)
+    reviewed = getattr(job, "reviewed_at", None)
+
+    return {
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "description": job.description,
+            "location_city": job.location_city,
+            "location_state": job.location_state,
+            "work_type": job.work_type,
+            "min_experience_years": (
+                float(job.min_experience_years)
+                if job.min_experience_years is not None
+                else None
+            ),
+            "min_cgpa": (
+                float(job.min_cgpa)
+                if job.min_cgpa is not None
+                else None
+            ),
+            "required_skills": job.required_skills or [],
+            "optional_skills": job.optional_skills or [],
+            "status": job.status,
+            "rejection_reason": job.rejection_reason,
+            "reviewed_at": reviewed.isoformat() if reviewed else None,
+            "reviewed_by_email": reviewer.email if reviewer else None,
+            "created_at": created.isoformat() if created else None,
+            "expires_at": expires.isoformat() if expires else None,
+            "employer_id": job.employer_id,
+        },
+        "employer": (
+            {
+                "id": employer.id,
+                "company_name": employer.company_name,
+                "website": employer.website,
+                "is_verified": bool(employer.is_verified),
+                "location_city": employer.location_city,
+                "location_state": employer.location_state,
+            }
+            if employer
+            else None
+        ),
+    }
 
 
 def _transition_job_from_pending(
@@ -644,7 +707,8 @@ async def admin_reject_job(
     db: Session = Depends(get_db),
 ):
     """Reject a pending job (optional ``{"reason": ...}`` body)."""
-    reason = payload.reason if payload and payload.reason else None
+    raw_reason = payload.reason.strip() if payload and payload.reason else ""
+    reason = raw_reason or None
     job = _transition_job_from_pending(db, job_id, "rejected", current_user, reason=reason)
     return {"id": job.id, "status": job.status}
 

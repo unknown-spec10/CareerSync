@@ -17,6 +17,7 @@ export default function ConfirmDialog({
   isOpen,
   title,
   message,
+  children,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
@@ -43,6 +44,7 @@ export default function ConfirmDialog({
         )}
         <p className="text-sm text-ink-muted leading-relaxed">{message}</p>
       </div>
+      {children && <div className="mt-4">{children}</div>}
       <div className="mt-6 flex items-center justify-end gap-3">
         <button
           type="button"
