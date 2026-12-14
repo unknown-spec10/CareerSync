@@ -1,63 +1,76 @@
 #!/usr/bin/env bash
 # Deploy the CareerSync demo to Cloud Run: one API service + one web service.
 #
-#   ./deploy/cloudrun/deploy.sh    # build both images locally, push to Docker Hub,
-#                                 # deploy Cloud Run from docker.io
+#   ./deploy/cloudrun/deploy.sh                 # build both images, push to Artifact Registry,
+#                                               # deploy Cloud Run by immutable @sha256 digest
+#   ./deploy/cloudrun/deploy.sh --deploy-only   # deploy pre-built @sha256 digests (used by CI)
 #
 # Demo profile facts (see docs/operations/deployment.md):
 #   * SQLite database baked into the image, copied to /tmp at boot
 #   * therefore max-instances = 1 and writes are lost on restart
 #   * resume parsing runs inside the upload request (no Cloud Tasks, no queue)
 #
-# The repo-root .env is read ONLY for non-secret config (ids, host names, model
-# names). Secret VALUES are never read or printed here; Cloud Run mounts them
-# from Secret Manager via --set-secrets.
+# Non-secret config comes from deploy/cloudrun/config.demo.yaml plus optional
+# environment variable overrides (GitHub Environment vars in CI). No local .env
+# file is read. Secret VALUES are never read or printed here; Cloud Run mounts
+# them from Secret Manager via --set-secrets.
+#
+# One-time GCP bootstrap (API enablement, Artifact Registry repository creation
+# and cleanup policy, runtime service account, and IAM bindings) is documented
+# in docs/operations/deployment.md and is NOT mutated at deploy time.
 set -euo pipefail
+
+DEPLOY_ONLY=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --deploy-only)
+      DEPLOY_ONLY=true
+      shift
+      ;;
+    *)
+      echo "ERROR: unknown argument: $1" >&2
+      echo "Usage: $0 [--deploy-only]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 PROJECT=${PROJECT:-gen-lang-client-0977081292}
 # us-central1 per the org standard (other Cloud Run services live there).
 REGION=${REGION:-us-central1}
-# Docker Hub only: Artifact Registry is deliberately not used (it bills per GB
-# and adds nothing here). Images are public, so Cloud Run pulls them with no
-# registry credentials at all.
-DH_USER=${DH_USER:-deepdocker2023}
-API_IMAGE=${API_IMAGE:-careersync-api}
-# The web image is the ONLY thing kept in Artifact Registry: Cloud Run cannot
-# fetch our public Docker Hub repos through mirror.gcr.io ("Image not found"),
-# so the API lives on Docker Hub (worked on retry) and the SPA does not.
+# Both careersync-api and careersync-web live in Artifact Registry so Cloud Run
+# pulls OCI indexes with provenance/SBOM attestations directly without mirror lag.
 AR_REPO=${AR_REPO:-careersync}
-AR_WEB="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}"
-WEB_IMAGE=${WEB_IMAGE:-careersync-web}
+AR_BASE="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}"
 API_SERVICE=${API_SERVICE:-careersync-api}
 WEB_SERVICE=${WEB_SERVICE:-careersync-web}
 RUN_SA=${RUN_SA:-careersync-run}
-TAG=${TAG:-$(date +%Y%m%d-%H%M%S)}
+CONFIG_FILE=${CONFIG_FILE:-deploy/cloudrun/config.demo.yaml}
+API_IMAGE_REF=${API_IMAGE_REF:-}
+WEB_IMAGE_REF=${WEB_IMAGE_REF:-}
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-DH="${DH_USER}"
+
+if [ -z "${TAG:-}" ]; then
+  if git rev-parse --verify HEAD >/dev/null 2>&1; then
+    TAG="$(git rev-parse HEAD)"
+  else
+    TAG="$(date +%Y%m%d-%H%M%S)"
+  fi
+fi
+
+# Sanitize a short lowercase alphanumeric suffix for Cloud Run canary tags.
+TAG_SUFFIX="$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-12)"
+[ -n "$TAG_SUFFIX" ] || TAG_SUFFIX="canary"
+
 OUT_DIR="deploy/cloudrun/.generated"
 mkdir -p "$OUT_DIR"
 
 log() { printf '\n==> %s\n' "$*"; }
 
-log "project ${PROJECT} / region ${REGION}"
-gcloud config set project "$PROJECT" --quiet
-
-log "enabling APIs"
-for api in run.googleapis.com secretmanager.googleapis.com; do
-  gcloud services enable "$api" --quiet
-done
-
-log "runtime service account ${RUN_SA}"
-gcloud iam service-accounts describe "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" >/dev/null 2>&1 ||
-  gcloud iam service-accounts create "$RUN_SA" --display-name="$RUN_SA"
-gcloud projects add-iam-policy-binding "$PROJECT" --quiet \
-  --member="serviceAccount:${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor >/dev/null
-
 # ---------------------------------------------------------------------------
-# Non-secret config, derived from the local .env (values never printed).
+# Non-secret config, derived from committed config.demo.yaml + env overrides.
 # ---------------------------------------------------------------------------
 CONFIG_KEYS="APP_ENV GOOGLE_CLIENT_ID GOOGLE_SEARCH_ENGINE_ID ADMIN_EMAIL GMAIL_USER \
 OPENCODE_API_BASE_URL OPENCODE_CHAT_MODEL MODEL_CHAT_PRIMARY_PROVIDER MODEL_CHAT_PRIMARY_NAME \
@@ -66,37 +79,50 @@ EMBEDDING_MODEL MAX_RECOMMENDATIONS"
 
 write_env_file() { # $1=api url (may be empty)  $2=web url (may be empty)
   local api_url="$1" web_url="$2" f="$OUT_DIR/env.api.yaml"
+  local dynamic_keys="GCS_PROJECT_ID BACKEND_URL FRONTEND_URL CORS_ORIGINS"
+
+  if [ ! -f "$CONFIG_FILE" ]; then
+    echo "ERROR: non-secret config file not found: ${CONFIG_FILE}" >&2
+    return 1
+  fi
+
   : > "$f"
+  # Copy committed non-secret defaults, omitting any key that will be overridden
+  # by an exported environment variable or dynamic URL/project key below.
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ""|\#*) continue ;;
+    esac
+    local key="${line%%:*}"
+    key="${key// /}"
+    local skip=false
+    for dk in $dynamic_keys; do
+      if [ "$key" = "$dk" ]; then
+        skip=true
+        break
+      fi
+    done
+    if [ "$skip" = "false" ]; then
+      for ck in $CONFIG_KEYS; do
+        if [ "$key" = "$ck" ] && [ -n "${!ck:-}" ]; then
+          skip=true
+          break
+        fi
+      done
+    fi
+    [ "$skip" = "false" ] && printf '%s\n' "$line" >> "$f"
+  done < "$CONFIG_FILE"
+
+  # Append non-empty environment variable overrides (e.g. GitHub Environment vars).
   for key in $CONFIG_KEYS; do
-    val="$(grep -E "^${key}=" .env | head -1 | cut -d= -f2- || true)"
-    [ -n "${val:-}" ] && printf '%s: "%s"\n' "$key" "${val//\"/\\\"}" >> "$f"
+    local val="${!key:-}"
+    if [ -n "$val" ]; then
+      printf '%s: "%s"\n' "$key" "${val//\"/\\\"}" >> "$f"
+    fi
   done
+
   cat >> "$f" <<EOF
-DB_BACKEND: "sqlite"
-SQLITE_PATH: "/tmp/careersync.db"
-DEMO_DB_PATH: "/app/demo.db"
-# Uploads go to the demo bucket, never the live app's bucket. Cloud Run's /tmp
-# is per-instance and dies with the container, so object storage is the only
-# durable place for resumes and avatars.
-STORAGE_BACKEND: "gcs"
-GCS_BUCKET_NAME: "careersync-demo-uploads"
 GCS_PROJECT_ID: "${PROJECT}"
-FILE_STORAGE_PATH: "/tmp/raw_files"
-# Demo profile: no external queue exists — parsing runs inside the request and
-# POST /parse/{applicant_id}. BackgroundTasks and Cloud Tasks both need CPU
-# outside a request, which Cloud Run throttles away.
-ASYNC_PARSE_ENABLED: "false"
-RATE_LIMIT_DB_BACKED: "true"
-# Durable daily ceiling on outbound LLM calls (llm_call_budget table). 0 would
-# mean unlimited; the demo sets a real cap so a runaway loop cannot drain the
-# provider account.
-LLM_MAX_CALLS_PER_DAY: "800"
-# Litestream: restore on boot, stream WAL segments continuously. Without this
-# every cold start would reset the demo to the baked snapshot.
-LITESTREAM_REPLICA_URL: "gcs://careersync-demo-uploads/sqlite"
-# The Go gateway models spend the token budget on reasoning_content and return
-# empty content without this — which the app treats as "no LLM" and falls back.
-OPENCODE_DISABLE_REASONING: "true"
 BACKEND_URL: "${api_url}"
 FRONTEND_URL: "${web_url}"
 CORS_ORIGINS: "${web_url}"
@@ -105,23 +131,9 @@ EOF
 
 SECRETS="SECRET_KEY=SECRET_KEY:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest,OPENCODE_API_KEY=OPENCODE_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest,GOOGLE_API_KEY=GOOGLE_API_KEY:latest,GOOGLE_SEARCH_API_KEY=GOOGLE_SEARCH_API_KEY:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,GMAIL_APP_PASSWORD=GMAIL_APP_PASSWORD:latest,YOUTUBE_DATA_API_KEY=YOUTUBE_DATA_API_KEY:latest"
 
-# ---------------------------------------------------------------------------
-# API image + service
-# ---------------------------------------------------------------------------
-log "building api image ${TAG}"
-# buildx with --provenance=false --oci-mediatypes=false is REQUIRED: a default
-# BuildKit push adds an attestation entry to an OCI image index, and Cloud Run's
-# mirror then reports "Image not found" even though Docker Hub serves it.
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --output type=image,name="${DH}/${API_IMAGE}:latest",push=true,oci-mediatypes=false   -f backend/Dockerfile backend
-docker tag "${DH}/${API_IMAGE}:latest" "${DH}/${API_IMAGE}:${TAG}"
-docker push "${DH}/${API_IMAGE}:${TAG}"
-
-# Reuse the URLs the services already publish. Re-running `gcloud run services
-# update` after the web deploy used to create a second API revision, which meant
-# a second instance restore + a second Litestream generation on every release.
-EXISTING_API_URL="$(gcloud run services describe "$API_SERVICE" --region "$REGION"   --format='value(status.url)' 2>/dev/null || true)"
-EXISTING_WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION"   --format='value(status.url)' 2>/dev/null || true)"
-write_env_file "$EXISTING_API_URL" "$EXISTING_WEB_URL"
+extract_digest() { # $1=buildx metadata json file
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$1"
+}
 
 # Deploy a revision without traffic, prove it healthy, then shift traffic.
 #
@@ -133,32 +145,23 @@ write_env_file "$EXISTING_API_URL" "$EXISTING_WEB_URL"
 # check, and the shift is a single atomic step.
 deploy_traffic_gated() {
   local service="$1" image="$2" tag="$3"; shift 3
-  local revision canary_url status deep
+  local revision canary_url status prev service_url live attempts path probe_paths code
 
   log "deploying ${service} without traffic (canary tag ${tag})"
-  # Cloud Run reads Docker Hub through mirror.gcr.io, which can answer "Image ... not found"
-  # for a tag Docker Hub is already serving (pull-through cache lag, minutes long). The image
-  # is not broken and rebuilding changes nothing, so retry the same reference instead: a
-  # failed attempt costs nothing because --no-traffic keeps the live revision serving.
-  local attempt=0 deploy_log="${OUT_DIR}/deploy.${service}.log"
-  while :; do
-    attempt=$((attempt + 1))
-    if gcloud run deploy "$service" --image "$image" --region "$REGION" --no-traffic --tag "$tag" "$@" --quiet >"$deploy_log" 2>&1; then
-      break
-    fi
-    if [ "$attempt" -ge 8 ] || ! grep -q "not found" "$deploy_log"; then
-      log "FAILED: ${service} could not deploy ${image} (attempt ${attempt})"
-      tail -20 "$deploy_log" >&2
-      return 1
-    fi
-    log "attempt ${attempt}: ${image} is not in Cloud Run's mirror yet; retrying in 90s"
-    sleep 90
-  done
+  local deploy_log="${OUT_DIR}/deploy.${service}.log"
+  if ! gcloud run deploy "$service" --project "$PROJECT" --image "$image" --region "$REGION" \
+    --no-traffic --tag "$tag" "$@" --quiet >"$deploy_log" 2>&1; then
+    log "FAILED: ${service} could not deploy ${image}"
+    tail -20 "$deploy_log" >&2
+    return 1
+  fi
 
-  revision="$(gcloud run services describe "$service" --region "$REGION"     --format='value(status.latestCreatedRevisionName)')"
+  revision="$(gcloud run services describe "$service" --project "$PROJECT" --region "$REGION" \
+    --format='value(status.latestCreatedRevisionName)')"
   log "waiting for ${revision} to become ready"
   for _ in $(seq 1 60); do
-    status="$(gcloud run revisions describe "$revision" --region "$REGION"       --format='value(status.conditions[0].status)' 2>/dev/null || echo "")"
+    status="$(gcloud run revisions describe "$revision" --project "$PROJECT" --region "$REGION" \
+      --format='value(status.conditions[0].status)' 2>/dev/null || echo "")"
     [ "$status" = "True" ] && break
     sleep 5
   done
@@ -171,7 +174,7 @@ deploy_traffic_gated() {
 
   canary_url=""
   for _ in $(seq 1 8); do
-    canary_url="$(gcloud run services describe "$service" --region "$REGION" \
+    canary_url="$(gcloud run services describe "$service" --project "$PROJECT" --region "$REGION" \
       --format="value(status.traffic[?tag='${tag}'].url)" 2>/dev/null || true)"
     [ -n "$canary_url" ] && break
     sleep 10
@@ -203,16 +206,17 @@ deploy_traffic_gated() {
     fi
   done
 
-  prev="$(gcloud run services describe "$service" --region "$REGION" \
+  prev="$(gcloud run services describe "$service" --project "$PROJECT" --region "$REGION" \
     --format='value(status.traffic[?percent==`100`].revisionName)' 2>/dev/null | head -1)"
   log "shifting 100% traffic to ${revision}"
-  gcloud run services update-traffic "$service" --region "$REGION" --to-latest --quiet >/dev/null
+  gcloud run services update-traffic "$service" --project "$PROJECT" --region "$REGION" \
+    --to-latest --quiet >/dev/null
 
   # Verify through the public URL: a revision can be Ready and still fail to
   # serve (bad entrypoint, missing secret), and /health alone cannot see a
   # broken database or storage mount. Both probes are gating after the shift;
   # a non-200 rolls traffic back to the revision that was serving before it.
-  service_url="$(gcloud run services describe "$service" --region "$REGION" \
+  service_url="$(gcloud run services describe "$service" --project "$PROJECT" --region "$REGION" \
     --format='value(status.url)' 2>/dev/null || true)"
   for path in $probe_paths; do
     live="000"
@@ -227,7 +231,7 @@ deploy_traffic_gated() {
     if [ "$live" != "200" ]; then
       if [ -n "$prev" ] && [ "$prev" != "$revision" ]; then
         log "FAILED: ${revision} serving ${live} at ${path} after shift — rolling back to ${prev}"
-        gcloud run services update-traffic "$service" --region "$REGION" \
+        gcloud run services update-traffic "$service" --project "$PROJECT" --region "$REGION" \
           --to-revisions "${prev}=100" --quiet >/dev/null
       else
         log "FAILED: ${revision} serving ${live} at ${path} after shift; no previous revision to roll back to"
@@ -236,46 +240,85 @@ deploy_traffic_gated() {
     fi
   done
   log "${revision} live"
-  gcloud run services update-traffic "$service" --region "$REGION" --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
+  gcloud run services update-traffic "$service" --project "$PROJECT" --region "$REGION" \
+    --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
 }
 
-log "deploying ${API_SERVICE}"
-deploy_traffic_gated "$API_SERVICE" "${DH}/${API_IMAGE}:${TAG}" "api${TAG//[-.]/}" \
+log "project ${PROJECT} / region ${REGION} / repo ${AR_BASE}"
+
+if [ "$DEPLOY_ONLY" = "true" ]; then
+  if [[ "$API_IMAGE_REF" != *@sha256:* ]] || [[ "$WEB_IMAGE_REF" != *@sha256:* ]]; then
+    echo "ERROR: --deploy-only requires API_IMAGE_REF and WEB_IMAGE_REF with immutable @sha256: digests" >&2
+    exit 1
+  fi
+else
+  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+  # -------------------------------------------------------------------------
+  # API image (Artifact Registry with full OCI provenance + SBOM)
+  # -------------------------------------------------------------------------
+  log "building api image ${AR_BASE}/api:${TAG}"
+  API_META="${OUT_DIR}/api.metadata.json"
+  docker buildx build --platform linux/amd64 \
+    --provenance=mode=max --sbom=true \
+    --push \
+    --metadata-file "$API_META" \
+    -t "${AR_BASE}/api:${TAG}" \
+    -f backend/Dockerfile backend
+  API_DIGEST="$(extract_digest "$API_META")"
+  API_IMAGE_REF="${AR_BASE}/api@${API_DIGEST}"
+  log "api digest ${API_IMAGE_REF}"
+fi
+
+# Reuse the URLs the services already publish. Re-running `gcloud run services
+# update` after the web deploy used to create a second API revision, which meant
+# a second instance restore + a second Litestream generation on every release.
+EXISTING_API_URL="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)' 2>/dev/null || true)"
+EXISTING_WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)' 2>/dev/null || true)"
+write_env_file "$EXISTING_API_URL" "$EXISTING_WEB_URL"
+
+log "deploying ${API_SERVICE} (${API_IMAGE_REF})"
+deploy_traffic_gated "$API_SERVICE" "$API_IMAGE_REF" "api${TAG_SUFFIX}" \
   --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
   --allow-unauthenticated --port 8080 \
   --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
   --min-instances 0 --max-instances 1 \
   --env-vars-file "$OUT_DIR/env.api.yaml" \
   --set-secrets "$SECRETS"
-API_URL="$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.url)')"
+API_URL="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
 log "api url ${API_URL}"
 
 # ---------------------------------------------------------------------------
 # Web image + service (Vite bakes the API URL at build time)
 # ---------------------------------------------------------------------------
-log "artifact registry repo ${AR_REPO} (web image only)"
-gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" >/dev/null 2>&1 ||
-  gcloud artifacts repositories create "$AR_REPO" --repository-format=docker     --location="$REGION" --description="CareerSync demo web image"
-gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+if [ "$DEPLOY_ONLY" != "true" ]; then
+  log "building web image ${AR_BASE}/web:${TAG}"
+  WEB_META="${OUT_DIR}/web.metadata.json"
+  docker buildx build --platform linux/amd64 \
+    --provenance=mode=max --sbom=true \
+    --push \
+    --metadata-file "$WEB_META" \
+    --build-arg VITE_API_URL="$API_URL" \
+    -t "${AR_BASE}/web:${TAG}" \
+    -f frontend/Dockerfile frontend
+  WEB_DIGEST="$(extract_digest "$WEB_META")"
+  WEB_IMAGE_REF="${AR_BASE}/web@${WEB_DIGEST}"
+  log "web digest ${WEB_IMAGE_REF}"
+fi
 
-log "building web image ${TAG}"
-docker build --build-arg VITE_API_URL="$API_URL"   -t "${AR_WEB}/web:${TAG}" -t "${AR_WEB}/web:latest" frontend
-docker push "${AR_WEB}/web:${TAG}"
-docker push "${AR_WEB}/web:latest"
-
-log "deploying ${WEB_SERVICE}"
-deploy_traffic_gated "$WEB_SERVICE" "${AR_WEB}/web:${TAG}" "web${TAG//[-.]/}" \
+log "deploying ${WEB_SERVICE} (${WEB_IMAGE_REF})"
+deploy_traffic_gated "$WEB_SERVICE" "$WEB_IMAGE_REF" "web${TAG_SUFFIX}" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
   --min-instances 0 --max-instances 3
 
-WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION" --format='value(status.url)')"
+WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
 log "web url ${WEB_URL}"
 
 if [ -z "$EXISTING_API_URL" ] || [ -z "$EXISTING_WEB_URL" ] ||
    [ "$EXISTING_API_URL" != "$API_URL" ] || [ "$EXISTING_WEB_URL" != "$WEB_URL" ]; then
   log "service URLs changed - updating ${API_SERVICE} env (one extra revision)"
   write_env_file "$API_URL" "$WEB_URL"
-  gcloud run services update "$API_SERVICE" --region "$REGION" \
+  gcloud run services update "$API_SERVICE" --project "$PROJECT" --region "$REGION" \
     --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
 else
   log "service URLs unchanged - no extra API revision needed"

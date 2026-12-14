@@ -1,0 +1,460 @@
+name: Release to Cloud Run
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target GitHub deployment environment"
+        type: choice
+        required: true
+        default: "demo"
+        options:
+          - "demo"
+      dry_run:
+        description: "Run verification, image builds, and provenance attestations without deploying"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cloudrun-${{ inputs.environment || 'demo' }}
+  cancel-in-progress: false
+
+jobs:
+  verify-backend:
+    name: Verify backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "backend/requirements-dev.txt"
+
+      - name: Install backend dev dependencies
+        working-directory: backend
+        run: pip install -r requirements-dev.txt
+
+      - name: Run backend test suite
+        working-directory: backend
+        env:
+          CI_SKIP_DB_VALIDATION: "true"
+          SECRET_KEY: "test_secret_key_at_least_32_characters_long_for_signing_jwt"
+        run: pytest tests/ -q --ignore=tests/test_api.py
+
+  verify-docs:
+    name: Verify documentation guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "backend/requirements-dev.txt"
+
+      - name: Install backend dev dependencies
+        working-directory: backend
+        run: pip install -r requirements-dev.txt
+
+      - name: Run documentation guard tests
+        working-directory: backend
+        env:
+          CI_SKIP_DB_VALIDATION: "true"
+          SECRET_KEY: "test_secret_key_at_least_32_characters_long_for_signing_jwt"
+        run: pytest tests/test_docs.py -q
+
+  verify-frontend:
+    name: Verify frontend release gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium for failure-mode audit
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run frontend unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Run static UI feedback audit gate
+        working-directory: frontend
+        run: |
+          npm run audit:feedback
+          npm run audit:feedback -- --json > /tmp/audit-feedback.json
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("/tmp/audit-feedback.json", "utf8");
+            const start = raw.indexOf("{");
+            const report = JSON.parse(raw.slice(start));
+            const blocking = ["double-report", "duplicate-toast", "dead-error-state"];
+            const failures = blocking.filter((r) => (report.rules?.[r]?.length || 0) > 0);
+            if (failures.length) {
+              console.error("Blocking UI feedback audit findings:", failures.map((r) => `${r}=${report.rules[r].length}`).join(", "));
+              process.exit(1);
+            }
+          '
+
+      - name: Run browser failure-mode audit gate
+        working-directory: frontend
+        run: |
+          npm run audit:failures | tee /tmp/audit-failures.txt
+          node -e '
+            const fs = require("node:fs");
+            const out = fs.readFileSync("/tmp/audit-failures.txt", "utf8");
+            const checks = [
+              "duplicated message (occurrences > 1)",
+              "empty state while failing (scenario A)",
+              "blank or crashed (#root <= 200 chars)",
+              "page load failed (harness/infrastructure, not a UX finding)",
+              "unhandled page errors",
+              "401 did not redirect to /login",
+            ];
+            const failed = [];
+            for (const label of checks) {
+              const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const match = out.match(new RegExp(`- ${escaped}: (\\d+)`));
+              if (!match || Number(match[1]) !== 0) {
+                failed.push(`${label}=${match ? match[1] : "missing"}`);
+              }
+            }
+            if (failed.length) {
+              console.error("Blocking failure-mode audit findings:", failed.join(", "));
+              process.exit(1);
+            }
+          '
+
+      - name: Build frontend bundle
+        working-directory: frontend
+        run: npm run build
+
+  build-api:
+    name: Build and attest API image
+    needs:
+      - verify-backend
+      - verify-docs
+      - verify-frontend
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'demo' }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Resolve image metadata
+        id: meta
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0977081292' }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+          AR_REPO: ${{ vars.AR_REPO || 'careersync' }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/api"
+          echo "registry=${GCP_REGION}-docker.pkg.dev" >> "$GITHUB_OUTPUT"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.10
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@77153586974f5f0c471b83229e65301f536e2c11 # v2.1.3
+
+      - name: Configure Docker auth for Artifact Registry
+        env:
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+        run: gcloud auth configure-docker "$REGISTRY" --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Build and push API image to Artifact Registry
+        id: build
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: true
+          sbom: true
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+
+      - name: Attest API image build provenance
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.3.0
+        with:
+          subject-name: ${{ steps.meta.outputs.image_uri }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Write API release manifest and checksum
+        env:
+          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-manifests/api
+          python3 - <<'PY'
+          import datetime, json, os
+          manifest = {
+              "service": "careersync-api",
+              "image": os.environ["IMAGE_URI"],
+              "tag": os.environ["IMAGE_TAG"],
+              "digest": os.environ["IMAGE_DIGEST"],
+              "image_ref": f'{os.environ["IMAGE_URI"]}@{os.environ["IMAGE_DIGEST"]}',
+              "commit_sha": os.environ["COMMIT_SHA"],
+              "ref_name": os.environ["REF_NAME"],
+              "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          with open("dist-manifests/api/api-release-manifest.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2)
+              fh.write("\n")
+          PY
+          (cd dist-manifests/api && sha256sum api-release-manifest.json > api-release-manifest.json.sha256)
+
+      - name: Upload API release manifest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: api-release-manifest-${{ github.sha }}
+          path: dist-manifests/api/
+          if-no-files-found: error
+
+  build-web:
+    name: Build and attest Web image
+    needs:
+      - verify-backend
+      - verify-docs
+      - verify-frontend
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'demo' }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.10
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@77153586974f5f0c471b83229e65301f536e2c11 # v2.1.3
+
+      - name: Resolve image metadata and VITE_API_URL
+        id: meta
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0977081292' }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+          AR_REPO: ${{ vars.AR_REPO || 'careersync' }}
+          API_SERVICE: ${{ vars.API_SERVICE || 'careersync-api' }}
+          API_URL_VAR: ${{ vars.API_URL }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/web"
+          VITE_API_URL="${API_URL_VAR}"
+          if [ -z "$VITE_API_URL" ]; then
+            VITE_API_URL="$(gcloud run services describe "$API_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)' 2>/dev/null || true)"
+          fi
+          if [ -z "$VITE_API_URL" ]; then
+            echo "ERROR: VITE_API_URL could not be resolved. Set vars.API_URL in the GitHub environment or deploy ${API_SERVICE} once first." >&2
+            exit 1
+          fi
+          echo "registry=${GCP_REGION}-docker.pkg.dev" >> "$GITHUB_OUTPUT"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "vite_api_url=${VITE_API_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Docker auth for Artifact Registry
+        env:
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+        run: gcloud auth configure-docker "$REGISTRY" --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Build and push Web image to Artifact Registry
+        id: build
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: true
+          sbom: true
+          build-args: |
+            VITE_API_URL=${{ steps.meta.outputs.vite_api_url }}
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+
+      - name: Attest Web image build provenance
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.3.0
+        with:
+          subject-name: ${{ steps.meta.outputs.image_uri }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Write Web release manifest and checksum
+        env:
+          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          VITE_API_URL: ${{ steps.meta.outputs.vite_api_url }}
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-manifests/web
+          python3 - <<'PY'
+          import datetime, json, os
+          manifest = {
+              "service": "careersync-web",
+              "image": os.environ["IMAGE_URI"],
+              "tag": os.environ["IMAGE_TAG"],
+              "digest": os.environ["IMAGE_DIGEST"],
+              "image_ref": f'{os.environ["IMAGE_URI"]}@{os.environ["IMAGE_DIGEST"]}',
+              "vite_api_url": os.environ["VITE_API_URL"],
+              "commit_sha": os.environ["COMMIT_SHA"],
+              "ref_name": os.environ["REF_NAME"],
+              "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          with open("dist-manifests/web/web-release-manifest.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2)
+              fh.write("\n")
+          PY
+          (cd dist-manifests/web && sha256sum web-release-manifest.json > web-release-manifest.json.sha256)
+
+      - name: Upload Web release manifest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-release-manifest-${{ github.sha }}
+          path: dist-manifests/web/
+          if-no-files-found: error
+
+  deploy-cloudrun:
+    name: Deploy to Cloud Run
+    needs:
+      - build-api
+      - build-web
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'demo' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Download API release manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: api-release-manifest-${{ github.sha }}
+          path: dist-manifests/api
+
+      - name: Download Web release manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-release-manifest-${{ github.sha }}
+          path: dist-manifests/web
+
+      - name: Verify manifest checksums and extract immutable image digests
+        id: manifests
+        run: |
+          set -euo pipefail
+          (cd dist-manifests/api && sha256sum -c api-release-manifest.json.sha256)
+          (cd dist-manifests/web && sha256sum -c web-release-manifest.json.sha256)
+          API_IMAGE_REF="$(python3 -c 'import json; print(json.load(open("dist-manifests/api/api-release-manifest.json"))["image_ref"])')"
+          WEB_IMAGE_REF="$(python3 -c 'import json; print(json.load(open("dist-manifests/web/web-release-manifest.json"))["image_ref"])')"
+          case "$API_IMAGE_REF" in
+            *@sha256:*) ;;
+            *) echo "ERROR: API_IMAGE_REF must be an immutable @sha256 digest" >&2; exit 1 ;;
+          esac
+          case "$WEB_IMAGE_REF" in
+            *@sha256:*) ;;
+            *) echo "ERROR: WEB_IMAGE_REF must be an immutable @sha256 digest" >&2; exit 1 ;;
+          esac
+          echo "api_image_ref=${API_IMAGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "web_image_ref=${WEB_IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.10
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@77153586974f5f0c471b83229e65301f536e2c11 # v2.1.3
+
+      - name: Execute traffic-gated Cloud Run rollout
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID || 'gen-lang-client-0977081292' }}
+          REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+          AR_REPO: ${{ vars.AR_REPO || 'careersync' }}
+          API_SERVICE: ${{ vars.API_SERVICE || 'careersync-api' }}
+          WEB_SERVICE: ${{ vars.WEB_SERVICE || 'careersync-web' }}
+          RUN_SA: ${{ vars.RUN_SA || 'careersync-run' }}
+          TAG: ${{ github.sha }}
+          CONFIG_FILE: "deploy/cloudrun/config.demo.yaml"
+          API_IMAGE_REF: ${{ steps.manifests.outputs.api_image_ref }}
+          WEB_IMAGE_REF: ${{ steps.manifests.outputs.web_image_ref }}
+          APP_ENV: ${{ vars.APP_ENV }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          GOOGLE_SEARCH_ENGINE_ID: ${{ vars.GOOGLE_SEARCH_ENGINE_ID }}
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+          GMAIL_USER: ${{ vars.GMAIL_USER }}
+          OPENCODE_API_BASE_URL: ${{ vars.OPENCODE_API_BASE_URL }}
+          OPENCODE_CHAT_MODEL: ${{ vars.OPENCODE_CHAT_MODEL }}
+          MODEL_CHAT_PRIMARY_PROVIDER: ${{ vars.MODEL_CHAT_PRIMARY_PROVIDER }}
+          MODEL_CHAT_PRIMARY_NAME: ${{ vars.MODEL_CHAT_PRIMARY_NAME }}
+          MODEL_EXPLAIN_PRIMARY_PROVIDER: ${{ vars.MODEL_EXPLAIN_PRIMARY_PROVIDER }}
+          MODEL_EXPLAIN_PRIMARY_NAME: ${{ vars.MODEL_EXPLAIN_PRIMARY_NAME }}
+          MODEL_STT_PROVIDER: ${{ vars.MODEL_STT_PROVIDER }}
+          MODEL_STT_NAME: ${{ vars.MODEL_STT_NAME }}
+          EMBEDDING_MODEL: ${{ vars.EMBEDDING_MODEL }}
+          MAX_RECOMMENDATIONS: ${{ vars.MAX_RECOMMENDATIONS }}
+        run: bash deploy/cloudrun/deploy.sh --deploy-only

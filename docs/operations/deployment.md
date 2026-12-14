@@ -1,9 +1,12 @@
 # Deployment
 
-> How the demo reaches Cloud Run, what `deploy/cloudrun/deploy.sh` actually does, and how to get back to the
-> previous revision.
-> Source of truth: `deploy/cloudrun/deploy.sh`, `backend/Dockerfile`,
-> `backend/docker-entrypoint.py`, `frontend/Dockerfile`, `frontend/nginx.conf`.
+> How the demo reaches Cloud Run via `.github/workflows/release-cloudrun.yml` and
+> `deploy/cloudrun/deploy.sh`, what one-time GCP bootstrap is required, and how to get back to
+> the previous revision.
+> Source of truth: `.github/workflows/release-cloudrun.yml`, `deploy/cloudrun/deploy.sh`,
+> `deploy/cloudrun/config.demo.yaml`, `deploy/cloudrun/cleanup-policy.json`,
+> `backend/Dockerfile`, `backend/docker-entrypoint.py`, `frontend/Dockerfile`,
+> `frontend/nginx.conf`.
 
 ## Topology
 
@@ -12,8 +15,8 @@ accept unauthenticated traffic; the SPA is public and the API is guarded by JWT.
 
 | Service | Image | Where the image lives | Why there |
 |---|---|---|---|
-| `careersync-api` | `backend/Dockerfile` | Docker Hub `deepdocker2023/careersync-api` | Cloud Run cannot pull these public repos through `mirror.gcr.io`; Artifact Registry bills per GB for no benefit here. |
-| `careersync-web` | `frontend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/web` | The SPA image is the only thing kept in Artifact Registry. |
+| `careersync-api` | `backend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/api` | Unified private/regional registry; supports OCI image indexes, SBOMs, and verifiable build provenance attestations without Docker Hub mirror lag. |
+| `careersync-web` | `frontend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/web` | Same Artifact Registry repository, built with `VITE_API_URL` baked in and deployed by immutable `@sha256:` digest. |
 
 Both containers listen on **8080**. `PORT` is injected by Cloud Run and must never be set by
 hand — `backend/app/main.py` reads it only for a local direct run.
@@ -21,23 +24,98 @@ hand — `backend/app/main.py` reads it only for a local direct run.
 Service URLs are not recorded in this repository (they change); `deploy/cloudrun/deploy.sh` prints them and
 reuses the existing ones on every run.
 
-## One-time prerequisites
+## One-time bootstrap prerequisites
 
-1. `gcloud auth login` on a machine with Docker running and `buildx` available.
-2. The nine secrets exist in Secret Manager under exactly the names listed below.
-3. A repo-root `.env` exists (gitignored). The script reads it only for non-secret config.
-4. The Google OAuth client lists `<api url>/api/auth/google/callback` as an authorized
-   redirect URI — the script prints the URL but cannot register it.
+Runtime API enablement, Artifact Registry creation, and IAM policy mutations are intentionally
+excluded from `deploy/cloudrun/deploy.sh` and CI so the deployer identity stays least-privilege.
+Run these bootstrap steps once per GCP project with an administrator identity:
+
+1. **Enable required Google Cloud APIs**:
+
+   ```bash
+   gcloud services enable \
+     run.googleapis.com \
+     secretmanager.googleapis.com \
+     artifactregistry.googleapis.com \
+     iamcredentials.googleapis.com \
+     --project "$PROJECT"
+   ```
+
+2. **Create the Cloud Run runtime service account (`careersync-run`)** and grant it Secret
+   Manager read access:
+
+   ```bash
+   gcloud iam service-accounts create careersync-run \
+     --display-name="careersync-run" --project "$PROJECT"
+   gcloud projects add-iam-policy-binding "$PROJECT" \
+     --member="serviceAccount:careersync-run@${PROJECT}.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.secretAccessor"
+   ```
+
+3. **Create the Artifact Registry Docker repository and apply the cleanup policy** in
+   `deploy/cloudrun/cleanup-policy.json` (prunes untagged images after 7 days and old tagged
+   images after 14 days while keeping the 5 most recent versions per package to cap demo
+   storage cost):
+
+   ```bash
+   gcloud artifacts repositories create careersync \
+     --repository-format=docker --location="$REGION" \
+     --description="CareerSync demo container images" --project "$PROJECT"
+   gcloud artifacts repositories set-cleanup-policies careersync \
+     --location="$REGION" --project "$PROJECT" \
+     --policy=deploy/cloudrun/cleanup-policy.json
+   ```
+
+4. **Create a dedicated GitHub Actions deployer service account** (e.g.
+   `careersync-deployer@${PROJECT}.iam.gserviceaccount.com`) authenticated via Workload Identity
+   Federation (OIDC). Never grant `roles/owner`, `roles/editor`, or project-wide IAM admin
+   rights. Grant only:
+   - `roles/artifactregistry.writer` scoped to the `careersync` repository,
+   - `roles/run.developer` to deploy Cloud Run revisions and update traffic,
+   - `roles/iam.serviceAccountUser` scoped **only** to
+     `careersync-run@${PROJECT}.iam.gserviceaccount.com`,
+   - `roles/iam.workloadIdentityUser` bound to the GitHub repository's OIDC subject.
+
+5. **Configure the GitHub `demo` Environment variables** (`vars.*`):
+   - Required: `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOYER_SERVICE_ACCOUNT`.
+   - Optional overrides: `GCP_PROJECT_ID`, `GCP_REGION`, `AR_REPO`, `API_SERVICE`,
+     `WEB_SERVICE`, `RUN_SA`, `API_URL`, plus non-secret runtime identifiers (`GOOGLE_CLIENT_ID`,
+     `GOOGLE_SEARCH_ENGINE_ID`, `ADMIN_EMAIL`, `GMAIL_USER`, `MODEL_STT_NAME`, etc.).
+
+6. **Create the nine runtime secrets** in Secret Manager under the exact names listed in
+   [Configuration and secrets](#configuration-and-secrets).
+
+7. **Register the Google OAuth redirect URI**: `<api url>/api/auth/google/callback` — the
+   workflow and script print the URL but cannot register it.
 
 ## Release procedure
 
-`deploy/cloudrun/deploy.sh` is the whole procedure. It requires an authenticated `gcloud`,
-`docker` with `buildx`, and a populated `.env` at the repository root for non-secret config.
+Cloud Run releases run through `.github/workflows/release-cloudrun.yml` on either:
 
-**Before running it, the frontend gates must be green.** No CI enforces this; run them from
-`frontend/` and paste the results into the change description:
+- pushing a `v*` version tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`), or
+- manually triggering `workflow_dispatch` in GitHub Actions (with `environment=demo` and an
+  optional `dry_run` toggle to run verification, builds, and attestations without shifting
+  traffic).
+
+### Local verification parity
+
+Before pushing a release tag, run the exact same verification commands that
+`.github/workflows/release-cloudrun.yml` enforces:
 
 ```powershell
+# Backend tests + docs guard (from backend/)
+cd backend
+pip install -r requirements-dev.txt
+$env:CI_SKIP_DB_VALIDATION="true"
+$env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
+pytest tests/ -q --ignore=tests/test_api.py
+pytest tests/test_docs.py -q
+```
+
+```powershell
+# Frontend release gates (from frontend/)
+cd frontend
+npm ci
 npm run lint            # eslint --max-warnings 0, includes the feedback guard rules
 npm test                # includes src/test/uiFeedback.test.js (duplicate-channel + dead-error-state guard)
 npm run audit:feedback  # static: double-report / duplicate-toast / dead-error-state must be 0
@@ -51,20 +129,25 @@ A regression in any of these is a release blocker, not a follow-up: the 2026-11 
 individual routes can report the same failure twice (banner + toast), show an empty state while a
 read failed, or misreport an outage as "not found", and none of that fails a unit test.
 
-1. **Preflight** — sets the project, enables `run.googleapis.com` and
-   `secretmanager.googleapis.com`, creates the runtime service account `careersync-run` if
-   absent, and grants it `roles/secretmanager.secretAccessor`.
-2. **Config file** — writes the API env file under `deploy/cloudrun/.generated/` (gitignored,
-   regenerated on every run) from a fixed key list read out of `.env`, plus the demo overrides
-   below. Secret *values* are
-   never read by the script.
-3. **API image** — `docker buildx build --platform linux/amd64 --provenance=false
-   --sbom=false --output …,oci-mediatypes=false`. The provenance flags are load-bearing: a
-   default BuildKit push adds an attestation to the image index and Cloud Run then reports
-   "Image not found".
-4. **API deploy** — `gcloud run deploy --no-traffic --tag api<stamp>` with `--cpu 1
-   --memory 2Gi --concurrency 8 --timeout 900 --min-instances 0 --max-instances 1`, the env
-   file, and nine secrets from Secret Manager.
+### Pipeline stages
+
+1. **Pre-release verification (`verify-backend`, `verify-docs`, `verify-frontend`)** — run with
+   read-only `contents: read` permissions. Any failure in backend tests, docs guard checks, or
+   any of the five frontend gates blocks image builds and deployment.
+2. **Parallel image build and attestation (`build-api`, `build-web`)** — authenticate to GCP
+   via Workload Identity Federation (`google-github-actions/auth`), build `linux/amd64` images
+   with `provenance: true` and `sbom: true`, push commit-SHA tags to Artifact Registry, publish
+   verifiable provenance via `actions/attest-build-provenance`, and upload distinct manifest
+   artifacts (`api-release-manifest-${GITHUB_SHA}` and `web-release-manifest-${GITHUB_SHA}`)
+   with SHA-256 digests and checksums.
+3. **Config file (`deploy/cloudrun/deploy.sh`)** — writes the API env file under
+   `deploy/cloudrun/.generated/` (gitignored, regenerated on every run) from committed non-secret defaults in
+   `deploy/cloudrun/config.demo.yaml` merged with non-secret GitHub Environment variables (or
+   exported shell variables when invoked locally). No local `.env` file is read, and secret
+   *values* are never read by the script.
+4. **API deploy (`--deploy-only` by `@sha256:` digest)** — `gcloud run deploy --no-traffic
+   --tag api<sha-prefix>` with `--cpu 1 --memory 2Gi --concurrency 8 --timeout 900
+   --min-instances 0 --max-instances 1`, the env file, and nine secrets from Secret Manager.
 5. **Gate** — the container entrypoint restores the replica, runs `alembic_bootstrap`,
    re-seeds the live-interview problem bank (idempotent upsert, so a replica restored
    from before the bank shipped still serves a full picker), and
@@ -80,8 +163,8 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    → 200, plus `/health/deep` → 200 on the API (up to 2 minutes for the deep probe). A
    non-200 on either probe shifts traffic back to the previous revision explicitly; the
    script exits non-zero rather than leaving a broken revision live.
-7. **Web image** — builds with `--build-arg VITE_API_URL=<api url>`, pushes to Artifact
-   Registry, and deploys through the same gate.
+7. **Web deploy** — deploys the pre-built `@sha256:` web image (built with
+   `--build-arg VITE_API_URL=<api url>`) through the same traffic-gated canary rollout.
 8. **Follow-up revision** — if either service URL changed, the API is updated once more so
    `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin.
 
@@ -193,8 +276,5 @@ non-200, so a deep failure that appears after the shift is rolled back automatic
 
 ## Known gaps
 
-- There is no CI: `deploy/cloudrun/deploy.sh` is run by a person, from a workstation, with a local `.env`.
-- `deploy/docker/build-and-push.sh` and `.ps1` are a legacy Docker Hub helper for the API
-  image; they are not part of the Cloud Run flow.
 - The production system (GCE VM + Supabase at `D:/Projects/CareerSync`) is a separate
   repository with its own procedure. Nothing here deploys it.
