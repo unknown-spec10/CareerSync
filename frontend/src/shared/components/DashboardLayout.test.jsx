@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { render, screen, waitFor, act, within } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
 import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 import { logout } from '../utils/logout'
@@ -280,5 +280,286 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     await waitFor(() => expect(meCalls()).toBe(1))
     expect(creditsCalls()).toBe(0)
     expect(screen.queryByText('AI Credits')).not.toBeInTheDocument()
+  })
+})
+
+function LocationProbe() {
+  const { pathname } = useLocation()
+  return <div data-testid="current-path">{pathname}</div>
+}
+
+function renderLayoutWithPath(initialPath = '/student/dashboard') {
+  return render(
+    <MemoryRouter initialEntries={[initialPath]}>
+      <DashboardLayout>
+        <LocationProbe />
+      </DashboardLayout>
+    </MemoryRouter>
+  )
+}
+
+function mockStudentServer({
+  credits = { current_credits: 60, weekly_limit: 60 },
+  applications = [],
+  me = STUDENT,
+  creditsStatus = 200,
+} = {}) {
+  api.get.mockImplementation((url) => {
+    if (url === '/api/auth/me') return Promise.resolve({ data: me })
+    if (url === '/api/credits/balance') {
+      if (creditsStatus === 404) {
+        return Promise.reject({ response: { status: 404, data: { detail: 'No applicant profile' } } })
+      }
+      if (creditsStatus >= 500) {
+        return Promise.reject({ response: { status: creditsStatus, data: { detail: 'Wallet service offline' } } })
+      }
+      return Promise.resolve({ data: credits })
+    }
+    if (url === '/api/credits/transactions') return Promise.resolve({ data: [] })
+    if (url === '/api/student/applications/jobs') {
+      return Promise.resolve({ data: { applications } })
+    }
+    return Promise.resolve({ data: {} })
+  })
+}
+
+describe('DashboardLayout — notifications and fallbacks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('renders background color dot classes with aria-hidden and omits fake timestamps', async () => {
+    mockStudentServer({
+      credits: { current_credits: 10, weekly_limit: 100 },
+      applications: [
+        { id: 1, job_id: 11, status: 'applied', job_title: 'Frontend Engineer' },
+        { id: 2, job_id: 12, status: 'interviewing', job_title: 'Systems Engineer' },
+      ],
+    })
+    renderLayoutWithPath()
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    const warningRow = within(panel).getByRole('button', { name: /low credits warning/i })
+    const infoRow = within(panel).getByRole('button', { name: /application pipeline active/i })
+    const interviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
+
+    const warningDot = warningRow.querySelector('span[aria-hidden="true"]')
+    const infoDot = infoRow.querySelector('span[aria-hidden="true"]')
+    const interviewDot = interviewRow.querySelector('span[aria-hidden="true"]')
+
+    expect(warningDot).toHaveClass('bg-warning')
+    expect(warningDot.className).not.toMatch(/\btext-/)
+    expect(infoDot).toHaveClass('bg-primary-500', 'dark:bg-primary-400')
+    expect(infoDot.className).not.toMatch(/\btext-/)
+    expect(interviewDot).toHaveClass('bg-interactive-purple')
+    expect(interviewDot.className).not.toMatch(/\btext-/)
+
+    // Static fake timestamps must never appear.
+    for (const fakeTime of ['Just now', '1h ago', '2h ago', '3h ago', '1d ago']) {
+      expect(within(panel).queryByText(fakeTime)).not.toBeInTheDocument()
+    }
+  })
+
+  it('renders the success dot class for healthy credit quota and opens CreditsDrawer on click', async () => {
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+    })
+    renderLayoutWithPath()
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    const quotaRow = within(panel).getByRole('button', { name: /quota available/i })
+    const successDot = quotaRow.querySelector('span[aria-hidden="true"]')
+    expect(successDot).toHaveClass('bg-success')
+
+    await act(async () => quotaRow.click())
+
+    expect(panel).toHaveAttribute('hidden')
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('credits available')
+  })
+
+  it('navigates to /student/applications and closes popover when clicking a pipeline alert', async () => {
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+    })
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    const pipelineRow = within(panel).getByRole('button', { name: /application pipeline active/i })
+    await act(async () => pipelineRow.click())
+
+    expect(panel).toHaveAttribute('hidden')
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/applications')
+  })
+
+  it('shows the welcome alert only for onboarding students and navigates to /student/dashboard on click', async () => {
+    mockStudentServer({ creditsStatus: 404, applications: [] })
+    renderLayoutWithPath('/jobs')
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    const welcomeRow = within(panel).getByRole('button', { name: /welcome to careersync/i })
+    expect(welcomeRow).toBeInTheDocument()
+
+    await act(async () => welcomeRow.click())
+    expect(panel).toHaveAttribute('hidden')
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/dashboard')
+  })
+
+  it('hides the welcome alert for returning students and when credits fail to load', async () => {
+    // Returning student with loaded credits
+    mockStudentServer({ credits: { current_credits: 60, weekly_limit: 60 }, applications: [] })
+    const first = renderLayoutWithPath()
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    expect(within(panel).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
+    first.unmount()
+
+    // Credits read fails with 500 — must NOT show onboarding welcome prompt
+    clearQueryCache()
+    mockStudentServer({ creditsStatus: 500, applications: [] })
+    renderLayoutWithPath()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await waitFor(() => expect(wallet).toHaveTextContent('Unavailable'))
+
+    const bellAfterError = screen.getByRole('button', { name: /notifications/i })
+    await act(async () => bellAfterError.click())
+    const panelAfterError = document.getElementById('notifications-panel')
+    expect(within(panelAfterError).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
+  })
+
+  it('persists seen state across remounts and re-badges only when notifications change', async () => {
+    let applications = [{ id: 1, job_id: 11, status: 'applied' }]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    const first = renderLayoutWithPath()
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+
+    // Opening the bell marks the current fingerprint seen in localStorage.
+    await act(async () => bell.click())
+    expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBeTruthy()
+    first.unmount()
+
+    // Remounting with the same notifications keeps the unread dot hidden.
+    const second = renderLayoutWithPath()
+    await screen.findByText(/tracking 1 active job application/i)
+    const secondBell = screen.getByRole('button', { name: /notifications/i })
+    expect(secondBell.querySelector('.bg-error')).not.toBeInTheDocument()
+
+    // A new application changes the fingerprint and restores the unread dot.
+    applications = [
+      ...applications,
+      { id: 2, job_id: 12, status: 'interviewing', job_title: 'Platform Engineer' },
+    ]
+    act(() => invalidate(CACHE_KEYS.applications))
+
+    await waitFor(() => expect(secondBell.querySelector('.bg-error')).toBeInTheDocument())
+
+    // Clicking "Mark read" also persists the new fingerprint across remounts.
+    await act(async () => secondBell.click())
+    const markRead = screen.getByRole('button', { name: /mark read/i })
+    await act(async () => markRead.click())
+    expect(secondBell.querySelector('.bg-error')).not.toBeInTheDocument()
+    second.unmount()
+
+    renderLayoutWithPath()
+    await screen.findByText(/tracking 2 active job applications/i)
+    expect(screen.getByRole('button', { name: /notifications/i }).querySelector('.bg-error')).not.toBeInTheDocument()
+  })
+
+  it('falls back to in-memory seen state when localStorage throws', async () => {
+    const origGetItem = Storage.prototype.getItem
+    const origSetItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (key) {
+      if (String(key).startsWith('notifications-seen:')) {
+        throw new Error('Storage disabled')
+      }
+      return origGetItem.call(this, key)
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+      if (String(key).startsWith('notifications-seen:')) {
+        throw new Error('Storage disabled')
+      }
+      return origSetItem.call(this, key, value)
+    })
+
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+    })
+    renderLayoutWithPath()
+
+    const bell = screen.getByRole('button', { name: /notifications/i })
+    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await act(async () => bell.click())
+    expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
+  })
+
+  it('uses email or Account fallback instead of hardcoded Alex Chen in the sidebar', async () => {
+    const emailOnlyUser = { id: 21, email: 'student@careersync.dev', role: 'student', name: '' }
+    seedSession(emailOnlyUser)
+    mockStudentServer({ me: emailOnlyUser })
+    const first = renderLayoutWithPath()
+
+    expect(await screen.findByText('student@careersync.dev')).toBeInTheDocument()
+    expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument()
+    first.unmount()
+
+    clearQueryCache()
+    sessionStorage.clear()
+    const anonymousUser = { id: 22, email: '', role: 'student', name: '' }
+    seedSession(anonymousUser)
+    mockStudentServer({ me: anonymousUser })
+    renderLayoutWithPath()
+
+    expect(await screen.findByText('Account')).toBeInTheDocument()
+    expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument()
   })
 })
