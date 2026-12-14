@@ -15,17 +15,17 @@ if not (os.environ.get("RENDER") or os.environ.get("K_SERVICE")):
     load_dotenv(dotenv_path=_env_file, override=False)
 
 
-def _get_repo_root() -> Path:
+def get_repo_root() -> Path:
     """Get the repository root directory (project root)."""
     return Path(__file__).resolve().parents[2]
 
 
-def _resolve_storage_path(path: str) -> str:
-    """Resolve storage path relative to repo root if relative; absolute paths pass through unchanged."""
+def resolve_storage_path(path: str | Path) -> Path:
+    """Resolve storage path relative to repo root if relative; absolute paths resolve cleanly."""
     p = Path(path)
     if p.is_absolute():
-        return str(p)
-    return str((_get_repo_root() / p).resolve())
+        return p.resolve()
+    return (get_repo_root() / p).resolve()
 
 class Settings(BaseSettings):
     # Pydantic-settings: only read from OS environment, never from .env files.
@@ -445,7 +445,7 @@ settings = Settings()
 
 # Resolve FILE_STORAGE_PATH relative to repo root if relative
 try:
-    settings.FILE_STORAGE_PATH = _resolve_storage_path(settings.FILE_STORAGE_PATH)
+    settings.FILE_STORAGE_PATH = str(resolve_storage_path(settings.FILE_STORAGE_PATH))
 except Exception:
     pass
 
