@@ -91,8 +91,21 @@ def check_live_turn_limits(db: DBSession, session_id: str) -> None:
 
 
 def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
-    """Min-interval guard for POST /copilot, counted from durable COPILOT
-    completion events (logged by the route on a successful stream)."""
+    """Pacing + volume guard for POST /copilot, counted from durable COPILOT
+    events (recorded before streaming starts)."""
+    count = (
+        db.query(LiveSessionEvent)
+        .filter(
+            LiveSessionEvent.session_id == session_id,
+            LiveSessionEvent.type == "COPILOT",
+        )
+        .count()
+    )
+    if count >= int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_CALLS_PER_SESSION"]):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="This live session has reached its copilot call limit.",
+        )
     last: Optional[LiveSessionEvent] = (
         db.query(LiveSessionEvent)
         .filter(

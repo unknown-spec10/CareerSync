@@ -22,7 +22,7 @@ from ..core.llm_router import llm_router
 from ..core.time import utcnow
 from ..db import LiveProblem, LiveSessionEvent, LiveTurn, SessionLocal
 from . import machine, prompts
-from .common import get_owned_live_session, turn_locks
+from .common import copilot_locks, get_owned_live_session, turn_locks
 from .limiter import check_live_copilot_limits, check_live_turn_limits
 from .schemas import BargeIn, CopilotRequest, TurnRequest
 from .sse import run_generator_in_thread, sse_event, wrap_named_sse
@@ -227,46 +227,71 @@ def copilot(
         raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
     problem = db.get(LiveProblem, session.problem_id)
     assert problem is not None
-    check_live_copilot_limits(db, session.id)
 
     sid = session.id
-    notepad_snapshot = Notepad(**(session.notepad or {}))
-    # Prefer the code the client just sent; fall back to the last snapshot.
-    current_code = body.current_code or notepad_snapshot.code_state.current_code
-    messages = prompts.copilot_messages(problem, current_code, body.prompt)
+    # Keep the handle alive in this frame (and in stream's closure below) so
+    # the weak registry retains the lock for the whole stream. Non-blocking
+    # acquire rejects concurrent copilot calls for the same session with 429.
+    handle, lock = copilot_locks.acquire_handle(sid)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="A copilot request is already in progress for this session.",
+        )
+    try:
+        check_live_copilot_limits(db, sid)
+        notepad_snapshot = Notepad(**(session.notepad or {}))
+        # Prefer the code the client just sent; fall back to the last snapshot.
+        current_code = body.current_code or notepad_snapshot.code_state.current_code
+        messages = prompts.copilot_messages(problem, current_code, body.prompt)
+
+        # Record the pacing/cap event before streaming starts so aborted or
+        # failed streams still enforce the 2s interval and per-session cap.
+        pacing_event = LiveSessionEvent(
+            session_id=sid,
+            type="COPILOT",
+            payload={"status": "started"},
+        )
+        db.add(pacing_event)
+        db.commit()
+        pacing_event_id = pacing_event.id
+    except BaseException:
+        lock.release()
+        raise
 
     async def stream():
-        chunks: list[str] = []
+        _keepalive = handle  # closure cell keeps the lock handle alive
         try:
-            sync_gen = llm_router.generate_chat_completion_stream(
-                messages=messages,
-                provider=None,
-                capability="chat",
-                temperature=0.7,
-                max_tokens=1000,
-                extra_headers={"x-opencode-session": sid},
-                reasoning_effort=None,
-            )
-            async for delta in run_generator_in_thread(sync_gen):
-                chunks.append(delta)
-                yield sse_event("token", {"delta": delta})
-        except Exception as exc:
-            logger.warning("live copilot stream failed for %s: %s", sid, exc)
-            yield sse_event("error", {"message": "The assistant is unreachable right now."})
-            return
-
-        text = "".join(chunks)
-        # Auto-log usage (and the pacing event) only on a completed stream,
-        # outside the turn lock so copilot can finish mid-turn.
-        with SessionLocal() as db2, edit_notepad(db2, sid) as (_row, current):
-            current.copilot_log.append(CopilotEntry(prompt=body.prompt))
-            db2.add(
-                LiveSessionEvent(
-                    session_id=sid,
-                    type="COPILOT",
-                    payload={"chars": len(text)},
+            chunks: list[str] = []
+            try:
+                sync_gen = llm_router.generate_chat_completion_stream(
+                    messages=messages,
+                    provider=None,
+                    capability="chat",
+                    temperature=0.7,
+                    max_tokens=1000,
+                    extra_headers={"x-opencode-session": sid},
+                    reasoning_effort=None,
                 )
-            )
-        yield sse_event("complete", {"chars": len(text)})
+                async for delta in run_generator_in_thread(sync_gen):
+                    chunks.append(delta)
+                    yield sse_event("token", {"delta": delta})
+            except Exception as exc:
+                logger.warning("live copilot stream failed for %s: %s", sid, exc)
+                yield sse_event("error", {"message": "The assistant is unreachable right now."})
+                return
+
+            text = "".join(chunks)
+            # Auto-log usage only on a completed stream, outside the turn lock
+            # so copilot can finish mid-turn. Update the pre-stream pacing
+            # event with the final char count.
+            with SessionLocal() as db2, edit_notepad(db2, sid) as (_row, current):
+                current.copilot_log.append(CopilotEntry(prompt=body.prompt))
+                event_row = db2.get(LiveSessionEvent, pacing_event_id)
+                if event_row is not None:
+                    event_row.payload = {"chars": len(text)}
+            yield sse_event("complete", {"chars": len(text)})
+        finally:
+            lock.release()
 
     return StreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)

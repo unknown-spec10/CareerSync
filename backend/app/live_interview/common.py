@@ -112,6 +112,9 @@ class _LockRegistry:
 
 
 # One turn per session at a time (held across the whole SSE stream); one
-# debrief grading attempt per session at a time (non-blocking acquire).
+# copilot stream per session at a time (non-blocking acquire, separate from
+# turn_locks so copilot can run mid-turn); one debrief grading attempt per
+# session at a time (non-blocking acquire).
 turn_locks = _LockRegistry()
+copilot_locks = _LockRegistry()
 eval_locks = _LockRegistry()
