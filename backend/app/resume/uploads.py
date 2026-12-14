@@ -258,7 +258,7 @@ async def store_upload(
     :func:`_dispatch_parse` queues the parse when ``ASYNC_PARSE_ENABLED``.
     """
     storage_client = storage.get_storage_client()
-    existing_applicant = latest_applicant_for_user(db, user_id)
+    existing_applicant = await asyncio.to_thread(latest_applicant_for_user, db, user_id)
     applicant_id = (
         existing_applicant.applicant_id if existing_applicant else f"app_{uuid4().hex}"
     )
@@ -277,11 +277,12 @@ async def store_upload(
         # policy short-circuits; the prior row is the one the app references.
         prior_path = getattr(duplicate.upload, "storage_path", None)
         if prior_path and prior_path != files.storage_path:
-            _delete_objects(storage_client, [files.storage_path])
+            await asyncio.to_thread(_delete_objects, storage_client, [files.storage_path])
         return duplicate
 
     try:
-        applicant, upload, superseded = _upsert_applicant(
+        applicant, upload, superseded = await asyncio.to_thread(
+            _upsert_applicant,
             db=db, user_id=user_id, applicant_id=applicant_id,
             existing_applicant=existing_applicant, files=files,
             location=location, preferences=preferences,
@@ -291,7 +292,8 @@ async def store_upload(
         # overwrote (a same-name re-upload clobbers the prior resume/metadata
         # keys in place) and delete only what did not exist before, so the
         # previous row keeps pointing at a live object.
-        _restore_objects(
+        await asyncio.to_thread(
+            _restore_objects,
             storage_client, files.prior_objects,
             fallback_paths=[files.storage_path, *files.extra_paths],
         )
@@ -299,14 +301,15 @@ async def store_upload(
 
     # The new row is committed; the previous resume object is now unreachable.
     # Keep the new key when a same-name re-upload overwrote it in place.
-    _delete_objects(storage_client, superseded, keep=files.storage_path)
+    await asyncio.to_thread(_delete_objects, storage_client, superseded, keep=files.storage_path)
 
     return StoredUpload(
         applicant=applicant,
         upload=upload,
         resume_hash=files.resume_hash,
         duplicate=False,
-        parse_task_id=_dispatch_parse(
+        parse_task_id=await asyncio.to_thread(
+            _dispatch_parse,
             applicant_id=applicant_id, data_root=data_root,
             background_tasks=background_tasks,
         ),
@@ -358,7 +361,8 @@ async def _store_files(
     metadata_path = _storage_path(applicant_id, "metadata.json", data_root)
     # Capture prior bytes at every path this upload is about to overwrite, so a
     # failure below can restore them instead of deleting the live resume.
-    prior_objects = _snapshot_objects(
+    prior_objects = await asyncio.to_thread(
+        _snapshot_objects,
         storage_client,
         [storage_path, metadata_path]
         + [
@@ -393,7 +397,8 @@ async def _store_files(
     marks_paths: List[str] = []
     try:
         marks_paths = await _store_marksheets(marksheets, applicant_id, data_root, storage_client)
-        _store_metadata(
+        await asyncio.to_thread(
+            _store_metadata,
             applicant_id=applicant_id,
             resume_storage_path=storage_path,
             resume_hash=resume_hash,
@@ -407,7 +412,8 @@ async def _store_files(
         # A partial upload is not a usable resume. Restore the prior objects
         # this attempt overwrote (same-name re-upload) and remove only what
         # did not exist before it, rather than deleting the live resume.
-        _restore_objects(
+        await asyncio.to_thread(
+            _restore_objects,
             storage_client, prior_objects,
             fallback_paths=[storage_path, *marks_paths, metadata_path],
         )
@@ -727,7 +733,8 @@ async def _store_marksheets(
             ms_name = sanitize_filename(ms.filename or "marksheet_upload")
             # Snapshot before overwriting: a same-name marksheet from the prior
             # upload must survive a failure here, not be deleted with the rest.
-            snapshots.update(_snapshot_objects(
+            snapshots.update(await asyncio.to_thread(
+                _snapshot_objects,
                 storage_client,
                 [_storage_path(applicant_id, ms_name, data_root)],
             ))
@@ -743,7 +750,9 @@ async def _store_marksheets(
     except Exception as exc:
         # Earlier marksheets in this loop already landed; restore the prior
         # bytes they overwrote and remove the rest, leaving no partial set.
-        _restore_objects(storage_client, snapshots, fallback_paths=marks_paths)
+        await asyncio.to_thread(
+            _restore_objects, storage_client, snapshots, fallback_paths=marks_paths
+        )
         logger.error("Failed to save marksheet file: %s", exc)
         raise UploadError(500, "Failed to save uploaded file") from exc
 

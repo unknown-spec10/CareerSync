@@ -1,4 +1,5 @@
 """Authentication and authorization utilities."""
+import asyncio
 import inspect
 import logging
 import os
@@ -84,9 +85,13 @@ async def _resolve_optional_user(
 
     # Deliberately separated from the credential checks: a failed lookup is
     # logged and re-raised, not silently reported as an anonymous caller.
+    def _lookup_optional_user():
+        u = db.query(User).filter(User.id == user_id).first()
+        rev = _token_is_revoked(payload, u) if u is not None else False
+        return u, rev
+
     try:
-        user = db.query(User).filter(User.id == user_id).first()
-        revoked = _token_is_revoked(payload, user) if user is not None else False
+        user, revoked = await asyncio.to_thread(_lookup_optional_user)
     except Exception as exc:
         logger.error("Optional auth user lookup failed: %s", type(exc).__name__)
         raise
@@ -324,7 +329,7 @@ async def get_current_user(
       queries are unaffected.
     """
     try:
-        user = _active_user(db, token)
+        user = await asyncio.to_thread(_active_user, db, token)
         user_id_ctx.set(str(user.id))
         # BaseHTTPMiddleware's call_next runs the route in a child task, so a
         # contextvar set here is not visible to the middleware's finally block.
@@ -332,7 +337,7 @@ async def get_current_user(
         request.state.user_id = str(user.id)
         return user
     finally:
-        db.close()
+        await asyncio.to_thread(db.close)
 
 
 def require_role(*allowed_roles: str):

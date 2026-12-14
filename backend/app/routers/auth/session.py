@@ -11,6 +11,7 @@ from fastapi import (
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from pathlib import Path
+import asyncio
 import logging
 import re
 import secrets
@@ -93,7 +94,7 @@ router = APIRouter(route_class=CodedRefusalRoute)
 # ============================================================
 
 @router.post("/api/auth/register", response_model=UserResponse)
-async def register(
+def register(
     user_data: UserRegister,
     request: Request,
     db: Session = Depends(get_db)
@@ -196,7 +197,7 @@ async def register(
 
 
 @router.post("/api/auth/login", response_model=Token)
-async def login(
+def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
@@ -267,7 +268,7 @@ async def login(
 
 
 @router.get("/api/auth/me", response_model=UserResponse)
-async def get_current_user_info(current_user=Depends(get_current_user)):
+def get_current_user_info(current_user=Depends(get_current_user)):
     """Get current user information"""
     logger.info(f"get_current_user_info called for user: {current_user.email} (id: {current_user.id})")
     logger.info(f"current_user.profile_picture_url in DB: {current_user.profile_picture_url}")
@@ -283,7 +284,7 @@ async def get_current_user_info(current_user=Depends(get_current_user)):
 
 
 @router.patch("/api/auth/profile")
-async def update_profile(
+def update_profile(
     name: Optional[str] = Body(None, embed=True),
     phone: Optional[str] = Body(None, embed=True),
     location: Optional[str] = Body(None, embed=True),
@@ -315,7 +316,7 @@ async def update_profile(
 
 
 @router.patch("/api/auth/deactivate")
-async def deactivate_account(
+def deactivate_account(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -372,7 +373,8 @@ async def upload_profile_picture(
 
     # 4. Upload file
     storage_client = get_storage_client()
-    try:
+
+    def _persist_avatar():
         user = get_user_or_404(db, current_user.id)
 
         old_avatar = user.profile_picture_url
@@ -385,6 +387,10 @@ async def upload_profile_picture(
         storage_client.upload_fileobj(file.file, new_avatar_key, is_public=True)
         setattr(user, "profile_picture_url", new_avatar_key)
         db.commit()
+        return user.id, old_key
+
+    try:
+        user_id, old_key = await asyncio.to_thread(_persist_avatar)
     except Exception as exc:
         logger.error("Failed to upload profile picture: %s", type(exc).__name__)
         raise HTTPException(
@@ -394,7 +400,7 @@ async def upload_profile_picture(
 
     if old_key and old_key != new_avatar_key:
         try:
-            storage_client.delete_file(old_key)
+            await asyncio.to_thread(storage_client.delete_file, old_key)
         except Exception as del_exc:
             logger.warning(
                 "Failed to delete old avatar object (%s): %s",
@@ -403,7 +409,7 @@ async def upload_profile_picture(
 
     # The row holds the object key, never an absolute bucket URL: the bucket,
     # the credentials or the serving path can change without breaking it.
-    avatar_display_url = avatar_public_url(user.id)
+    avatar_display_url = avatar_public_url(user_id)
 
     return {
         "status": "success",
@@ -413,7 +419,7 @@ async def upload_profile_picture(
 
 
 @router.delete("/api/auth/profile/picture")
-async def delete_profile_picture(
+def delete_profile_picture(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):

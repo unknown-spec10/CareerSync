@@ -21,7 +21,9 @@ from collections import defaultdict
 from time import time
 
 
+import asyncio
 import os
+import threading
 
 
 
@@ -60,6 +62,7 @@ logger = logging.getLogger(__name__)
 
 
 rate_limiting_storage = defaultdict(list)
+_rate_limit_lock = threading.Lock()
 
 # Failed verification/reset-code attempt tracking.
 # BACKED BY THE security_attempts TABLE (migration 0007) so lockouts hold
@@ -294,24 +297,26 @@ def rate_limit(
     """
     identity = key or _client_ip(request)
     endpoint = request.url.path
-    key = f"{identity}:{endpoint}"
-    
+    storage_key = f"{identity}:{endpoint}"
+
     current_time = time()
-    # Clean old requests outside the window
-    rate_limiting_storage[key] = [
-        req_time for req_time in rate_limiting_storage[key]
-        if current_time - req_time < window
-    ]
-    
-    # Check if limit exceeded
-    if len(rate_limiting_storage[key]) >= max_requests:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds."
-        )
-    
-    # Add current request
-    rate_limiting_storage[key].append(current_time)
+    with _rate_limit_lock:
+        # Clean old requests outside the window
+        recent = [
+            req_time for req_time in rate_limiting_storage[storage_key]
+            if current_time - req_time < window
+        ]
+        rate_limiting_storage[storage_key] = recent
+
+        # Check if limit exceeded
+        if len(recent) >= max_requests:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds."
+            )
+
+        # Add current request
+        recent.append(current_time)
     return True
 
 
@@ -369,9 +374,13 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
 
 async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_MB):
     """Validate uploaded file size"""
-    file.file.seek(0, 2)  # Seek to end
-    file_size = file.file.tell()  # Get size in bytes
-    file.file.seek(0)  # Reset to beginning
+    def _measure_size() -> int:
+        file.file.seek(0, 2)  # Seek to end
+        size = file.file.tell()  # Get size in bytes
+        file.file.seek(0)  # Reset to beginning
+        return size
+
+    file_size = await asyncio.to_thread(_measure_size)
     
     max_size_bytes = max_size_mb * 1024 * 1024
     if file_size > max_size_bytes:

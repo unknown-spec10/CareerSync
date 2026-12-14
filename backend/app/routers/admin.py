@@ -269,7 +269,7 @@ def _escape_like(value: str) -> str:
 # ============================================================
 
 @router.get("/api/admin/overview")
-async def admin_overview(
+def admin_overview(
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -361,7 +361,7 @@ async def admin_overview(
 # ============================================================
 
 @router.get("/api/admin/users")
-async def admin_list_users(
+def admin_list_users(
     skip: int = 0,
     limit: int = 20,
     search: Optional[str] = Query(default=None),
@@ -386,7 +386,7 @@ async def admin_list_users(
 
 
 @router.patch("/api/admin/users/{user_id}")
-async def admin_update_user(
+def admin_update_user(
     user_id: int,
     payload: AdminUserUpdate,
     current_user=Depends(require_role("admin")),
@@ -429,7 +429,7 @@ async def admin_update_user(
 
 
 @router.delete("/api/admin/users/{user_id}")
-async def admin_delete_user(
+def admin_delete_user(
     user_id: int,
     force: bool = Query(
         default=False,
@@ -540,7 +540,7 @@ async def admin_delete_user(
 # ============================================================
 
 @router.get("/api/admin/jobs")
-async def admin_list_jobs(
+def admin_list_jobs(
     status_filter: str = Query(default="pending", alias="status"),
     skip: int = 0,
     limit: int = 20,
@@ -689,7 +689,7 @@ def _transition_job_from_pending(
 
 
 @router.post("/api/admin/jobs/{job_id}/approve")
-async def admin_approve_job(
+def admin_approve_job(
     job_id: int,
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
@@ -700,7 +700,7 @@ async def admin_approve_job(
 
 
 @router.post("/api/admin/jobs/{job_id}/reject")
-async def admin_reject_job(
+def admin_reject_job(
     job_id: int,
     payload: Optional[JobRejectBody] = Body(default=None),
     current_user=Depends(require_role("admin")),
@@ -718,7 +718,7 @@ async def admin_reject_job(
 # ============================================================
 
 @router.get("/api/admin/credits/transactions")
-async def admin_list_credit_transactions(
+def admin_list_credit_transactions(
     skip: int = 0,
     limit: int = 20,
     search: Optional[str] = Query(default=None, description="Filter by user email"),
@@ -759,7 +759,7 @@ async def admin_list_credit_transactions(
 
 
 @router.post("/api/admin/credits/adjust")
-async def admin_adjust_credits(
+def admin_adjust_credits(
     payload: AdminCreditAdjustment,
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
@@ -859,7 +859,7 @@ async def admin_adjust_credits(
 # ============================================================
 
 @router.get("/api/admin/config")
-async def admin_list_config(
+def admin_list_config(
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -880,7 +880,7 @@ async def admin_list_config(
 
 
 @router.get("/api/admin/audit-logs")
-async def admin_list_audit_logs(
+def admin_list_audit_logs(
     skip: int = 0,
     limit: int = 20,
     actor: Optional[int] = Query(default=None, description="Filter by user id"),

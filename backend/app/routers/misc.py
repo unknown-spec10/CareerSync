@@ -26,7 +26,7 @@ _PUBLIC_STATIC_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
 @router.get("/static/{file_path:path}")
-async def serve_static_file(file_path: str, current_user=Depends(get_current_user)):
+def serve_static_file(file_path: str, current_user=Depends(get_current_user)):
     """Serve explicitly public files from storage (avatars).
 
     Authenticated: every caller presents a valid, non-revoked Bearer token
