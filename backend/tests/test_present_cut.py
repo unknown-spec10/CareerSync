@@ -332,7 +332,7 @@ def test_route_entry_has_the_exact_public_key_set():
         "id", "job", "match_score", "score", "match_factors",
         "experience_met", "academic_met", "matched_skills", "partial_skills",
         "explanation", "explain", "status", "application_status",
-        "is_fallback", "fallback_source",
+        "is_fallback", "fallback_source", "is_saved",
     }
     assert "scoring_breakdown" not in entry
     for key in (

@@ -126,7 +126,7 @@ def _guard_of(fn: ast.AST) -> str:
                 return "admin" if "admin" in role else "user"
             if "require_admin" in name:
                 return "admin"
-            if "current_user" in name:
+            if "current_user" in name and "optional" not in name:
                 found = "user"
     return found
 

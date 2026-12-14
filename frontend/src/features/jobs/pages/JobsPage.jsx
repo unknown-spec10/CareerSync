@@ -15,7 +15,9 @@ import {
   ArrowRight,
   Zap,
   Send,
-  Upload
+  Upload,
+  Bookmark,
+  X
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
@@ -106,6 +108,7 @@ export default function JobsPage() {
     location: '',
     work_type: '',
     sort: isStudent ? 'relevance' : 'recent',
+    saved_only: false,
   })
   const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
 
@@ -124,6 +127,10 @@ export default function JobsPage() {
   const {
     rawRecommendations,
     recommendationDetailsByJobId,
+    savedCount,
+    triageBusyIds,
+    handleToggleSave,
+    handleDismiss,
     moreMatches,
     canLoadMoreMatches,
     moreLoading,
@@ -144,7 +151,11 @@ export default function JobsPage() {
     handleCooldownEnd,
     handleRecomputeRecommendations,
     fetchRecommendations,
-  } = useRecommendations({ enabled: isStudent, toast: recommendationsToast })
+  } = useRecommendations({
+    enabled: isStudent,
+    toast: recommendationsToast,
+    savedOnly: filters.saved_only,
+  })
 
   const isPersonalizedMode = isStudent && !needsResume
 
@@ -360,8 +371,16 @@ export default function JobsPage() {
       location: '',
       work_type: '',
       sort: isPersonalizedMode ? 'relevance' : 'recent',
+      saved_only: false,
     })
   }
+
+  const handleDismissJob = useCallback((jobId) => {
+    if (selectedJob?.id === jobId) {
+      setSelectedJob(null)
+    }
+    return handleDismiss(jobId)
+  }, [selectedJob, handleDismiss])
 
   const updateFilter = (key, value) => {
     setFilters((prev) => ({
@@ -617,6 +636,7 @@ export default function JobsPage() {
           resetFilters={resetFilters}
           activeFilterCount={activeFilterCount}
           showApplicantFeatures={isPersonalizedMode}
+          savedCount={savedCount}
         />
 
         {isStudent && needsResume && (
@@ -658,9 +678,13 @@ export default function JobsPage() {
               candidateSkills={candidateSkills}
               isApplied={appliedJobIds.has(job.id)}
               isApplying={applyingIds.has(job.id)}
+              isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
+              isTriageBusy={triageBusyIds.has(job.id)}
               showApplicantFeatures={isPersonalizedMode}
               onApply={handleApply}
               onOpenDetails={handleOpenDetails}
+              onToggleSave={handleToggleSave}
+              onDismiss={handleDismissJob}
             />
           ))}
         </div>
@@ -694,12 +718,20 @@ export default function JobsPage() {
 
         {!loading && displayJobs.length === 0 && !fetchError && (
           <EmptyState
-            icon={Briefcase}
-            title={activeFilterCount > 0 ? 'No matching jobs found' : 'No open jobs available right now'}
+            icon={filters.saved_only ? Bookmark : Briefcase}
+            title={
+              filters.saved_only
+                ? 'No Saved Jobs Yet'
+                : activeFilterCount > 0
+                  ? 'No matching jobs found'
+                  : 'No open jobs available right now'
+            }
             description={
-              activeFilterCount > 0
-                ? 'Try adjusting your filters or clearing them to broaden results.'
-                : 'Check back soon for new openings.'
+              filters.saved_only
+                ? 'Bookmark roles while browsing your matches to shortlist them here.'
+                : activeFilterCount > 0
+                  ? 'Try adjusting your filters or clearing them to broaden results.'
+                  : 'Check back soon for new openings.'
             }
             titleAs="h3"
             className="surface-card mt-10 p-10 text-center"
@@ -713,7 +745,7 @@ export default function JobsPage() {
                 className="app-btn-secondary app-btn-sm mt-5 inline-flex items-center gap-2"
               >
                 <FilterX className="w-4 h-4" />
-                Clear All Filters
+                {filters.saved_only ? 'View All Matches' : 'Clear All Filters'}
               </button>
             ) : null}
           />
@@ -727,7 +759,7 @@ export default function JobsPage() {
           size="xl"
           title={selectedJob.title}
           footer={(
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               {appliedJobIds.has(selectedJob.id) ? (
                 <button
                   type="button"
@@ -750,6 +782,37 @@ export default function JobsPage() {
                     : <Send className="h-5 w-5 shrink-0" aria-hidden="true" />}
                   <span>Apply Now</span>
                 </button>
+              )}
+              {isPersonalizedMode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSave(selectedJob.id)}
+                    disabled={triageBusyIds.has(selectedJob.id)}
+                    aria-pressed={Boolean(recommendationDetailsByJobId[selectedJob.id]?.is_saved)}
+                    className={`app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                      recommendationDetailsByJobId[selectedJob.id]?.is_saved
+                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                        : ''
+                    }`}
+                  >
+                    <Bookmark
+                      className="h-4 w-4 shrink-0"
+                      fill={recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'currentColor' : 'none'}
+                      aria-hidden="true"
+                    />
+                    <span>{recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'Saved' : 'Save Job'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDismissJob(selectedJob.id)}
+                    disabled={triageBusyIds.has(selectedJob.id)}
+                    className="app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Not Interested</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"

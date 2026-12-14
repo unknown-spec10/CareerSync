@@ -24,8 +24,11 @@ export default function FilterBar({
   updateFilter,
   resetFilters,
   activeFilterCount,
-  showApplicantFeatures
+  showApplicantFeatures,
+  savedCount = 0
 }) {
+  const isSavedTab = Boolean(filters.saved_only)
+
   return (
     // Sticky "curtain" wrapper: this outer div is the ONLY sticky element. It
     // docks flush under the header (DashboardLayout keeps the header OUTSIDE
@@ -48,7 +51,47 @@ export default function FilterBar({
       data-testid="jobs-filter-toolbar"
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >
-      <div className="surface-card rounded-panel grid grid-cols-2 items-end gap-2 p-3 lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto]">
+      <div
+        className={`surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:items-center ${
+          showApplicantFeatures
+            ? 'lg:grid-cols-[auto_minmax(0,1fr)_8rem_9rem_10rem_auto]'
+            : 'lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto]'
+        }`}
+      >
+        {showApplicantFeatures && (
+          <div
+            role="tablist"
+            aria-label="Filter saved recommendations"
+            className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSavedTab}
+              onClick={() => updateFilter('saved_only', false)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                !isSavedTab
+                  ? 'bg-primary-600 text-white shadow-soft-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              All Matches
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSavedTab}
+              onClick={() => updateFilter('saved_only', true)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                isSavedTab
+                  ? 'bg-primary-600 text-white shadow-soft-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              Saved ({savedCount})
+            </button>
+          </div>
+        )}
         {/* Keyword search: covers titles, companies, descriptions AND skills
             (merged union of the old `q` + `skills` fields). Full width on its
             own row below lg, the flexible track from lg. */}

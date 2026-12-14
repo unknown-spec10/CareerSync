@@ -244,3 +244,23 @@ class StudentProfileResponse(BaseModel):
     llm_provenance: Optional[Dict[str, Any]] = None
     parse_status: Optional[str] = None
     needs_review: bool = False
+
+
+# Recommendation triage schemas
+class RecommendationSaveRequest(BaseModel):
+    """Toggle saved/bookmarked state on a job recommendation."""
+    is_saved: bool
+
+
+class RecommendationDismissRequest(BaseModel):
+    """Set or clear dismissed state on a job recommendation."""
+    dismissed: bool
+
+
+class RecommendationTriageResponse(BaseModel):
+    """Persisted triage state returned after save/dismiss mutations."""
+    job_id: int
+    is_saved: bool
+    status: Optional[str] = None
+    is_dismissed: bool
+    saved_count: int

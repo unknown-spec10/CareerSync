@@ -15,9 +15,10 @@ job rows or reset the refresh cooldown.
 import logging
 from typing import Dict, List, Optional, Tuple
 
+from sqlalchemy import null, or_
 from sqlalchemy.orm import Session
 
-from ..db import Applicant, Job, JobRecommendation
+from ..db import Applicant, Job, JobRecommendation, active_job_criteria
 from ..resume import profile_view
 from .explainer import generate_explanation
 from .scoring import display_score
@@ -290,11 +291,60 @@ def persist_recommendations(
 
     light = []
     try:
+        # Snapshot saved and dismissed rows before replacing recommendations so
+        # student triage survives a refresh (including active saved/dismissed jobs
+        # that drop outside MAX_PERSISTED_RECOMMENDATIONS).
+        preserved_rows = (
+            db.query(JobRecommendation)
+            .filter(
+                JobRecommendation.applicant_id == applicant_id,
+                or_(
+                    JobRecommendation.is_saved.is_(True),
+                    JobRecommendation.status == "dismissed",
+                ),
+            )
+            .all()
+        )
+        preserved_by_job_id = {
+            row.job_id: {
+                "job_id": row.job_id,
+                "score": row.score,
+                "score_breakdown": row.score_breakdown,
+                "explanation": row.explanation,
+                "explain": row.explain,
+                "status": row.status,
+                "computed_at": row.computed_at,
+                "engine_version": row.engine_version or "v2",
+                "is_saved": bool(row.is_saved),
+                "is_fallback": bool(row.is_fallback),
+                "fallback_source": row.fallback_source,
+            }
+            for row in preserved_rows
+        }
+
+        fresh_job_ids = {entry["job"].id for entry in reranked}
+        extra_job_ids = [jid for jid in preserved_by_job_id if jid not in fresh_job_ids]
+        active_extra_ids = set()
+        if extra_job_ids:
+            active_extra_ids = {
+                row[0]
+                for row in db.query(Job.id)
+                .filter(Job.id.in_(extra_job_ids), *active_job_criteria(now))
+                .all()
+            }
+
+        for row in preserved_rows:
+            db.expunge(row)
+
         db.query(JobRecommendation).filter(
             JobRecommendation.applicant_id == applicant_id
         ).delete(synchronize_session=False)
+
         for entry in reranked:
             job = entry["job"]
+            prior = preserved_by_job_id.get(job.id)
+            prior_dismissed = prior is not None and prior["status"] == "dismissed"
+            prior_saved = prior is not None and prior["is_saved"] and not prior_dismissed
             db.add(
                 JobRecommendation(
                     applicant_id=applicant_id,
@@ -303,8 +353,10 @@ def persist_recommendations(
                     score_breakdown=entry["breakdown"],
                     explanation=entry.get("explanation"),
                     explain=entry.get("explain_compat", {}),
+                    status="dismissed" if prior_dismissed else "recommended",
                     computed_at=now,
                     engine_version="v2",
+                    is_saved=prior_saved,
                     is_fallback=entry.get("is_fallback", False),
                     fallback_source=entry.get("fallback_source"),
                 )
@@ -312,6 +364,28 @@ def persist_recommendations(
             light.append(
                 {"job_id": job.id, "score": entry["score"], "explanation": entry.get("explanation")}
             )
+
+        for jid in extra_job_ids:
+            if jid not in active_extra_ids:
+                continue
+            prior = preserved_by_job_id[jid]
+            db.add(
+                JobRecommendation(
+                    applicant_id=applicant_id,
+                    job_id=jid,
+                    score=prior["score"],
+                    score_breakdown=prior["score_breakdown"],
+                    explanation=prior["explanation"],
+                    explain=prior["explain"],
+                    status=prior["status"],
+                    computed_at=prior["computed_at"] if prior["computed_at"] is not None else null(),
+                    engine_version=prior["engine_version"],
+                    is_saved=prior["is_saved"],
+                    is_fallback=prior["is_fallback"],
+                    fallback_source=prior["fallback_source"],
+                )
+            )
+
         db.commit()
         logger.info(f"Persisted {len(light)} reranked recommendations for applicant_id={applicant_id}")
     except Exception as e:

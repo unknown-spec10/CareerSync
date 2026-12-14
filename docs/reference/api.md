@@ -115,6 +115,8 @@ silently drift.
 |---|---|---|---|
 | `POST` | `/api/applicant/{applicant_id}/generate-recommendations` | `generate_recommendations_for_applicant` | user |
 | `GET` | `/api/recommendations/{applicant_id}` | `get_applicant_recommendations` | user |
+| `PATCH` | `/api/recommendations/{applicant_id}/jobs/{job_id}/dismiss` | `toggle_dismissed_recommendation` | user |
+| `PATCH` | `/api/recommendations/{applicant_id}/jobs/{job_id}/save` | `toggle_saved_recommendation` | user |
 
 ## Resume upload and parsing
 

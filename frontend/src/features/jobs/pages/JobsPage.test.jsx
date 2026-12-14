@@ -30,7 +30,7 @@ function installBrowserDialog() {
 }
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -120,6 +120,7 @@ describe('JobsPage â€” job listing & application contract', () => {
     })
 
     api.post.mockResolvedValue({ data: {} })
+    api.patch.mockResolvedValue({ data: {} })
   })
 
   afterEach(() => {
@@ -1283,5 +1284,83 @@ describe('JobsPage â€” job listing & application contract', () => {
         expect(api.get.mock.calls.filter(([url]) => url === '/api/jobs').length).toBeGreaterThanOrEqual(2)
       })
     })
+  })
+
+  it('saves and unsaves a job optimistically, updates Saved count, and filters via Saved tab', async () => {
+    api.patch.mockResolvedValueOnce({
+      data: { job_id: 11, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+    })
+    renderJobs()
+
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+
+    const saveBtn = screen.getByRole('button', { name: /^save job$/i })
+    await userEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/11/save',
+        { is_saved: true }
+      )
+    })
+    expect(screen.getByRole('tab', { name: /saved \(1\)/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /remove from saved jobs/i })).toHaveAttribute('aria-pressed', 'true')
+
+    // Switching to Saved tab queries with saved_only=true
+    await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
+    await waitFor(() => {
+      const savedCall = api.get.mock.calls.find(([url]) => url.includes('saved_only=true'))
+      expect(savedCall).toBeTruthy()
+    })
+  })
+
+  it('dismisses a job optimistically and restores it when Undo is clicked in the toast', async () => {
+    api.patch
+      .mockResolvedValueOnce({
+        data: { job_id: 11, is_saved: false, status: 'dismissed', is_dismissed: true, saved_count: 0 },
+      })
+      .mockResolvedValueOnce({
+        data: { job_id: 11, is_saved: false, status: 'recommended', is_dismissed: false, saved_count: 0 },
+      })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /dismiss recommendation/i }))
+
+    await waitFor(() => {
+      expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
+    })
+    expect(api.patch).toHaveBeenCalledWith(
+      '/api/recommendations/7/jobs/11/dismiss',
+      { dismissed: true }
+    )
+
+    const undoBtn = await screen.findByRole('button', { name: /^undo$/i, hidden: true })
+    await userEvent.click(undoBtn)
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/11/dismiss',
+        { dismissed: false }
+      )
+    })
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+  })
+
+  it('rolls back optimistic save when the API call fails', async () => {
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Save failed' } },
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /^save job$/i }))
+
+    expect(await screen.findByText('Save failed')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
   })
 })
