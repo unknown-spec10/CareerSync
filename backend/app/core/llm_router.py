@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 import time
 import uuid
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -13,6 +12,7 @@ except ImportError:  # groq is an optional dependency (STT only)
     Groq = None  # type: ignore
 
 from ..config import settings
+from . import llm_json
 from .llm_budget import LLMCallBudgetExceeded, consume_llm_call
 from .rate_limiter import groq_limiter, opencode_limiter
 
@@ -415,13 +415,7 @@ class LLMRouter:
 
     def clean_json_text(self, text: str) -> str:
         """Strip markdown fences and extract raw JSON content."""
-        if not text:
-            return ""
-        text = text.strip()
-        match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
-        if match:
-            return match.group(1).strip()
-        return text
+        return llm_json.clean_json_text(text)
 
     # -------------------------------------------------------------------------
     # Primary completion routing

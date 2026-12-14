@@ -15,10 +15,10 @@ evaluation.py:
 - ``overall_score`` — maps the 0–5 rubric onto the 0.0–1.0 scale the
   recommendation pipeline reads (mean of score/max fractions).
 """
-import json
 import re
 from typing import Any
 
+from ..core import llm_json
 from .schemas import DebriefPayload
 
 REQUIRED_RUBRIC = ("problem_solving", "code_quality", "communication", "ai_collaboration")
@@ -163,30 +163,8 @@ def overall_score(payload: DebriefPayload, mode: str = "coding") -> float | None
 def parse_json_object(content: str) -> dict[str, Any]:
     """Parse a JSON object out of provider output, defensively.
 
-    Strips markdown code fences, then falls back to the outermost {...} span
-    if stray prose wraps the payload. Raises ValueError on any failure
-    (including valid JSON that is not an object). A truncated object (the
-    reasoning/length-cap failure mode) fails the outermost-span parse and
-    surfaces here, where the caller's corrective retry handles it.
+    Delegates to :func:`app.core.llm_json.parse_json_object` so markdown code
+    fences and stray prose are stripped consistently while raising ValueError
+    on truncated or non-object replies.
     """
-    text = (content or "").strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].strip().startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        parsed: Any = json.loads(text)
-    except (json.JSONDecodeError, ValueError):
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end <= start:
-            raise ValueError(f"LLM returned invalid JSON: {text[:200]}") from None
-        try:
-            parsed = json.loads(text[start : end + 1])
-        except (json.JSONDecodeError, ValueError):
-            raise ValueError(f"LLM returned invalid JSON: {text[:200]}") from None
-    if not isinstance(parsed, dict):
-        raise ValueError(f"LLM returned invalid JSON: {text[:200]}")
-    return parsed
+    return llm_json.parse_json_object(content)
