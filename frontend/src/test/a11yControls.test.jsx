@@ -36,6 +36,7 @@ import ResetPasswordPage from '../features/auth/pages/ResetPasswordPage'
 import InterviewPage from '../features/interview/pages/InterviewPage'
 import InterviewSessionPage from '../features/interview/pages/InterviewSessionPage'
 import MyLearningPathsPage from '../features/learning/pages/MyLearningPathsPage'
+import App from '../app/App'
 
 const recorderState = (overrides = {}) => ({
   status: 'idle',
@@ -370,5 +371,18 @@ describe('learning-path cards are reachable by keyboard', () => {
     await user.click(link)
 
     expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
+  })
+})
+
+describe('skip link stacking', () => {
+  it('renders the skip link fixed above the navbar and targeting #main-content', () => {
+    window.history.pushState({}, '', '/')
+    render(<App />)
+
+    const skipLink = screen.getByRole('link', { name: 'Skip to main content' })
+    expect(skipLink).toHaveAttribute('href', '#main-content')
+    expect(skipLink).toHaveClass('sr-only', 'focus:not-sr-only', 'focus:fixed', 'focus:z-[60]')
+    expect(skipLink).not.toHaveClass('focus:absolute', 'focus:z-50')
+    expect(document.getElementById('main-content')).toBeInTheDocument()
   })
 })
