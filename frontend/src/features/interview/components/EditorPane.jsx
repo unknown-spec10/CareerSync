@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
@@ -17,6 +17,26 @@ if (typeof self !== 'undefined' && !self.MonacoEnvironment) {
 }
 
 const MONACO_LANG = { python: 'python', javascript: 'javascript', cpp: 'cpp' }
+
+const EDITOR_OPTIONS = {
+  fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontSize: 13,
+  lineHeight: 20,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  automaticLayout: true,
+  padding: { top: 14, bottom: 14 },
+  renderLineHighlight: 'line',
+  overviewRulerLanes: 0,
+  hideCursorInOverviewRuler: true,
+  scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+}
+
+const LOADING_NODE = (
+  <div className="flex items-center justify-center h-full text-ink-muted font-mono text-caption">
+    loading editor…
+  </div>
+)
 
 export function defineTheme(monacoInstance) {
   monacoInstance.editor.defineTheme('live-dark', {
@@ -45,11 +65,17 @@ export function defineTheme(monacoInstance) {
   })
 }
 
-export default function EditorPane({ language, code, onChange }) {
+const EditorPane = memo(function EditorPane({ language, code, onChange }) {
   const mountRef = useRef(null)
 
   useEffect(() => {
     mountRef.current?.focus()
+  }, [])
+
+  const handleChange = useCallback((v) => onChange(v ?? ''), [onChange])
+  const handleMount = useCallback((editor) => {
+    mountRef.current = editor
+    editor.focus()
   }, [])
 
   return (
@@ -59,31 +85,14 @@ export default function EditorPane({ language, code, onChange }) {
         theme="live-dark"
         language={MONACO_LANG[language] || 'python'}
         value={code}
-        onChange={(v) => onChange(v ?? '')}
+        onChange={handleChange}
         beforeMount={defineTheme}
-        onMount={(editor) => {
-          mountRef.current = editor
-          editor.focus()
-        }}
-        options={{
-          fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 13,
-          lineHeight: 20,
-          minimap: { enabled: false },
-          scrollBeyondLastLine: false,
-          automaticLayout: true,
-          padding: { top: 14, bottom: 14 },
-          renderLineHighlight: 'line',
-          overviewRulerLanes: 0,
-          hideCursorInOverviewRuler: true,
-          scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-        }}
-        loading={
-          <div className="flex items-center justify-center h-full text-ink-muted font-mono text-caption">
-            loading editor…
-          </div>
-        }
+        onMount={handleMount}
+        options={EDITOR_OPTIONS}
+        loading={LOADING_NODE}
       />
     </div>
   )
-}
+})
+
+export default EditorPane

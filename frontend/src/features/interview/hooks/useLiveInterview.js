@@ -39,7 +39,6 @@ function diffSummary(oldCode, newCode) {
 export default function useLiveInterview() {
   const [session, setSession] = useState(null)
   const [phase, setPhase] = useState('INTRO')
-  const [remainingSec, setRemainingSec] = useState(2700)
   const [presence, setPresence] = useState('listening')
   const [transcript, setTranscript] = useState([])
   const [copilot, setCopilot] = useState([])
@@ -85,6 +84,8 @@ export default function useLiveInterview() {
   const sessionRef = useRef(null)
   const durationRef = useRef(2700)
   const remainingRef = useRef(2700)
+  const deadlineMsRef = useRef(null)
+  const clockListenersRef = useRef(new Set())
   const phaseRef = useRef('INTRO')
   const languageRef = useRef('python')
   const codeRef = useRef('')
@@ -115,10 +116,46 @@ export default function useLiveInterview() {
     lastActivityRef.current = Date.now()
   }, [])
 
-  const clock = useCallback(
-    () => elapsedClock(durationRef.current, remainingRef.current),
-    []
+  const notifyClock = useCallback(() => {
+    for (const listener of clockListenersRef.current) listener()
+  }, [])
+
+  const setClockRemaining = useCallback(
+    (sec, anchorDeadline = true) => {
+      const next = Math.max(0, Math.round(sec))
+      remainingRef.current = next
+      deadlineMsRef.current = anchorDeadline ? Date.now() + next * 1000 : null
+      notifyClock()
+    },
+    [notifyClock]
   )
+
+  const reconcileClock = useCallback(() => {
+    if (deadlineMsRef.current == null) return
+    const next = Math.max(0, Math.round((deadlineMsRef.current - Date.now()) / 1000))
+    if (next !== remainingRef.current) {
+      remainingRef.current = next
+      notifyClock()
+    }
+  }, [notifyClock])
+
+  const subscribeClock = useCallback((listener) => {
+    clockListenersRef.current.add(listener)
+    return () => {
+      clockListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getRemainingSec = useCallback(() => remainingRef.current, [])
+
+  const clock = useCallback(() => {
+    const remaining =
+      deadlineMsRef.current != null
+        ? Math.max(0, Math.round((deadlineMsRef.current - Date.now()) / 1000))
+        : remainingRef.current
+    remainingRef.current = remaining
+    return elapsedClock(durationRef.current, remaining)
+  }, [])
 
   const ensureTTS = useCallback(() => {
     if (!ttsRef.current) {
@@ -190,8 +227,7 @@ export default function useLiveInterview() {
               if (event === 'state_sync') {
                 phaseRef.current = data.phase
                 setPhase(data.phase)
-                remainingRef.current = data.remaining_sec
-                setRemainingSec(data.remaining_sec)
+                setClockRemaining(data.remaining_sec, true)
               } else if (event === 'token') {
                 const delta = data.delta || ''
                 acc += delta
@@ -244,7 +280,7 @@ export default function useLiveInterview() {
         }
       }
     },
-    [bargeIn, clock, ensureTTS, isSpeaking, notify]
+    [bargeIn, clock, ensureTTS, isSpeaking, notify, setClockRemaining]
   )
 
   const runTurnRef = useRef(runTurn)
@@ -358,7 +394,7 @@ export default function useLiveInterview() {
       greetedRef.current = false
       sessionRef.current = state.session_id
       durationRef.current = state.duration_sec
-      remainingRef.current = state.remaining_sec
+      setClockRemaining(state.remaining_sec, true)
       languageRef.current = sessionMode === 'discussion' ? 'notes' : state.language
       // The Notepad's current_code is '' until the first snapshot lands;
       // falling back to '' would blank the starter code on every fresh
@@ -386,7 +422,6 @@ export default function useLiveInterview() {
           ? { notes: resumedCode }
           : { ...(state.initial_code || {}), [state.language]: resumedCode }
       )
-      setRemainingSec(state.remaining_sec)
       setPhase(state.phase)
       setPresence('listening')
       setNotice('')
@@ -395,7 +430,7 @@ export default function useLiveInterview() {
         (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
       )
     },
-    []
+    [setClockRemaining]
   )
 
   const send = useCallback(
@@ -692,22 +727,52 @@ export default function useLiveInterview() {
     setInterim('')
     setPhase('INTRO')
     setPresence('listening')
-    setRemainingSec(2700)
+    durationRef.current = 2700
+    setClockRemaining(2700, false)
     queuedRef.current = []
     setQueuedCount(0)
-  }, [ensureTTS])
+  }, [ensureTTS, setClockRemaining])
 
   // Clock tick + 20s dirty-only CODE_SNAPSHOT + 90s IDLE_TRIGGER (paused
-  // while any stream is active, disabled in INTRO/WRAP_UP).
+  // while any stream is active, disabled in INTRO/WRAP_UP, and paused while
+  // the tab is hidden to avoid background CPU drain).
   useEffect(() => {
     if (!session) return
-    const tick = setInterval(() => {
-      setRemainingSec((s) => {
-        const n = Math.max(0, s - 1)
-        remainingRef.current = n
-        return n
-      })
-    }, 1000)
+    if (deadlineMsRef.current == null) {
+      deadlineMsRef.current = Date.now() + remainingRef.current * 1000
+    }
+
+    const checkIdle = () => {
+      const sid = sessionRef.current
+      if (!sid || endedRef.current || streamingRef.current || copilotBusyRef.current) return
+      if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
+      if (Date.now() - lastActivityRef.current < IDLE_MS) return
+      void runTurnRef.current('IDLE_TRIGGER', '')
+    }
+
+    let tick = null
+    let idle = null
+
+    const stopVisibleTimers = () => {
+      if (tick != null) {
+        clearInterval(tick)
+        tick = null
+      }
+      if (idle != null) {
+        clearInterval(idle)
+        idle = null
+      }
+    }
+
+    const startVisibleTimers = () => {
+      if (tick == null) tick = setInterval(reconcileClock, 1000)
+      if (idle == null) idle = setInterval(checkIdle, 5000)
+    }
+
+    if (document.visibilityState !== 'hidden') {
+      startVisibleTimers()
+    }
+
     const snapshot = setInterval(() => {
       const sid = sessionRef.current
       if (!sid || endedRef.current || !dirtyRef.current) return
@@ -722,34 +787,30 @@ export default function useLiveInterview() {
         })
         .catch(() => {})
     }, SNAPSHOT_MS)
-    const idle = setInterval(() => {
-      const sid = sessionRef.current
-      if (!sid || endedRef.current || streamingRef.current || copilotBusyRef.current) return
-      if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
-      if (Date.now() - lastActivityRef.current < IDLE_MS) return
-      void runTurnRef.current('IDLE_TRIGGER', '')
-    }, 5000)
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible') return
-      const sid = sessionRef.current
-      if (!sid || endedRef.current || streamingRef.current) return
-      if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
-      if (Date.now() - lastActivityRef.current < IDLE_MS) return
-      void runTurnRef.current('IDLE_TRIGGER', '')
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        stopVisibleTimers()
+        return
+      }
+      reconcileClock()
+      startVisibleTimers()
+      checkIdle()
     }
-    document.addEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
-      clearInterval(tick)
+      stopVisibleTimers()
       clearInterval(snapshot)
-      clearInterval(idle)
-      document.removeEventListener('visibilitychange', onVisible)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [session])
+  }, [session, reconcileClock])
 
   return {
     session,
     phase,
-    remainingSec,
+    remainingSec: remainingRef.current,
+    subscribeClock,
+    getRemainingSec,
     presence,
     transcript,
     copilot,

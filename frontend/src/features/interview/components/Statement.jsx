@@ -1,3 +1,5 @@
+import { memo, useMemo } from 'react'
+
 /**
  * Statement renderer: markdown-lite for statements from our own bank (no
  * dependency, no sanitizer surface).
@@ -114,12 +116,14 @@ const HEADING_CLASS = {
   h3: 'mt-1 font-display text-body font-bold text-ink',
 }
 
-export default function Statement({ text, label = 'Problem brief' }) {
-  const parsed = parseBlocks(text)
-  // Every statement in the bank opens with its own title, which the workspace
-  // header already shows; the pane leads with the eyebrow instead.
-  const hideLead = parsed[0]?.type === 'h1' || parsed[0]?.type === 'h2'
-  const blocks = hideLead ? parsed.slice(1) : parsed
+const Statement = memo(function Statement({ text, label = 'Problem brief' }) {
+  const blocks = useMemo(() => {
+    const parsed = parseBlocks(text)
+    // Every statement in the bank opens with its own title, which the workspace
+    // header already shows; the pane leads with the eyebrow instead.
+    const hideLead = parsed[0]?.type === 'h1' || parsed[0]?.type === 'h2'
+    return hideLead ? parsed.slice(1) : parsed
+  }, [text])
 
   return (
     <article className="mx-auto flex w-full max-w-[68ch] flex-col gap-4">
@@ -184,4 +188,6 @@ export default function Statement({ text, label = 'Problem brief' }) {
       })}
     </article>
   )
-}
+})
+
+export default Statement

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
@@ -33,6 +33,29 @@ const LANGS = [
 function mmss(sec) {
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
 }
+
+const noopSubscribe = () => () => {}
+
+const InterviewClock = memo(function InterviewClock({
+  subscribeClock,
+  getRemainingSec,
+  fallbackRemainingSec,
+}) {
+  const subscribe = subscribeClock || noopSubscribe
+  const getSnapshot = useCallback(
+    () => (subscribeClock && getRemainingSec ? getRemainingSec() : fallbackRemainingSec),
+    [subscribeClock, getRemainingSec, fallbackRemainingSec]
+  )
+  const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const warn = remainingSec <= 300
+  return (
+    <div className="flex items-center gap-xs">
+      <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
+        {mmss(remainingSec)}
+      </span>
+    </div>
+  )
+})
 
 function PaneDivider({ label, value, min, max, onValue, className = '' }) {
   const ref = useRef(null)
@@ -116,7 +139,6 @@ export default function Interview({ iv, onEnded }) {
     )
   }
 
-  const warn = iv.remainingSec <= 300
   const discussion = iv.mode === 'discussion'
   const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[iv.phase]
   const roleTitle = iv.session.role?.title || ''
@@ -148,11 +170,11 @@ export default function Interview({ iv, onEnded }) {
             Phase: {phaseLabel}
           </span>
         </div>
-        <div className="flex items-center gap-xs">
-          <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
-            {mmss(iv.remainingSec)}
-          </span>
-        </div>
+        <InterviewClock
+          subscribeClock={iv.subscribeClock}
+          getRemainingSec={iv.getRemainingSec}
+          fallbackRemainingSec={iv.remainingSec}
+        />
         <div className="flex items-center gap-sm shrink-0">
           <button
             type="button"
