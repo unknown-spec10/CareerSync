@@ -18,7 +18,7 @@ const normalise = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toL
 export function useToast() {
   const [toasts, setToasts] = useState([])
 
-  const addToast = useCallback((message, type = 'info', duration = 3000) => {
+  const addToast = useCallback((message, type = 'info', duration = 3000, action = null) => {
     const text = String(message ?? '').trim()
     if (!text) return null
 
@@ -30,9 +30,9 @@ export function useToast() {
 
       const next = duplicate
         ? prev.map((toast) =>
-            toast.id === duplicate.id ? { ...toast, id, message: text, duration } : toast
+            toast.id === duplicate.id ? { ...toast, id, message: text, duration, action } : toast
           )
-        : [...prev, { id, message: text, type, duration }]
+        : [...prev, { id, message: text, type, duration, action }]
 
       return next.length > MAX_VISIBLE ? next.slice(-MAX_VISIBLE) : next
     })
@@ -43,10 +43,10 @@ export function useToast() {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
   }, [])
 
-  const success = useCallback((message, duration) => addToast(message, 'success', duration), [addToast])
-  const error = useCallback((message, duration) => addToast(message, 'error', duration), [addToast])
-  const warning = useCallback((message, duration) => addToast(message, 'warning', duration), [addToast])
-  const info = useCallback((message, duration) => addToast(message, 'info', duration), [addToast])
+  const success = useCallback((message, duration, action) => addToast(message, 'success', duration, action), [addToast])
+  const error = useCallback((message, duration, action) => addToast(message, 'error', duration, action), [addToast])
+  const warning = useCallback((message, duration, action) => addToast(message, 'warning', duration, action), [addToast])
+  const info = useCallback((message, duration, action) => addToast(message, 'info', duration, action), [addToast])
 
   return {
     toasts,

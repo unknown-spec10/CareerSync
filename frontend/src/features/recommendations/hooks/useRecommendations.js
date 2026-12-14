@@ -10,7 +10,7 @@ import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/us
 // cooldown/bypass flow, candidate attributes, and credit balance.
 // Logic moved verbatim from JobsPage.jsx; only active when `enabled`.
 // `toast` is injected so all toasts render in the caller's ToastContainer.
-export function useRecommendations({ enabled, toast }) {
+export function useRecommendations({ enabled, toast, savedOnly = false }) {
   // `rawRecommendations` is the `recommended` top slice (the cards).
   // `moreMatches` holds the paged `more_matches` remainder behind show-more.
   const [rawRecommendations, setRawRecommendations] = useState([])
@@ -21,10 +21,31 @@ export function useRecommendations({ enabled, toast }) {
   const [moreLoading, setMoreLoading] = useState(false)
   const [recommendationMatches, setRecommendationMatches] = useState({})
   const [recommendationDetailsByJobId, setRecommendationDetailsByJobId] = useState({})
+  const [savedCount, setSavedCount] = useState(0)
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(false)
   const [fetchError, setFetchError] = useState(null)
+
+  // Per-job in-flight triage guard (synchronous ref + rendered state set).
+  const [triageBusyIds, setTriageBusyIds] = useState(() => new Set())
+  const triageInFlightRef = useRef(new Set())
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const savedOnlyRef = useRef(savedOnly)
+  savedOnlyRef.current = savedOnly
+  const stateRef = useRef({
+    rawRecommendations: [],
+    moreMatches: [],
+    recommendationDetailsByJobId: {},
+    savedCount: 0,
+  })
+  stateRef.current = {
+    rawRecommendations,
+    moreMatches,
+    recommendationDetailsByJobId,
+    savedCount,
+  }
 
   // Student attributes
   const [candidateSkills, setCandidateSkills] = useState([])
@@ -173,7 +194,10 @@ export function useRecommendations({ enabled, toast }) {
         return
       }
 
-      const recRes = await api.get(`/api/recommendations/${appDbId}?purpose=browse&t=${Date.now()}`)
+      const savedQuery = savedOnlyRef.current ? '&saved_only=true' : ''
+      const recRes = await api.get(
+        `/api/recommendations/${appDbId}?purpose=browse${savedQuery}&t=${Date.now()}`
+      )
       if (!isCurrent()) return
       const data = recRes.data || {}
       // Presentation cut: `recommended` is the top slice, `more_matches` the
@@ -187,6 +211,11 @@ export function useRecommendations({ enabled, toast }) {
       setMoreTotal(data.more_total ?? more.length)
       setMoreOffset(data.more_offset ?? 0)
       setTotal(data.total ?? (top.length + more.length))
+      setSavedCount(
+        typeof data.saved_count === 'number'
+          ? data.saved_count
+          : [...top, ...more].filter((r) => Boolean(r?.is_saved)).length
+      )
       setHasMore(false)
 
       const nextMatches = {}
@@ -291,7 +320,223 @@ export function useRecommendations({ enabled, toast }) {
       return
     }
     fetchRecommendations()
-  }, [enabled, fetchRecommendations])
+  }, [enabled, savedOnly, fetchRecommendations])
+
+  const setJobTriageBusy = useCallback((jobId, busy) => {
+    if (busy) {
+      triageInFlightRef.current.add(jobId)
+      setTriageBusyIds((prev) => new Set(prev).add(jobId))
+    } else {
+      triageInFlightRef.current.delete(jobId)
+      setTriageBusyIds((prev) => {
+        if (!prev.has(jobId)) return prev
+        const next = new Set(prev)
+        next.delete(jobId)
+        return next
+      })
+    }
+  }, [])
+
+  const resolveApplicantDbId = useCallback(async () => {
+    const existing = applicantIdRef.current || secureStorage.getItem('db_applicant_id')
+    if (existing) return existing
+    try {
+      const res = await api.get('/api/student/applicant')
+      const resolved = res.data?.id ?? null
+      if (resolved) {
+        secureStorage.setItem('db_applicant_id', String(resolved))
+        setApplicantId(resolved)
+      }
+      return resolved
+    } catch {
+      return null
+    }
+  }, [])
+
+  const handleToggleSave = useCallback(async (jobId) => {
+    if (triageInFlightRef.current.has(jobId)) return
+    const appDbId = await resolveApplicantDbId()
+    if (!appDbId) {
+      toastRef.current?.error?.('Could not identify your student profile.')
+      return
+    }
+
+    const {
+      rawRecommendations: prevRaw,
+      moreMatches: prevMore,
+      recommendationDetailsByJobId: prevDetails,
+      savedCount: prevSavedCount,
+    } = stateRef.current
+
+    const currentDetail = prevDetails[jobId]
+    const currentSaved = Boolean(currentDetail?.is_saved)
+    const nextSaved = !currentSaved
+
+    setJobTriageBusy(jobId, true)
+
+    // Optimistic update
+    const updateItem = (item) =>
+      item?.job?.id === jobId ? { ...item, is_saved: nextSaved } : item
+
+    if (savedOnlyRef.current && !nextSaved) {
+      setRawRecommendations((prev) => prev.filter((item) => item?.job?.id !== jobId))
+      setMoreMatches((prev) => prev.filter((item) => item?.job?.id !== jobId))
+    } else {
+      setRawRecommendations((prev) => prev.map(updateItem))
+      setMoreMatches((prev) => prev.map(updateItem))
+    }
+    setRecommendationDetailsByJobId((prev) => {
+      if (!prev[jobId]) return prev
+      return { ...prev, [jobId]: { ...prev[jobId], is_saved: nextSaved } }
+    })
+    setSavedCount((prev) => Math.max(0, prev + (nextSaved ? 1 : -1)))
+
+    try {
+      const res = await api.patch(
+        `/api/recommendations/${appDbId}/jobs/${jobId}/save`,
+        { is_saved: nextSaved }
+      )
+      if (typeof res.data?.saved_count === 'number') {
+        setSavedCount(res.data.saved_count)
+      }
+      toastRef.current?.success?.(
+        nextSaved ? 'Job saved to your shortlist.' : 'Removed from saved jobs.'
+      )
+    } catch (error) {
+      // Rollback on API failure
+      setRawRecommendations(prevRaw)
+      setMoreMatches(prevMore)
+      setRecommendationDetailsByJobId(prevDetails)
+      setSavedCount(prevSavedCount)
+      toastRef.current?.error?.(getApiError(error, 'Failed to update saved job.'))
+    } finally {
+      setJobTriageBusy(jobId, false)
+    }
+  }, [resolveApplicantDbId, setJobTriageBusy])
+
+  const handleUndoDismiss = useCallback(async (jobId, snapshot) => {
+    if (triageInFlightRef.current.has(jobId)) return
+    const appDbId = await resolveApplicantDbId()
+    if (!appDbId) return
+
+    setJobTriageBusy(jobId, true)
+
+    // Optimistically restore dismissed job to its original slice and index
+    if (snapshot?.rawIndex >= 0 && snapshot.item) {
+      setRawRecommendations((prev) => {
+        if (prev.some((r) => r?.job?.id === jobId)) return prev
+        const next = [...prev]
+        next.splice(Math.min(snapshot.rawIndex, next.length), 0, {
+          ...snapshot.item,
+          status: 'recommended',
+          is_saved: false,
+        })
+        return next
+      })
+    } else if (snapshot?.moreIndex >= 0 && snapshot.item) {
+      setMoreMatches((prev) => {
+        if (prev.some((r) => r?.job?.id === jobId)) return prev
+        const next = [...prev]
+        next.splice(Math.min(snapshot.moreIndex, next.length), 0, {
+          ...snapshot.item,
+          status: 'recommended',
+          is_saved: false,
+        })
+        return next
+      })
+    }
+    if (snapshot?.detail) {
+      setRecommendationDetailsByJobId((prev) => ({
+        ...prev,
+        [jobId]: { ...snapshot.detail, status: 'recommended', is_saved: false },
+      }))
+    }
+
+    try {
+      const res = await api.patch(
+        `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
+        { dismissed: false }
+      )
+      if (typeof res.data?.saved_count === 'number') {
+        setSavedCount(res.data.saved_count)
+      }
+      toastRef.current?.success?.('Recommendation restored.')
+    } catch (error) {
+      // Rollback restoration if undo failed
+      setRawRecommendations((prev) => prev.filter((item) => item?.job?.id !== jobId))
+      setMoreMatches((prev) => prev.filter((item) => item?.job?.id !== jobId))
+      setRecommendationDetailsByJobId((prev) => {
+        const next = { ...prev }
+        delete next[jobId]
+        return next
+      })
+      toastRef.current?.error?.(getApiError(error, 'Failed to restore recommendation.'))
+    } finally {
+      setJobTriageBusy(jobId, false)
+    }
+  }, [resolveApplicantDbId, setJobTriageBusy])
+
+  const handleDismiss = useCallback(async (jobId) => {
+    if (triageInFlightRef.current.has(jobId)) return
+    const appDbId = await resolveApplicantDbId()
+    if (!appDbId) {
+      toastRef.current?.error?.('Could not identify your student profile.')
+      return
+    }
+
+    const {
+      rawRecommendations: prevRaw,
+      moreMatches: prevMore,
+      recommendationDetailsByJobId: prevDetails,
+      savedCount: prevSavedCount,
+    } = stateRef.current
+
+    const rawIndex = prevRaw.findIndex((item) => item?.job?.id === jobId)
+    const moreIndex = prevMore.findIndex((item) => item?.job?.id === jobId)
+    const removedItem = rawIndex >= 0 ? prevRaw[rawIndex] : moreIndex >= 0 ? prevMore[moreIndex] : null
+    const removedDetail = prevDetails[jobId] || null
+    const wasSaved = Boolean(removedDetail?.is_saved || removedItem?.is_saved)
+
+    const snapshot = { rawIndex, moreIndex, item: removedItem, detail: removedDetail }
+
+    setJobTriageBusy(jobId, true)
+
+    // Optimistically remove from feed
+    setRawRecommendations((prev) => prev.filter((item) => item?.job?.id !== jobId))
+    setMoreMatches((prev) => prev.filter((item) => item?.job?.id !== jobId))
+    setRecommendationDetailsByJobId((prev) => {
+      if (!(jobId in prev)) return prev
+      const next = { ...prev }
+      delete next[jobId]
+      return next
+    })
+    if (wasSaved) {
+      setSavedCount((prev) => Math.max(0, prev - 1))
+    }
+
+    try {
+      const res = await api.patch(
+        `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
+        { dismissed: true }
+      )
+      if (typeof res.data?.saved_count === 'number') {
+        setSavedCount(res.data.saved_count)
+      }
+      toastRef.current?.info?.('Role hidden from recommendations', 5000, {
+        label: 'Undo',
+        onClick: () => handleUndoDismiss(jobId, snapshot),
+      })
+    } catch (error) {
+      // Rollback on API failure
+      setRawRecommendations(prevRaw)
+      setMoreMatches(prevMore)
+      setRecommendationDetailsByJobId(prevDetails)
+      setSavedCount(prevSavedCount)
+      toastRef.current?.error?.(getApiError(error, 'Failed to dismiss recommendation.'))
+    } finally {
+      setJobTriageBusy(jobId, false)
+    }
+  }, [resolveApplicantDbId, setJobTriageBusy, handleUndoDismiss])
 
   const hasMoreMatches = moreTotal > 0
   const canLoadMoreMatches = moreMatches.length < moreTotal
@@ -307,8 +552,9 @@ export function useRecommendations({ enabled, toast }) {
       setMoreLoading(true)
       // `more_offset` is relative to the start of the remainder (past the
       // `recommended` slice); the page size stays the API default.
+      const savedQuery = savedOnlyRef.current ? '&saved_only=true' : ''
       const recRes = await api.get(
-        `/api/recommendations/${appDbId}?purpose=browse&more_offset=${moreMatches.length}&t=${Date.now()}`
+        `/api/recommendations/${appDbId}?purpose=browse${savedQuery}&more_offset=${moreMatches.length}&t=${Date.now()}`
       )
       if (fetchGenerationRef.current !== generation) return
       const data = recRes.data || {}
@@ -349,6 +595,11 @@ export function useRecommendations({ enabled, toast }) {
     loadMoreMatches,
     recommendationMatches,
     recommendationDetailsByJobId,
+    savedCount,
+    triageBusyIds,
+    handleToggleSave,
+    handleDismiss,
+    handleUndoDismiss,
     total,
     hasMore,
     loading,

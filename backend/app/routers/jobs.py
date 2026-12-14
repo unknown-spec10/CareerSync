@@ -8,8 +8,11 @@ from ..db import (
     Employer,
     Job,
     JobMetadata,
+    JobRecommendation,
 )
 from ..db import active_job_criteria
+from ..db.helpers import latest_applicant_for_user
+from ..auth import get_current_user_optional
 from typing import Optional, cast
 from ..config import (
     API_MESSAGES,
@@ -139,7 +142,11 @@ def get_jobs(
 
 
 @router.get("/api/job/{job_id}")
-def get_job_details(job_id: int, db: Session = Depends(get_db)):
+def get_job_details(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_optional),
+):
     """Get detailed job information.
 
     Plain ``def`` for the same reason as :func:`get_jobs`: the body is sync SQLAlchemy
@@ -165,6 +172,24 @@ def get_job_details(job_id: int, db: Session = Depends(get_db)):
     employer = db.query(Employer).filter(Employer.id == job.employer_id).first()
     metadata = db.query(JobMetadata).filter(JobMetadata.job_id == job_id).first()
 
+    recommendation_state = None
+    if current_user is not None and getattr(current_user, "role", None) == "student":
+        applicant = latest_applicant_for_user(db, current_user.id)
+        if applicant is not None:
+            rec = (
+                db.query(JobRecommendation)
+                .filter(
+                    JobRecommendation.applicant_id == applicant.id,
+                    JobRecommendation.job_id == job_id,
+                )
+                .first()
+            )
+            recommendation_state = {
+                "is_saved": bool(rec.is_saved) if rec else False,
+                "is_dismissed": (rec.status == "dismissed") if rec else False,
+                "status": rec.status if rec else None,
+            }
+
     return {
         "job": {
             "id": job.id,
@@ -188,5 +213,6 @@ def get_job_details(job_id: int, db: Session = Depends(get_db)):
             # `popularity` is no longer served: nothing writes `job_metadata`, so the value was
             # always 0.0 and the "popular" sort built on it did nothing (see the retired sort).
             "tags": metadata.tags if metadata else []
-        } if metadata else None
+        } if metadata else None,
+        "recommendation_state": recommendation_state,
     }

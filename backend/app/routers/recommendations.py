@@ -5,8 +5,9 @@ from typing import Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, func
+from sqlalchemy import desc, func, null, or_
 from ..api_deps import get_db
 from ..db import (
     Applicant,
@@ -16,8 +17,14 @@ from ..db import (
     JobRecommendation,
     LLMParsedRecord,
     SessionLocal,
+    UserFeedback,
 )
 from ..db.helpers import active_job_criteria
+from ..schemas import (
+    RecommendationDismissRequest,
+    RecommendationSaveRequest,
+    RecommendationTriageResponse,
+)
 
 from ..config import API_MESSAGES, CREDIT_CONFIG
 from ..auth import get_current_user
@@ -93,12 +100,77 @@ def cooldown_state(
     return last_computed, False, None
 
 
+def _not_dismissed_criterion():
+    """Exclude dismissed recommendations while tolerating legacy NULL status rows."""
+    return or_(JobRecommendation.status.is_(None), JobRecommendation.status != "dismissed")
+
+
+def _active_saved_count(db: Session, applicant_id: int, now: datetime.datetime) -> int:
+    """Count saved, non-dismissed, publicly active jobs for an applicant."""
+    return (
+        db.query(func.count(JobRecommendation.id))
+        .join(Job, JobRecommendation.job_id == Job.id)
+        .filter(
+            JobRecommendation.applicant_id == applicant_id,
+            JobRecommendation.is_saved.is_(True),
+            _not_dismissed_criterion(),
+            *active_job_criteria(now),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _sync_feedback(db: Session, applicant_id: int, job_id: int, action_type: str, active: bool) -> None:
+    """Ensure at most one UserFeedback row exists when active, or none when inactive."""
+    existing_query = db.query(UserFeedback).filter(
+        UserFeedback.applicant_id == applicant_id,
+        UserFeedback.job_id == job_id,
+        UserFeedback.action_type == action_type,
+    )
+    if active:
+        if existing_query.first() is None:
+            db.add(
+                UserFeedback(
+                    applicant_id=applicant_id,
+                    job_id=job_id,
+                    action_type=action_type,
+                )
+            )
+    else:
+        existing_query.delete(synchronize_session=False)
+
+
+def _resolve_triage_target(
+    db: Session,
+    current_user,
+    applicant_id: str,
+    job_id: int,
+    now: datetime.datetime,
+) -> Tuple[Applicant, Job]:
+    """Authorize applicant ownership (student/admin only) and verify the job is active."""
+    applicant = resolve_applicant(db, applicant_id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant not found")
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    job = (
+        db.query(Job)
+        .filter(Job.id == job_id, *active_job_criteria(now))
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
+    return applicant, job
+
+
 @router.get("/api/recommendations/{applicant_id}")
 async def get_applicant_recommendations(
     applicant_id: str,
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
+    saved_only: bool = False,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user)
 ):
@@ -124,19 +196,28 @@ async def get_applicant_recommendations(
     authorize_applicant_access(db, current_user, applicant)
 
     resolved_id = applicant.id
+    now = utcnow()
+    not_dismissed = _not_dismissed_criterion()
+
+    saved_count = _active_saved_count(db, resolved_id, now)
 
     # Job recommendations. Bounded by the same cap the facade persists, so a row
     # set written by an older build cannot inflate the payload.
-    job_recs = db.query(JobRecommendation, Job, Employer).join(
+    recs_query = db.query(JobRecommendation, Job, Employer).join(
         Job, JobRecommendation.job_id == Job.id
     ).join(
         Employer, Job.employer_id == Employer.id
     ).filter(
         JobRecommendation.applicant_id == resolved_id,
+        not_dismissed,
         # H6b: a persisted row is not a public job. Rejected/expired listings must
         # never resurface through this read, including in `more_matches`.
-        *active_job_criteria(utcnow()),
-    ).order_by(
+        *active_job_criteria(now),
+    )
+    if saved_only:
+        recs_query = recs_query.filter(JobRecommendation.is_saved.is_(True))
+
+    job_recs = recs_query.order_by(
         desc(JobRecommendation.score)
     ).limit(MAX_PERSISTED_RECOMMENDATIONS).all()
     
@@ -189,9 +270,7 @@ async def get_applicant_recommendations(
                 "explanation": rec.explanation,
                 "explain": rec.explain,
                 "status": rec.status,
-                # `is_saved` was serialised here but no code path ever wrote the
-                # column, so the field was permanently false and misled the client.
-                # It is removed until a real saved-jobs write path exists.
+                "is_saved": bool(rec.is_saved),
                 "application_status": app_status_map.get(job.id),
                 "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
                 "fallback_source": rec.fallback_source,
@@ -211,6 +290,7 @@ async def get_applicant_recommendations(
         "more_total": split["more_total"],
         "more_offset": split["more_offset"],
         "more_limit": split["more_limit"],
+        "saved_count": saved_count,
         "purpose": purpose,
         "last_computed_at": last_computed.isoformat() if last_computed else None,
         "cooldown_active": in_cooldown,
@@ -218,6 +298,141 @@ async def get_applicant_recommendations(
         "cooldown_hours": cooldown_hours,
         "bypass_cost": cost
     }
+
+
+@router.patch(
+    "/api/recommendations/{applicant_id}/jobs/{job_id}/save",
+    response_model=RecommendationTriageResponse,
+)
+def toggle_saved_recommendation(
+    applicant_id: str,
+    job_id: int,
+    payload: RecommendationSaveRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
+    now = utcnow()
+    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
+    resolved_id = applicant.id
+
+    def _apply() -> Optional[JobRecommendation]:
+        rec = (
+            db.query(JobRecommendation)
+            .filter(
+                JobRecommendation.applicant_id == resolved_id,
+                JobRecommendation.job_id == job.id,
+            )
+            .first()
+        )
+        if payload.is_saved:
+            if rec is None:
+                rec = JobRecommendation(
+                    applicant_id=resolved_id,
+                    job_id=job.id,
+                    score=0.0,
+                    status="recommended",
+                    computed_at=null(),
+                    engine_version="v2",
+                    is_saved=True,
+                    is_fallback=False,
+                )
+                db.add(rec)
+            else:
+                rec.is_saved = True
+                if rec.status == "dismissed":
+                    rec.status = "recommended"
+            _sync_feedback(db, resolved_id, job.id, "save", active=True)
+            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
+        else:
+            if rec is not None:
+                rec.is_saved = False
+            _sync_feedback(db, resolved_id, job.id, "save", active=False)
+        return rec
+
+    rec = _apply()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        rec = _apply()
+        db.commit()
+
+    saved_count = _active_saved_count(db, resolved_id, now)
+    return RecommendationTriageResponse(
+        job_id=job.id,
+        is_saved=bool(rec.is_saved) if rec else False,
+        status=rec.status if rec else None,
+        is_dismissed=(rec.status == "dismissed") if rec else False,
+        saved_count=saved_count,
+    )
+
+
+@router.patch(
+    "/api/recommendations/{applicant_id}/jobs/{job_id}/dismiss",
+    response_model=RecommendationTriageResponse,
+)
+def toggle_dismissed_recommendation(
+    applicant_id: str,
+    job_id: int,
+    payload: RecommendationDismissRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
+    now = utcnow()
+    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
+    resolved_id = applicant.id
+
+    def _apply() -> Optional[JobRecommendation]:
+        rec = (
+            db.query(JobRecommendation)
+            .filter(
+                JobRecommendation.applicant_id == resolved_id,
+                JobRecommendation.job_id == job.id,
+            )
+            .first()
+        )
+        if payload.dismissed:
+            if rec is None:
+                rec = JobRecommendation(
+                    applicant_id=resolved_id,
+                    job_id=job.id,
+                    score=0.0,
+                    status="dismissed",
+                    computed_at=null(),
+                    engine_version="v2",
+                    is_saved=False,
+                    is_fallback=False,
+                )
+                db.add(rec)
+            else:
+                rec.status = "dismissed"
+                rec.is_saved = False
+            _sync_feedback(db, resolved_id, job.id, "dismiss", active=True)
+            _sync_feedback(db, resolved_id, job.id, "save", active=False)
+        else:
+            if rec is not None and rec.status == "dismissed":
+                rec.status = "recommended"
+            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
+        return rec
+
+    rec = _apply()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        rec = _apply()
+        db.commit()
+
+    saved_count = _active_saved_count(db, resolved_id, now)
+    return RecommendationTriageResponse(
+        job_id=job.id,
+        is_saved=bool(rec.is_saved) if rec else False,
+        status=rec.status if rec else None,
+        is_dismissed=(rec.status == "dismissed") if rec else False,
+        saved_count=saved_count,
+    )
 
 
 @router.post("/api/applicant/{applicant_id}/generate-recommendations")

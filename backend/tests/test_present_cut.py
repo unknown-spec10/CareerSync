@@ -330,7 +330,7 @@ def test_route_entry_has_the_exact_public_key_set():
     assert set(entry) == {
         "id", "job", "match_score", "score", "scoring_breakdown",
         "explanation", "explain", "status", "application_status",
-        "is_fallback", "fallback_source",
+        "is_fallback", "fallback_source", "is_saved",
     }
     for key in (
         "explain", "scoring_breakdown", "is_fallback", "fallback_source",
