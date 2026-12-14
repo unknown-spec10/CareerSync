@@ -9,6 +9,7 @@ import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
 import CreditsDrawer from './CreditsDrawer'
+import ScrollableRegion from './ScrollableRegion'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
@@ -693,15 +694,15 @@ export default function DashboardLayout({ children }) {
         </header>
 
         {/* --- MAIN PAGE PORTAL VIEW --- */}
-        <main
+        <ScrollableRegion
+          as="main"
           id="main-content"
-          tabIndex={-1}
           className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
         >
           <div className="max-w-container-max mx-auto h-full">
             {children}
           </div>
-        </main>
+        </ScrollableRegion>
       </div>
 
       {/* --- MOBILE DRAWER (native modal dialog) --- */}

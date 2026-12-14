@@ -17,6 +17,7 @@ import AdminStatCard from '../components/AdminStatCard'
 import AdminPagination from '../components/AdminPagination'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 import { formatDateTime } from '../utils/formatDate'
@@ -486,11 +487,15 @@ export default function AdminDashboardPage() {
                                   {entry.key}
                                 </td>
                                 <td className="px-4 py-2.5">
-                                  <pre className="max-h-28 max-w-md overflow-auto whitespace-pre-wrap break-words rounded-card bg-surface-sunken p-2 font-mono text-[10px] text-ink-muted">
+                                  <ScrollableRegion
+                                    as="pre"
+                                    label={`Configuration value for ${entry.key}`}
+                                    className="max-h-28 max-w-md overflow-auto whitespace-pre-wrap break-words rounded-card bg-surface-sunken p-2 font-mono text-[10px] text-ink-muted"
+                                  >
                                     {typeof entry.value === 'string'
                                       ? entry.value
                                       : JSON.stringify(entry.value, null, 2)}
-                                  </pre>
+                                  </ScrollableRegion>
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-2.5 text-ink-muted">
                                   {entry.category || '—'}

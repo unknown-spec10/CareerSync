@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
 import Markdown from './Markdown'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
 
@@ -65,8 +66,9 @@ export default function InterviewerPanel({ iv }) {
       {/* Transcript feed — passive (not a live region): token deltas would
           spam assistive tech; completed replies are announced centrally or
           spoken via synthesis instead. */}
-      <div
+      <ScrollableRegion
         ref={feedRef}
+        label="Interviewer transcript"
         onScroll={iv.activity}
         className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md"
       >
@@ -98,7 +100,7 @@ export default function InterviewerPanel({ iv }) {
             </div>
           ),
         )}
-      </div>
+      </ScrollableRegion>
 
       {/* Input footer — typing is never lost: replies sent mid-stream are
           queued and flushed by the hook as soon as the turn completes. */}

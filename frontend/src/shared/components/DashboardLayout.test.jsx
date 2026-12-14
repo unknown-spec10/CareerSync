@@ -281,4 +281,28 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(creditsCalls()).toBe(0)
     expect(screen.queryByText('AI Credits')).not.toBeInTheDocument()
   })
+
+  it('keeps #main-content skip-link targetable when short and promotes it to tabIndex=0 when overflowing', async () => {
+    mockServer({ credits: { current_credits: 60, weekly_limit: 100 } })
+    renderLayout()
+
+    const main = await screen.findByRole('main')
+    expect(main).toHaveAttribute('id', 'main-content')
+    expect(main).not.toHaveAttribute('role')
+    // Non-overflowing main stays programmatically focusable for the skip link
+    // without adding an extra Tab stop.
+    expect(main).toHaveAttribute('tabindex', '-1')
+    main.focus()
+    expect(document.activeElement).toBe(main)
+
+    // Once content overflows, main enters the Tab order for keyboard scrolling.
+    Object.defineProperty(main, 'clientHeight', { configurable: true, value: 600 })
+    Object.defineProperty(main, 'scrollHeight', { configurable: true, value: 1400 })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    expect(main).toHaveAttribute('tabindex', '0')
+    expect(main).not.toHaveAttribute('role')
+  })
 })
