@@ -418,8 +418,12 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   the entry alone; the vendor URLs stay in the browser cache. `framer-motion` was deliberately never
   a manual chunk (the entry imported its config export, so chunking the package would have made the
   whole ~110 kB runtime an eager dependency); the package has since been removed entirely, so there
-  is no such chunk to exclude. Lucide is left to Rollup's per-icon shared chunks, which
-  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins the exclusions.
+  is no such chunk to exclude. Lucide is excluded from manual chunks to keep lazy-only icons out of
+  the eager shell; instead, `vite.config.mjs` sets `build.rollupOptions.output.experimentalMinChunkSize`
+  to `5000` bytes and marks `createLucideIcon` in `build.rollupOptions.treeshake.manualPureFunctions`
+  so Rollup 4 merges tiny side-effect-free shared chunks (per-icon modules and small helpers) and
+  eliminates sub-1 kB micro-chunk waterfalls on lazy routes. `frontend/src/test/assets.test.js` pins
+  the vendor exclusions, the minimum chunk size, and the nginx gzip threshold.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
@@ -429,10 +433,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - **Below-the-fold media is deferred.** Course and stage thumbnails and the shell avatars carry
   `loading="lazy" decoding="async"` plus intrinsic dimensions; the above-the-fold brand logo stays
   eager. There were zero `loading="lazy"` attributes in `src/` before this.
-- **`/assets/` keeps the immutable cache for imported media too.** `frontend/nginx.conf` uses
-  `location ^~ /assets/`; without the `^~` modifier the image/font regex location below it wins for
-  hashed `.png`/`.svg`/`.woff2` files and serves them with the 30-day media TTL instead of the
-  one-year `immutable` one.
+- **`/assets/` keeps the immutable cache for imported media too, and nginx compresses small assets.**
+  `frontend/nginx.conf` uses `location ^~ /assets/`; without the `^~` modifier the image/font regex
+  location below it wins for hashed `.png`/`.svg`/`.woff2` files and serves them with the 30-day
+  media TTL instead of the one-year `immutable` one. It also sets `gzip_min_length 256` (down from
+  `1024`) so any remaining small JS or CSS chunks above 256 bytes are served gzip-compressed.
 - **Job descriptions do not load a markdown engine.** The seeded descriptions use only `###`/`##`
   headings, `**bold**`, `- ` list items and blank-line paragraphs, so
   `frontend/src/features/jobs/components/JobDescription.jsx` renders exactly that as React elements

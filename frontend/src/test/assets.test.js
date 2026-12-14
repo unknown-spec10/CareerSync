@@ -26,7 +26,13 @@ describe('vendor chunks outlive the application code', () => {
   const moduleId = (...parts) => path.join(process.cwd(), 'node_modules', ...parts)
 
   it('is wired into the Vite build', () => {
-    expect(read('vite.config.mjs')).toMatch(/manualChunks:\s*vendorChunkFor/)
+    const config = read('vite.config.mjs')
+    expect(config).toMatch(/manualChunks:\s*vendorChunkFor/)
+    // Merge tiny side-effect-free shared chunks (e.g. per-icon Lucide modules
+    // and small helpers) so lazy routes avoid micro-chunk request waterfalls.
+    const match = config.match(/experimentalMinChunkSize:\s*([\d_]+)/)
+    expect(match, 'vite.config.mjs must configure experimentalMinChunkSize').not.toBeNull()
+    expect(Number(match[1].replace(/_/g, ''))).toBeGreaterThanOrEqual(1024)
   })
 
   it('splits React, React Router and axios into named vendor chunks', () => {
@@ -127,5 +133,12 @@ describe('hashed assets keep the immutable cache', () => {
     expect(nginx).toMatch(/location \^~ \/assets\/ \{/)
     // `^~` only matters while this block still promises the one-year cache.
     expect(nginx).toMatch(/location \^~ \/assets\/ \{[\s\S]*?max-age=31536000, immutable/)
+  })
+
+  it('compresses small assets down to 256 bytes or lower', () => {
+    const nginx = read('nginx.conf')
+    const match = nginx.match(/gzip_min_length\s+(\d+)\s*;/)
+    expect(match, 'nginx.conf must set gzip_min_length').not.toBeNull()
+    expect(Number(match[1])).toBeLessThanOrEqual(256)
   })
 })
