@@ -7,7 +7,6 @@ import { loadCurrentUser } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { setAuthToken } from '../../../shared/utils/authToken'
 import { endSession } from '../../../shared/utils/session'
-import { tokenSubject } from '../../../shared/utils/sessionIdentity'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
@@ -75,21 +74,7 @@ export default function LoginPage() {
   // The same shared `user` entry the dashboard layout renders. `enabled: false`
   // keeps the login page from reading /api/auth/me before a session exists; the
   // post-login paths below refresh the entry once the token is stored.
-  //
-  // The request itself is the shared one from `shared/api/queries.js`. This
-  // adapter only remembers the raw failure: `useCachedQuery` resolves
-  // `undefined` on a failed read instead of rejecting, and the token flow below
-  // renders the backend detail the same standalone read used to produce.
-  const userReadErrorRef = useRef(null)
-  const loadUserForLogin = useCallback(async () => {
-    try {
-      return await loadCurrentUser()
-    } catch (err) {
-      userReadErrorRef.current = err
-      throw err
-    }
-  }, [])
-  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadUserForLogin, {
+  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser, {
     enabled: false,
   })
 
@@ -98,7 +83,6 @@ export default function LoginPage() {
   // re-runs whenever location.search changes — without this guard the same
   // code would be redeemed twice and the second attempt would fail.
   const redeemedExchangeRef = useRef(null)
-  const redeemedTokenRef = useRef(null)
 
   /**
    * The auth boundary for a sign-in: end whatever session was live before this
@@ -161,7 +145,6 @@ export default function LoginPage() {
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const exchangeCode = params.get('exchange')
-    const token = params.get('token')
     const errorParam = params.get('error')
 
     if (exchangeCode) {
@@ -228,59 +211,13 @@ export default function LoginPage() {
       )
       // Clear error query param from URL
       navigate('/login', { replace: true })
-    } else if (token) {
-      // One-shot: a bare session token in the URL must be redeemed exactly once.
-      // The token is stripped before the request so a refresh/replay cannot
-      // trigger a second /api/auth/me call with the same credential.
-      if (redeemedTokenRef.current === token) return
-      redeemedTokenRef.current = token
+    } else if (params.has('token')) {
+      // Bare ?token= sign-in is disabled to prevent login CSRF / session
+      // fixation (CWE-384). Strip the parameter without adopting it or
+      // disturbing any active session.
       navigate('/login', { replace: true })
-
-      setLoading(true)
-      const fetchUserData = async () => {
-        try {
-          // Cross the session boundary before reading: the token is stored only
-          // after both caches are dropped, so the read below cannot be answered
-          // by an entry belonging to the account that was signed in before.
-          openSession(token)
-
-          // Read the session user through the shared cache — the same `user`
-          // entry the layout renders — instead of a standalone /api/auth/me.
-          const user = await refetchUser()
-          if (!user) {
-            // The cache records the failure; render the same inline message the
-            // direct read produced by reading it back from the stored error.
-            setError(getApiError(userReadErrorRef.current, 'Authentication failed'))
-            endSession()
-            return
-          }
-
-          // Adopt the read only when it answers for this credential's own
-          // subject. A response that names another identity is dropped and no
-          // session is created (fail closed) — painting the wrong account is
-          // worse than asking the user to sign in again.
-          const subject = tokenSubject(token)
-          if (subject && String(user.id) !== subject) {
-            console.error('Session read answered for a different identity:', subject)
-            setError('Authentication failed')
-            endSession()
-            return
-          }
-
-          commitLogin(user, { replace: true, refreshUser: false })
-        } catch (err) {
-          console.error('Failed to login via Google token:', err)
-          setError(getApiError(err, 'Authentication failed'))
-          // Clear the credential the failed read was issued under, and the
-          // caches it may have written.
-          endSession()
-        } finally {
-          setLoading(false)
-        }
-      }
-      fetchUserData()
     }
-  }, [location.search, navigate, completeLogin, openSession, commitLogin, refetchUser])
+  }, [location.search, navigate, completeLogin])
 
   const handleGoogleLogin = () => {
     window.location.href = oauthRedirectUrl(googleRole)

@@ -356,6 +356,7 @@ describe('LoginPage — post-login shared cache (P1-24)', () => {
     __resetAuthTokenForTests()
     sessionStorage.clear()
     vi.clearAllMocks()
+    delete api.defaults.headers.common.Authorization
     localStorage.clear()
     clearQueryCache()
     api.get.mockResolvedValue({ data: signedInUser })
@@ -402,30 +403,26 @@ describe('LoginPage — post-login shared cache (P1-24)', () => {
     })
   })
 
-  it('reads the session user through the shared cache for a bare ?token= sign-in', async () => {
-    api.get.mockResolvedValueOnce({
-      data: { id: 12, email: 'token@example.com', name: 'Token User', role: 'student' },
-    })
-    renderLogin('/login?token=tok-in-url')
+  it('strips a bare ?token= query parameter without calling /api/auth/me or creating a session', async () => {
+    renderLogin(`/login?token=${encodeURIComponent(jwtFor(12))}`)
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
-
-    expect(api.get).toHaveBeenCalledWith('/api/auth/me')
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('tok-in-url')
-    // The one-shot token is stripped from the URL before the read.
-    expect(screen.getByTestId('location-search')).toHaveTextContent('')
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
+    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('_secure_token')).toBeNull()
+    expect(sessionStorage.getItem('_secure_user')).toBeNull()
+    expect(api.defaults.headers.common.Authorization).toBeUndefined()
   })
 
-  it('shows the backend detail and clears the session when the token read is rejected', async () => {
-    api.get.mockRejectedValueOnce({
-      response: { status: 401, data: { detail: 'Token expired' } },
-    })
-    renderLogin('/login?token=dead-token')
+  it('strips an empty ?token= query parameter and stays on the sign-in form', async () => {
+    renderLogin('/login?token=')
 
-    // Same inline message the standalone read produced: the cache records the
-    // rejection, so it is read back rather than lost.
-    expect(await screen.findByText('Token expired')).toBeInTheDocument()
-    expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
+    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
     expect(sessionStorage.getItem('_secure_token')).toBeNull()
   })
 })
@@ -523,17 +520,22 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
     expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
   })
 
-  it('refuses a session-token read that answers for a different identity', async () => {
-    // The credential names user 2; the read returns user 1. Adopting it would
-    // paint the wrong account, so no session is created.
-    api.get.mockResolvedValueOnce({
-      data: { id: 1, email: 'first@example.com', role: 'student' },
-    })
+  it('does not overwrite an existing session when visiting /login?token=<attacker_jwt>', async () => {
+    const victimToken = jwtFor(1)
+    const victimUser = { id: 1, email: 'victim@example.com', role: 'student' }
+    setAuthToken(victimToken)
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(victimUser)))
+    api.defaults.headers.common.Authorization = `Bearer ${victimToken}`
+
     renderLogin(`/login?token=${encodeURIComponent(jwtFor(2))}`)
 
-    expect(await screen.findByText('Authentication failed')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
-    expect(sessionStorage.getItem('_secure_token')).toBeNull()
-    expect(sessionStorage.getItem('_secure_user')).toBeNull()
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(mocks.clearApiReadCache).not.toHaveBeenCalled()
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe(victimToken)
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual(victimUser)
+    expect(api.defaults.headers.common.Authorization).toBe(`Bearer ${victimToken}`)
   })
 })
