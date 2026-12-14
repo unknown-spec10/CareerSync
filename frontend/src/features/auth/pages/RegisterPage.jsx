@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import {
   Mail, Lock, User, Phone, AlertTriangle,
-  CheckCircle, KeyRound, Eye, EyeOff, Sparkles, Sun, Moon, ArrowRight
+  CheckCircle, KeyRound, Sparkles, Sun, Moon, ArrowRight
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import PasswordInput from '../../../shared/components/PasswordInput'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useTheme } from '../../../shared/hooks/useTheme'
 
@@ -29,7 +30,6 @@ export default function RegisterPage() {
   const [success, setSuccess] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
 
   // Local Theme Sync (shared hook)
   const { theme, toggleTheme } = useTheme()
@@ -311,28 +311,21 @@ export default function RegisterPage() {
               {/* Password */}
               <div>
                 <label htmlFor="register-password" className="app-label mb-2 block">Password</label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                  <input
-                    id="register-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength="8"
-                    placeholder="Min. 8 characters"
-                    className="app-input pl-12 pr-12"
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    aria-pressed={showPassword}
-                    className="absolute right-3 top-1/2 transform -translate-y-1/2 rounded p-1 text-ink-subtle hover:text-ink transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="register-password"
+                  required
+                  minLength="8"
+                  placeholder="Min. 8 characters"
+                  className="pl-12"
+                  leadingIcon={
+                    <Lock
+                      className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
+                      aria-hidden="true"
+                    />
+                  }
+                  value={formData.password}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                />
               </div>
 
               {/* Phone (Optional) */}

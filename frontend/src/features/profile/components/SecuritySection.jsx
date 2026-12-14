@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
-import { CheckCircle, Eye, EyeOff, Lock } from 'lucide-react'
+import { CheckCircle, Lock } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { logout } from '../../../shared/utils/logout'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import PasswordInput from '../../../shared/components/PasswordInput'
 
-const fieldClass = 'app-input'
 const buttonClass = 'app-btn-primary'
 
 /**
@@ -26,7 +26,6 @@ export default function SecuritySection({ accountActive, toast }) {
   // a toast (one failure, one channel).
   const [passwordError, setPasswordError] = useState('')
   const [passwords, setPasswords] = useState({ current: '', new: '', confirm: '' })
-  const [showPasswords, setShowPasswords] = useState({ current: false, new: false, confirm: false })
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
 
@@ -121,68 +120,35 @@ export default function SecuritySection({ accountActive, toast }) {
             <div className="space-y-4">
               <div>
                 <label htmlFor="current-password" className="app-label block mb-2">Current Password</label>
-                <div className="relative">
-                  <input
-                    id="current-password"
-                    type={showPasswords.current ? 'text' : 'password'}
-                    value={passwords.current}
-                    onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-                    className={fieldClass}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPasswords.current ? 'Hide current password' : 'Show current password'}
-                    aria-pressed={showPasswords.current}
-                    onClick={() => setShowPasswords({ ...showPasswords, current: !showPasswords.current })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
-                  >
-                    {showPasswords.current ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="current-password"
+                  value={passwords.current}
+                  onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
+                  showLabel="Show current password"
+                  hideLabel="Hide current password"
+                />
               </div>
 
               <div>
                 <label htmlFor="new-password" className="app-label block mb-2">New Password</label>
-                <div className="relative">
-                  <input
-                    id="new-password"
-                    type={showPasswords.new ? 'text' : 'password'}
-                    value={passwords.new}
-                    onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
-                    className={fieldClass}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPasswords.new ? 'Hide new password' : 'Show new password'}
-                    aria-pressed={showPasswords.new}
-                    onClick={() => setShowPasswords({ ...showPasswords, new: !showPasswords.new })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
-                  >
-                    {showPasswords.new ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="new-password"
+                  value={passwords.new}
+                  onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
+                  showLabel="Show new password"
+                  hideLabel="Hide new password"
+                />
               </div>
 
               <div>
                 <label htmlFor="confirm-password" className="app-label block mb-2">Confirm New Password</label>
-                <div className="relative">
-                  <input
-                    id="confirm-password"
-                    type={showPasswords.confirm ? 'text' : 'password'}
-                    value={passwords.confirm}
-                    onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
-                    className={fieldClass}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPasswords.confirm ? 'Hide confirmation password' : 'Show confirmation password'}
-                    aria-pressed={showPasswords.confirm}
-                    onClick={() => setShowPasswords({ ...showPasswords, confirm: !showPasswords.confirm })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
-                  >
-                    {showPasswords.confirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="confirm-password"
+                  value={passwords.confirm}
+                  onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
+                  showLabel="Show confirmation password"
+                  hideLabel="Hide confirmation password"
+                />
               </div>
 
               {passwordError && (

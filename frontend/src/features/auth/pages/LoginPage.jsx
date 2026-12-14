@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Sun, Moon } from 'lucide-react'
+import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Sparkles, Sun, Moon } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { loadCurrentUser } from '../../../shared/api/queries'
@@ -10,6 +10,7 @@ import { endSession } from '../../../shared/utils/session'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import PasswordInput from '../../../shared/components/PasswordInput'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
@@ -64,7 +65,6 @@ export default function LoginPage() {
   const [sessionExpired, setSessionExpired] = useState(false)
   const [unverifiedEmail, setUnverifiedEmail] = useState('')
   const [loading, setLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
   // Student-only signup/login — Google OAuth always uses the student role.
   const googleRole = 'student'
   const message = location.state?.message
@@ -440,27 +440,20 @@ export default function LoginPage() {
               <label htmlFor="login-password" className="app-label block mb-2">
                 Password
               </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  placeholder="Enter your password"
-                  className="app-input pl-12 pr-12"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  className="absolute right-3 top-1/2 transform -translate-y-1/2 rounded p-1 text-ink-subtle hover:text-ink transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
+              <PasswordInput
+                id="login-password"
+                required
+                placeholder="Enter your password"
+                className="pl-12"
+                leadingIcon={
+                  <Lock
+                    className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
+                    aria-hidden="true"
+                  />
+                }
+                value={formData.password}
+                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              />
             </div>
 
             <div className="flex items-center justify-between">
