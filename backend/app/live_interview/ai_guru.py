@@ -122,8 +122,10 @@ def generate_live_ai_guru_profile(
 ) -> Optional[dict]:
     """Regenerate the cumulative profile from READY live sessions.
 
-    Called at debrief finalize (best-effort: the caller logs and continues
-    on None) and by GET /ai-guru when no profile exists yet.
+    Called on demand by GET /ai-guru (serialized per applicant via
+    ``ai_guru_locks``) when the stored profile is missing or older than the
+    newest scored session. Best-effort: returns None on provider failure so
+    the caller can fall back to any existing profile.
     """
     try:
         applicant = db.query(Applicant).filter_by(id=applicant_id).first()

@@ -249,3 +249,143 @@ def test_student_without_an_applicant_row_gets_404(env):
     resp = env["client"].get(URL)
     assert resp.status_code == 404
     assert "applicant" in resp.json()["detail"].lower()
+
+
+# ------------------------------------------------------------------ concurrency
+
+
+def test_concurrent_stale_ai_guru_requests_regenerate_once(tmp_path, monkeypatch):
+    """Two concurrent GET /api/interview/ai-guru requests for a stale profile
+    serialize on ai_guru_locks without holding an open DB transaction while
+    waiting, invoke generate_live_ai_guru_profile once, and both return the
+    fresh profile."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    db_file = tmp_path / "ai_guru_concurrency.db"
+    local_engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    LocalSession = sessionmaker(autocommit=False, autoflush=False, bind=local_engine)
+    Base.metadata.create_all(bind=local_engine)
+
+    seed_db = LocalSession()
+    try:
+        user = User(
+            id=SEEDED_STUDENT_ID,
+            email="guru.concurrent@example.com",
+            password_hash="x",
+            role="student",
+            name="Concurrent Student",
+            is_active=True,
+            is_verified=True,
+        )
+        seed_db.add(user)
+        seed_db.flush()
+        applicant = Applicant(
+            user_id=SEEDED_STUDENT_ID,
+            applicant_id="app_" + "3" * 32,
+            display_name="Concurrent Student",
+            candidate_profile=dict(PROFILE),
+        )
+        seed_db.add(applicant)
+        seed_db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        seed_db.flush()
+        seed_db.add(
+            LiveSession(
+                id="sess-concurrent",
+                applicant_id=applicant.id,
+                problem_id="rate-limiter",
+                status="ready",
+                overall_score=0.85,
+                completed_at=utcnow(),
+            )
+        )
+        seed_db.commit()
+    finally:
+        seed_db.close()
+
+    thread_local = threading.local()
+    in_tx_before_lock: list[bool] = []
+    calls: list[str | None] = []
+    entered = threading.Event()
+    both_waiting = threading.Event()
+    release = threading.Event()
+    lock_waiters = {"count": 0}
+    waiters_guard = threading.Lock()
+
+    orig_acquire = live_sessions_module.ai_guru_locks.acquire_handle
+
+    def tracked_acquire(key: str):
+        session = getattr(thread_local, "db", None)
+        if session is not None:
+            in_tx_before_lock.append(session.in_transaction())
+        with waiters_guard:
+            lock_waiters["count"] += 1
+            if lock_waiters["count"] == 2:
+                both_waiting.set()
+        return orig_acquire(key)
+
+    def fake_generate(applicant_id: int, db, latest_session_id: str | None = None):
+        calls.append(latest_session_id)
+        entered.set()
+        release.wait(timeout=5)
+        fresh = {
+            **PROFILE,
+            "summary": "Fresh concurrent profile",
+            "sessions_count": 3,
+            "generated_from_session_id": latest_session_id,
+        }
+        row = db.get(Applicant, applicant_id)
+        assert row is not None
+        row.candidate_profile = fresh
+        db.commit()
+        return fresh
+
+    def override_db():
+        session = LocalSession()
+        thread_local.db = session
+        try:
+            yield session
+        finally:
+            thread_local.db = None
+            session.close()
+
+    def override_user():
+        return thread_local.db.query(User).filter(User.id == SEEDED_STUDENT_ID).first()
+
+    previous_overrides = dict(app.dependency_overrides)
+    monkeypatch.setattr(live_sessions_module.ai_guru_locks, "acquire_handle", tracked_acquire)
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", fake_generate)
+    app.dependency_overrides[interview_get_db] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+
+    try:
+        def _fetch():
+            return TestClient(app).get(URL)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_fetch)
+            f2 = pool.submit(_fetch)
+            assert entered.wait(timeout=5), "first request never entered generator"
+            assert both_waiting.wait(timeout=5), "second request never reached ai_guru_locks"
+            release.set()
+            r1 = f1.result(timeout=5)
+            r2 = f2.result(timeout=5)
+
+        assert r1.status_code == 200, r1.text
+        assert r2.status_code == 200, r2.text
+        assert r1.json()["summary"] == "Fresh concurrent profile"
+        assert r2.json()["summary"] == "Fresh concurrent profile"
+        assert r1.json()["generated_from_session_id"] == "sess-concurrent"
+        assert r2.json()["generated_from_session_id"] == "sess-concurrent"
+        assert calls == ["sess-concurrent"], f"expected 1 regeneration, got {calls}"
+        assert in_tx_before_lock == [False, False], (
+            f"expected no open DB transaction before waiting on ai_guru_locks, got {in_tx_before_lock}"
+        )
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+        local_engine.dispose()
+

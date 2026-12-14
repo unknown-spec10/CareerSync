@@ -72,18 +72,20 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
     2-call budget. Soft fact warnings on the second attempt are accepted
     and logged rather than blocking the student (Cadence semantics).
     """
+    session_id = session.id
     problem = db.get(LiveProblem, session.problem_id)
     if problem is None:
         raise DebriefGradeError(f"problem '{session.problem_id}' not found")
     notepad = Notepad(**(session.notepad or {}))
     transcript = (
         db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
+        .filter(LiveTurn.session_id == session_id)
         .order_by(LiveTurn.id)
         .all()
     )
     enabled = execution_enabled()
     mode = session.mode or problem.mode or "coding"
+    role_context = session.role_context
     ctx = build_grading_context(db, session, notepad)
     messages = debrief_messages(
         problem,
@@ -91,8 +93,11 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
         notepad,
         execution_enabled=enabled,
         mode=mode,
-        role_context=session.role_context,
+        role_context=role_context,
     )
+    # Release the read transaction before outbound LLM calls so the database
+    # connection is returned to the pool instead of staying pinned across calls.
+    db.commit()
 
     issues: list[str] = []
     errors: list[str] = []
@@ -119,7 +124,7 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
                 max_tokens=int(LIVE_INTERVIEW_CONFIG["DEBRIEF_MAX_TOKENS"]),
                 response_format={"type": "json_object"},
                 timeout=int(LIVE_INTERVIEW_CONFIG["DEBRIEF_TIMEOUT_SECONDS"]),
-                extra_headers={"x-opencode-session": session.id},
+                extra_headers={"x-opencode-session": session_id},
                 # Confirmed A1: debrief reasoning is the one explicit opt-in;
                 # it overrides OPENCODE_DISABLE_REASONING for this call only.
                 reasoning_effort="low",
@@ -128,13 +133,13 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
         except (RuntimeError, ValueError, AdapterClientError) as exc:
             issues = [f"JSON/schema: {exc}"]
             errors.append(str(exc))
-            logger.warning("live debrief attempt %s failed for %s: %s", attempt, session.id, exc)
+            logger.warning("live debrief attempt %s failed for %s: %s", attempt, session_id, exc)
             if attempt == 0:
                 time.sleep(1)  # brief pause before the silent retry
                 continue
             break
         except Exception:
-            logger.exception("live debrief grading crashed for %s", session.id)
+            logger.exception("live debrief grading crashed for %s", session_id)
             raise DebriefGradeError("evaluation crashed unexpectedly")
 
         issues = check_hard_facts(payload_obj, ctx, execution_enabled=enabled, mode=mode)
@@ -144,7 +149,7 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
             time.sleep(1)
             continue
         logger.warning(
-            "live debrief hard-fact warnings accepted for %s: %s", session.id, issues
+            "live debrief hard-fact warnings accepted for %s: %s", session_id, issues
         )
         return payload_obj
 

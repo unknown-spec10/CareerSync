@@ -49,7 +49,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
 | `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
 | `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
-| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs (inline at finalize and lazily by GET when stale); provenance fields are server-derived |
+| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated on demand by `GET /ai-guru` when stale (serialized per applicant via `ai_guru_locks`); provenance fields are server-derived |
 | `backend/app/live_interview/adapters.py` | Downstream reads: live interview score; debrief weak skills/concepts, the objective digest and the deterministic rubric→level `skill_gaps` map for learning paths |
 | `backend/app/live_interview/common.py` | Shared ownership resolution (`get_owned_live_session`: unknown id 404 before ownership 403) and session helpers used here and by `learning/router.py` |
 | `backend/app/live_interview/sse.py` | Named-event SSE bridge + heartbeat/hard-cut wrapper |
@@ -164,9 +164,11 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    mode's rubric keys, skips execution grounding while execution is disabled,
    and skips the execution and copilot checks entirely in discussion mode
    (neither tool exists there) — allowing one silent corrective retry.
-   Success stores the payload, sets
-   `overall_score = mean(rubric of that mode)/5`, status READY,
-   `completed_at`, and regenerates the AI Guru profile (best-effort). The
+   Success stores the payload in a short, fresh write transaction (the read
+   transaction is committed before the grading LLM calls), sets
+   `overall_score = mean(rubric of that mode)/5`, status READY, and
+   `completed_at`, then returns immediately — AI Guru regeneration is deferred
+   to `GET /ai-guru` so debrief polling never waits on an extra LLM call. The
    response carries `mode` and `role` so the results page renders its header
    and rubric without a second read. Failure stores a retryable
    `{error, _eval_attempts}` row; `POST /{id}/retry-eval` resets it (409
@@ -220,10 +222,16 @@ the debrief via the adapters) is unchanged in shape.
   for* rather than the resume's older target. Charge and idempotency
   semantics are unchanged.
 - **AI Guru:** `GET /api/interview/ai-guru` (and `/api/live-interview/ai-guru`)
-  serve the stored profile. Generation happens at debrief finalize and is
-  repeated lazily by that GET when the stored profile predates the newest
-  READY + scored session (the finalize call is best-effort, so a provider
-  hiccup must not freeze the page). `sessions_count`, `last_updated` and
+  serve the stored profile and regenerate it **on demand** when missing or
+  when `generated_from_session_id` predates the newest READY + scored session.
+  Debrief finalization does not call AI Guru synchronously, keeping
+  `GET /debrief` fast and within its polling timeout. Stale regeneration is
+  serialized per applicant with `ai_guru_locks` in
+  `backend/app/live_interview/common.py`; the read transaction is committed
+  before waiting on the lock or calling the LLM, and the applicant/session
+  rows are re-queried inside the lock so concurrent requests never trigger
+  duplicate LLM calls. Failure is best-effort and falls back to any existing
+  stored profile. `sessions_count`, `last_updated` and
   `generated_from_session_id` are **server-derived** — the provider used to be
   asked for the first two, copied the previous date and incremented the seeded
   counter, which is how a profile stayed "last analyzed June" across graded
@@ -258,7 +266,7 @@ activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
 - Session ids are dashed UUIDs; `applicant_id` on the row is the integer FK.
   The Notepad is one JSON column mutated only through `edit_notepad`
   (reassign, never in-place).
-- In-process locks (start/turn/eval/notepad) assume the demo's single
+- In-process locks (start/turn/eval/ai_guru/notepad) assume the demo's single
   instance; the production port swaps them for Postgres row locks.
 
 ## Known gaps

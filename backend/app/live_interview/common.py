@@ -112,6 +112,8 @@ class _LockRegistry:
 
 
 # One turn per session at a time (held across the whole SSE stream); one
-# debrief grading attempt per session at a time (non-blocking acquire).
+# debrief grading attempt per session at a time (non-blocking acquire); one
+# on-demand AI Guru regeneration per applicant at a time (blocking acquire).
 turn_locks = _LockRegistry()
 eval_locks = _LockRegistry()
+ai_guru_locks = _LockRegistry()
