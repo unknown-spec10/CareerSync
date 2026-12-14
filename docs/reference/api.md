@@ -82,7 +82,7 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/job/{job_id}` | `get_job_details` | - |
-| `GET` | `/api/jobs` | `get_jobs` | - |
+| `GET` | `/api/jobs` | `get_jobs` | user |
 
 ## Media
 

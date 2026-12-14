@@ -28,16 +28,33 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
       setLoading(true)
       setFetchError(null)
 
-      const response = await api.get('/api/jobs', {
-        params: {
-          skip: (targetPage - 1) * pageSize,
-          limit: pageSize,
-          q: filters.q,
-          location: filters.location,
-          work_type: filters.work_type,
-          sort: filters.sort,
-        },
-      })
+      const params = {
+        skip: (targetPage - 1) * pageSize,
+        limit: pageSize,
+        sort: filters.sort,
+      }
+      if (filters.q) params.q = filters.q
+      if (filters.location) params.location = filters.location
+      if (filters.work_type) params.work_type = filters.work_type
+      if (
+        filters.max_experience !== '' &&
+        filters.max_experience !== undefined &&
+        filters.max_experience !== null
+      ) {
+        params.max_experience = Number(filters.max_experience)
+      }
+      if (
+        filters.max_cgpa !== '' &&
+        filters.max_cgpa !== undefined &&
+        filters.max_cgpa !== null
+      ) {
+        params.max_cgpa = Number(filters.max_cgpa)
+      }
+      if (filters.hide_applied) {
+        params.hide_applied = true
+      }
+
+      const response = await api.get('/api/jobs', { params })
 
       if (stale()) return
 

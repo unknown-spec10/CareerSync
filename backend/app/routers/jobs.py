@@ -4,12 +4,15 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from ..api_deps import get_db
+from ..auth import get_current_user_optional
 from ..db import (
     Employer,
     Job,
+    JobApplication,
     JobMetadata,
+    active_job_criteria,
 )
-from ..db import active_job_criteria
+from ..db.helpers import latest_applicant_for_user
 from typing import Optional, cast
 from ..config import (
     API_MESSAGES,
@@ -38,8 +41,12 @@ def get_jobs(
     q: Optional[str] = None,
     work_type: Optional[str] = None,
     skills: Optional[str] = None,
+    max_experience: Optional[float] = None,
+    max_cgpa: Optional[float] = None,
+    hide_applied: bool = False,
     sort: Optional[str] = 'recent',
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user_optional),
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
 
@@ -98,8 +105,36 @@ def get_jobs(
         skill_list = [s.strip().lower() for s in skills.split(",") if s.strip()]
         for s in skill_list:
             base_query = base_query.filter(cast(Job.required_skills, String).ilike(f"%{s}%"))
+
+    # 5. Eligibility filters (max experience & max CGPA)
+    if max_experience is not None:
+        base_query = base_query.filter(
+            or_(
+                Job.min_experience_years.is_(None),
+                Job.min_experience_years <= max_experience,
+            )
+        )
+
+    if max_cgpa is not None:
+        base_query = base_query.filter(
+            or_(
+                Job.min_cgpa.is_(None),
+                Job.min_cgpa <= max_cgpa,
+            )
+        )
+
+    # 6. Hide jobs the authenticated student has already applied to.
+    # Applicant is always derived from the verified session user, never a query param.
+    if hide_applied and current_user is not None and getattr(current_user, "role", None) == "student":
+        user_id = getattr(current_user, "id", None)
+        applicant = latest_applicant_for_user(db, user_id)
+        if applicant is not None:
+            applied_job_ids = db.query(JobApplication.job_id).filter(
+                JobApplication.applicant_id == applicant.id
+            )
+            base_query = base_query.filter(~Job.id.in_(applied_job_ids))
             
-    # 5. Sorting. `relevance` keeps the applied ranking order: the public list has no
+    # 7. Sorting. `relevance` keeps the applied ranking order: the public list has no
     # persisted relevance score, so it and `recent` both order newest-first. An unknown
     # value (including the retired `popular`) is the documented default, `recent`.
     sort_orders = {

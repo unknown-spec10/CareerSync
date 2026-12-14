@@ -1,4 +1,5 @@
 import React from 'react'
+import { Link } from 'react-router-dom'
 import {
   Briefcase,
   MapPin,
@@ -30,6 +31,7 @@ const JobCard = React.memo(({
   isApplied,
   isApplying,
   showApplicantFeatures,
+  jobsSearch = '',
   onApply,
   onOpenDetails
 }) => {
@@ -41,8 +43,8 @@ const JobCard = React.memo(({
     <div
       className="app-reveal surface-card surface-card-interactive p-6 flex flex-col h-full relative overflow-hidden group"
     >
-      <div className="flex justify-between items-start mb-3 gap-4">
-        <div className="flex-1 mr-2">
+      <div className="flex justify-between items-start mb-3 gap-3">
+        <div className="flex-1 min-w-0">
           <div className="flex items-start gap-3 mb-1.5">
             <div className="w-11 h-11 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
               <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
@@ -53,6 +55,15 @@ const JobCard = React.memo(({
             </div>
           </div>
         </div>
+        {showApplicantFeatures && rec && !rec.is_fallback && (
+          <span
+            data-testid="top-match-badge"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-pill border border-success/25 bg-success/10 text-success-ink text-[11px] font-semibold shrink-0"
+          >
+            <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>Top Match</span>
+          </span>
+        )}
       </div>
 
       {(() => {
@@ -174,12 +185,13 @@ const JobCard = React.memo(({
         </div>
 
         {!showApplicantFeatures && (
-          <button type="button"
-            onClick={handleOpenDetails}
+          <Link
+            to={`/job/${job.id}${jobsSearch}`}
+            state={{ jobsSearch }}
             className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
           >
             View full job details
-          </button>
+          </Link>
         )}
       </div>
     </div>

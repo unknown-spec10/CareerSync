@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -459,5 +459,82 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(
       screen.queryByRole('button', { name: /practice interview for this role/i })
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('JobDetailsPage — Back to Jobs preserves filter query string', () => {
+  function JobsSearchEcho() {
+    const loc = useLocation()
+    return <div data-testid="jobs-return-url">{`${loc.pathname}${loc.search}`}</div>
+  }
+
+  it('restores query params when clicking Back to Jobs from a loaded job', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const query = '?view=all&q=backend&max_experience=2&hide_applied=true'
+    render(
+      <MemoryRouter initialEntries={[`/job/5${query}`]}>
+        <Routes>
+          <Route path="/job/:jobId" element={<JobDetailsPage />} />
+          <Route path="/jobs" element={<JobsSearchEcho />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('Backend Developer')
+    await userEvent.click(screen.getByRole('button', { name: /back to jobs/i }))
+
+    expect(await screen.findByTestId('jobs-return-url')).toHaveTextContent(`/jobs${query}`)
+  })
+
+  it('restores query params from the 404 screen Browse open jobs button', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') {
+        return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const query = '?view=all&work_type=remote'
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/job/5', state: { jobsSearch: query } }]}>
+        <Routes>
+          <Route path="/job/:jobId" element={<JobDetailsPage />} />
+          <Route path="/jobs" element={<JobsSearchEcho />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('Job not found')
+    await userEvent.click(screen.getByRole('button', { name: /browse open jobs/i }))
+
+    expect(await screen.findByTestId('jobs-return-url')).toHaveTextContent(`/jobs${query}`)
+  })
+
+  it('restores query params from the 5xx error screen Back to jobs button', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') {
+        return Promise.reject({ response: { status: 500, data: { detail: 'Server error' } } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const query = '?q=python&sort=recent'
+    render(
+      <MemoryRouter initialEntries={[`/job/5${query}`]}>
+        <Routes>
+          <Route path="/job/:jobId" element={<JobDetailsPage />} />
+          <Route path="/jobs" element={<JobsSearchEcho />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('This job could not be loaded')
+    await userEvent.click(screen.getByRole('button', { name: /back to jobs/i }))
+
+    expect(await screen.findByTestId('jobs-return-url')).toHaveTextContent(`/jobs${query}`)
   })
 })

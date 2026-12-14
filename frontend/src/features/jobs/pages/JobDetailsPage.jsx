@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
   Check, AlertCircle, Loader2, CheckCircle, Send, Mic
@@ -17,6 +17,9 @@ import JobDescription from '../components/JobDescription'
 export default function JobDetailsPage() {
   const { jobId } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const backSearch = location.state?.jobsSearch || location.search || ''
+  const backToJobsTarget = `/jobs${backSearch}`
   const toast = useToast()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -238,7 +241,7 @@ export default function JobDetailsPage() {
             <button type="button" onClick={fetchJob} className="app-btn-primary app-btn-sm">
               Retry
             </button>
-            <button type="button" onClick={() => navigate('/jobs')} className="app-btn-secondary app-btn-sm">
+            <button type="button" onClick={() => navigate(backToJobsTarget)} className="app-btn-secondary app-btn-sm">
               Back to jobs
             </button>
           </div>
@@ -257,7 +260,7 @@ export default function JobDetailsPage() {
           <p className="mt-2 text-caption text-ink-muted">
             This listing is no longer available — it may have expired or been rejected in moderation.
           </p>
-          <button type="button" onClick={() => navigate('/jobs')} className="app-btn-primary app-btn-sm mt-5">
+          <button type="button" onClick={() => navigate(backToJobsTarget)} className="app-btn-primary app-btn-sm mt-5">
             Browse open jobs
           </button>
         </div>
@@ -292,7 +295,7 @@ export default function JobDetailsPage() {
           className="mb-8"
         >
           <button type="button"
-            onClick={() => navigate('/jobs')}
+            onClick={() => navigate(backToJobsTarget)}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
