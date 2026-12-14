@@ -5,22 +5,9 @@ from pathlib import Path
 from typing import List, Optional
 
 from .interfaces import FileStorage
-from ..config import settings
+from ..config import resolve_storage_path, settings
 
 logger = logging.getLogger(__name__)
-
-
-def _get_repo_root() -> Path:
-    """Get the repository root directory (project root)."""
-    return Path(__file__).resolve().parents[2]
-
-
-def _resolve_storage_path(path: str) -> Path:
-    """Resolve storage path relative to repo root if relative; absolute paths pass through unchanged."""
-    p = Path(path)
-    if p.is_absolute():
-        return p.resolve()
-    return (_get_repo_root() / p).resolve()
 
 
 class LocalFileStorage(FileStorage):
@@ -28,9 +15,9 @@ class LocalFileStorage(FileStorage):
 
     def __init__(self, base_path: str = None):
         if base_path is not None:
-            self.base_path = _resolve_storage_path(base_path)
+            self.base_path = resolve_storage_path(base_path)
         else:
-            self.base_path = Path(settings.FILE_STORAGE_PATH).resolve()
+            self.base_path = resolve_storage_path(settings.FILE_STORAGE_PATH)
         self.base_path.mkdir(parents=True, exist_ok=True)
 
     def _get_absolute_path(self, path: str) -> Path:
@@ -315,7 +302,7 @@ def get_local_directory(applicant_id: str):
     If local, it returns the local directory path.
     """
     storage = get_storage_client()
-    base_data_root = Path(settings.FILE_STORAGE_PATH).resolve()
+    base_data_root = resolve_storage_path(settings.FILE_STORAGE_PATH)
     backend = (settings.STORAGE_BACKEND or "local").lower()
     
     if backend == "gcs":

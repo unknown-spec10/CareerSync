@@ -30,16 +30,11 @@ import os
 
 
 
-from ..config import settings, IS_SUPABASE, MAX_FILE_SIZE_MB
+from ..config import settings, IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path
 
 
 from ..db import Applicant
 from ..core.time import utcnow
-
-
-from pathlib import Path
-
-
 
 
 import logging
@@ -387,19 +382,7 @@ async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_
     return True
 
 
-def _get_repo_root() -> Path:
-    """Get the repository root directory (project root)."""
-    return Path(__file__).resolve().parents[2]
-
-
-def _resolve_storage_path_root() -> Path:
-    p = Path(settings.FILE_STORAGE_PATH)
-    if p.is_absolute():
-        return p.resolve()
-    return (_get_repo_root() / p).resolve()
-
-
-DATA_ROOT = _resolve_storage_path_root()
+DATA_ROOT = resolve_storage_path(settings.FILE_STORAGE_PATH)
 
 
 def get_user_or_404(db: Session, user_id: int):

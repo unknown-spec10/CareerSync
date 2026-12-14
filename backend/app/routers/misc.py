@@ -2,7 +2,7 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import RedirectResponse, FileResponse
-from ..config import settings
+from ..config import resolve_storage_path, settings
 from ..auth import (
     get_current_user,
 )
@@ -10,18 +10,6 @@ from pathlib import Path
 import logging
 
 logger = logging.getLogger(__name__)
-
-
-def _get_repo_root() -> Path:
-    """Get the repository root directory (project root)."""
-    return Path(__file__).resolve().parents[2]
-
-
-def _resolve_storage_path_root() -> Path:
-    p = Path(settings.FILE_STORAGE_PATH)
-    if p.is_absolute():
-        return p.resolve()
-    return (_get_repo_root() / p).resolve()
 
 
 router = APIRouter()
@@ -56,7 +44,7 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
         storage = get_storage_client()
         return RedirectResponse(url=storage.get_file_url(file_path))
     else:
-        base = _resolve_storage_path_root()
+        base = resolve_storage_path(settings.FILE_STORAGE_PATH)
         local_path = (base / file_path).resolve()
         # Containment twice: inside the storage root, and inside the public tree
         # (the second catches an avatars/ symlink that points at private files).

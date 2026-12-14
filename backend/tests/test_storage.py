@@ -187,3 +187,118 @@ def test_get_local_directory_gcs(mock_gcs_client_cls):
 
         # Verify that temp folder was cleaned up on exit
         assert not Path(local_dir).exists()
+
+
+def test_no_duplicate_storage_path_helpers():
+    import app.core.storage as storage_mod
+    import app.routers.deps as deps_mod
+    import app.routers.misc as misc_mod
+
+    for mod in (storage_mod, deps_mod, misc_mod):
+        for attr in ("_get_repo_root", "_resolve_storage_path", "_resolve_storage_path_root"):
+            assert not hasattr(mod, attr), f"{mod.__name__} should not define {attr}"
+
+
+def test_storage_path_resolution_relative_consistency(tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    import sys
+    from app.config import get_repo_root, resolve_storage_path
+    import app.routers.deps as deps_mod
+    import app.routers.misc as misc_mod
+
+    repo_root = get_repo_root()
+    assert (repo_root / "backend").is_dir()
+    assert resolve_storage_path("./data/raw_files") == (repo_root / "data" / "raw_files").resolve()
+    assert deps_mod.resolve_storage_path is resolve_storage_path
+    assert deps_mod.DATA_ROOT == resolve_storage_path(settings.FILE_STORAGE_PATH)
+
+    target_dir = (tmp_path / "rel_storage").resolve()
+    avatar_file = target_dir / "avatars" / "1" / "avatar.png"
+    avatar_file.parent.mkdir(parents=True)
+    avatar_file.write_bytes(b"\x89PNG\r\n\x1a\nfakepng")
+
+    rel_path = os.path.relpath(target_dir, repo_root)
+    assert not Path(rel_path).is_absolute()
+
+    assert resolve_storage_path(rel_path) == target_dir
+    assert LocalFileStorage(base_path=rel_path).base_path == target_dir
+
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", rel_path)
+    assert LocalFileStorage().base_path == target_dir
+
+    response = asyncio.run(misc_mod.serve_static_file("avatars/1/avatar.png", current_user=object()))
+    assert Path(response.path).resolve() == avatar_file
+
+    # Verify fresh module startup (config + deps.DATA_ROOT) resolves relative FILE_STORAGE_PATH
+    # under the repository root without mutating in-process module globals.
+    env = os.environ.copy()
+    env["FILE_STORAGE_PATH"] = rel_path
+    env.setdefault("CI_SKIP_DB_VALIDATION", "true")
+    env.setdefault("SECRET_KEY", "test_secret_key_at_least_32_characters_long_for_signing_jwt")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.config import settings; from app.routers.deps import DATA_ROOT; "
+            "print(settings.FILE_STORAGE_PATH); print(DATA_ROOT)",
+        ],
+        cwd=str(repo_root / "backend"),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [line.strip() for line in proc.stdout.strip().splitlines()]
+    assert Path(lines[-2]).resolve() == target_dir
+    assert Path(lines[-1]).resolve() == target_dir
+
+
+def test_storage_path_resolution_absolute_consistency(tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    import sys
+    from app.config import get_repo_root, resolve_storage_path
+    import app.routers.deps as deps_mod
+    import app.routers.misc as misc_mod
+
+    repo_root = get_repo_root()
+    target_dir = (tmp_path / "abs_storage").resolve()
+    avatar_file = target_dir / "avatars" / "2" / "avatar.png"
+    avatar_file.parent.mkdir(parents=True)
+    avatar_file.write_bytes(b"\x89PNG\r\n\x1a\nfakepng")
+
+    abs_path = str(target_dir)
+    assert resolve_storage_path(abs_path) == target_dir
+    assert LocalFileStorage(base_path=abs_path).base_path == target_dir
+    assert deps_mod.resolve_storage_path is resolve_storage_path
+
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", abs_path)
+    assert LocalFileStorage().base_path == target_dir
+
+    response = asyncio.run(misc_mod.serve_static_file("avatars/2/avatar.png", current_user=object()))
+    assert Path(response.path).resolve() == avatar_file
+
+    env = os.environ.copy()
+    env["FILE_STORAGE_PATH"] = abs_path
+    env.setdefault("CI_SKIP_DB_VALIDATION", "true")
+    env.setdefault("SECRET_KEY", "test_secret_key_at_least_32_characters_long_for_signing_jwt")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.config import settings; from app.routers.deps import DATA_ROOT; "
+            "print(settings.FILE_STORAGE_PATH); print(DATA_ROOT)",
+        ],
+        cwd=str(repo_root / "backend"),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [line.strip() for line in proc.stdout.strip().splitlines()]
+    assert Path(lines[-2]).resolve() == target_dir
+    assert Path(lines[-1]).resolve() == target_dir
+
