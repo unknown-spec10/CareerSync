@@ -308,7 +308,7 @@ export function useRecommendations({ enabled, toast }) {
       // `more_offset` is relative to the start of the remainder (past the
       // `recommended` slice); the page size stays the API default.
       const recRes = await api.get(
-        `/api/recommendations/${appDbId}?purpose=browse&more_offset=${moreMatches.length}&t=${Date.now()}`
+        `/api/recommendations/${appDbId}?purpose=browse&more_offset=${moreMatches.length}&include_recommended=false&t=${Date.now()}`
       )
       if (fetchGenerationRef.current !== generation) return
       const data = recRes.data || {}
