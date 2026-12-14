@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Sparkles, BookOpen, Briefcase, LogOut,
@@ -8,12 +8,13 @@ import {
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
-import CreditsDrawer from './CreditsDrawer'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { useDialog } from '../hooks/useDialog'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+
+const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
 // Server-state keys and their TTLs live in the cache registry
 // (`CACHE_KEYS.user` / `CACHE_KEYS.credits` / `CACHE_KEYS.applications`): this
@@ -823,14 +824,18 @@ export default function DashboardLayout({ children }) {
         </dialog>
       )}
 
-      <CreditsDrawer
-        isOpen={creditsOpen}
-        onClose={() => setCreditsOpen(false)}
-        credits={credits}
-        creditsError={creditsError}
-        creditsLoading={creditsLoading}
-        onRetry={refetchCredits}
-      />
+      {creditsOpen && (
+        <Suspense fallback={null}>
+          <CreditsDrawer
+            isOpen={creditsOpen}
+            onClose={() => setCreditsOpen(false)}
+            credits={credits}
+            creditsError={creditsError}
+            creditsLoading={creditsLoading}
+            onRetry={refetchCredits}
+          />
+        </Suspense>
+      )}
 
     </div>
   )

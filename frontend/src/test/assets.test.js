@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -127,5 +128,37 @@ describe('hashed assets keep the immutable cache', () => {
     expect(nginx).toMatch(/location \^~ \/assets\/ \{/)
     // `^~` only matters while this block still promises the one-year cache.
     expect(nginx).toMatch(/location \^~ \/assets\/ \{[\s\S]*?max-age=31536000, immutable/)
+  })
+})
+
+describe('inline theme guard and strict CSP stay in sync', () => {
+  it('inlines the pre-paint theme guard and removes external Google Fonts links', () => {
+    const html = read('index.html')
+    expect(html).not.toContain('theme-init.js')
+    expect(html).not.toContain('fonts.googleapis.com')
+    expect(html).not.toContain('fonts.gstatic.com')
+    expect(fs.existsSync(path.resolve('public/theme-init.js'))).toBe(false)
+  })
+
+  it('allowlists the exact inline script SHA-256 hash in all three nginx CSP blocks without unsafe-inline', () => {
+    const html = read('index.html')
+    const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+    expect(inlineScripts, 'index.html must contain exactly one inline theme script').toHaveLength(1)
+
+    const scriptBody = inlineScripts[0][1]
+    expect(scriptBody.length).toBeGreaterThan(0)
+    const expectedHash = `'sha256-${crypto.createHash('sha256').update(scriptBody, 'utf8').digest('base64')}'`
+
+    const nginx = read('nginx.conf')
+    const cspHeaders = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/g)]
+    expect(cspHeaders, 'nginx.conf must declare all three CSP header blocks').toHaveLength(3)
+
+    for (const [, policy] of cspHeaders) {
+      const scriptSrcMatch = policy.match(/(?:^|;\s*)script-src\s+([^;]+)/)
+      expect(scriptSrcMatch, `missing script-src directive in CSP: ${policy}`).not.toBeNull()
+      const scriptSrc = scriptSrcMatch[1]
+      expect(scriptSrc).toContain(expectedHash)
+      expect(scriptSrc).not.toContain("'unsafe-inline'")
+    }
   })
 })

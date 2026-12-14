@@ -24,8 +24,8 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/app/main.jsx` | React root: mounts `App` into `#root` (no `StrictMode`) |
 | `frontend/src/app/App.jsx` | ErrorBoundary + Router, route table, page-vs-dashboard shell, theme, auth warm-up |
 | `frontend/src/app/DashboardRouter.jsx` | `/dashboard` → role-specific dashboard redirect |
-| `frontend/src/app/index.css` | Tailwind entry and component classes used by pages |
-| `frontend/index.html`, `frontend/public/theme-init.js` | Shell HTML: `color-scheme` meta, fonts, and the blocking pre-paint theme script (a file, not inline, because the deployed CSP is `script-src 'self'`) |
+| `frontend/src/app/index.css` | Tailwind entry, self-hosted Hanken Grotesk & Inter (`@fontsource/*`) imports, and component classes used by pages |
+| `frontend/index.html` | Shell HTML: `color-scheme` meta and the minified inline pre-paint theme guard, allowlisted by its exact `'sha256-...'` digest in `frontend/nginx.conf` `script-src` (no `'unsafe-inline'`) |
 | `frontend/src/shared/api/api.js` | axios instance, base-URL resolution, `apiUrl`, interceptors, retry wiring |
 | `frontend/src/shared/api/readSseLines.js` | The one SSE line reader. `readSseLines(response, { signal, onReader })` owns the `TextDecoder` (each chunk is decoded with `{ stream: true }`), keeps the partial trailing line across reads, yields only complete `\n`-separated lines (`\r\n` normalised), flushes the decoder and yields the tail at end of stream, and cancels the reader when the caller's `signal` aborts. All three SSE call sites use it |
 | `frontend/src/shared/utils/apiRetry.js` | `retryRequest` / `makeRetryable` exponential backoff |
@@ -485,11 +485,6 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   callers (the frontend route no longer exists).
 - **No visual-regression check.** `frontend/scripts/screenshot.mjs` was fixed to intercept only
   `/api/` paths, but nothing compares its output between commits.
-- **Fonts are still third-party and render-blocking.** `frontend/index.html` loads Hanken Grotesk
-  and Inter from the Google Fonts stylesheet in `<head>`, so first paint waits on a request to
-  `fonts.googleapis.com` and the CSP keeps `https://fonts.gstatic.com` in `font-src`. Self-hosting
-  the two families would remove both, but it needs the font binaries added to the repo; deferred,
-  not fetched.
 
 ## Where to change it
 
@@ -502,7 +497,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 | Change a colour, radius or type token | `frontend/src/app/index.css` (`:root` / `.dark`) + `tailwind.config.js` |
 | Open a new modal or drawer | `frontend/src/shared/components/Modal.jsx` + `frontend/src/shared/hooks/useDialog.js` |
 | Add a route title | `frontend/src/app/App.jsx` title map + `useDocumentTitle` |
-| Change the theme model (system/light/dark) | `frontend/src/shared/hooks/useTheme.js` + `frontend/public/theme-init.js` |
+| Change the theme model (system/light/dark) | `frontend/src/shared/hooks/useTheme.js` + inline theme guard in `frontend/index.html` (and its SHA-256 hash in `frontend/nginx.conf`) |
 | Change base-URL resolution, auth headers, 401 behaviour | `frontend/src/shared/api/api.js` |
 | Change retry policy | `frontend/src/shared/utils/apiRetry.js` |
 | Change API base or dev proxy | `frontend/vite.config.mjs`, `frontend/Dockerfile`, `frontend/nginx.conf` |
