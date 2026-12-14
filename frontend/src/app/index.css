@@ -1,3 +1,11 @@
+@import '@fontsource/hanken-grotesk/400.css';
+@import '@fontsource/hanken-grotesk/700.css';
+@import '@fontsource/hanken-grotesk/800.css';
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -117,7 +125,7 @@
 }
 
 @layer base {
-  /* Root font family: index.html loads Inter + Hanken Grotesk only, and
+  /* Root font family: self-hosted Inter + Hanken Grotesk via @fontsource, and
      every font-* utility derives from these two roles. */
   body {
     @apply bg-canvas font-body text-ink antialiased transition-colors duration-200;

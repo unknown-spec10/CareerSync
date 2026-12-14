@@ -1,24 +1,24 @@
 import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
-import Navbar from '../shared/components/Navbar'
-import Hero from '../shared/components/Hero'
 import DashboardRouter from './DashboardRouter'
 import ProtectedRoute from '../shared/components/ProtectedRoute'
-import Footer from '../shared/components/Footer'
 import ErrorBoundary from '../shared/components/ErrorBoundary'
 import LoadingTransition from '../shared/components/LoadingTransition'
 import api from '../shared/api/api'
 import secureStorage from '../shared/utils/secureStorage'
 import { getAuthToken } from '../shared/utils/authToken'
 import { routeTitleFor } from '../shared/utils/routeTitles'
-import DashboardLayout from '../shared/components/DashboardLayout'
 import { useTheme } from '../shared/hooks/useTheme'
 import { useDocumentTitle } from '../shared/hooks/useDocumentTitle'
 
-// Every page is code-split so the public landing page ships without the
-// authenticated app (interview, admin, credit and learning screens). Hero,
-// ProtectedRoute and DashboardLayout stay eager: they are the first paint and
-// the route shell, so deferring them would only add a loading flash.
+// Every page and route-group shell is code-split so auth routes (/login, etc.)
+// download neither the public landing chrome nor the authenticated dashboard,
+// public routes load Navbar/Footer (and Hero only on /), and dashboard routes
+// load DashboardLayout on demand.
+const Navbar = lazy(() => import('../shared/components/Navbar'))
+const Hero = lazy(() => import('../shared/components/Hero'))
+const Footer = lazy(() => import('../shared/components/Footer'))
+const DashboardLayout = lazy(() => import('../shared/components/DashboardLayout'))
 const ResultsPage = lazy(() => import('../features/resume/pages/ResultsPage'))
 const JobsPage = lazy(() => import('../features/jobs/pages/JobsPage'))
 const JobDetailsPage = lazy(() => import('../features/jobs/pages/JobDetailsPage'))
@@ -277,17 +277,27 @@ function AppContent() {
       >
         Skip to main content
       </a>
-      {showNavbar && <Navbar />}
+      {showNavbar && (
+        <Suspense fallback={null}>
+          <Navbar />
+        </Suspense>
+      )}
       {isDashboardPath ? (
         // The dashboard shell owns <main id="main-content"> (DashboardLayout),
         // so App does not add a second nested main landmark.
-        <DashboardLayout>{mainRoutes}</DashboardLayout>
+        <Suspense fallback={<LoadingTransition isLoading />}>
+          <DashboardLayout>{mainRoutes}</DashboardLayout>
+        </Suspense>
       ) : (
         <main id="main-content" tabIndex={-1} className="flex-grow">
           {mainRoutes}
         </main>
       )}
-      {!isDashboardPath && !hideNavbarPaths.includes(location.pathname) && <Footer />}
+      {showNavbar && (
+        <Suspense fallback={null}>
+          <Footer />
+        </Suspense>
+      )}
     </div>
   )
 }
