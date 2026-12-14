@@ -71,3 +71,90 @@ def test_more_trusted_hops_strip_more_of_the_right(monkeypatch):
 def test_a_chain_shorter_than_the_configured_hops_falls_back_to_the_first(monkeypatch):
     monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 5)
     assert _client_ip(_request({"x-forwarded-for": "203.0.113.9"})) == "203.0.113.9"
+
+
+def test_reset_password_lockout_isolates_visitors_behind_proxy(monkeypatch):
+    """Five failed reset attempts from one X-Forwarded-For visitor lock out
+    that visitor without blocking another visitor sharing the same proxy peer."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.db import Base
+    from app.main import app, get_db
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_HOPS", 0)
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+    db = TestingSessionLocal()
+
+    def override_get_db():
+        yield db
+
+    rate_limiting_storage.clear()
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client = TestClient(app)
+
+        # Five failed attempts from visitor A (distinct emails so only the
+        # per-IP counter is exercised).
+        for i in range(5):
+            resp = client.post(
+                "/api/auth/reset-password",
+                headers={"X-Forwarded-For": "203.0.113.10"},
+                json={
+                    "code": "000000",
+                    "new_password": "newpassword1",
+                    "email": f"visitor-a-{i}@example.com",
+                },
+            )
+            assert resp.status_code == 400
+
+        # Visitor B behind the same proxy peer must not be locked out.
+        other_resp = client.post(
+            "/api/auth/reset-password",
+            headers={"X-Forwarded-For": "198.51.100.20"},
+            json={
+                "code": "000000",
+                "new_password": "newpassword1",
+                "email": "visitor-b@example.com",
+            },
+        )
+        assert other_resp.status_code == 400
+
+        # Visitor A's sixth attempt is still locked out with HTTP 429.
+        locked_resp = client.post(
+            "/api/auth/reset-password",
+            headers={"X-Forwarded-For": "203.0.113.10"},
+            json={
+                "code": "000000",
+                "new_password": "newpassword1",
+                "email": "visitor-a-6@example.com",
+            },
+        )
+        assert locked_resp.status_code == 429
+
+        # A spoofed leftmost X-Forwarded-For prefix cannot bypass Visitor A's lockout.
+        spoofed_resp = client.post(
+            "/api/auth/reset-password",
+            headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.10"},
+            json={
+                "code": "000000",
+                "new_password": "newpassword1",
+                "email": "visitor-a-7@example.com",
+            },
+        )
+        assert spoofed_resp.status_code == 429
+    finally:
+        app.dependency_overrides.clear()
+        rate_limiting_storage.clear()
+        db.close()
+        Base.metadata.drop_all(bind=engine)
