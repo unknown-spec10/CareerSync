@@ -273,7 +273,7 @@ function AppContent() {
           the navbar/sidebar and land on the page's single main landmark. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-card focus:border focus:border-hairline focus:bg-surface-overlay focus:px-4 focus:py-2 focus:text-caption focus:font-semibold focus:text-ink focus:shadow-soft-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-card focus:border focus:border-hairline focus:bg-surface-overlay focus:px-4 focus:py-2 focus:text-caption focus:font-semibold focus:text-ink focus:shadow-soft-lg"
       >
         Skip to main content
       </a>
