@@ -11,7 +11,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
-import { getDashboardPath } from '../../../shared/utils/navigation'
+import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -61,6 +61,7 @@ export default function LoginPage() {
     () => typeof window !== 'undefined' && !!localStorage.getItem('remembered_email')
   )
   const [error, setError] = useState('')
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [unverifiedEmail, setUnverifiedEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -117,11 +118,10 @@ export default function LoginPage() {
     // refreshed from /api/auth/me rather than seeded with that partial object.
     if (refreshUser) refetchUser()
 
-    // Navigate based on role — or back to the preserved location
-    // (e.g. an interview interrupted by a 401) when present.
-    const postLoginRedirect = sessionStorage.getItem('post_login_redirect')
-    if (postLoginRedirect && postLoginRedirect.startsWith('/dashboard/interview/')) {
-      sessionStorage.removeItem('post_login_redirect')
+    // Navigate back to the preserved safe return URL when allowed for this
+    // role, otherwise fall back to the role's dashboard (or no-portal screen).
+    const postLoginRedirect = consumePostLoginRedirect(user.role)
+    if (postLoginRedirect) {
       navigate(postLoginRedirect, { replace: true })
     } else {
       // An unsupported role (e.g. employer) has no portal: `getDashboardPath`
@@ -146,12 +146,14 @@ export default function LoginPage() {
     const params = new URLSearchParams(location.search)
     const exchangeCode = params.get('exchange')
     const errorParam = params.get('error')
+    const reasonParam = params.get('reason')
 
     if (exchangeCode) {
       if (redeemedExchangeRef.current === exchangeCode) return
       redeemedExchangeRef.current = exchangeCode
 
       setError('')
+      setSessionExpired(false)
       setLoading(true)
       const redeemExchangeCode = async () => {
         try {
@@ -196,6 +198,7 @@ export default function LoginPage() {
     } else if (errorParam) {
       const decodedError = decodeURIComponent(errorParam)
       // Inline banner only: no second copy of the same message.
+      setSessionExpired(false)
       setError(decodedError)
       // The Google callback redirect carries the same stable code beside the
       // prose. It is authoritative when it is one we know; otherwise the prose
@@ -216,6 +219,9 @@ export default function LoginPage() {
       // fixation (CWE-384). Strip the parameter without adopting it or
       // disturbing any active session.
       navigate('/login', { replace: true })
+    } else if (reasonParam === 'session_expired') {
+      setSessionExpired(true)
+      navigate('/login', { replace: true })
     }
   }, [location.search, navigate, completeLogin])
 
@@ -226,6 +232,7 @@ export default function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setSessionExpired(false)
     setLoading(true)
 
     try {
@@ -377,6 +384,16 @@ export default function LoginPage() {
             >
               <CheckCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-success-ink" />
               <span>{message}</span>
+            </div>
+          )}
+
+          {sessionExpired && !error && !message && (
+            <div
+              role="alert"
+              className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
+            >
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+              <span>Your session expired. Sign in again to return to where you left off.</span>
             </div>
           )}
 
