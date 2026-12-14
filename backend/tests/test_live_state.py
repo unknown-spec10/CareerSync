@@ -96,12 +96,14 @@ def test_lock_registry_same_lock_while_handle_held():
     """Regression (real run): returning the bare lock let the weak handle
     die, so each request minted a NEW lock and turn/debrief serialization
     silently didn't happen (duplicate debrief insert race)."""
+    import asyncio
     import gc
 
-    from app.live_interview.common import turn_locks
+    from app.live_interview.common import eval_locks, turn_locks
 
-    h1, lock1 = turn_locks.acquire_handle("sess-registry")
-    h2, lock2 = turn_locks.acquire_handle("sess-registry")
+    # Sync registry (debrief grading)
+    h1, lock1 = eval_locks.acquire_handle("sess-registry")
+    h2, lock2 = eval_locks.acquire_handle("sess-registry")
     assert lock1 is lock2
     assert lock1.acquire(blocking=False)
     try:
@@ -109,6 +111,21 @@ def test_lock_registry_same_lock_while_handle_held():
     finally:
         lock1.release()
     del h1, h2
+
+    # Async registry (live interview turn streams)
+    async def check_async_registry():
+        ah1, alock1 = turn_locks.acquire_handle("sess-async-registry")
+        ah2, alock2 = turn_locks.acquire_handle("sess-async-registry")
+        assert alock1 is alock2
+        await alock1.acquire()
+        try:
+            assert alock2.locked()
+        finally:
+            alock1.release()
+        assert not alock2.locked()
+        del ah1, ah2
+
+    asyncio.run(check_async_registry())
     gc.collect()
 
 
