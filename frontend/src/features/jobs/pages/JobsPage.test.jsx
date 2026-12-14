@@ -36,6 +36,7 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import * as skillMatch from '../../../shared/utils/skillMatch'
 
 const job = {
   id: 11,
@@ -841,5 +842,85 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByText('React Developer', {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
     expect(screen.queryByTestId('filter-count-badge')).not.toBeInTheDocument()
+  })
+
+  it('does not re-render unchanged JobCard rows while typing before the debounce delay', async () => {
+    const mkRec = (id, title, company, description, skills) => ({
+      job: {
+        id,
+        title,
+        company,
+        location_city: 'Kolkata',
+        work_type: 'remote',
+        description,
+        required_skills: skills.map((name) => ({ name })),
+      },
+      match_score: 0.85,
+      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+    })
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            skills: ['React', 'TypeScript', 'Kubernetes'],
+            personal_info: { location: 'Kolkata, India' },
+          },
+        })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: [
+              mkRec(1, 'React Developer', 'Acme Corp', 'Build **React** UIs.', ['React', 'TypeScript']),
+              mkRec(2, 'Backend Engineer', 'Beta Ltd', 'Build **Go** services.', ['Kubernetes']),
+            ],
+            more_matches: [],
+            total: 2,
+            recommended_count: 2,
+            more_total: 0,
+            more_offset: 0,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const skillMatchSpy = vi.spyOn(skillMatch, 'checkSkillMatch')
+    renderJobs()
+
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+    expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(skillMatchSpy).toHaveBeenCalled()
+    })
+    skillMatchSpy.mockClear()
+
+    const keyword = screen.getByLabelText(/keyword search/i)
+    for (const partial of ['r', 're', 'rea', 'reac', 'react']) {
+      fireEvent.change(keyword, { target: { value: partial } })
+    }
+
+    // Input value and filter badge update immediately.
+    expect(keyword).toHaveValue('react')
+    expect(screen.getByTestId('filter-count-badge')).toHaveTextContent('1')
+    // Before the 500 ms debounce window elapses, unchanged JobCard rows do not re-render.
+    expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
+    expect(skillMatchSpy).not.toHaveBeenCalled()
+
+    // After the debounce delay, recommendations filter to the matching job.
+    await waitFor(() => {
+      expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
+    }, { timeout: 3000 })
+    expect(screen.getByText('React Developer')).toBeInTheDocument()
   })
 })

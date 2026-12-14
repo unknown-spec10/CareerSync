@@ -1,24 +1,4 @@
-// The seeded job descriptions are markdown, but only a narrow slice of it:
-// `#`-`###` headings, `**bold**` and `` `code` `` inline, links with safe
-// hrefs, `- `/`* ` and ordered list items, `>` blockquotes, and
-// blank-line-separated paragraphs (see `generate_job_description` in
-// backend/scripts/seed_database.py, plus the constructs below that real
-// postings use). Everything else — raw HTML, images, code fences, tables —
-// is rendered as literal text.
-//
-// This is a parser that returns React elements, not a markdown engine: there is
-// no HTML string anywhere, so there is no `dangerouslySetInnerHTML` and no
-// sanitizer to get wrong. React escapes every text node, so `<script>` in a
-// description can only ever be characters on the screen, and link hrefs are
-// protocol-allowlisted (http/https or root-relative) before they can become
-// an anchor.
-//
-// Parsing lives in the shared zero-dependency `shared/utils/markdownLite`
-// utility (also used by interview `Statement`), keeping the lazy-loaded job
-// routes free of `react-markdown`. Full markdown rendering with `react-markdown`
-// + `remark-gfm` is isolated to the lazy-loaded interview chat renderer in
-// `features/interview/components/Markdown.jsx`.
-
+import { memo, useMemo } from 'react'
 import { parseBlocks, tokenizeInline } from '../../../shared/utils/markdownLite'
 
 const PARSE_OPTIONS = {
@@ -62,8 +42,8 @@ function renderInlineTokens(tokens) {
   })
 }
 
-export default function JobDescription({ children }) {
-  const blocks = parseBlocks(children, PARSE_OPTIONS)
+const JobDescription = memo(function JobDescription({ children }) {
+  const blocks = useMemo(() => parseBlocks(children, PARSE_OPTIONS), [children])
   const renderText = (text) => renderInlineTokens(tokenizeInline(text, INLINE_OPTIONS))
 
   return (
@@ -115,4 +95,6 @@ export default function JobDescription({ children }) {
       })}
     </>
   )
-}
+})
+
+export default JobDescription
