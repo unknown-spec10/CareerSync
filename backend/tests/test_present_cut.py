@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.core.time import utcnow
 from app.db import Applicant, Base, Employer, Job, JobApplication, JobRecommendation, User
+from app.recommendation import presentation as presentation_module
 from app.recommendation import service as service_module
 from app.recommendation.service import (
     MAX_PERSISTED_RECOMMENDATIONS,
@@ -328,15 +329,124 @@ def test_route_entry_has_the_exact_public_key_set():
     entry = _get_route(db, applicant, user)["recommended"][0]
 
     assert set(entry) == {
-        "id", "job", "match_score", "score", "scoring_breakdown",
+        "id", "job", "match_score", "score", "match_factors",
+        "experience_met", "academic_met", "matched_skills", "partial_skills",
         "explanation", "explain", "status", "application_status",
         "is_fallback", "fallback_source",
     }
+    assert "scoring_breakdown" not in entry
     for key in (
-        "explain", "scoring_breakdown", "is_fallback", "fallback_source",
+        "explain", "match_factors", "experience_met", "academic_met",
+        "matched_skills", "partial_skills", "is_fallback", "fallback_source",
         "status", "application_status",
     ):
         assert key in entry, key
+
+
+def test_route_omits_internal_ml_keys_and_returns_plain_match_factors():
+    """GET /api/recommendations maps raw score_breakdown to curated match_factors."""
+    db, applicant, user, jobs = _seed_route_db(1)
+    rec = db.query(JobRecommendation).filter(
+        JobRecommendation.applicant_id == applicant.id
+    ).one()
+    rec.score_breakdown = {
+        "tfidf_score": 0.72,
+        "semantic_skill_score": 0.88,
+        "combined_skill_score": 0.82,
+        "doc_similarity": 0.79,
+        "semantic_understanding": 0.805,
+        "location_score": 1.0,
+        "experience_fit": 0.9,
+        "academic_score": 1.0,
+        "interview_score": None,
+        "interview_boost": 0.0,
+        "base_score": 0.88,
+        "opportunity_multiplier": 1.0,
+        "personalization_multiplier": 1.05,
+        "final_score": 0.92,
+        "embedding_fallback": False,
+        "embedding_fallback_reason": "timeout_fallback",
+        "explanation_attempts": 1,
+        "skills_breakdown": {
+            "matched_skills": ["Python", "SQL"],
+            "partial_matches": ["FastAPI"],
+        },
+    }
+    jobs[0].min_cgpa = 6.8
+    jobs[0].min_experience_years = 3.0
+    db.commit()
+
+    payload = _get_route(db, applicant, user)
+    serialized = json.dumps(payload)
+    for forbidden_key in (
+        "tfidf_score",
+        "doc_similarity",
+        "semantic_understanding",
+        "embedding_fallback_reason",
+        "explanation_attempts",
+        "scoring_breakdown",
+    ):
+        assert forbidden_key not in serialized
+
+    entry = payload["recommended"][0]
+    assert entry["experience_met"] is True
+    assert entry["academic_met"] is True
+    assert entry["matched_skills"] == ["Python", "SQL"]
+    assert entry["partial_skills"] == ["FastAPI"]
+
+    factors = entry["match_factors"]
+    assert [f["label"] for f in factors] == [
+        "Skills Match",
+        "Location Fit",
+        "Experience Fit",
+        "Academic Fit",
+    ]
+    assert factors[0]["score"] == 82
+    assert factors[0]["tier"] == "Strong"
+    assert "Python and SQL" in factors[0]["reason"]
+    assert factors[1]["score"] == 100
+    assert factors[1]["tier"] == "Exact"
+    assert "Remote" in factors[1]["reason"]
+    assert factors[2]["score"] == 90
+    assert factors[2]["tier"] == "Strong"
+    assert "3+ years" in factors[2]["reason"]
+    assert factors[3]["score"] == 100
+    assert factors[3]["tier"] == "Met"
+    assert "CGPA 6.8+" in factors[3]["reason"]
+
+
+def test_present_match_details_includes_mock_interview_only_when_completed():
+    base_breakdown = {
+        "combined_skill_score": 0.75,
+        "location_score": 0.8,
+        "experience_fit": 0.4,
+        "academic_score": 0.5,
+        "interview_score": None,
+    }
+    without_interview = presentation_module.present_match_details(
+        base_breakdown, job=MockJob(1)
+    )
+    assert [f["label"] for f in without_interview["match_factors"]] == [
+        "Skills Match",
+        "Location Fit",
+        "Experience Fit",
+        "Academic Fit",
+    ]
+    assert without_interview["experience_met"] is False
+    assert without_interview["academic_met"] is True
+
+    with_interview = presentation_module.present_match_details(
+        {**base_breakdown, "interview_score": 0.86}, job=MockJob(1)
+    )
+    assert [f["label"] for f in with_interview["match_factors"]] == [
+        "Skills Match",
+        "Location Fit",
+        "Experience Fit",
+        "Academic Fit",
+        "Mock Interview",
+    ]
+    assert with_interview["match_factors"][-1]["score"] == 86
+    assert with_interview["match_factors"][-1]["tier"] == "Strong"
 
 
 def test_route_payload_for_fifty_rows_is_materially_smaller():

@@ -51,7 +51,16 @@ const job = {
 const recommendation = {
   job,
   match_score: 0.87,
-  scoring_breakdown: { skills_breakdown: { matched_skills: ['React'], partial_matches: [] } },
+  match_factors: [
+    { key: 'skills', label: 'Skills Match', score: 82, tier: 'Strong', reason: 'Matches React on your profile.' },
+    { key: 'location', label: 'Location Fit', score: 100, tier: 'Exact', reason: 'Remote role matches your location preference.' },
+    { key: 'experience', label: 'Experience Fit', score: 90, tier: 'Strong', reason: 'Your experience aligns with the 3+ years requirement.' },
+    { key: 'academic', label: 'Academic Fit', score: 100, tier: 'Met', reason: 'Meets the CGPA 6.8+ requirement.' },
+  ],
+  experience_met: true,
+  academic_met: true,
+  matched_skills: ['React'],
+  partial_skills: [],
 }
 
 const enc = (v) => btoa(JSON.stringify(v))
@@ -140,7 +149,11 @@ describe('JobsPage — job listing & application contract', () => {
         required_skills: [],
       },
       match_score: 0.95 - id * 0.001,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
     })
     const recommended = Array.from({ length: 15 }, (_, i) => mkRec(i + 1))
     const more = Array.from({ length: 10 }, (_, i) => mkRec(100 + i + 1))
@@ -214,7 +227,11 @@ describe('JobsPage — job listing & application contract', () => {
         required_skills: [],
       },
       match_score: 0.8,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
     })
     const recA = mkRec(1, 'React Developer')
     const recB = mkRec(2, 'Vue Developer')
@@ -431,7 +448,11 @@ describe('JobsPage — job listing & application contract', () => {
     const recB = {
       job: jobB,
       match_score: 0.8,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
     }
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
@@ -495,7 +516,11 @@ describe('JobsPage — job listing & application contract', () => {
     const rec = {
       job: noSkillJob,
       match_score: 0.9,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
     }
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
@@ -611,9 +636,11 @@ describe('JobsPage — job listing & application contract', () => {
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /refresh now/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /refresh matches/i }))
 
     const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/free once every 24 hours/i)).toBeInTheDocument()
+    expect(dialog.textContent).not.toMatch(/multi-tiered matching pipelines|instant recomputation/i)
     await userEvent.click(within(dialog).getByRole('button', { name: /spend 5 credits/i }))
 
     // The failure is reported inside the dialog, not by a toast that expires
@@ -774,7 +801,11 @@ describe('JobsPage — job listing & application contract', () => {
     const mkRec = (id, title, company, description, skills) => ({
       job: { id, title, company, location_city: 'Kolkata', work_type: 'remote', description, required_skills: skills.map((name) => ({ name })) },
       match_score: 0.8,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
     })
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
@@ -922,5 +953,62 @@ describe('JobsPage — job listing & application contract', () => {
       expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
     }, { timeout: 3000 })
     expect(screen.getByText('React Developer')).toBeInTheDocument()
+
+  it('renders plain-language match factor progress bars in the Job Details modal and highlights JobCard fit chips', async () => {
+    const detailedJob = {
+      ...job,
+      min_experience_years: 3,
+      min_cgpa: 6.8,
+      required_skills: [{ name: 'React' }, { name: 'SQL' }],
+    }
+    const detailedRec = {
+      ...recommendation,
+      job: detailedJob,
+      experience_met: true,
+      academic_met: true,
+      matched_skills: ['React'],
+      partial_skills: [],
+    }
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [detailedRec], more_matches: [] } })
+      }
+      if (url === '/api/job/11') {
+        return Promise.resolve({ data: { job: detailedJob } })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+
+    // Plain-language header subtitle, no engineering jargon.
+    expect(
+      await screen.findByText('Personalized job matches ranked by your skills, experience, and preferences.')
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/algorithmic suitability/i)
+
+    // JobCard highlights experience, CGPA, and matched skills using structured flags.
+    const expChip = screen.getByText('3+ years').closest('div')
+    const cgpaChip = screen.getByText('CGPA 6.8+').closest('div')
+    expect(expChip.className).toContain('text-success-ink')
+    expect(cgpaChip.className).toContain('text-success-ink')
+
+    await userEvent.click(screen.getByRole('button', { name: /^details$/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+
+    expect(within(dialog).getByText('Skills Match')).toBeInTheDocument()
+    expect(within(dialog).getByText('82% · Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('Matches React on your profile.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Location Fit')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% · Exact')).toBeInTheDocument()
+    expect(within(dialog).getByText('Experience Fit')).toBeInTheDocument()
+    expect(within(dialog).getByText('90% · Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('Academic Fit')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% · Met')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('progressbar')).toHaveLength(4)
+
+    // No raw ML debug keys or 0-1 decimals appear in the modal.
+    expect(dialog.textContent).not.toMatch(/tfidf|doc similarity|semantic understanding|0\.82/i)
   })
 })

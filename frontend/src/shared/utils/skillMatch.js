@@ -9,11 +9,6 @@ export const normalizeMatchScore = (rawScore) => {
   return numericScore
 }
 
-export const formatBreakdownLabel = (key) =>
-  String(key)
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (char) => char.toUpperCase())
-
 const MAX_SKILL_REGEX_CACHE_SIZE = 500
 const skillRegexCache = new Map()
 

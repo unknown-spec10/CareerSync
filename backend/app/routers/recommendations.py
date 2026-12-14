@@ -27,7 +27,9 @@ from ..recommendation.presentation import (
     MORE_MATCHES_MAX_LIMIT,
     PRESENT_PURPOSES,
     present_top_n,
+    present_match_details,
 )
+from ..resume import profile_view
 from .deps import authorize_applicant_access, resolve_applicant
 from ..core.time import utcnow
 import asyncio
@@ -94,8 +96,9 @@ def cooldown_state(
     return last_computed, False, None
 
 
-def _serialize_recommendation(rec, job, employer, app_status_map: dict) -> dict:
+def _serialize_recommendation(rec, job, employer, app_status_map: dict, match_details: Optional[dict] = None) -> dict:
     """Shape one persisted (JobRecommendation, Job, Employer) row for the API."""
+    details = match_details or {}
     return {
         "id": rec.id,
         "job": {
@@ -114,7 +117,11 @@ def _serialize_recommendation(rec, job, employer, app_status_map: dict) -> dict:
         },
         "match_score": float(rec.score) if rec.score else 0,
         "score": float(rec.score) if rec.score else 0,
-        "scoring_breakdown": rec.score_breakdown,
+        "match_factors": details.get("match_factors", []),
+        "experience_met": details.get("experience_met"),
+        "academic_met": details.get("academic_met"),
+        "matched_skills": details.get("matched_skills", []),
+        "partial_skills": details.get("partial_skills", []),
         "explanation": rec.explanation,
         "explain": rec.explain,
         "status": rec.status,
@@ -247,12 +254,33 @@ async def get_applicant_recommendations(
             ).all()
             app_status_map = {job_id: status for job_id, status in app_rows}
 
+    parsed_record = db.query(LLMParsedRecord).filter(
+        LLMParsedRecord.applicant_id == resolved_id
+    ).first()
+    candidate_skills = (
+        profile_view.skill_names(profile_view.skill_entries(parsed_record))
+        if parsed_record is not None
+        else None
+    )
+
     recommended = [
-        _serialize_recommendation(rec, job, employer, app_status_map)
+        _serialize_recommendation(
+            rec,
+            job,
+            employer,
+            app_status_map,
+            present_match_details(rec.score_breakdown, job=job, candidate_skills=candidate_skills),
+        )
         for rec, job, employer in rec_rows
     ]
     more_matches = [
-        _serialize_recommendation(rec, job, employer, app_status_map)
+        _serialize_recommendation(
+            rec,
+            job,
+            employer,
+            app_status_map,
+            present_match_details(rec.score_breakdown, job=job, candidate_skills=candidate_skills),
+        )
         for rec, job, employer in more_rows
     ]
 

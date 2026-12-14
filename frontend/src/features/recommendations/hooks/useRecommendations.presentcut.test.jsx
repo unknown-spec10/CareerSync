@@ -19,7 +19,11 @@ const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 const rec = (id) => ({
   job: { id, title: `Job ${id}` },
   match_score: 0.9 - id * 0.01,
-  scoring_breakdown: {},
+  match_factors: [],
+  experience_met: false,
+  academic_met: false,
+  matched_skills: [],
+  partial_skills: [],
 })
 
 function mockApi({ recommended, moreMatches, moreTotal }) {
