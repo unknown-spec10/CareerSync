@@ -135,6 +135,7 @@ def test_every_learning_path_route_declares_its_model():
 
     assert set(full_documents) == {
         "/api/learning-paths/{path_id}",
+        "/api/learning-paths/{path_id}/progress",
         "/api/learning-paths/{path_id}/complete",
         "/api/learning-paths/{path_id}/delete",
         "/api/learning-paths/{path_id}/restore",

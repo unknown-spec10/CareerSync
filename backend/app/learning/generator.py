@@ -73,7 +73,7 @@ from .prompts import (
     assemble_curriculum,
     diagnose_objectives,
 )
-from .paths import is_deleted, restore
+from .paths import build_default_title, is_deleted, restore
 from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -342,6 +342,9 @@ def _path_payload(path_row: LearningPath, *, already_exists: bool,
     payload: Dict[str, Any] = {
         "id": path_row.id,
         "path_id": path_row.id,
+        "title": path_row.title or build_default_title(
+            path_row.priority_skills, path_row.skill_gaps, path_id=path_row.id
+        ),
         "already_exists": already_exists,
         "generation_source": generation_source or getattr(
             path_row, "generation_source", "llm_generated"
@@ -354,11 +357,15 @@ def _path_payload(path_row: LearningPath, *, already_exists: bool,
         "priority_skills": path_row.priority_skills,
         "status": path_row.status,
         "progress_percentage": path_row.progress_percentage,
+        "completed_items": list(path_row.completed_items or []),
         "is_deleted": bool(path_row.is_deleted),
         "deleted_at": path_row.deleted_at,
         "path": {
             "id": path_row.id,
             "applicant_id": path_row.applicant_id,
+            "title": path_row.title or build_default_title(
+                path_row.priority_skills, path_row.skill_gaps, path_id=path_row.id
+            ),
             "skill_gaps": path_row.skill_gaps,
             "recommended_courses": path_row.recommended_courses,
             "recommended_projects": path_row.recommended_projects,
@@ -367,6 +374,7 @@ def _path_payload(path_row: LearningPath, *, already_exists: bool,
             "priority_skills": path_row.priority_skills,
             "status": path_row.status,
             "progress_percentage": path_row.progress_percentage,
+            "completed_items": list(path_row.completed_items or []),
             "is_deleted": bool(path_row.is_deleted),
             "deleted_at": path_row.deleted_at,
         },
@@ -1079,11 +1087,16 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
 
     # 6. Persist learning path. Every course/problem above was hydrated from
     # the retrieval maps — the model only ever supplied V*/P* refs.
+    default_title = build_default_title(
+        learning_path_payload.get("priority_skills"),
+        learning_path_payload.get("skill_gaps"),
+    )
     new_lp = LearningPath(
         applicant_id=applicant_id,
         generated_from="interview",
         source_session_id=str(session_id),
         generation_source=generation_source,
+        title=default_title,
         skill_gaps=learning_path_payload.get("skill_gaps"),
         recommended_courses=courses,
         recommended_projects=learning_path_payload.get("recommended_projects"),
@@ -1091,7 +1104,8 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
         topics_outline=learning_path_payload.get("roadmap_stages"),
         priority_skills=learning_path_payload.get("priority_skills"),
         status="active",
-        progress_percentage=0.0
+        progress_percentage=0.0,
+        completed_items=[],
     )
 
     db.add(new_lp)

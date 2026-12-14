@@ -21,8 +21,10 @@ silently drift.
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
 | `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
+| `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
 | `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
+| `PATCH` | `/api/learning-paths/{path_id}/progress` | `update_learning_path_progress` | user |
 | `POST` | `/api/learning-paths/{path_id}/restore` | `restore_learning_path` | user |
 
 ## Authentication
@@ -157,4 +159,4 @@ silently drift.
 
 ---
 
-**77 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**79 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
