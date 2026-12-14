@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 import logging
 import os
 import time
@@ -159,6 +160,12 @@ allow_origins = [origin.strip() for origin in allow_origins_str.split(",") if or
 
 # Log CORS configuration on startup
 logger.info(f"CORS Origins configured: {allow_origins}")
+
+# Register GZipMiddleware before CORSMiddleware so it runs inside CORS:
+# preflight OPTIONS requests bypass compression and CORSMiddleware appends
+# Origin to Vary: Accept-Encoding. Starlette's DEFAULT_EXCLUDED_CONTENT_TYPES
+# excludes text/event-stream (SSE) and compressed image formats.
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
 app.add_middleware(
     CORSMiddleware,
