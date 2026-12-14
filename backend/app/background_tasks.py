@@ -5,7 +5,7 @@ without blocking the API response.
 """
 
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Any
 from .config import settings
 from .db import SessionLocal
 from .core.time import utcnow
@@ -17,22 +17,22 @@ class BackgroundTaskRunner:
     """Handles background task execution with error handling and logging."""
     
     @staticmethod
-    def log_task_start(task_name: str, details: Optional[Dict[str, Any]] = None):
+    def log_task_start(task_name: str, details: dict[str, Any] | None = None):
         """Log the start of a background task."""
         logger.info(f"Background task started: {task_name}", extra={"details": details or {}})
     
     @staticmethod
-    def log_task_complete(task_name: str, details: Optional[Dict[str, Any]] = None):
+    def log_task_complete(task_name: str, details: dict[str, Any] | None = None):
         """Log successful completion of a background task."""
         logger.info(f"Background task completed: {task_name}", extra={"details": details or {}})
     
     @staticmethod
-    def log_task_error(task_name: str, error: Exception, details: Optional[Dict[str, Any]] = None):
+    def log_task_error(task_name: str, error: Exception, details: dict[str, Any] | None = None):
         """Log background task error."""
         logger.error(f"Background task failed: {task_name} - {error}", extra={"details": details or {}})
 
 
-def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
+def _sync_new_skills_to_db(added: dict[str, dict]) -> int:
     """
     Persist newly discovered skills (from append_new_skills) directly to canonical_skills.
     Skips skills already present (by display_name) and returns the count inserted.
@@ -83,7 +83,7 @@ def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
     return inserted
 
 
-def expand_unrecognized_skills(unrecognized: List[str]) -> None:
+def expand_unrecognized_skills(unrecognized: list[str]) -> None:
     """
     For skills that failed both fuzzy (Pass 1) and semantic (Pass 2) normalization,
     this function:

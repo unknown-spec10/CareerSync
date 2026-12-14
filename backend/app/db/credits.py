@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any, Optional
 import datetime
 
 from sqlalchemy import (
@@ -33,17 +33,17 @@ class CreditAccount(Base):
     weekly_credit_limit: Mapped[int] = mapped_column(Integer, default=60, nullable=False)  # Configurable by admin
 
     # Premium status
-    is_premium: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
-    premium_expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    is_premium: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    premium_expires_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Admin adjustments
-    admin_bonus_credits: Mapped[Optional[int]] = mapped_column(Integer, default=0)  # Admin can add bonus credits
+    admin_bonus_credits: Mapped[int | None] = mapped_column(Integer, default=0)  # Admin can add bonus credits
 
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
-    transactions: Mapped[List['CreditTransaction']] = relationship('CreditTransaction', back_populates='account', cascade='all, delete-orphan')
+    transactions: Mapped[list['CreditTransaction']] = relationship('CreditTransaction', back_populates='account', cascade='all, delete-orphan')
     usage_stats: Mapped[Optional['CreditUsageStats']] = relationship('CreditUsageStats', back_populates='account', uselist=False, cascade='all, delete-orphan')
 
 
@@ -64,7 +64,7 @@ class CreditTransaction(Base):
     balance_after: Mapped[int] = mapped_column(Integer, nullable=False)
 
     # Context
-    activity_type: Mapped[Optional[str]] = mapped_column(Enum(
+    activity_type: Mapped[str | None] = mapped_column(Enum(
         'full_interview', 'micro_session', 'coding_question',
         'project_idea', 'weekly_refill', 'admin_adjustment',
         'learning_path_generation', 'recommendation_refresh',
@@ -72,19 +72,19 @@ class CreditTransaction(Base):
         name='activity_type'
     ), nullable=True, index=True)
 
-    reference_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # Links to session/assessment ID
-    reference_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # 'interview_session', 'skill_assessment'
+    reference_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Links to session/assessment ID
+    reference_type: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 'interview_session', 'skill_assessment'
 
     # Client-supplied (or server-derived) idempotency key. The partial unique
     # index below is scoped to the account, so a retried paid request returns the
     # original spend instead of debiting twice. NULL rows (refills, refunds,
     # admin adjustments, and older callers) are not constrained.
-    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
-    description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    transaction_metadata: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Additional context (renamed from metadata to avoid SQLAlchemy conflict)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    transaction_metadata: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # Additional context (renamed from metadata to avoid SQLAlchemy conflict)
 
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, index=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, index=True)
 
     # Relationships
     account: Mapped[Optional['CreditAccount']] = relationship('CreditAccount', back_populates='transactions')
@@ -117,23 +117,23 @@ class CreditUsageStats(Base):
     account_id: Mapped[int] = mapped_column(Integer, ForeignKey('credit_accounts.id', ondelete='CASCADE'), nullable=False, unique=True, index=True)
 
     # Daily stats (reset at midnight)
-    credits_used_today: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    micro_sessions_today: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    coding_questions_today: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    last_daily_reset: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    credits_used_today: Mapped[int | None] = mapped_column(Integer, default=0)
+    micro_sessions_today: Mapped[int | None] = mapped_column(Integer, default=0)
+    coding_questions_today: Mapped[int | None] = mapped_column(Integer, default=0)
+    last_daily_reset: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Weekly stats (reset every 7 days)
-    credits_used_this_week: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    full_interviews_this_week: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    project_ideas_this_week: Mapped[Optional[int]] = mapped_column(Integer, default=0)
-    last_weekly_reset: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    credits_used_this_week: Mapped[int | None] = mapped_column(Integer, default=0)
+    full_interviews_this_week: Mapped[int | None] = mapped_column(Integer, default=0)
+    project_ideas_this_week: Mapped[int | None] = mapped_column(Integer, default=0)
+    last_weekly_reset: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Session timestamps for cooldowns
-    last_full_interview_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    last_micro_session_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    last_coding_question_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    last_full_interview_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    last_micro_session_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    last_coding_question_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     account: Mapped[Optional['CreditAccount']] = relationship('CreditAccount', back_populates='usage_stats')

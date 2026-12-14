@@ -7,7 +7,6 @@ Ownership/state checks always run BEFORE these in the routes: a rejected
 request must not spend the applicant's allowance.
 """
 import datetime
-from typing import Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session as DBSession
@@ -93,7 +92,7 @@ def check_live_turn_limits(db: DBSession, session_id: str) -> None:
 def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
     """Min-interval guard for POST /copilot, counted from durable COPILOT
     completion events (logged by the route on a successful stream)."""
-    last: Optional[LiveSessionEvent] = (
+    last: LiveSessionEvent | None = (
         db.query(LiveSessionEvent)
         .filter(
             LiveSessionEvent.session_id == session_id,

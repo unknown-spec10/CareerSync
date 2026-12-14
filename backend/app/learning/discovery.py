@@ -22,7 +22,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
 
@@ -41,21 +41,21 @@ LEETCODE_CATALOG_PATH = Path(__file__).with_name("leetcode_catalog.json")
 
 # Which difficulties a band may be served. Unknown levels keep the historical
 # easy-only default.
-_DIFFICULTY_BANDS: Dict[str, Tuple[str, ...]] = {
+_DIFFICULTY_BANDS: dict[str, tuple[str, ...]] = {
     "senior": ("Medium", "Hard"),
     "mid-level": ("Easy", "Medium"),
 }
-_DEFAULT_DIFFICULTY_BAND: Tuple[str, ...] = ("Easy",)
+_DEFAULT_DIFFICULTY_BAND: tuple[str, ...] = ("Easy",)
 
 _MAX_CANDIDATES = 8
 _MIN_CANDIDATES = 6
 _MAX_PER_OBJECTIVE = 2
 
-_catalog_cache: Optional[List[Dict[str, Any]]] = None
+_catalog_cache: list[dict[str, Any]] | None = None
 _catalog_lock = threading.Lock()
 
 
-def load_leetcode_catalog() -> List[Dict[str, Any]]:
+def load_leetcode_catalog() -> list[dict[str, Any]]:
     """Load the bundled catalog once into memory.
 
     A missing or unreadable file is logged and treated as an empty catalog; a learning
@@ -79,7 +79,7 @@ def load_leetcode_catalog() -> List[Dict[str, Any]]:
     return _catalog_cache
 
 
-def _catalog_problem_payload(problem: Dict[str, Any]) -> Dict[str, Any]:
+def _catalog_problem_payload(problem: dict[str, Any]) -> dict[str, Any]:
     """Shape one catalog entry into the response contract."""
     slug = problem.get("slug") or ""
     return {
@@ -90,7 +90,7 @@ def _catalog_problem_payload(problem: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _allowed_difficulties(experience_level: str) -> Tuple[str, ...]:
+def _allowed_difficulties(experience_level: str) -> tuple[str, ...]:
     return _DIFFICULTY_BANDS.get(experience_level, _DEFAULT_DIFFICULTY_BAND)
 
 
@@ -109,7 +109,7 @@ _STOPWORDS = frozenset({
 # Domain terms that do not appear verbatim in a LeetCode title/tag but do have a
 # well-known algorithmic counterpart. Kept small and explicit on purpose: a guessed
 # synonym would steer a paid payload towards unrelated problems.
-_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+_SYNONYMS: dict[str, tuple[str, ...]] = {
     "redis": ("hash table",),
     "cache": ("hash table",),
     "caching": ("hash table",),
@@ -146,7 +146,7 @@ _TAG_MATCH_BONUS = 5
 _TAG_EXACT_BONUS = 2
 
 
-def _skill_tokens(skill: str) -> List[str]:
+def _skill_tokens(skill: str) -> list[str]:
     """Tokenise a weak-skill label into phrase, meaningful words and tag synonyms."""
     lowered = (skill or "").strip().lower()
     if not lowered:
@@ -159,7 +159,7 @@ def _skill_tokens(skill: str) -> List[str]:
     if not words:
         return []
 
-    tokens: List[str] = []
+    tokens: list[str] = []
 
     def add(token: str) -> None:
         normalised = " ".join(token.split())
@@ -179,7 +179,7 @@ def _normalise_tag(tag: Any) -> str:
     return " ".join(str(tag).lower().replace("-", " ").split())
 
 
-def _tag_hit_score(tags: List[str], token: str) -> int:
+def _tag_hit_score(tags: list[str], token: str) -> int:
     """2 for an exact tag, 1 for a whole-word tag mention, 0 for no tag match."""
     best = 0
     for tag in tags:
@@ -204,7 +204,7 @@ def _text_hit(text: str, token: str) -> bool:
     return re.search(rf"\b{re.escape(token)}\b", text) is not None
 
 
-def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
+def _skill_match_score(problem: dict[str, Any], tokens: list[str]) -> int:
     """How strongly one problem matches one weak skill (0 = no match).
 
     Topic tags outrank title and slug matching: with thousands of free problems the
@@ -227,8 +227,8 @@ def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
 
 
 def _ranked_for_skill(
-    catalog: List[Dict[str, Any]], skill: str,
-) -> List[Tuple[int, Dict[str, Any]]]:
+    catalog: list[dict[str, Any]], skill: str,
+) -> list[tuple[int, dict[str, Any]]]:
     """Band-filtered catalog ordered by match strength, stable on catalog order.
 
     The old implementation used ``random.sample``, so the same weak skills produced a
@@ -247,8 +247,8 @@ def _ranked_for_skill(
 
 
 def _padding_candidates(
-    catalog: List[Dict[str, Any]], tokens: List[str],
-) -> List[Tuple[int, int, Dict[str, Any]]]:
+    catalog: list[dict[str, Any]], tokens: list[str],
+) -> list[tuple[int, int, dict[str, Any]]]:
     """Order the band by relevance to *any* weak skill, then breadth of tags.
 
     Padding is unavoidable when a skill has no matching problem, but taking the
@@ -272,7 +272,7 @@ def _normalise_title(value: Any) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
 
 
-def _excluded_problem_keys(exclude_problems: Any) -> Tuple[set, set]:
+def _excluded_problem_keys(exclude_problems: Any) -> tuple[set, set]:
     """(slugs, titles) of problems to exclude, normalised both ways.
 
     The interview problem is identified by its live-bank slug ("rate-limiter")
@@ -297,9 +297,9 @@ def _excluded_problem_keys(exclude_problems: Any) -> Tuple[set, set]:
     return slugs, titles
 
 
-def _objective_tokens(objective: Dict[str, Any]) -> List[str]:
+def _objective_tokens(objective: dict[str, Any]) -> list[str]:
     """Exact-tag tokens for one objective, falling back to its title words."""
-    tags: List[str] = []
+    tags: list[str] = []
     for tag in objective.get("leetcode_tags") or []:
         normalised = _normalise_tag(tag)
         if normalised and normalised not in tags:
@@ -310,10 +310,10 @@ def _objective_tokens(objective: Dict[str, Any]) -> List[str]:
 
 
 def fetch_leetcode_candidates(
-    objectives: List[Dict[str, Any]],
+    objectives: list[dict[str, Any]],
     experience_level: str,
     exclude_problems: Any = None,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Build the P1..P8 candidate pool from the bundled catalog, offline.
 
     The experience band is a hard gate (junior: easy; mid-level: easy+medium;
@@ -341,12 +341,12 @@ def fetch_leetcode_candidates(
         return []
 
     # Ranked (score desc, catalog order) problem indexes per objective.
-    ranked_per_objective: List[List[int]] = []
-    score_by_objective: List[Dict[int, int]] = []
+    ranked_per_objective: list[list[int]] = []
+    score_by_objective: list[dict[int, int]] = []
     for objective in objectives:
         tokens = _objective_tokens(objective)
         hint = objective.get("leetcode_difficulty_hint")
-        scores: Dict[int, int] = {}
+        scores: dict[int, int] = {}
         if tokens:
             for index, problem in enumerate(catalog):
                 score = _skill_match_score(problem, tokens)
@@ -359,7 +359,7 @@ def fetch_leetcode_candidates(
             sorted(scores, key=lambda idx: (-scores[idx], idx))
         )
 
-    selected: List[Dict[str, Any]] = []
+    selected: list[dict[str, Any]] = []
     seen: set = set()
 
     def _claim(index: int, objective_id: Any) -> None:
@@ -385,12 +385,12 @@ def fetch_leetcode_candidates(
 
     # Pad to a usable pool with the best remaining cross-objective matches.
     if len(selected) < _MIN_CANDIDATES:
-        totals: Dict[int, int] = {}
+        totals: dict[int, int] = {}
         for scores in score_by_objective:
             for index, score in scores.items():
                 totals[index] = totals.get(index, 0) + score
         if not totals:
-            all_tokens: List[str] = []
+            all_tokens: list[str] = []
             for objective in objectives:
                 for token in _objective_tokens(objective):
                     if token not in all_tokens:
@@ -467,7 +467,7 @@ class YouTubeQuotaExhausted(Exception):
     """Raised when the YouTube key is over quota/rate-limited (fall back)."""
 
 
-def get_youtube_keys() -> List[str]:
+def get_youtube_keys() -> list[str]:
     """Single configured YouTube key (YOUTUBE_DATA_API_KEY), if set."""
     key = settings.YOUTUBE_DATA_API_KEY
     return [key] if key else []
@@ -488,7 +488,7 @@ def youtube_cache_key(query: str) -> str:
     return f"yt_cache:{digest}"
 
 
-_YOUTUBE_MEMORY_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_YOUTUBE_MEMORY_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 # A negative entry lives for one hour: long enough to stop a burst of requests from
 # retrying an exhausted key, short enough to recover without a restart.
@@ -508,8 +508,8 @@ def _youtube_negative_ttl_seconds() -> float:
 def load_youtube_cache(
     db,
     query: str,
-    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
-) -> Optional[List[Dict[str, Any]]]:
+    memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] | None = None,
+) -> list[dict[str, Any]] | None:
     """Return cached search results for (skill, query) when fresh, else None.
 
     A fresh **negative** entry (quota exhaustion) returns ``[]``: the caller treats
@@ -550,11 +550,11 @@ def load_youtube_cache(
 def _save_youtube_cache_payload(
     db,
     query: str,
-    results: List[Dict[str, Any]],
+    results: list[dict[str, Any]],
     *,
     negative: bool,
     description: str,
-    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
+    memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] | None = None,
 ) -> None:
     cache = _YOUTUBE_MEMORY_CACHE if memory_cache is None else memory_cache
     ttl = _youtube_negative_ttl_seconds() if negative else _youtube_cache_ttl_seconds()
@@ -589,8 +589,8 @@ def _save_youtube_cache_payload(
 def save_youtube_cache(
     db,
     query: str,
-    videos: List[Dict[str, Any]],
-    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
+    videos: list[dict[str, Any]],
+    memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] | None = None,
 ) -> None:
     """Persist search results for (skill, query); never raises."""
     _save_youtube_cache_payload(
@@ -604,7 +604,7 @@ def save_youtube_cache(
 def save_youtube_quota_exhausted(
     db,
     query: str,
-    memory_cache: Optional[Dict[str, Tuple[float, List[Dict[str, Any]]]]] = None,
+    memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] | None = None,
 ) -> None:
     """Remember that this key was over quota for this query (60-minute negative cache)."""
     _save_youtube_cache_payload(
@@ -617,7 +617,7 @@ def save_youtube_quota_exhausted(
 
 def search_youtube(
     query: str, api_key: str, max_results: int = 5, timeout: float = 10.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     HTTP GET to YouTube Search using httpx.
 
@@ -672,8 +672,8 @@ def search_youtube(
 
 
 def fetch_video_stats(
-    video_ids: List[str], api_key: str, timeout: float = 10.0,
-) -> Dict[str, Dict[str, Any]]:
+    video_ids: list[str], api_key: str, timeout: float = 10.0,
+) -> dict[str, dict[str, Any]]:
     """
     One batched HTTP GET to YouTube videos using httpx.
 
@@ -728,10 +728,10 @@ _SWEET_SPOT_MAX_SECONDS = 1_800  # 30 minutes
 
 
 def rank_candidate_videos(
-    videos: List[Dict[str, Any]],
-    stats: Dict[str, Dict[str, Any]],
-    trusted_channels: Optional[set] = None,
-) -> List[Dict[str, Any]]:
+    videos: list[dict[str, Any]],
+    stats: dict[str, dict[str, Any]],
+    trusted_channels: set | None = None,
+) -> list[dict[str, Any]]:
     """Pure Python: apply the sanity floor, then score survivors descending.
 
     Floor: at least 1,000 views and 3–75 minutes (unknown duration — stats

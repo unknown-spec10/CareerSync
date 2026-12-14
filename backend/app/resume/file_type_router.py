@@ -20,7 +20,6 @@ import logging
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Tuple
 
 import pdfplumber  # type: ignore
 
@@ -29,7 +28,7 @@ from .signals import ResumeType, classify_resume_type, clean_resume_text as _cle
 logger = logging.getLogger(__name__)
 
 
-def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
+def _detect_type(pdf_path: str) -> tuple[ResumeType, dict]:
     """
     Determine the PDF type using three zero-cost heuristic signals.
     Returns (ResumeType, diagnostic_dict).
@@ -99,7 +98,7 @@ class FileTypeRouter:
     def __init__(self):
         pass
 
-    def extract(self, file_path: str) -> Tuple[str, ResumeType]:
+    def extract(self, file_path: str) -> tuple[str, ResumeType]:
         """Main entry point. Returns (extracted_text, resume_type)."""
         from .ingest import ingest_resume
 

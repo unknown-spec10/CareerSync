@@ -10,7 +10,7 @@ from ..db import (
     JobMetadata,
 )
 from ..db import active_job_criteria
-from typing import Optional, cast
+from typing import cast
 from ..config import (
     API_MESSAGES,
 )
@@ -34,11 +34,11 @@ router = APIRouter()
 def get_jobs(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
-    location: Optional[str] = None,
-    q: Optional[str] = None,
-    work_type: Optional[str] = None,
-    skills: Optional[str] = None,
-    sort: Optional[str] = 'recent',
+    location: str | None = None,
+    q: str | None = None,
+    work_type: str | None = None,
+    skills: str | None = None,
+    sort: str | None = 'recent',
     db: Session = Depends(get_db)
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.

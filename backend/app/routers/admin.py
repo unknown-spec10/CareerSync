@@ -6,7 +6,6 @@ Read endpoints aggregate existing models; write endpoints record an
 :class:`db.AuditLog` row describing actor, action, and target.
 """
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -60,7 +59,7 @@ class AdminUserUpdate(BaseModel):
 class JobRejectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    reason: Optional[str] = Field(default=None, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
@@ -197,9 +196,9 @@ def _write_audit(
     db: Session,
     action: str,
     target_type: str,
-    target_id: Optional[int],
-    user_id: Optional[int],
-    details: Optional[dict] = None,
+    target_id: int | None,
+    user_id: int | None,
+    details: dict | None = None,
     *,
     commit: bool = True,
 ) -> None:
@@ -233,7 +232,7 @@ def _write_audit(
             pass
 
 
-def _user_dict(user: User, db: Optional[Session] = None) -> dict:
+def _user_dict(user: User, db: Session | None = None) -> dict:
     created = getattr(user, "created_at", None)
     # The admin drawer needs the integer applicant id to grant a first balance
     # to a user who has no credit transaction yet. There is no ledger row to
@@ -365,7 +364,7 @@ async def admin_overview(
 async def admin_list_users(
     skip: int = 0,
     limit: int = 20,
-    search: Optional[str] = Query(default=None),
+    search: str | None = Query(default=None),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -590,7 +589,7 @@ async def admin_list_jobs(
 
 
 def _transition_job_from_pending(
-    db: Session, job_id: int, new_status: str, admin_user, reason: Optional[str] = None
+    db: Session, job_id: int, new_status: str, admin_user, reason: str | None = None
 ) -> Job:
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
@@ -640,7 +639,7 @@ async def admin_approve_job(
 @router.post("/api/admin/jobs/{job_id}/reject")
 async def admin_reject_job(
     job_id: int,
-    payload: Optional[JobRejectBody] = Body(default=None),
+    payload: JobRejectBody | None = Body(default=None),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -658,7 +657,7 @@ async def admin_reject_job(
 async def admin_list_credit_transactions(
     skip: int = 0,
     limit: int = 20,
-    search: Optional[str] = Query(default=None, description="Filter by user email"),
+    search: str | None = Query(default=None, description="Filter by user email"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -820,8 +819,8 @@ async def admin_list_config(
 async def admin_list_audit_logs(
     skip: int = 0,
     limit: int = 20,
-    actor: Optional[int] = Query(default=None, description="Filter by user id"),
-    action: Optional[str] = Query(default=None, description="Filter by action name"),
+    actor: int | None = Query(default=None, description="Filter by user id"),
+    action: str | None = Query(default=None, description="Filter by action name"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):

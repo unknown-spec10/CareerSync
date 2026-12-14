@@ -8,7 +8,6 @@ Fully offline: no embedding API keys, no network calls.
 """
 import json
 import logging
-from typing import Tuple, List, Optional, Dict
 from pathlib import Path
 import numpy as np
 
@@ -166,7 +165,7 @@ class SemanticMatcher:
         self, 
         user_skill: str, 
         threshold: float = 0.70
-    ) -> Tuple[Optional[str], float]:
+    ) -> tuple[str | None, float]:
         """
         Find best matching canonical skill from user input.
         
@@ -230,13 +229,13 @@ class SemanticMatcher:
             logger.error(f"Error finding canonical skill for '{user_skill}': {e}")
             return None, 0.0
     
-    def get_canonical_id(self, canonical_skill: str) -> Optional[str]:
+    def get_canonical_id(self, canonical_skill: str) -> str | None:
         """Get canonical skill ID from taxonomy"""
         if not canonical_skill:
             return None
         return self.taxonomy.get(canonical_skill.lower())
     
-    def get_related_skills(self, canonical_skill: str) -> List[str]:
+    def get_related_skills(self, canonical_skill: str) -> list[str]:
         """Get related skills from taxonomy metadata"""
         if not canonical_skill:
             return []
@@ -258,7 +257,7 @@ class SemanticMatcher:
         
         return skill_meta.get("category", "uncategorized")
     
-    def get_skill_metadata(self, canonical_skill: str) -> Dict:
+    def get_skill_metadata(self, canonical_skill: str) -> dict:
         """Get full metadata for a canonical skill"""
         if not canonical_skill:
             return {}
@@ -267,9 +266,9 @@ class SemanticMatcher:
     
     def match_skills_batch(
         self, 
-        skills: List[str],
+        skills: list[str],
         threshold: float = 0.70
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """
         Match multiple skills at once. More efficient than individual calls.
         
@@ -336,7 +335,7 @@ class SemanticMatcher:
         
         return results
     
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         """Get service statistics for debugging/monitoring"""
         return {
             "enabled": self.enabled,
@@ -349,7 +348,7 @@ class SemanticMatcher:
             "last_embedding_provider": self.last_embedding_provider,
         }
 
-    def embed_text(self, text: str) -> Tuple[Optional[np.ndarray], str]:
+    def embed_text(self, text: str) -> tuple[np.ndarray | None, str]:
         """Embed free-form text with the local MiniLM model (offline only)."""
         clean_text = (text or "").strip()
         if not clean_text:

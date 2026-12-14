@@ -3,7 +3,7 @@ import re
 import html
 import logging
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 from .config import AI_INPUT_CONFIG
 
@@ -36,7 +36,7 @@ def sanitize_text(text: str, max_length: int = 10000) -> str:
     return text.strip()
 
 
-def sanitize_dict(data: Dict[str, Any], fields: List[str] = None, max_length: int = 10000) -> Dict[str, Any]:
+def sanitize_dict(data: dict[str, Any], fields: list[str] = None, max_length: int = 10000) -> dict[str, Any]:
     """
     Sanitize text fields in a dictionary
     If fields is None, sanitize all string values

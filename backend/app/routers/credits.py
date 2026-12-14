@@ -9,7 +9,6 @@ from ..db import (
     CreditTransaction,
 )
 from ..db.helpers import latest_applicant_for_user
-from typing import List
 from ..schemas import (
     CreditAccountResponse,
     CreditTransactionResponse,
@@ -65,7 +64,7 @@ def get_credit_balance(
     return summary
 
 
-@router.get("/api/credits/transactions", response_model=List[CreditTransactionResponse])
+@router.get("/api/credits/transactions", response_model=list[CreditTransactionResponse])
 def get_credit_transactions(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),

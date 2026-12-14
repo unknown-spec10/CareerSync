@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any, Optional
 import datetime
 import uuid
 
@@ -27,29 +27,29 @@ class InterviewSession(Base):
     interview_type: Mapped[str] = mapped_column(String(20), nullable=False)   # technical | hr | behavioral | mixed
     difficulty: Mapped[str] = mapped_column(String(10), nullable=False)        # easy | medium | hard
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False)      # N configured + reserve pool
-    voice_mode: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
-    topic_focus: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)       # Optional user-specified focus
-    interviewer_persona: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, default="Friendly Senior Engineer")
+    voice_mode: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    topic_focus: Mapped[str | None] = mapped_column(String(255), nullable=True)       # Optional user-specified focus
+    interviewer_persona: Mapped[str | None] = mapped_column(String(50), nullable=True, default="Friendly Senior Engineer")
 
     # Status
-    status: Mapped[Optional[str]] = mapped_column(
+    status: Mapped[str | None] = mapped_column(
         Enum('active', 'completed', 'abandoned', name='interview_session_status_v2'),
         default='active',
         index=True,
     )
 
     # Scoring — populated once all evaluations are complete
-    overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    study_plan: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    overall_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    study_plan: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Timestamps
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, index=True)
-    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, index=True)
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='interview_sessions')
-    questions: Mapped[List['InterviewQuestion']] = relationship('InterviewQuestion', back_populates='session', cascade='all, delete-orphan')
-    answers: Mapped[List['InterviewAnswer']] = relationship('InterviewAnswer', back_populates='session', cascade='all, delete-orphan')
+    questions: Mapped[list['InterviewQuestion']] = relationship('InterviewQuestion', back_populates='session', cascade='all, delete-orphan')
+    answers: Mapped[list['InterviewAnswer']] = relationship('InterviewAnswer', back_populates='session', cascade='all, delete-orphan')
 
 
 class InterviewQuestion(Base):
@@ -61,17 +61,17 @@ class InterviewQuestion(Base):
 
     # Position in interview
     order_index: Mapped[int] = mapped_column(Integer, nullable=False)          # 0-based; reserve questions have high indices
-    is_reserve: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)            # True for adaptive pool questions
-    is_followup: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
+    is_reserve: Mapped[bool | None] = mapped_column(Boolean, default=False)            # True for adaptive pool questions
+    is_followup: Mapped[bool | None] = mapped_column(Boolean, default=False)
 
     # Question content
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     skill_tag: Mapped[str] = mapped_column(String(128), nullable=False, index=True)  # e.g. 'React', 'System Design'
     difficulty_level: Mapped[str] = mapped_column(String(10), nullable=False)  # may differ from session default (adaptive)
-    expected_keywords: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)        # list of key concepts
-    question_type: Mapped[Optional[str]] = mapped_column(String(20), default='open_ended')  # conceptual | practical | scenario
+    expected_keywords: Mapped[Any | None] = mapped_column(JSON, nullable=True)        # list of key concepts
+    question_type: Mapped[str | None] = mapped_column(String(20), default='open_ended')  # conceptual | practical | scenario
 
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
     session: Mapped[Optional['InterviewSession']] = relationship('InterviewSession', back_populates='questions')
@@ -87,15 +87,15 @@ class InterviewAnswer(Base):
     question_id: Mapped[str] = mapped_column(String(36), ForeignKey('interview_questions.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Answer content
-    answer_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    answer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Evaluation — populated by background task
-    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)            # 0.0 to 1.0
-    feedback: Mapped[Optional[str]] = mapped_column(Text, nullable=True)          # AI narrative feedback
-    strength: Mapped[Optional[str]] = mapped_column(Text, nullable=True)          # What candidate did well
-    missing_concepts: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # List of concepts not covered
-    hint_for_next: Mapped[Optional[str]] = mapped_column(Text, nullable=True)     # Optional nudge for next question
-    status: Mapped[Optional[str]] = mapped_column(
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)            # 0.0 to 1.0
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)          # AI narrative feedback
+    strength: Mapped[str | None] = mapped_column(Text, nullable=True)          # What candidate did well
+    missing_concepts: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # List of concepts not covered
+    hint_for_next: Mapped[str | None] = mapped_column(Text, nullable=True)     # Optional nudge for next question
+    status: Mapped[str | None] = mapped_column(
         Enum('pending_evaluation', 'evaluated', 'evaluation_failed', name='answer_eval_status'),
         default='pending_evaluation',
         index=True,
@@ -105,8 +105,8 @@ class InterviewAnswer(Base):
     # reported as a partial result instead of blocking results forever.
     evaluation_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    evaluated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    evaluated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     session: Mapped[Optional['InterviewSession']] = relationship('InterviewSession', back_populates='answers')
@@ -123,13 +123,13 @@ class LearningPath(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
-    job_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='SET NULL'), nullable=True, index=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='SET NULL'), nullable=True, index=True)
 
     # Source of learning path
-    generated_from: Mapped[Optional[str]] = mapped_column(Enum('interview', 'assessment', 'manual', 'job', name='path_source'), default='interview')
+    generated_from: Mapped[str | None] = mapped_column(Enum('interview', 'assessment', 'manual', 'job', name='path_source'), default='interview')
     # UUID string id of the interview session this path was generated from.
     # v2 sessions use UUIDs, so the column is a string (String(36)).
-    source_session_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    source_session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     # Provenance of the paid payload: the LLM reply, a live YouTube-backed path,
     # or the offline template fallback. Kept on the row so a fallback stays
@@ -140,13 +140,13 @@ class LearningPath(Base):
 
     # Path details
     skill_gaps: Mapped[Any] = mapped_column(JSON, nullable=False)  # {"python": "weak", "dsa": "moderate", "dbms": "weak"}
-    recommended_courses: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # [{"title": "...", "url": "...", "provider": "Udemy"}]
-    recommended_projects: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # [{"title": "...", "description": "..."}]
-    practice_problems: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Coding problems from Google Search
-    topics_outline: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Structured topics tree with videos/resources
+    recommended_courses: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # [{"title": "...", "url": "...", "provider": "Udemy"}]
+    recommended_projects: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # [{"title": "...", "description": "..."}]
+    practice_problems: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # Coding problems from Google Search
+    topics_outline: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # Structured topics tree with videos/resources
 
     # Priority areas
-    priority_skills: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # ["DSA", "DBMS"] - top 3 skills to focus on
+    priority_skills: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # ["DSA", "DBMS"] - top 3 skills to focus on
 
     # Soft-delete bookkeeping. It used to live inside ``skill_gaps`` JSON, which is the
     # skill -> level map the API and the UI render; every reader had to strip the keys and
@@ -156,14 +156,14 @@ class LearningPath(Base):
     is_deleted: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false(), index=True,
     )
-    deleted_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    deleted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Status tracking
-    status: Mapped[Optional[str]] = mapped_column(Enum('active', 'in_progress', 'completed', name='path_status'), default='active')
-    progress_percentage: Mapped[Optional[float]] = mapped_column(Float, default=0.0)
+    status: Mapped[str | None] = mapped_column(Enum('active', 'in_progress', 'completed', name='path_status'), default='active')
+    progress_percentage: Mapped[float | None] = mapped_column(Float, default=0.0)
 
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='learning_paths')

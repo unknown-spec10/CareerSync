@@ -7,7 +7,6 @@ import secrets
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timedelta
-from typing import Optional
 import logging
 from .config import settings
 from .core.time import utcnow
@@ -125,7 +124,7 @@ def send_verification_code_email(to_email: str, code: str, user_name: str) -> bo
 
 
 def send_password_reset_code_email(
-    to_email: str, code: str, user_name: str, ttl_minutes: Optional[int] = None
+    to_email: str, code: str, user_name: str, ttl_minutes: int | None = None
 ) -> bool:
     """Send a password reset CODE email via Gmail SMTP.
 

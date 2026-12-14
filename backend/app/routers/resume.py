@@ -7,7 +7,6 @@ from ..api_deps import get_db
 from ..db import (
     LLMParsedRecord,
 )
-from typing import Optional, List
 from ..config import (
     settings,
     ALLOWED_EXTENSIONS,
@@ -45,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _sniff_resume(content: bytes, extension: str) -> Optional[str]:
+def _sniff_resume(content: bytes, extension: str) -> str | None:
     """Reject bytes that do not match the extension, before anything is stored.
 
     Extension-only validation accepts a renamed executable. PDF and DOCX have
@@ -110,14 +109,14 @@ async def upload_resume(
     request: Request,
     background_tasks: BackgroundTasks,
     resume: UploadFile = File(...),
-    jee_rank: Optional[int] = Form(None),
-    location: Optional[str] = Form(None),
-    preferences: Optional[str] = Form(None),
-    marksheets: Optional[List[UploadFile]] = File(None),
+    jee_rank: int | None = Form(None),
+    location: str | None = Form(None),
+    preferences: str | None = Form(None),
+    marksheets: list[UploadFile] | None = File(None),
     upload_type: str = Form("resume"),  # "resume" or "marksheet"
-    twelfth_percentage: Optional[float] = Form(None),
-    twelfth_board: Optional[str] = Form(None),
-    twelfth_subjects: Optional[str] = Form(None),  # JSON string
+    twelfth_percentage: float | None = Form(None),
+    twelfth_board: str | None = Form(None),
+    twelfth_subjects: str | None = Form(None),  # JSON string
     current_user = Depends(get_current_user),  # Authentication required (no anonymous uploads)
     db: Session = Depends(get_db)
 ):

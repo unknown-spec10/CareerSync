@@ -10,7 +10,6 @@ The scorers/ directory is untouched behind this uniform entry point:
 score_pair() -> rank_candidates().
 """
 import logging
-from typing import List, Optional, Tuple
 
 from sqlalchemy import null
 from sqlalchemy.orm import Session, joinedload
@@ -159,11 +158,11 @@ def run_pipeline_for_applicant_job(
 
 def rank_candidates(
     applicant: Applicant,
-    candidates: List[Tuple[Job, float]],
+    candidates: list[tuple[Job, float]],
     db: Session,
-    ctx: Optional[RankingContext] = None,
+    ctx: RankingContext | None = None,
     interview_score=_UNSET,
-) -> List[Tuple[Job, dict, float]]:
+) -> list[tuple[Job, dict, float]]:
     """Run heavy scorers + aggregator over retrieved candidates only.
 
     Returns (job, breakdown, score_percent) tuples sorted by score descending.
@@ -177,7 +176,7 @@ def rank_candidates(
     if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
 
-    scored: List[Tuple[Job, dict, float]] = []
+    scored: list[tuple[Job, dict, float]] = []
     for job, tfidf_score in candidates:
         try:
             breakdown = score_pair(applicant, job, db, ctx, tfidf_score, interview_score)
@@ -192,7 +191,7 @@ def rank_candidates(
     return scored
 
 
-def load_applicant_with_profile(db: Session, applicant_id: int) -> Optional[Applicant]:
+def load_applicant_with_profile(db: Session, applicant_id: int) -> Applicant | None:
     """Fetch applicant with parsed record eagerly loaded."""
     return (
         db.query(Applicant)
@@ -202,7 +201,7 @@ def load_applicant_with_profile(db: Session, applicant_id: int) -> Optional[Appl
     )
 
 
-def load_active_jobs(db: Session) -> List[Job]:
+def load_active_jobs(db: Session) -> list[Job]:
     """All publicly visible jobs (existing active_job_criteria, unchanged)."""
     now = utcnow()
     return (
@@ -217,7 +216,7 @@ def compute_ranked_for_applicant(
     applicant_id: int,
     db: Session,
     interview_score=_UNSET,
-) -> Tuple[Optional[Applicant], List[Tuple[Job, dict, float]]]:
+) -> tuple[Applicant | None, list[tuple[Job, dict, float]]]:
     """Retrieval -> ranking for one applicant. No business rules, no writes.
 
     ``interview_score`` lets a caller that already read the interview domain
@@ -245,7 +244,7 @@ def compute_ranked_for_applicant(
 
 def ensure_applicant_job_recommendation(
     applicant_id: int, job_id: int, db: Session
-) -> Optional[JobRecommendation]:
+) -> JobRecommendation | None:
     """Ensure a JobRecommendation exists and contains employer match reasons and gaps."""
     rec = (
         db.query(JobRecommendation)

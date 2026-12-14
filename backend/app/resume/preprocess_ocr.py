@@ -22,7 +22,6 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from pdf2image import convert_from_path  # type: ignore
@@ -56,7 +55,7 @@ class TesseractOCR(OCRService):
         except Exception as e:
             raise RuntimeError(f"Tesseract OCR failed: {e}") from e
 
-    def ocr_pdf_pages(self, path: str) -> Dict[int, str]:
+    def ocr_pdf_pages(self, path: str) -> dict[int, str]:
         # Same cap as the primary path: 300 DPI page images are the memory risk.
         pages = convert_from_path(path, first_page=1, last_page=MAX_OCR_PAGES)
         ocr_text = {}
@@ -94,7 +93,7 @@ class OCRPageResult:
 
 @dataclass
 class OCRResult:
-    pages: Dict[int, OCRPageResult] = field(default_factory=dict)
+    pages: dict[int, OCRPageResult] = field(default_factory=dict)
     mean_confidence: float = 0.0
 
 
@@ -128,7 +127,7 @@ def clean_image(img: Image.Image) -> np.ndarray:
 # OCR engines: RapidOCR primary, TesseractOCR fallback
 # ─────────────────────────────────────────────────────────────
 
-def _rapidocr_array(arr: np.ndarray) -> Tuple[str, float]:
+def _rapidocr_array(arr: np.ndarray) -> tuple[str, float]:
     results, _ = _rapidocr()(arr)
     if not results:
         return "", 0.0
@@ -143,7 +142,7 @@ def _rapidocr_array(arr: np.ndarray) -> Tuple[str, float]:
     return text, (sum(confs) / len(confs) if confs else 0.0)
 
 
-def ocr_image_file(image_path: str) -> Tuple[str, float, str]:
+def ocr_image_file(image_path: str) -> tuple[str, float, str]:
     """
     OCR a single image file. Returns (text, confidence, engine).
     RapidOCR first; TesseractOCR on failure/empty output.
@@ -167,7 +166,7 @@ def ocr_image_file(image_path: str) -> Tuple[str, float, str]:
     return text.strip(), _TESSERACT_FALLBACK_CONFIDENCE, "tesseract"
 
 
-def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OCRResult:
+def ocr_scanned_pages(pdf_path: str, page_nos: list[int] | None = None) -> OCRResult:
     """
     Render the requested PDF pages at 300 DPI and OCR them.
 

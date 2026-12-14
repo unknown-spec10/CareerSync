@@ -6,7 +6,6 @@ an existing user with the same email is left untouched. Never logs
 credential values.
 """
 import logging
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -53,7 +52,7 @@ def ensure_admin_user(db: Session, email: str, password: str):
     return new_admin
 
 
-def seed_admin_from_env(db: Optional[Session] = None):
+def seed_admin_from_env(db: Session | None = None):
     """Seed the admin user from ``settings.ADMIN_EMAIL``/``ADMIN_PASSWORD``.
 
     No-op when either value is empty. When ``db`` is omitted, a session is

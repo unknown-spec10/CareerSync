@@ -9,7 +9,7 @@ These are not runtime errors - the code works correctly.
 import contextlib
 import datetime
 import logging
-from typing import Iterator, Tuple, Optional, Dict
+from collections.abc import Iterator
 from sqlalchemy.orm import Session
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
@@ -52,7 +52,7 @@ class InsufficientCreditsError(Exception):
         cost: int,
         current_credits: int,
         *,
-        reason: Optional[str] = None,
+        reason: str | None = None,
     ):
         self.applicant_id = applicant_id
         self.cost = cost
@@ -240,8 +240,8 @@ class CreditService:
         self, 
         applicant_id: int, 
         activity_type: str,
-        custom_cost: Optional[int] = None
-    ) -> Tuple[bool, str, Dict]:
+        custom_cost: int | None = None
+    ) -> tuple[bool, str, dict]:
         """
         Check if user can perform activity based on credits and rate limits.
         
@@ -406,11 +406,11 @@ class CreditService:
         applicant_id: int,
         activity_type: str,
         cost: int,
-        reference_id: Optional[int] = None,
-        reference_type: Optional[str] = None,
-        description: Optional[str] = None,
-        transaction_metadata: Optional[Dict] = None,
-        idempotency_key: Optional[str] = None,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        description: str | None = None,
+        transaction_metadata: dict | None = None,
+        idempotency_key: str | None = None,
     ) -> CreditTransaction:
         """
         Atomically deduct credits and log a transaction.
@@ -529,10 +529,10 @@ class CreditService:
         activity_type: str,
         cost: int,
         *,
-        description: Optional[str] = None,
-        reference_id: Optional[int] = None,
-        reference_type: Optional[str] = None,
-        idempotency_key: Optional[str] = None,
+        description: str | None = None,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        idempotency_key: str | None = None,
     ) -> None:
         """Spend credits for work that has already succeeded, or report and re-raise.
 
@@ -580,9 +580,9 @@ class CreditService:
         cost: int,
         *,
         description: str,
-        reference_id: Optional[int] = None,
-        reference_type: Optional[str] = None,
-        idempotency_key: Optional[str] = None,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Iterator[CreditTransaction]:
         """Charge *before* the work and refund automatically if the work raises.
 
@@ -764,7 +764,7 @@ class CreditService:
 
         return transaction
     
-    def get_account_summary(self, applicant_id: int) -> Dict:
+    def get_account_summary(self, applicant_id: int) -> dict:
         """
         Get complete account summary for dashboard display.
 
@@ -821,9 +821,9 @@ class CreditService:
         transaction_type: str,
         amount: int,
         activity_type: str,
-        reference_id: Optional[int] = None,
-        reference_type: Optional[str] = None,
-        description: Optional[str] = None
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        description: str | None = None
     ) -> CreditTransaction:
         """
         Record a credit transaction (after credits already deducted).
@@ -858,9 +858,9 @@ class CreditService:
         credits: int,
         reason: str,
         *,
-        activity_type: Optional[str] = None,
-        reference_id: Optional[int] = None,
-        reference_type: Optional[str] = None,
+        activity_type: str | None = None,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
     ) -> CreditTransaction:
         """
         Refund credits to user (e.g., if operation fails).

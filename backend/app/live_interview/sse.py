@@ -17,14 +17,15 @@ import json
 import logging
 import queue
 import threading
-from typing import Any, AsyncGenerator, Dict, Iterator
+from typing import Any
+from collections.abc import AsyncGenerator, Iterator
 
 from ..config import LIVE_INTERVIEW_CONFIG
 
 logger = logging.getLogger(__name__)
 
 
-def sse_event(name: str, data: Dict[str, Any]) -> str:
+def sse_event(name: str, data: dict[str, Any]) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
 

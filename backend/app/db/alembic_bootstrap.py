@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 from alembic import command
 from alembic.config import Config
@@ -50,7 +49,7 @@ def alembic_config() -> Config:
     return config
 
 
-def _current_revision(engine) -> Optional[str]:
+def _current_revision(engine) -> str | None:
     """The single version row, or None when the database predates Alembic."""
     if not inspect(engine).has_table("alembic_version"):
         return None

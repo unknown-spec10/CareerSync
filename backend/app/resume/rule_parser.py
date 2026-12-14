@@ -36,7 +36,6 @@ Public API (mirrors ResumeParserService result shape):
 import json
 import logging
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 from ..config import (
     MAX_TEXT_RESUME_CHARS,
@@ -87,7 +86,7 @@ TEXT_TOO_LARGE_FLAG = "text_resume_too_large"
 _TEXT_READ_SUFFIXES = {".txt", ".doc"}
 
 
-def _basename(storage_path: object) -> Optional[str]:
+def _basename(storage_path: object) -> str | None:
     """File name from a storage path or GCS key, in either separator style."""
     if not isinstance(storage_path, str) or not storage_path.strip():
         return None
@@ -120,7 +119,7 @@ class RuleBasedParserService:
 
     # ── in-engine input guard ─────────────────────────────────
     @staticmethod
-    def _oversized_text_chars(resume_path: str) -> Optional[int]:
+    def _oversized_text_chars(resume_path: str) -> int | None:
         """Decoded character count over the cap, or None for a safe/PDF input."""
         if Path(resume_path).suffix.lower() not in _TEXT_READ_SUFFIXES:
             return None
@@ -185,7 +184,7 @@ class RuleBasedParserService:
         result["flags"].extend(ingested.flags)
 
         raw_text = ingested.raw_text
-        ocr_conf: Optional[float] = None
+        ocr_conf: float | None = None
 
         # Stage 2: OCR leg for scanned pages (offline RapidOCR/Tesseract).
         if self._needs_ocr(ingested):
@@ -262,7 +261,7 @@ class RuleBasedParserService:
         return result
 
     # ── helpers ───────────────────────────────────────────────
-    def _find_resume_file(self, p: Path) -> Optional[str]:
+    def _find_resume_file(self, p: Path) -> str | None:
         """The resume this parse must read, or ``None`` when the directory has none.
 
         ``uploads.store_upload`` writes ``metadata.json`` next to the files and names
@@ -279,7 +278,7 @@ class RuleBasedParserService:
             return pointed
         return self._newest_parseable(p)
 
-    def _pointed_resume(self, p: Path) -> Optional[str]:
+    def _pointed_resume(self, p: Path) -> str | None:
         """The parseable file ``metadata.json`` points at, if it is still there."""
         meta_path = p / METADATA_FILE_NAME
         if not meta_path.is_file():
@@ -297,9 +296,9 @@ class RuleBasedParserService:
             return str(candidate)
         return None
 
-    def _newest_parseable(self, p: Path) -> Optional[str]:
+    def _newest_parseable(self, p: Path) -> str | None:
         """Legacy fallback: the newest parseable, non-auxiliary file, ties by name."""
-        candidates: List[Tuple[float, str, Path]] = []
+        candidates: list[tuple[float, str, Path]] = []
         for entry in p.iterdir():
             if entry.suffix.lower() not in PARSEABLE_SUFFIXES:
                 continue

@@ -15,7 +15,6 @@ from ..db import (
 )
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
-from typing import Optional
 from ..config import settings
 from ..auth import (
     get_current_user,
@@ -149,7 +148,7 @@ async def get_student_profile(
 
 @router.get("/api/student/resume/scorecard")
 async def get_student_resume_scorecard(
-    job_id: Optional[int] = None,
+    job_id: int | None = None,
     current_user = Depends(require_role("student")),
     db: Session = Depends(get_db)
 ):
@@ -212,7 +211,7 @@ async def mint_resume_preview_token(
 @router.get("/api/student/resume/preview")
 async def preview_resume(
     request: Request,
-    token: Optional[str] = Query(None),
+    token: str | None = Query(None),
     download: bool = Query(False),
     current_user = Depends(get_current_user_allow_preview),
     db: Session = Depends(get_db)

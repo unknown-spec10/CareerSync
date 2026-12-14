@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+from collections.abc import Callable
 
 import requests
 
@@ -67,9 +68,9 @@ def _request_page(
     url: str,
     query: str,
     timeout: float,
-    headers: Dict[str, str],
+    headers: dict[str, str],
     page: int,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """POST one page and validate its envelope, without logging request/response data."""
     try:
         response = session.post(url, json={"query": query}, headers=headers, timeout=timeout)
@@ -103,7 +104,7 @@ def _request_page(
     return data["problemsetQuestionListV2"]
 
 
-def _validate_question(raw: Any, page: int) -> Dict[str, Any]:
+def _validate_question(raw: Any, page: int) -> dict[str, Any]:
     """Normalise one question row; raise on a malformed row rather than dropping it silently."""
     if not isinstance(raw, dict):
         raise LeetCodeResponseError(f"LeetCode page {page} contains a non-object question")
@@ -131,7 +132,7 @@ def _validate_question(raw: Any, page: int) -> Dict[str, Any]:
         raise LeetCodeResponseError(
             f"LeetCode page {page} contains non-list topicTags for {slug}"
         )
-    tags: List[Dict[str, str]] = []
+    tags: list[dict[str, str]] = []
     for tag in raw_tags:
         if not isinstance(tag, dict):
             raise LeetCodeResponseError(
@@ -157,14 +158,14 @@ def _validate_question(raw: Any, page: int) -> Dict[str, Any]:
 
 def fetch_problem_list(
     *,
-    url: Optional[str] = None,
-    timeout: Optional[float] = None,
-    user_agent: Optional[str] = None,
+    url: str | None = None,
+    timeout: float | None = None,
+    user_agent: str | None = None,
     page_size: int = PAGE_SIZE,
     max_pages: int = MAX_PAGES,
-    page_delay: Optional[float] = None,
-    session_factory: Optional[Callable[[], Any]] = None,
-) -> List[Dict[str, Any]]:
+    page_delay: float | None = None,
+    session_factory: Callable[[], Any] | None = None,
+) -> list[dict[str, Any]]:
     """Fetch every page of the public problem list.
 
     Pagination follows ``hasMore`` (and stops at ``totalLength``) with a small polite
@@ -189,8 +190,8 @@ def fetch_problem_list(
     factory: Callable[[], Any] = session_factory or requests.Session
     session = factory()
 
-    total: Optional[int] = None
-    problems: List[Dict[str, Any]] = []
+    total: int | None = None
+    problems: list[dict[str, Any]] = []
     seen: set[str] = set()
     skip = 0
     try:

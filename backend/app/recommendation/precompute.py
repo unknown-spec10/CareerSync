@@ -8,7 +8,6 @@ are cache hits with zero network calls. Every helper is best-effort and
 never raises — the pipeline degrades to TF-IDF fallback on any failure.
 """
 import logging
-from typing import Dict
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -55,12 +54,12 @@ def _prune_non_variant_rows(applicant: Applicant, db: Session) -> None:
         db.rollback()
 
 
-def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> Dict[str, str]:
+def ensure_applicant_embeddings(applicant: Applicant, db: Session) -> dict[str, str]:
     """Embed the applicant once (skills + document variants) at parse time."""
     from .embedder import Embedder
     from .scorers.document_scorer import DocumentScorer
 
-    status: Dict[str, str] = {"skills": "skipped", "document": "skipped"}
+    status: dict[str, str] = {"skills": "skipped", "document": "skipped"}
     try:
         _prune_non_variant_rows(applicant, db)
         names = profile_view.skills(applicant)
@@ -116,11 +115,11 @@ def _job_document_payload(job: Job) -> str:
     return payload
 
 
-def ensure_job_embeddings(job: Job, db: Session) -> Dict[str, str]:
+def ensure_job_embeddings(job: Job, db: Session) -> dict[str, str]:
     """Embed the job once (skills + document payloads) at posting time."""
     from .embedder import Embedder
 
-    status: Dict[str, str] = {"skills": "skipped", "document": "skipped"}
+    status: dict[str, str] = {"skills": "skipped", "document": "skipped"}
     try:
         embedder = Embedder(db)
         try:

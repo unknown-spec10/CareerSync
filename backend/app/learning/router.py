@@ -7,7 +7,6 @@ keeps its original interview-prefixed path so the frontend API contract
 (``SkillGapModal``) is unchanged.
 """
 import logging
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session as DBSession
@@ -158,7 +157,7 @@ def get_learning_path_by_session(
     return {"path_id": path.id}
 
 
-@router.get("/applicant/{applicant_id}", response_model=List[LearningPathSummary])
+@router.get("/applicant/{applicant_id}", response_model=list[LearningPathSummary])
 def get_learning_paths_by_applicant(
     applicant_id: int,
     skip: int = Query(0, ge=0),

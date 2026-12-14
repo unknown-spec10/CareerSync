@@ -10,7 +10,6 @@ producer-stop wait.
 """
 import logging
 import re
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse

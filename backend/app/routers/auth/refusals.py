@@ -16,7 +16,8 @@ Shared by ``routers/auth/session.py`` (password login) and ``routers/auth/oauth.
 """
 from __future__ import annotations
 
-from typing import Awaitable, Callable, NoReturn
+from typing import NoReturn
+from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response

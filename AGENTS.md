@@ -51,6 +51,7 @@ cd backend
 pip install -r requirements-dev.txt
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
+ruff check app
 pytest tests/ -q --ignore=tests/test_api.py
 
 cd frontend; npm test
@@ -125,8 +126,8 @@ Write the simplest code that solves the problem cleanly. Before writing new help
 - **Keep scope tight:** Leave files you touch cleaner than you found them, without sneaking in unrelated refactors outside the current task.
 
 ```python
+from collections.abc import Sequence
 import json
-from typing import Optional, List, Dict
 
 from ..routers.deps import get_db
 from ..config import settings

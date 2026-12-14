@@ -6,7 +6,7 @@ pipeline (scikit-learn, onnxruntime) into a cold start. The pipeline itself
 stays behind `app.recommendation.service`, imported when a handler generates
 rows.
 """
-from typing import Any, Dict, List
+from typing import Any
 
 from ..config import settings
 
@@ -32,11 +32,11 @@ def present_top_n(purpose: str) -> int:
 
 
 def split_present(
-    items: List[Dict[str, Any]],
+    items: list[dict[str, Any]],
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Split shaped entries into `recommended` + paged `more_matches`."""
     top_n = present_top_n(purpose)
     try:

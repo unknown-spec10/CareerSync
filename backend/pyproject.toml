@@ -1,0 +1,6 @@
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["app/live_interview/bank/**"]
+
+[tool.ruff.lint]
+select = ["UP006", "UP007", "UP035", "UP045"]

@@ -12,7 +12,7 @@ the parsed record still commits while the failure is logged at warning level.
 from __future__ import annotations
 
 import logging
-from typing import Dict, Iterable
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -44,7 +44,7 @@ def record_unrecognized(
     empty or the write fails). The caller owns the outer transaction; the savepoint
     protects only the queue rows.
     """
-    raw_by_key: Dict[str, str] = {}
+    raw_by_key: dict[str, str] = {}
     for skill in skills or ():
         key = normalize_skill(skill)
         if key:

@@ -16,7 +16,6 @@ bucket migration can never break an existing row.
 
 import mimetypes
 from pathlib import Path
-from typing import Optional
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Response
@@ -152,7 +151,7 @@ def get_avatar(
             },
         )
 
-    data: Optional[bytes] = None
+    data: bytes | None = None
     try:
         data = get_storage_client().read_bytes(key)
     except Exception:

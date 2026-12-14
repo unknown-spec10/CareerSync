@@ -11,7 +11,7 @@ status transitions; this module owns producing one validated payload:
 """
 import logging
 import time
-from typing import Any, Dict
+from typing import Any
 
 from sqlalchemy.orm import Session as DBSession
 
@@ -37,7 +37,7 @@ def execution_enabled() -> bool:
     return bool(settings.RUNNER_URL)
 
 
-def build_grading_context(db: DBSession, session: LiveSession, notepad: Notepad) -> Dict[str, Any]:
+def build_grading_context(db: DBSession, session: LiveSession, notepad: Notepad) -> dict[str, Any]:
     """Ground-truth counters the facts check compares claims against."""
     run_events = (
         db.query(LiveSessionEvent)

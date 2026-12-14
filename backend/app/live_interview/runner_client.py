@@ -6,7 +6,7 @@ Cloud Run ``--sandbox-launcher`` executor — routes never learn the runner's
 address, transport, or auth beyond this module. With ``RUNNER_URL`` unset
 the routes answer 503 before ever calling here.
 """
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import httpx
 
@@ -21,9 +21,9 @@ def run_code(
     language: str,
     code: str,
     test_harness: str,
-    timeout_ms: Optional[int] = None,
-    expected_case_ids: Optional[List[str]] = None,
-) -> Dict[str, Any]:
+    timeout_ms: int | None = None,
+    expected_case_ids: list[str] | None = None,
+) -> dict[str, Any]:
     """Run candidate code + harness on the runner; never trusts its totals
     beyond the per-case booleans the runner itself validated."""
     headers = (

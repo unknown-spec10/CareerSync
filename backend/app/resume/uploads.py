@@ -37,7 +37,8 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable, Iterable
 from uuid import uuid4
 
 from fastapi import BackgroundTasks, UploadFile
@@ -100,10 +101,10 @@ class StoredUpload:
     """
 
     applicant: Applicant
-    upload: Optional[Upload]
+    upload: Upload | None
     resume_hash: str
     duplicate: bool
-    parse_task_id: Optional[str] = None
+    parse_task_id: str | None = None
 
 
 def _applicant_dir(applicant_id: str, data_root: Path) -> str:
@@ -155,7 +156,7 @@ def _delete_objects(
     storage_client: FileStorage,
     paths: Iterable[str],
     *,
-    keep: Optional[str] = None,
+    keep: str | None = None,
 ) -> None:
     """Best-effort deletion of superseded/abandoned objects.
 
@@ -175,7 +176,7 @@ def _delete_objects(
 
 def _snapshot_objects(
     storage_client: FileStorage, paths: Iterable[str],
-) -> Dict[str, Optional[bytes]]:
+) -> dict[str, bytes | None]:
     """Capture the current bytes at each path before an upload overwrites them.
 
     A same-filename re-upload writes the shared key ``resumes/{applicant}/<name>``
@@ -189,7 +190,7 @@ def _snapshot_objects(
     read_bytes = getattr(storage_client, "read_bytes", None)
     if read_bytes is None:
         return {}
-    snapshot: Dict[str, Optional[bytes]] = {}
+    snapshot: dict[str, bytes | None] = {}
     for path in dict.fromkeys(p for p in paths if p):
         try:
             snapshot[path] = read_bytes(path)
@@ -201,7 +202,7 @@ def _snapshot_objects(
 
 def _restore_objects(
     storage_client: FileStorage,
-    snapshot: Dict[str, Optional[bytes]],
+    snapshot: dict[str, bytes | None],
     fallback_paths: Iterable[str] = (),
 ) -> None:
     """Undo a failed upload's storage writes: restore prior bytes where an
@@ -231,11 +232,11 @@ class _StoredFiles:
     resume_hash: str
     # Marksheets written beside the resume; used for compensation if the DB write
     # fails after the bytes landed in object storage.
-    extra_paths: Tuple[str, ...] = ()
+    extra_paths: tuple[str, ...] = ()
     # Prior bytes at the resume/metadata/marksheet paths, captured before this
     # upload overwrote them; compensation restores them so a failed re-upload
     # cannot strand the previous row pointing at a deleted object.
-    prior_objects: Dict[str, Optional[bytes]] = field(default_factory=dict)
+    prior_objects: dict[str, bytes | None] = field(default_factory=dict)
 
 
 async def store_upload(
@@ -244,11 +245,11 @@ async def store_upload(
     user_id: int,
     resume: UploadFile,
     data_root: Path,
-    marksheets: Optional[List[UploadFile]] = None,
-    jee_rank: Optional[int] = None,
-    location: Optional[str] = None,
-    preferences: Optional[str] = None,
-    background_tasks: Optional[BackgroundTasks] = None,
+    marksheets: list[UploadFile] | None = None,
+    jee_rank: int | None = None,
+    location: str | None = None,
+    preferences: str | None = None,
+    background_tasks: BackgroundTasks | None = None,
 ) -> StoredUpload:
     """Persist one resume upload and dispatch its parse (orchestration only).
 
@@ -334,15 +335,15 @@ def _hash_and_store(
 async def _store_files(
     *,
     resume: UploadFile,
-    marksheets: Optional[List[UploadFile]],
+    marksheets: list[UploadFile] | None,
     applicant_id: str,
     data_root: Path,
-    jee_rank: Optional[int],
-    location: Optional[str],
-    preferences: Optional[str],
+    jee_rank: int | None,
+    location: str | None,
+    preferences: str | None,
     storage_client: FileStorage,
-    resolve_duplicate: Callable[[str], Optional[StoredUpload]],
-) -> Tuple[_StoredFiles, Optional[StoredUpload]]:
+    resolve_duplicate: Callable[[str], StoredUpload | None],
+) -> tuple[_StoredFiles, StoredUpload | None]:
     """Write the resume, then — unless it is a duplicate — the marksheets and metadata.
 
     ``resolve_duplicate`` is asked with the stored hash after the resume write and
@@ -390,7 +391,7 @@ async def _store_files(
     if duplicate is not None:
         return stored, duplicate
 
-    marks_paths: List[str] = []
+    marks_paths: list[str] = []
     try:
         marks_paths = await _store_marksheets(marksheets, applicant_id, data_root, storage_client)
         _store_metadata(
@@ -428,10 +429,10 @@ async def _store_files(
 def _resolve_duplicate(
     *,
     db: Session,
-    applicant: Optional[Applicant],
+    applicant: Applicant | None,
     applicant_id: str,
     resume_hash: str,
-) -> Optional[StoredUpload]:
+) -> StoredUpload | None:
     """Apply this applicant's duplicate policy to a freshly written hash.
 
     Duplicate detection is scoped to the applicant: another account uploading identical
@@ -466,7 +467,7 @@ def _resolve_duplicate(
     return None
 
 
-def _location_fields(location: Any) -> Tuple[Optional[str], Optional[str]]:
+def _location_fields(location: Any) -> tuple[str | None, str | None]:
     """Split ``"City, State"`` into its two parts, touching no database.
 
     Only the first two comma-separated parts are kept — the upload form asks for a
@@ -505,8 +506,8 @@ def _preferred_locations(preferences: Any) -> Any:
 
 
 def _contact_fields(
-    location: Optional[str] = None, preferences: Optional[str] = None
-) -> Dict[str, Any]:
+    location: str | None = None, preferences: str | None = None
+) -> dict[str, Any]:
     """The applicant contact columns one upload can set, parsed but not written."""
     city, state = _location_fields(location)
     return {
@@ -521,8 +522,8 @@ def _write_applicant(
     db: Session,
     user_id: int,
     applicant_id: str,
-    existing_applicant: Optional[Applicant],
-    contact: Dict[str, Any],
+    existing_applicant: Applicant | None,
+    contact: dict[str, Any],
 ) -> Applicant:
     """Apply the contact columns to the applicant row (creating it) and flush for its id."""
     if existing_applicant is not None:
@@ -550,9 +551,9 @@ def _upsert_upload_row(
     applicant: Applicant,
     files: _StoredFiles,
     replace_existing: bool,
-) -> Tuple[Upload, List[str]]:
+) -> tuple[Upload, list[str]]:
     """Write the resume row and return the storage keys it supersedes."""
-    superseded: List[str] = []
+    superseded: list[str] = []
     if replace_existing:
         # The per-applicant unique index is on (applicant_id, file_hash), so a
         # re-upload with different bytes would otherwise accumulate rows that the
@@ -591,11 +592,11 @@ def _upsert_applicant(
     db: Session,
     user_id: int,
     applicant_id: str,
-    existing_applicant: Optional[Applicant],
+    existing_applicant: Applicant | None,
     files: _StoredFiles,
-    location: Optional[str],
-    preferences: Optional[str],
-) -> Tuple[Applicant, Upload, List[str]]:
+    location: str | None,
+    preferences: str | None,
+) -> tuple[Applicant, Upload, list[str]]:
     """Write the applicant and resume rows in order, bootstrap credits, then commit.
 
     One transaction: a failure rolls it all back and reports the historical 500 —
@@ -657,8 +658,8 @@ def _dispatch_parse(
     *,
     applicant_id: str,
     data_root: Path,
-    background_tasks: Optional[BackgroundTasks],
-) -> Optional[str]:
+    background_tasks: BackgroundTasks | None,
+) -> str | None:
     """Queue the parse when async parsing is enabled; a dispatch failure is not fatal."""
     if not settings.ASYNC_PARSE_ENABLED:
         return None
@@ -680,9 +681,9 @@ def _dispatch_parse(
 
 def _prior_upload(
     db: Session,
-    applicant: Optional[Applicant],
+    applicant: Applicant | None,
     resume_hash: str,
-) -> Tuple[Optional[Upload], Optional[LLMParsedRecord]]:
+) -> tuple[Upload | None, LLMParsedRecord | None]:
     """This applicant's own prior upload of these bytes, plus their parsed record.
 
     The one detection query: scoped to the applicant, never global. The caller
@@ -711,17 +712,17 @@ def _prior_upload(
 
 
 async def _store_marksheets(
-    marksheets: Optional[List[UploadFile]],
+    marksheets: list[UploadFile] | None,
     applicant_id: str,
     data_root: Path,
     storage_client: FileStorage,
-) -> List[str]:
+) -> list[str]:
     """Write every marksheet and return their storage paths."""
-    marks_paths: List[str] = []
+    marks_paths: list[str] = []
     if not marksheets:
         return marks_paths
 
-    snapshots: Dict[str, Optional[bytes]] = {}
+    snapshots: dict[str, bytes | None] = {}
     try:
         for ms in marksheets:
             ms_name = sanitize_filename(ms.filename or "marksheet_upload")
@@ -755,10 +756,10 @@ def _store_metadata(
     applicant_id: str,
     resume_storage_path: str,
     resume_hash: str,
-    marks_paths: List[str],
-    jee_rank: Optional[int],
-    location: Optional[str],
-    preferences: Optional[str],
+    marks_paths: list[str],
+    jee_rank: int | None,
+    location: str | None,
+    preferences: str | None,
     storage_client: FileStorage,
 ) -> None:
     """Store the minimal metadata JSON next to the files."""
@@ -784,7 +785,7 @@ def _store_metadata(
 
 def persist_parse_result(
     applicant: Applicant,
-    parsed_result: Dict[str, Any],
+    parsed_result: dict[str, Any],
     db: Session,
 ) -> None:
     """Persist one completed parse: contact fields, the parsed record, the review flag.

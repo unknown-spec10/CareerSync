@@ -18,7 +18,6 @@ This module imports neither ``ranking`` nor ``reranking``, which keeps the
 dependency graph one-directional: stages -> persistence.
 """
 import logging
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -99,6 +98,6 @@ def retry_null_explanations(applicant_id: int, db: Session, limit: int = 10) -> 
         db.rollback()
 
 
-def fetch_interview_score(db: Session, applicant_id: int) -> Optional[float]:
+def fetch_interview_score(db: Session, applicant_id: int) -> float | None:
     """Latest completed live-interview score normalized to 0.0 - 1.0, or None."""
     return fetch_live_interview_score(db, applicant_id)

@@ -132,7 +132,7 @@ def _email_throttle_count(
     return _count_attempts(db, key, window_seconds)
 
 
-def _mask(val: Optional[str], keep: int = 4) -> str:
+def _mask(val: str | None, keep: int = 4) -> str:
     if not val:
         return "<unset>"
     try:
@@ -289,7 +289,7 @@ def rate_limit(
     max_requests: int = 5,
     window: int = 60,
     *,
-    key: Optional[str] = None,
+    key: str | None = None,
 ) -> bool:
     """Per-identity, per-path soft throttle.
 

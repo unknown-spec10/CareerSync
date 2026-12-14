@@ -8,7 +8,6 @@ Grading runs inline inside GET /debrief polls — no post-response tasks.
 """
 import logging
 import re
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -121,7 +120,7 @@ def _resolve_job_role(job: Job) -> dict:
     }
 
 
-def _catalog_role(title: str) -> Optional[dict]:
+def _catalog_role(title: str) -> dict | None:
     """Exact catalog hit (case-insensitive); free text keeps its own title."""
     for name, spec in ROLE_CATALOG.items():
         if name.lower() == str(title or "").strip().lower():
@@ -136,7 +135,7 @@ def _catalog_role(title: str) -> Optional[dict]:
     return None
 
 
-def _manual_role(role_title: object, role_skills: object = None) -> Optional[dict]:
+def _manual_role(role_title: object, role_skills: object = None) -> dict | None:
     title = _clean_role_text(role_title)
     if not title:
         return None
@@ -154,7 +153,7 @@ def _manual_role(role_title: object, role_skills: object = None) -> Optional[dic
     }
 
 
-def _resume_role(applicant) -> Optional[dict]:
+def _resume_role(applicant) -> dict | None:
     """The resume's target role as a role context, or None.
 
     Only the displayed/ranked role: whether the *suggested problem* is in the
@@ -186,7 +185,7 @@ def _resume_role(applicant) -> Optional[dict]:
         return None
 
 
-def _role_out(role: Optional[dict]) -> Optional[RoleOut]:
+def _role_out(role: dict | None) -> RoleOut | None:
     if not role:
         return None
     return RoleOut(
@@ -198,7 +197,7 @@ def _role_out(role: Optional[dict]) -> Optional[RoleOut]:
     )
 
 
-def _session_role(session: LiveSession) -> Optional[RoleOut]:
+def _session_role(session: LiveSession) -> RoleOut | None:
     ctx = session.role_context or {}
     if not ctx and not session.role_title:
         return None
@@ -249,7 +248,7 @@ def _created_response(
     )
 
 
-def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
+def _suggested_slug(applicant, db: DBSession) -> str | None:
     """Soft lobby hint from the parsed resume (Decision 5): a suggestion,
     never a gate — and never a mislevelled one. The matched problem must
     sit inside the caller's experience band (the same junior/mid/senior
@@ -281,9 +280,9 @@ def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
 def list_problems(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
-    job_id: Optional[int] = None,
-    role_title: Optional[str] = None,
-    role_skills: Optional[str] = None,
+    job_id: int | None = None,
+    role_title: str | None = None,
+    role_skills: str | None = None,
 ):
     """Bank + role ranking for the role-first lobby.
 
@@ -771,7 +770,7 @@ def end_session(
     return result
 
 
-def _error_attempts(row: Optional[LiveDebrief]) -> int:
+def _error_attempts(row: LiveDebrief | None) -> int:
     if row is None:
         return 0
     try:
@@ -876,7 +875,7 @@ def retry_evaluation(
     return {"session_id": session.id, "status": session.status}
 
 
-def _latest_scored_session(db: DBSession, applicant_id: int) -> Optional[LiveSession]:
+def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:
     return (
         db.query(LiveSession)
         .filter(

@@ -2,7 +2,6 @@ import requests
 import json
 import re
 import hashlib
-from typing import List, Dict
 from pathlib import Path
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,7 +21,7 @@ class SkillTaxonomyBuilder:
         self.cache = {}
         self.cache_ttl = timedelta(days=30)
     
-    def search_skill_relevance(self, skill: str) -> Dict:
+    def search_skill_relevance(self, skill: str) -> dict:
         """Search Google for skill to determine market relevance and category."""
         if not self.api_key or not self.search_engine_id:
             return {"relevance_score": 0, "category": "uncategorized", "related": []}
@@ -85,7 +84,7 @@ class SkillTaxonomyBuilder:
             logger.error(f"Search error for '{skill}': {e}")
             return {"relevance_score": 0, "category": "uncategorized", "related": []}
     
-    def _extract_category(self, skill: str, snippets: List[str]) -> str:
+    def _extract_category(self, skill: str, snippets: list[str]) -> str:
         """Extract skill category from search snippets."""
         text = " ".join(snippets).lower()
         
@@ -107,7 +106,7 @@ class SkillTaxonomyBuilder:
         
         return "other"
     
-    def _extract_related_skills(self, snippets: List[str]) -> List[str]:
+    def _extract_related_skills(self, snippets: list[str]) -> list[str]:
         """Extract related skills mentioned in snippets."""
         text = " ".join(snippets)
         
@@ -127,7 +126,7 @@ class SkillTaxonomyBuilder:
         
         return list(related)
     
-    def build_taxonomy_for_skills(self, skills: List[str]) -> Dict[str, Dict]:
+    def build_taxonomy_for_skills(self, skills: list[str]) -> dict[str, dict]:
         """Build taxonomy for a list of extracted skills."""
         print(f"\n=== Building Skill Taxonomy ===")
         print(f"Processing {len(skills)} skills...\n")
@@ -172,7 +171,7 @@ class SkillTaxonomyBuilder:
         else:
             return "very_low"
     
-    def save_taxonomy(self, taxonomy: Dict, output_path: str):
+    def save_taxonomy(self, taxonomy: dict, output_path: str):
         """Save taxonomy to JSON file."""
         # Create simple mapping for skill mapper
         simple_mapping = {
@@ -193,7 +192,7 @@ class SkillTaxonomyBuilder:
         print(f"\n✓ Taxonomy saved to: {output_path}")
         print(f"✓ Metadata saved to: {meta_path}")
 
-    def append_new_skills(self, new_skills: List[str], mapping_path: str, metadata_path: str) -> Dict[str, Dict]:
+    def append_new_skills(self, new_skills: list[str], mapping_path: str, metadata_path: str) -> dict[str, dict]:
         """Append new skills to existing taxonomy files incrementally.
 
         - Loads existing simple mapping and metadata JSONs if they exist
@@ -206,8 +205,8 @@ class SkillTaxonomyBuilder:
         mapping_file = Path(mapping_path)
         meta_file = Path(metadata_path)
 
-        existing_map: Dict[str, str] = {}
-        existing_meta: Dict[str, Dict] = {}
+        existing_map: dict[str, str] = {}
+        existing_meta: dict[str, dict] = {}
 
         if mapping_file.exists():
             with open(mapping_file, 'r') as f:
@@ -230,7 +229,7 @@ class SkillTaxonomyBuilder:
         for sid in existing_map.values():
             max_id_num = max(max_id_num, _extract_num(sid))
 
-        added: Dict[str, Dict] = {}
+        added: dict[str, dict] = {}
         skills_to_process = [s for s in new_skills if s.lower().strip() not in existing_keys]
         
         if not skills_to_process:
@@ -286,7 +285,7 @@ class SkillTaxonomyBuilder:
 
         return added
     
-    def update_taxonomy_from_resume(self, resume_text: str, existing_taxonomy_path: str | None = None) -> Dict:
+    def update_taxonomy_from_resume(self, resume_text: str, existing_taxonomy_path: str | None = None) -> dict:
         """Extract skills from resume and build/update taxonomy."""
         # Simple skill extraction (can be enhanced with NER)
         potential_skills = self._extract_potential_skills(resume_text)
@@ -314,7 +313,7 @@ class SkillTaxonomyBuilder:
         
         return merged
     
-    def _extract_potential_skills(self, text: str) -> List[str]:
+    def _extract_potential_skills(self, text: str) -> list[str]:
         """Extract potential technical skills from resume text."""
         # Common technical skills patterns
         patterns = [

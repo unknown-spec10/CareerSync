@@ -23,7 +23,7 @@ coding) one ``CASE_IDS`` entry. No schema change, no route change.
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from ..db.live_interview import DEFAULT_DURATION_SEC
 
@@ -326,7 +326,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 ROLE_SKILLS_KEY = "skills"
 
 
-def role_skills(role: Optional[dict]) -> list[str]:
+def role_skills(role: dict | None) -> list[str]:
     """The staged skill tags of a role context (job, resume or manual)."""
     if not role:
         return []
@@ -388,7 +388,7 @@ def infer_families(role_title: str, skills: Sequence[str] = ()) -> list[str]:
     return found
 
 
-def _role_view(role: Optional[dict]) -> tuple[set[str], set[str]]:
+def _role_view(role: dict | None) -> tuple[set[str], set[str]]:
     """(families, skill tokens) for a role context or a bare role title."""
     if not role:
         return set(), set()
@@ -425,7 +425,7 @@ def _humanize(skill: str) -> str:
     return _DISPLAY_NAMES.get(text, text.replace("-", " "))
 
 
-def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[dict]:
+def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
     """Rank bank items against a role, best first, with honest reasons.
 
     Score = 2 for a family match + 2 per matched skill (at most three skills
@@ -483,7 +483,7 @@ def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[d
     return ranked
 
 
-def recommended_mode(role: Optional[dict]) -> str:
+def recommended_mode(role: dict | None) -> str:
     """The mode the lobby should preselect for a role.
 
     A role that maps to no engineering family (a product, design or analyst
@@ -495,7 +495,7 @@ def recommended_mode(role: Optional[dict]) -> str:
     return CODING if families & engineering else DISCUSSION
 
 
-def match_problem_slug(haystack: str) -> Optional[str]:
+def match_problem_slug(haystack: str) -> str | None:
     """Coding problem suggested by a free-text description, or None.
 
     Thin wrapper over :func:`rank_problems` kept for the resume/role hint: the
@@ -509,7 +509,7 @@ def match_problem_slug(haystack: str) -> Optional[str]:
     return best_problem_for_role({"title": haystack, "skills": [haystack]}, mode=CODING)
 
 
-def best_problem_for_role(role: Optional[dict], *, mode: str = CODING) -> Optional[str]:
+def best_problem_for_role(role: dict | None, *, mode: str = CODING) -> str | None:
     """Top ranked slug for a role, or None when no *skill* tag matched.
 
     Family-only matches are deliberately not a suggestion: "Data Analyst" with

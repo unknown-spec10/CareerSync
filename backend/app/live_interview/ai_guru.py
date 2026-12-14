@@ -9,7 +9,6 @@ persists nothing) when the provider is unavailable — never a fake profile.
 """
 import json
 import logging
-from typing import Optional
 
 from sqlalchemy.orm import Session as DBSession
 
@@ -91,7 +90,7 @@ def _evaluate_with_llm(
     current_profile_json: str,
     latest_session_data: str,
     past_sessions_summary: str,
-) -> Optional[dict]:
+) -> dict | None:
     prompt = AI_GURU_PROMPT.format(
         resume_context=resume_context,
         current_profile_json=current_profile_json,
@@ -118,8 +117,8 @@ def _evaluate_with_llm(
 
 
 def generate_live_ai_guru_profile(
-    applicant_id: int, db: DBSession, latest_session_id: Optional[str] = None
-) -> Optional[dict]:
+    applicant_id: int, db: DBSession, latest_session_id: str | None = None
+) -> dict | None:
     """Regenerate the cumulative profile from READY live sessions.
 
     Called at debrief finalize (best-effort: the caller logs and continues

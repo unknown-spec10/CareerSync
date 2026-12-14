@@ -6,7 +6,6 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
-from typing import Dict, Optional, Tuple
 import hashlib
 import hmac
 import logging
@@ -58,7 +57,7 @@ OAUTH_CALLBACK_FAILURE = "Authentication error. Please try signing in again."
 # Single-use OAuth exchange codes: {code: (user_id, expires_at_epoch, cookie_binding)}.
 # In-memory like the existing per-process rate limiter; entries are short-lived
 # (10 min) and single-use (popped on redeem), bounding replay exposure.
-_OAUTH_EXCHANGE_CODES: Dict[str, Tuple[int, float, str]] = {}
+_OAUTH_EXCHANGE_CODES: dict[str, tuple[int, float, str]] = {}
 
 
 def _oauth_hmac_key() -> bytes:
@@ -67,7 +66,7 @@ def _oauth_hmac_key() -> bytes:
     return _active_secret_key().encode("utf-8")
 
 
-def sign_oauth_state(role: str, nonce: Optional[str] = None) -> str:
+def sign_oauth_state(role: str, nonce: str | None = None) -> str:
     """Mint a timestamped HMAC-signed OAuth state token for `role`.
 
     Format: ``role:unix_ts:nonce:hex_hmac``. The role is server-derived on
@@ -82,7 +81,7 @@ def sign_oauth_state(role: str, nonce: Optional[str] = None) -> str:
     return f"{body}:{sig}"
 
 
-def _parse_oauth_state(state: str) -> Tuple[str, str]:
+def _parse_oauth_state(state: str) -> tuple[str, str]:
     """Verify a signed state token; return ``(role, nonce)`` or raise ValueError."""
     parts = (state or "").split(":")
     if len(parts) != 4:
@@ -119,7 +118,7 @@ def _oauth_state_refusal() -> JSONResponse:
 
 
 def _callback_redirect(
-    url: str, *, exchange_binding: Optional[str] = None
+    url: str, *, exchange_binding: str | None = None
 ) -> RedirectResponse:
     """Redirect from the callback, consuming the state cookie.
 
@@ -328,7 +327,7 @@ def _resolve_oauth_user(db, *, email, subject, name, role, provider):
 async def google_callback(
     request: Request,
     code: str = Query(...),
-    state: Optional[str] = Query(None),
+    state: str | None = Query(None),
     db: Session = Depends(get_db)
 ):
     """

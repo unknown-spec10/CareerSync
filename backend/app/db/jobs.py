@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any, Optional
 import datetime
 
 from sqlalchemy import (
@@ -17,12 +17,12 @@ class JobEmbedding(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, unique=True, index=True)
-    embedding_vector: Mapped[Optional[List[float]]] = _vector_column(LOCAL_EMBEDDING_DIM)  # vector(384) via pgvector
-    embedding_provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    source_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    embedding_vector: Mapped[list[float] | None] = _vector_column(LOCAL_EMBEDDING_DIM)  # vector(384) via pgvector
+    embedding_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     job: Mapped[Optional['Job']] = relationship('Job')
 
@@ -33,8 +33,8 @@ class JobEmbeddingsCache(Base):
 
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), primary_key=True)
     source_hash: Mapped[str] = mapped_column(String(64), primary_key=True, default="")
-    embedding: Mapped[Optional[List[float]]] = _vector_column(LOCAL_EMBEDDING_DIM)  # vector(384) via pgvector
-    computed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    embedding: Mapped[list[float] | None] = _vector_column(LOCAL_EMBEDDING_DIM)  # vector(384) via pgvector
+    computed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     job: Mapped[Optional['Job']] = relationship('Job')
 
@@ -49,30 +49,30 @@ class Job(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     employer_id: Mapped[int] = mapped_column(Integer, ForeignKey('employers.id', ondelete='CASCADE'), nullable=False, index=True)
-    title: Mapped[Optional[str]] = mapped_column(String(255))
-    description: Mapped[Optional[str]] = mapped_column(Text)
-    location_city: Mapped[Optional[str]] = mapped_column(String(100), index=True)
-    location_state: Mapped[Optional[str]] = mapped_column(String(100))
-    work_type: Mapped[Optional[str]] = mapped_column(Enum('remote', 'on-site', 'hybrid', name='work_type'))
-    min_experience_years: Mapped[Optional[float]] = mapped_column(Float, default=0)
-    min_cgpa: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    required_skills: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Array of {"name", "level"}
-    optional_skills: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
-    status: Mapped[Optional[str]] = mapped_column(Enum('pending', 'approved', 'rejected', 'expired', name='job_status'), default='pending', index=True)
-    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    reviewed_by: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    reviewed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-    expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    title: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    location_city: Mapped[str | None] = mapped_column(String(100), index=True)
+    location_state: Mapped[str | None] = mapped_column(String(100))
+    work_type: Mapped[str | None] = mapped_column(Enum('remote', 'on-site', 'hybrid', name='work_type'))
+    min_experience_years: Mapped[float | None] = mapped_column(Float, default=0)
+    min_cgpa: Mapped[float | None] = mapped_column(Float, nullable=True)
+    required_skills: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # Array of {"name", "level"}
+    optional_skills: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str | None] = mapped_column(Enum('pending', 'approved', 'rejected', 'expired', name='job_status'), default='pending', index=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    reviewed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    expires_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     employer: Mapped[Optional['Employer']] = relationship('Employer', back_populates='jobs')
     reviewer: Mapped[Optional['User']] = relationship('User', foreign_keys=[reviewed_by])
     meta: Mapped[Optional['JobMetadata']] = relationship('JobMetadata', back_populates='job', uselist=False, cascade='all, delete-orphan')
-    recommendations: Mapped[List['JobRecommendation']] = relationship('JobRecommendation', back_populates='job', cascade='all, delete-orphan')
-    applications: Mapped[List['JobApplication']] = relationship('JobApplication', back_populates='job', cascade='all, delete-orphan')
-    learning_paths: Mapped[List['LearningPath']] = relationship('LearningPath', back_populates='job', cascade='all, delete-orphan')
+    recommendations: Mapped[list['JobRecommendation']] = relationship('JobRecommendation', back_populates='job', cascade='all, delete-orphan')
+    applications: Mapped[list['JobApplication']] = relationship('JobApplication', back_populates='job', cascade='all, delete-orphan')
+    learning_paths: Mapped[list['LearningPath']] = relationship('LearningPath', back_populates='job', cascade='all, delete-orphan')
 
     __table_args__ = (
         # ``/api/jobs`` filters on status and orders by created_at. The single-column
@@ -88,9 +88,9 @@ class JobMetadata(Base):
     __tablename__ = 'job_metadata'
 
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), primary_key=True)
-    vector_store_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    tags: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # ["ml", "backend"]
-    popularity: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    vector_store_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tags: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # ["ml", "backend"]
+    popularity: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Relationships
     job: Mapped[Optional['Job']] = relationship('Job', back_populates='meta')
@@ -103,24 +103,24 @@ class JobRecommendation(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
-    score: Mapped[Optional[float]] = mapped_column(Float)
-    explain: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Structured explanation
+    score: Mapped[float | None] = mapped_column(Float)
+    explain: Mapped[Any | None] = mapped_column(JSON, nullable=True)  # Structured explanation
     # Tracking pipeline vocabulary (kept in step with the frontend applications board).
     # Legacy DBs only defined the first three values; widening is handled by migration 0002.
-    status: Mapped[Optional[str]] = mapped_column(
+    status: Mapped[str | None] = mapped_column(
         Enum('recommended', 'viewed', 'dismissed', 'applied', 'interviewing',
              'offered', 'accepted', 'rejected', 'withdrawn', name='job_rec_status'),
         default='recommended'
     )
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
-    score_breakdown: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
-    explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    computed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    engine_version: Mapped[Optional[str]] = mapped_column(String(10), default='v2')
-    is_saved: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
+    score_breakdown: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    computed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    engine_version: Mapped[str | None] = mapped_column(String(10), default='v2')
+    is_saved: Mapped[bool | None] = mapped_column(Boolean, default=False)
     is_fallback: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    fallback_source: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    fallback_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Relationships
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='job_recommendations')
@@ -146,7 +146,7 @@ class UserFeedback(Base):
     applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
     action_type: Mapped[str] = mapped_column(String(20), nullable=False)  # 'click', 'apply', 'dismiss', 'save'
-    timestamp: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    timestamp: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant')
     job: Mapped[Optional['Job']] = relationship('Job')
@@ -159,16 +159,16 @@ class JobApplication(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey('jobs.id', ondelete='CASCADE'), nullable=False, index=True)
-    cover_letter: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    status: Mapped[Optional[str]] = mapped_column(
+    cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str | None] = mapped_column(
         Enum('applied', 'under_review', 'shortlisted', 'interviewing', 'offered', 'accepted', 'rejected', 'withdrawn',
              name='job_app_status'),
         default='applied',
         index=True
     )
-    employer_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    applied_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    employer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    applied_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='job_applications')
@@ -192,12 +192,12 @@ class HumanReview(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False, index=True)
-    field: Mapped[Optional[str]] = mapped_column(String(128))
-    original_value: Mapped[Optional[str]] = mapped_column(Text)
-    corrected_value: Mapped[Optional[str]] = mapped_column(Text)
-    reviewer_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
+    field: Mapped[str | None] = mapped_column(String(128))
+    original_value: Mapped[str | None] = mapped_column(Text)
+    corrected_value: Mapped[str | None] = mapped_column(Text)
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
     applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='human_reviews')

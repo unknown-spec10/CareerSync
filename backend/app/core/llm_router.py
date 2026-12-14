@@ -3,7 +3,8 @@ import logging
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any
+from collections.abc import Callable, Iterator
 
 import requests
 
@@ -47,8 +48,8 @@ class AdapterClientError(Exception):
 
 def _empty_content_guard(
     model: str,
-    finish_reason: Optional[str],
-    usage: Optional[Dict[str, Any]],
+    finish_reason: str | None,
+    usage: dict[str, Any] | None,
     max_tokens: int,
 ) -> None:
     """Fail loudly when a 200 response was truncated before any content.
@@ -74,7 +75,7 @@ def _empty_content_guard(
     raise RuntimeError(message)
 
 
-def _mock_completion(messages: List[Dict[str, str]]) -> str:
+def _mock_completion(messages: list[dict[str, str]]) -> str:
     """Generate a basic mock response for development/test mode."""
     prompt_text = "".join([m.get("content", "") for m in messages]).lower()
     if "question" in prompt_text and "mcq" in prompt_text:
@@ -154,8 +155,8 @@ class OpenCodeAdapter:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
 
     def _headers(
-        self, extra_headers: Optional[Dict[str, str]] = None
-    ) -> Dict[str, str]:
+        self, extra_headers: dict[str, str] | None = None
+    ) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {settings.OPENCODE_API_KEY}",
             "Content-Type": "application/json",
@@ -171,14 +172,14 @@ class OpenCodeAdapter:
 
     def _body(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        body: Dict[str, Any] = {
+        response_format: dict[str, Any] | None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
@@ -203,14 +204,14 @@ class OpenCodeAdapter:
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
+        response_format: dict[str, Any] | None,
         timeout: int,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
@@ -246,14 +247,14 @@ class OpenCodeAdapter:
 
     def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
         timeout: int,
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> Iterator[str]:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
@@ -274,8 +275,8 @@ class OpenCodeAdapter:
         if r.status_code != 200:
             raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
         saw_content = False
-        finish_reason: Optional[str] = None
-        usage: Optional[Dict[str, Any]] = None
+        finish_reason: str | None = None
+        usage: dict[str, Any] | None = None
         for line in r.iter_lines():
             if not line:
                 continue
@@ -330,7 +331,7 @@ class LLMRouter:
     """
 
     def __init__(self) -> None:
-        self._adapters: Dict[str, Any] = {
+        self._adapters: dict[str, Any] = {
             "groq": GroqAdapter(),
             "opencode": OpenCodeAdapter(),
         }
@@ -345,7 +346,7 @@ class LLMRouter:
             raise ValueError(f"Unknown provider: {name}")
         return self._adapters[key]
 
-    def _slot(self, capability: str) -> Tuple[str, str]:
+    def _slot(self, capability: str) -> tuple[str, str]:
         if capability == "explanation":
             return (
                 settings.MODEL_EXPLAIN_PRIMARY_PROVIDER,
@@ -356,7 +357,7 @@ class LLMRouter:
             settings.MODEL_CHAT_PRIMARY_NAME,
         )
 
-    def _order_for_capability(self, capability: str) -> List[str]:
+    def _order_for_capability(self, capability: str) -> list[str]:
         cap = capability if capability in ("chat", "explanation") else "chat"
         primary, _ = self._slot(cap)
         name = (primary or "").lower()
@@ -375,7 +376,7 @@ class LLMRouter:
             return settings.OPENCODE_CHAT_MODEL
         raise ValueError(f"Unknown provider: {provider}")
 
-    def ordered_adapters(self, capability: str = "chat") -> List[Tuple[Any, str]]:
+    def ordered_adapters(self, capability: str = "chat") -> list[tuple[Any, str]]:
         """Adapter + resolved model for a capability (single provider)."""
         cap = capability if capability in ("chat", "explanation") else "chat"
         return [(self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)]
@@ -428,8 +429,8 @@ class LLMRouter:
     # -------------------------------------------------------------------------
 
     def _resolve_order(
-        self, provider: Optional[str], capability: str
-    ) -> Tuple[List[str], str]:
+        self, provider: str | None, capability: str
+    ) -> tuple[list[str], str]:
         """Return (single adapter name to try, capability slot for model resolution)."""
         if provider is None:
             cap = capability if capability in ("chat", "explanation") else "chat"
@@ -464,7 +465,7 @@ class LLMRouter:
         _consume_call_budget()
         return limiter
 
-    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> Tuple[Any, float]:
+    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> tuple[Any, float]:
         """The single shared outbound seam for chat, explanations and STT.
 
         ``operation`` performs exactly one adapter transport call. Returns the
@@ -485,17 +486,17 @@ class LLMRouter:
 
     def generate_chat_completion(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.1,
         max_tokens: int = 4096,
-        response_format: Optional[Dict[str, Any]] = None,
+        response_format: dict[str, Any] | None = None,
         timeout: int = 60,
         capability: str = "chat",
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
         """
         Generate chat completion via the single configured adapter.
 
@@ -525,7 +526,7 @@ class LLMRouter:
                 reasoning_effort=reasoning_effort,
             ),
         )
-        provenance: Dict[str, Any] = {
+        provenance: dict[str, Any] = {
             "provider": pname,
             "model": model,
             "fallback": False,
@@ -544,16 +545,16 @@ class LLMRouter:
 
     def generate_chat_completion_stream(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.5,
         max_tokens: int = 1024,
         timeout: int = 60,
         capability: str = "chat",
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ):
         """
         Stream chat completion via the single configured adapter.

@@ -31,7 +31,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from ..config import settings
 from .validators_numeric import SimpleNumericValidator
@@ -109,7 +109,7 @@ def _is_empty_bullet(line: str) -> bool:
         and bool(re.search(r"[•*·▪▫●○■□►»⋄│\uf0b7>|*\-+]", s))
 
 
-def _looks_like_entry_title(line: str, current: List[str]) -> bool:
+def _looks_like_entry_title(line: str, current: list[str]) -> bool:
     """True when a dateless, non-bullet line opens a new entry.
 
     Requires body content already present (a bullet line in `current`) so
@@ -130,7 +130,7 @@ def _looks_like_entry_title(line: str, current: List[str]) -> bool:
     return any(_BULLET_RE.match(l) for l in current)
 
 
-def _split_entries(block: str) -> List[List[str]]:
+def _split_entries(block: str) -> list[list[str]]:
     """
     Split a section block into entries (lists of lines). A line starts a new
     entry when it carries a date token plus other text, unless it is a
@@ -151,8 +151,8 @@ def _split_entries(block: str) -> List[List[str]]:
       the bullet-presence requirement keeps header pairs
       ("B.E. ...", "University of ...") and plain sentence bodies together.
     """
-    entries: List[List[str]] = []
-    current: List[str] = []
+    entries: list[list[str]] = []
+    current: list[str] = []
     pending_boundary = False
 
     def flush():
@@ -196,7 +196,7 @@ def _split_entries(block: str) -> List[List[str]]:
     return [e for e in entries if e]
 
 
-def _entry_dates(lines: List[str]) -> Tuple[Optional[str], Optional[str]]:
+def _entry_dates(lines: list[str]) -> tuple[str | None, str | None]:
     """First date range found across the entry's lines → (start, end)."""
     for line in lines:
         m = _DATE_RANGE_RE.search(line)
@@ -289,7 +289,7 @@ def extract_contact(contact_section: str) -> dict:
 # Education / experience / projects (via the shared entry parser)
 # ─────────────────────────────────────────────────────────────
 
-def _grade_from_lines(lines: List[str]) -> Tuple[Any, Any, Any]:
+def _grade_from_lines(lines: list[str]) -> tuple[Any, Any, Any]:
     for line in lines:
         m = re.search(r"(?:cgpa|gpa|sgpa)\s*:?\s*([0-9]+\.?[0-9]*)(?:\s*/\s*([0-9]+))?",
                       line, re.IGNORECASE)
@@ -317,7 +317,7 @@ def extract_education(section: str) -> dict:
         lines = [_strip_bullet(l) for l in lines]
         # One line carrying both degree and org ("BCA — Institute of X"):
         # split on the dash so each half is searchable on its own.
-        expanded: List[str] = []
+        expanded: list[str] = []
         for line in lines:
             parts = re.split(r"\s+[—–-]\s+", line, maxsplit=1)
             if len(parts) == 2 and any(
@@ -386,7 +386,7 @@ def extract_education(section: str) -> dict:
     return {"education": out}
 
 
-def _split_title_company(first: str) -> Tuple[Optional[str], Optional[str]]:
+def _split_title_company(first: str) -> tuple[str | None, str | None]:
     m = re.search(r"(.+?)\s+at\s+(.+?)(?:\s*[\(\|,;]|$)", first, re.IGNORECASE)
     if m:
         return m.group(1).strip(" ,|-"), m.group(2).strip(" ,|-")
@@ -453,10 +453,10 @@ def extract_projects(section: str) -> dict:
 # Skills: delimiter split matched against the canonical taxonomy
 # ─────────────────────────────────────────────────────────────
 
-_taxonomy_cache: Optional[Dict[str, str]] = None
+_taxonomy_cache: dict[str, str] | None = None
 
 
-def _load_taxonomy() -> Dict[str, str]:
+def _load_taxonomy() -> dict[str, str]:
     """Canonical name-lower → display name. Mirrors the offline fuzzy matcher."""
     global _taxonomy_cache
     if _taxonomy_cache is not None:
@@ -495,7 +495,7 @@ def _skill_in_text(canonical_lower: str, text: str) -> bool:
                           text, re.IGNORECASE))
 
 
-def _match_skill(candidate: str, tax: Dict[str, str]) -> Optional[Tuple[str, str, float]]:
+def _match_skill(candidate: str, tax: dict[str, str]) -> tuple[str, str, float] | None:
     """(display_name, match_type, confidence) or None. rapidfuzz Pass-1 only.
 
     Order mirrors the existing matchers: exact → case-insensitive exact →
@@ -547,7 +547,7 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
     to taxonomy word-boundary scan of the full resume text.
     """
     tax = _load_taxonomy()
-    candidates: List[str] = []
+    candidates: list[str] = []
     for line in (skills_section or "").split("\n"):
         line = line.strip()
         if not line:
@@ -566,8 +566,8 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
             # else: fall through and try the whole line as one candidate
         candidates.extend(_DELIM_RE.split(line))
     # Also catch "Technologies: a, b" style inline lists anywhere in section.
-    matched: Dict[str, dict] = {}
-    order: List[str] = []
+    matched: dict[str, dict] = {}
+    order: list[str] = []
     for cand in candidates:
         hit = _match_skill(cand, tax)
         if hit:
@@ -656,7 +656,7 @@ def extract_summary(raw_text: str) -> str:
     """
     from .segmenter import _normalize_header
 
-    lines: List[str] = []
+    lines: list[str] = []
     collecting = False
     for raw_line in (raw_text or "").split("\n"):
         line = _strip_bullet(raw_line).strip()
@@ -683,7 +683,7 @@ def extract_extras(certifications_section: str, extras_section: str,
                           for line in (summary_section or "").split("\n"))
         if part
     ]
-    inferred_summary: List[str] = []
+    inferred_summary: list[str] = []
     for line in (certifications_section or "").split("\n"):
         line = _strip_bullet(line)
         # Certification signal gate: bullets without a cert word or known
@@ -734,7 +734,7 @@ def extract_extras(certifications_section: str, extras_section: str,
             "summary": " ".join(summary_parts).strip()}
 
 
-def _year(text: str) -> Optional[str]:
+def _year(text: str) -> str | None:
     m = re.search(r"\b((?:19|20)\d{2})\b", text)
     return m.group(1) if m else None
 

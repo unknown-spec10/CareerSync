@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Optional
 
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -38,7 +37,7 @@ def is_deleted(path: LearningPath) -> bool:
     return bool(path.is_deleted)
 
 
-def soft_delete(path: LearningPath, now: Optional[datetime.datetime] = None) -> None:
+def soft_delete(path: LearningPath, now: datetime.datetime | None = None) -> None:
     """Move a path to the trash. The caller owns the transaction."""
     path.is_deleted = True
     path.deleted_at = now or utcnow()
@@ -57,7 +56,7 @@ def restore(path: LearningPath) -> bool:
     return True
 
 
-def _parse_deleted_at(raw) -> Optional[datetime.datetime]:
+def _parse_deleted_at(raw) -> datetime.datetime | None:
     """Parse a legacy ``deleted_at`` value, or ``None`` when it is unreadable."""
     if raw is None:
         return None
@@ -131,7 +130,7 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
     return rewritten
 
 
-def purge_expired(db: DBSession, now: Optional[datetime.datetime] = None) -> int:
+def purge_expired(db: DBSession, now: datetime.datetime | None = None) -> int:
     """Hard-delete soft-deleted paths whose retention window has elapsed.
 
     Returns the number of rows deleted and commits once. Rows whose ``deleted_at``

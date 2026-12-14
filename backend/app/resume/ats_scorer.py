@@ -1,7 +1,7 @@
 import logging
 import re
 from collections import Counter
-from typing import Any, Tuple
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -63,7 +63,7 @@ _WORD_RE = re.compile(r"[a-z0-9]+")
 _BULLET_LINE_RE = re.compile(r"^\s*[-•*▪◦]\s")
 
 
-def _tokens(text: str) -> Tuple[str, ...]:
+def _tokens(text: str) -> tuple[str, ...]:
     """Normalized word tokens: punctuation separates, it never joins words."""
     return tuple(_WORD_RE.findall(str(text or "").lower()))
 

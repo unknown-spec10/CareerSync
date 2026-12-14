@@ -3,7 +3,6 @@ import json
 import logging
 import math
 import threading
-from typing import Optional
 
 import numpy as np
 
@@ -86,7 +85,7 @@ def _is_fresh(vector) -> bool:
     return vector is not None and len(vector) == EMBEDDING_DIM
 
 
-def coerce_embedding_vector(value) -> Optional[list[float]]:
+def coerce_embedding_vector(value) -> list[float] | None:
     """Coerce a stored embedding to ``list[float]``; ``None`` when unusable.
 
     Tolerates every shape the embedding columns have held across backends:

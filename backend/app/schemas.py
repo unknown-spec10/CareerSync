@@ -2,7 +2,7 @@
 Pydantic models for API request/response schemas
 """
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from typing import Optional, List, Dict, Any, Union
+from typing import Any
 from datetime import datetime
 from enum import Enum
 # Auth schemas
@@ -17,7 +17,7 @@ class UserRegister(BaseModel):
     password: str = Field(..., min_length=8)
     name: str
     role: UserRole
-    phone: Optional[str] = None
+    phone: str | None = None
 
 
 class UserLogin(BaseModel):
@@ -43,9 +43,9 @@ class ResendCodeRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
-    name: Optional[str]
-    phone: Optional[str] = None
-    profile_picture_url: Optional[str] = None
+    name: str | None
+    phone: str | None = None
+    profile_picture_url: str | None = None
     role: str
     is_active: bool
     is_verified: bool
@@ -59,26 +59,26 @@ class JobCreate(BaseModel):
     title: str
     description: str
     location_city: str
-    location_state: Optional[str] = None
+    location_state: str | None = None
     work_type: str  # remote, on-site, hybrid
     min_experience_years: float = 0
-    min_cgpa: Optional[float] = None
-    required_skills: Optional[List[dict]] = None
-    optional_skills: Optional[List[dict]] = None
-    expires_at: Optional[datetime] = None
+    min_cgpa: float | None = None
+    required_skills: list[dict] | None = None
+    optional_skills: list[dict] | None = None
+    expires_at: datetime | None = None
 
 
 class JobUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    location_city: Optional[str] = None
-    location_state: Optional[str] = None
-    work_type: Optional[str] = None
-    min_experience_years: Optional[float] = None
-    min_cgpa: Optional[float] = None
-    required_skills: Optional[List[dict]] = None
-    optional_skills: Optional[List[dict]] = None
-    expires_at: Optional[datetime] = None
+    title: str | None = None
+    description: str | None = None
+    location_city: str | None = None
+    location_state: str | None = None
+    work_type: str | None = None
+    min_experience_years: float | None = None
+    min_cgpa: float | None = None
+    required_skills: list[dict] | None = None
+    optional_skills: list[dict] | None = None
+    expires_at: datetime | None = None
 
 
 class JobResponse(BaseModel):
@@ -96,7 +96,7 @@ class JobResponse(BaseModel):
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int
-    cover_letter: Optional[str] = None
+    cover_letter: str | None = None
 
 
 class JobApplicationResponse(BaseModel):
@@ -112,7 +112,7 @@ class JobApplicationResponse(BaseModel):
 # Application status update schemas
 class ApplicationStatusUpdate(BaseModel):
     status: str
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 # Human review schemas
@@ -121,7 +121,7 @@ class HumanReviewCreate(BaseModel):
     field: str
     original_value: str
     corrected_value: str
-    reason: Optional[str] = None
+    reason: str | None = None
 
 
 class HumanReviewResponse(BaseModel):
@@ -130,8 +130,8 @@ class HumanReviewResponse(BaseModel):
     field: str
     original_value: str
     corrected_value: str
-    reviewer_id: Optional[int]
-    reason: Optional[str]
+    reviewer_id: int | None
+    reason: str | None
     created_at: datetime
     
     model_config = ConfigDict(from_attributes=True)
@@ -139,9 +139,9 @@ class HumanReviewResponse(BaseModel):
 
 # Search and filter schemas
 class AdvancedSearchRequest(BaseModel):
-    query: Optional[str] = None
+    query: str | None = None
     entity_type: str  # 'job' or 'applicant'
-    filters: Optional[dict] = None
+    filters: dict | None = None
     use_semantic: bool = False
     limit: int = 20
 
@@ -158,15 +158,15 @@ class EmbeddingCreate(BaseModel):
 # Admin approval schemas
 class ApprovalAction(BaseModel):
     action: str  # approve or reject
-    reason: Optional[str] = None
+    reason: str | None = None
 
 
 class MarksheetUpload(BaseModel):
     twelfth_percentage: float
     twelfth_board: str
-    twelfth_subjects: List[str]
-    location: Optional[str] = None
-    preferences: Optional[str] = None
+    twelfth_subjects: list[str]
+    location: str | None = None
+    preferences: str | None = None
 
 
 # ============================================================
@@ -176,9 +176,9 @@ class MarksheetUpload(BaseModel):
 class InterviewSessionCreate(BaseModel):
     """Request to start a new interview session"""
     session_type: str = Field(..., pattern="^(technical|hr|behavioral|mixed)$")
-    session_mode: Optional[str] = Field("full", pattern="^(full|micro)$")  # NEW: full or micro
-    difficulty_level: Optional[str] = Field("medium", pattern="^(easy|medium|hard)$")
-    focus_skills: Optional[List[str]] = None  # ["Python", "DSA"]
+    session_mode: str | None = Field("full", pattern="^(full|micro)$")  # NEW: full or micro
+    difficulty_level: str | None = Field("medium", pattern="^(easy|medium|hard)$")
+    focus_skills: list[str] | None = None  # ["Python", "DSA"]
     
 
 class InterviewSessionResponse(BaseModel):
@@ -187,20 +187,20 @@ class InterviewSessionResponse(BaseModel):
     applicant_id: int
     session_type: str
     difficulty_level: str
-    focus_skills: Optional[List[str]]
+    focus_skills: list[str] | None
     started_at: datetime
-    completed_at: Optional[datetime]
-    duration_seconds: Optional[int]
+    completed_at: datetime | None
+    duration_seconds: int | None
     status: str
-    overall_score: Optional[float]
-    technical_score: Optional[float]
-    communication_score: Optional[float]
-    problem_solving_score: Optional[float]
-    skill_scores: Optional[Dict[str, float]]
-    ai_feedback: Optional[Dict[str, Any]]
-    skill_gap_analysis: Optional[Dict[str, str]]
-    recommended_resources: Optional[List[Dict[str, Any]]]
-    question_count: Optional[int] = None
+    overall_score: float | None
+    technical_score: float | None
+    communication_score: float | None
+    problem_solving_score: float | None
+    skill_scores: dict[str, float] | None
+    ai_feedback: dict[str, Any] | None
+    skill_gap_analysis: dict[str, str] | None
+    recommended_resources: list[dict[str, Any]] | None
+    question_count: int | None = None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -214,10 +214,10 @@ class QuestionResponse(BaseModel):
     question_text: str
     difficulty: str
     category: str
-    options: Optional[List[str]]  # For MCQ
-    starter_code: Optional[str]  # For coding
+    options: list[str] | None  # For MCQ
+    starter_code: str | None  # For coding
     max_score: float
-    skills_tested: Optional[List[str]]
+    skills_tested: list[str] | None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -225,23 +225,23 @@ class QuestionResponse(BaseModel):
 class AnswerSubmit(BaseModel):
     """Submit an answer to a question"""
     question_id: int
-    answer_text: Optional[str] = None  # For short answer/theory
-    code_submitted: Optional[str] = None  # For coding
-    selected_option: Optional[str] = None  # For MCQ
-    time_taken_seconds: Optional[int] = None
+    answer_text: str | None = None  # For short answer/theory
+    code_submitted: str | None = None  # For coding
+    selected_option: str | None = None  # For MCQ
+    time_taken_seconds: int | None = None
 
 
 class AnswerEvaluation(BaseModel):
     """AI evaluation of an answer"""
     answer_id: int
     question_id: int
-    is_correct: Optional[bool]
+    is_correct: bool | None
     score: float
     max_score: float
-    ai_evaluation: Optional[Dict[str, Any]]
-    strengths: Optional[List[str]]
-    weaknesses: Optional[List[str]]
-    improvement_suggestions: Optional[str]
+    ai_evaluation: dict[str, Any] | None
+    strengths: list[str] | None
+    weaknesses: list[str] | None
+    improvement_suggestions: str | None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -254,7 +254,7 @@ class SessionCompleteRequest(BaseModel):
 class SessionCompleteResponse(BaseModel):
     """Response after completing a session"""
     session: InterviewSessionResponse
-    learning_path_id: Optional[int] = None
+    learning_path_id: int | None = None
     should_retake: bool = False  # If score is old
     message: str
 
@@ -263,7 +263,7 @@ class SkillAssessmentCreate(BaseModel):
     """Start a skill assessment"""
     skill_name: str
     assessment_type: str = Field("mcq", pattern="^(mcq|coding|mixed)$")
-    difficulty_level: Optional[str] = Field("medium", pattern="^(easy|medium|hard)$")
+    difficulty_level: str | None = Field("medium", pattern="^(easy|medium|hard)$")
 
 
 class SkillAssessmentResponse(BaseModel):
@@ -275,9 +275,9 @@ class SkillAssessmentResponse(BaseModel):
     total_questions: int
     correct_answers: int
     score_percentage: float
-    proficiency: Optional[str]
-    time_taken_seconds: Optional[int]
-    skill_breakdown: Optional[Dict[str, float]]
+    proficiency: str | None
+    time_taken_seconds: int | None
+    skill_breakdown: dict[str, float] | None
     completed_at: datetime
     
     model_config = ConfigDict(from_attributes=True)
@@ -297,12 +297,12 @@ class RoadmapStage(BaseModel):
     a legacy topic tree (``topic``/``subtopics``) which the detail route must keep
     serving unchanged.
     """
-    week: Optional[Union[int, str]] = None
-    skill_focus: Optional[str] = None
-    action: Optional[str] = None
-    why_recommended: Optional[str] = None
-    what_it_achieves: Optional[str] = None
-    video: Optional[Dict[str, Any]] = None
+    week: int | str | None = None
+    skill_focus: str | None = None
+    action: str | None = None
+    why_recommended: str | None = None
+    what_it_achieves: str | None = None
+    video: dict[str, Any] | None = None
 
     model_config = ConfigDict(extra="allow")
 
@@ -311,29 +311,29 @@ class LearningPathResponse(BaseModel):
     """Personalized learning path"""
     id: int
     applicant_id: int
-    job_id: Optional[int] = None
+    job_id: int | None = None
     generated_from: str
     # Interview sessions use UUIDs, and learning_paths.source_session_id is a
     # String(36) holding one. It was typed int here, which made every
     # interview-generated path fail response validation with `int_parsing`.
-    source_session_id: Optional[str]
+    source_session_id: str | None
     # Provenance of the paid payload, persisted on the row at generation time so
     # the detail GET reports the same value the POST returned.
     generation_source: str = "llm_generated"
-    skill_gaps: Dict[str, Any]
-    recommended_courses: Optional[List[Dict[str, Any]]]
-    recommended_projects: Optional[List[Dict[str, Any]]]
-    practice_problems: Optional[List[Dict[str, Any]]]
-    topics_outline: Optional[List[RoadmapStage]]
-    priority_skills: Optional[List[str]]
+    skill_gaps: dict[str, Any]
+    recommended_courses: list[dict[str, Any]] | None
+    recommended_projects: list[dict[str, Any]] | None
+    practice_problems: list[dict[str, Any]] | None
+    topics_outline: list[RoadmapStage] | None
+    priority_skills: list[str] | None
     status: str
     progress_percentage: float
     # Soft-delete bookkeeping is on the row, not inside `skill_gaps`. The list page
     # splits active vs. trash on these and computes the 30-day countdown from
     # `deleted_at`.
     is_deleted: bool = False
-    deleted_at: Optional[datetime] = None
-    already_exists: Optional[bool] = None
+    deleted_at: datetime | None = None
+    already_exists: bool | None = None
     created_at: datetime
     updated_at: datetime
     
@@ -350,12 +350,12 @@ class LearningPathSummary(BaseModel):
     columns (they used to be smuggled through ``skill_gaps``).
     """
     id: int
-    skill_gaps: Dict[str, Any]
-    priority_skills: Optional[List[str]]
+    skill_gaps: dict[str, Any]
+    priority_skills: list[str] | None
     status: str
     progress_percentage: float
     is_deleted: bool = False
-    deleted_at: Optional[datetime] = None
+    deleted_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -363,10 +363,10 @@ class LearningPathSummary(BaseModel):
 
 class InterviewHistoryResponse(BaseModel):
     """Interview session history for an applicant"""
-    sessions: List[InterviewSessionResponse]
+    sessions: list[InterviewSessionResponse]
     total_sessions: int
-    latest_score: Optional[float]
-    average_score: Optional[float]
+    latest_score: float | None
+    average_score: float | None
     sessions_today: int
     can_start_new: bool  # Based on credit & rate limits
     needs_retake: bool  # If latest > 6 months old
@@ -384,24 +384,24 @@ class LiveInterviewSessionResponse(BaseModel):
     id: int
     applicant_id: int
     session_type: str
-    session_mode: Optional[str] = None
+    session_mode: str | None = None
     difficulty_level: str
     status: str
     started_at: datetime
-    ends_at: Optional[datetime]
-    completed_at: Optional[datetime]
-    duration_seconds: Optional[int]
+    ends_at: datetime | None
+    completed_at: datetime | None
+    duration_seconds: int | None
     credits_used: int
-    websocket_url: Optional[str] = None
+    websocket_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class LiveInterviewEndRequest(BaseModel):
     """Payload used to close a live interview session and persist optional notes."""
-    user_transcript: Optional[str] = None
-    model_transcript: Optional[str] = None
-    notes: Optional[Dict[str, Any]] = None
+    user_transcript: str | None = None
+    model_transcript: str | None = None
+    notes: dict[str, Any] | None = None
 
 
 # ============================================================
@@ -416,10 +416,10 @@ class CreditAccountResponse(BaseModel):
     next_refill_days: int
     next_refill_hours: int
     next_refill_at: str
-    usage_today: Dict[str, int]
-    usage_this_week: Dict[str, int]
-    limits: Dict[str, int]
-    costs: Dict[str, int]
+    usage_today: dict[str, int]
+    usage_this_week: dict[str, int]
+    limits: dict[str, int]
+    costs: dict[str, int]
 
 
 class CreditTransactionResponse(BaseModel):
@@ -428,8 +428,8 @@ class CreditTransactionResponse(BaseModel):
     transaction_type: str
     amount: int
     balance_after: int
-    activity_type: Optional[str]
-    description: Optional[str]
+    activity_type: str | None
+    description: str | None
     created_at: datetime
     
     model_config = ConfigDict(from_attributes=True)
@@ -449,89 +449,89 @@ class AdminCreditAdjustment(BaseModel):
 class SkillItem(BaseModel):
     """Individual skill with proficiency"""
     name: str
-    proficiency: Optional[str] = None  # beginner, intermediate, advanced, expert
-    years_of_experience: Optional[float] = None
+    proficiency: str | None = None  # beginner, intermediate, advanced, expert
+    years_of_experience: float | None = None
 
 
 class EducationItem(BaseModel):
     """Education entry"""
     institution: str
-    degree: Optional[str] = None
-    branch: Optional[str] = None
-    cgpa: Optional[float] = None
-    start_year: Optional[int] = None
-    end_year: Optional[int] = None
-    description: Optional[str] = None
+    degree: str | None = None
+    branch: str | None = None
+    cgpa: float | None = None
+    start_year: int | None = None
+    end_year: int | None = None
+    description: str | None = None
 
 
 class ExperienceItem(BaseModel):
     """Work experience entry"""
     company: str
     role: str
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
-    description: Optional[str] = None
-    technologies: Optional[List[str]] = None
+    start_date: str | None = None
+    end_date: str | None = None
+    description: str | None = None
+    technologies: list[str] | None = None
 
 
 class ProjectItem(BaseModel):
     """Project entry"""
     name: str
-    description: Optional[str] = None
-    technologies: Optional[List[str]] = None
-    link: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
+    description: str | None = None
+    technologies: list[str] | None = None
+    link: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
 
 
 class CertificationItem(BaseModel):
     """Certification entry"""
     name: str
-    issuer: Optional[str] = None
-    issue_date: Optional[str] = None
-    expiry_date: Optional[str] = None
-    credential_id: Optional[str] = None
-    link: Optional[str] = None
+    issuer: str | None = None
+    issue_date: str | None = None
+    expiry_date: str | None = None
+    credential_id: str | None = None
+    link: str | None = None
 
 
 class ProfileUpdate(BaseModel):
     """Student profile update request"""
-    display_name: Optional[str] = None
-    email: Optional[EmailStr] = None
-    phone: Optional[str] = None
-    location_city: Optional[str] = None
-    location_state: Optional[str] = None
-    linkedin_url: Optional[str] = None
-    github_url: Optional[str] = None
-    portfolio_url: Optional[str] = None
-    skills: Optional[List[SkillItem]] = None
-    education: Optional[List[EducationItem]] = None
-    experience: Optional[List[ExperienceItem]] = None
-    projects: Optional[List[ProjectItem]] = None
-    certifications: Optional[List[CertificationItem]] = None
-    bio: Optional[str] = None
+    display_name: str | None = None
+    email: EmailStr | None = None
+    phone: str | None = None
+    location_city: str | None = None
+    location_state: str | None = None
+    linkedin_url: str | None = None
+    github_url: str | None = None
+    portfolio_url: str | None = None
+    skills: list[SkillItem] | None = None
+    education: list[EducationItem] | None = None
+    experience: list[ExperienceItem] | None = None
+    projects: list[ProjectItem] | None = None
+    certifications: list[CertificationItem] | None = None
+    bio: str | None = None
 
 
 class ProfileResponse(BaseModel):
     """Student profile response"""
     id: int
     user_id: int
-    display_name: Optional[str]
-    email: Optional[str]
-    phone: Optional[str]
-    location_city: Optional[str]
-    location_state: Optional[str]
-    linkedin_url: Optional[str]
-    github_url: Optional[str]
-    portfolio_url: Optional[str]
-    skills: Optional[List[Dict[str, Any]]]
-    education: Optional[List[Dict[str, Any]]]
-    experience: Optional[List[Dict[str, Any]]]
-    projects: Optional[List[Dict[str, Any]]]
-    certifications: Optional[List[Dict[str, Any]]]
-    bio: Optional[str]
+    display_name: str | None
+    email: str | None
+    phone: str | None
+    location_city: str | None
+    location_state: str | None
+    linkedin_url: str | None
+    github_url: str | None
+    portfolio_url: str | None
+    skills: list[dict[str, Any]] | None
+    education: list[dict[str, Any]] | None
+    experience: list[dict[str, Any]] | None
+    projects: list[dict[str, Any]] | None
+    certifications: list[dict[str, Any]] | None
+    bio: str | None
     created_at: datetime
-    updated_at: Optional[datetime]
+    updated_at: datetime | None
     
     model_config = ConfigDict(from_attributes=True)
 

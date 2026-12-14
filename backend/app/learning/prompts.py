@@ -22,7 +22,7 @@ computes it deterministically from the debrief rubric scores.
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
@@ -105,10 +105,10 @@ def _clean_str(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-def _extract_queries(item: Dict[str, Any], title: str) -> List[str]:
+def _extract_queries(item: dict[str, Any], title: str) -> list[str]:
     """Normalise the [primary, backup] YouTube queries of one objective."""
     raw = item.get("youtube_queries")
-    queries: List[str] = []
+    queries: list[str] = []
     if isinstance(raw, dict):
         raw = [raw.get("primary"), raw.get("backup")]
     if isinstance(raw, str):
@@ -131,7 +131,7 @@ def _extract_queries(item: Dict[str, Any], title: str) -> List[str]:
     return queries[:2]
 
 
-def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
+def _normalise_objectives(raw: Any) -> list[dict[str, Any]]:
     """Validate/normalise a diagnose reply into the internal objective shape.
 
     Objective ids (``O1``…) are assigned here, in reply order, so refs the
@@ -139,12 +139,12 @@ def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
     entries are skipped; callers fall back deterministically when nothing
     usable survives.
     """
-    items: List[Any] = []
+    items: list[Any] = []
     if isinstance(raw, dict) and isinstance(raw.get("objectives"), list):
         items = raw["objectives"]
     elif isinstance(raw, list):
         items = raw
-    objectives: List[Dict[str, Any]] = []
+    objectives: list[dict[str, Any]] = []
     seen_titles = set()
     for item in items:
         if not isinstance(item, dict):
@@ -158,7 +158,7 @@ def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
         kind = _clean_str(item.get("kind"), 32).lower()
         if item.get("is_coding") is False:
             kind = "habit_drill"
-        tags: List[str] = []
+        tags: list[str] = []
         raw_tags = item.get("leetcode_tags")
         if isinstance(raw_tags, list):
             for tag in raw_tags:
@@ -179,12 +179,12 @@ def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
     return objectives
 
 
-def _title_tags(title: str) -> List[str]:
+def _title_tags(title: str) -> list[str]:
     words = [
         word for word in re.findall(r"[a-z0-9+#]+", title.lower())
         if len(word) > 2 and word not in {"and", "the", "for", "with", "before", "after"}
     ]
-    tags: List[str] = []
+    tags: list[str] = []
     for word in words:
         if word not in tags:
             tags.append(word)
@@ -192,8 +192,8 @@ def _title_tags(title: str) -> List[str]:
 
 
 def deterministic_objectives(
-    digest: Dict[str, Any], experience_level: str,
-) -> List[Dict[str, Any]]:
+    digest: dict[str, Any], experience_level: str,
+) -> list[dict[str, Any]]:
     """Objectives built in Python from the digest — the Call #1 fallback.
 
     Priority order mirrors the diagnosis the model would make: weakest rubric
@@ -204,7 +204,7 @@ def deterministic_objectives(
     hint_by_level = {"junior": "Easy", "mid-level": "Medium", "senior": "Hard"}
     hint = hint_by_level.get(experience_level, "Easy")
 
-    entries: List[Dict[str, Any]] = []  # {title, evidence, kind}
+    entries: list[dict[str, Any]] = []  # {title, evidence, kind}
 
     def add(title: str, evidence: str, kind: str = "coding") -> None:
         title = _clean_str(title, 200)
@@ -243,7 +243,7 @@ def deterministic_objectives(
             _clean_str(digest.get("executive_summary"), 500) or "No detailed debrief evidence available.",
         )
 
-    objectives: List[Dict[str, Any]] = []
+    objectives: list[dict[str, Any]] = []
     for entry in entries:
         title = entry["title"]
         short_title = title[:80]
@@ -263,10 +263,10 @@ def deterministic_objectives(
 
 
 def diagnose_objectives(
-    digest: Dict[str, Any],
+    digest: dict[str, Any],
     target_role: str,
     experience_level: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """LLM Call #1: the debrief digest in, concrete objectives out.
 
     On any provider/parse failure — or a reply with no usable objective — the
@@ -330,12 +330,12 @@ Respond ONLY with valid JSON. No markdown fences, no explanations.
 
 
 def assemble_curriculum(
-    objectives: List[Dict[str, Any]],
-    video_candidates: List[Dict[str, Any]],
-    problem_candidates: List[Dict[str, Any]],
+    objectives: list[dict[str, Any]],
+    video_candidates: list[dict[str, Any]],
+    problem_candidates: list[dict[str, Any]],
     target_role: str,
     experience_level: str,
-    repair_feedback: Optional[str] = None,
+    repair_feedback: str | None = None,
 ) -> Any:
     """LLM Call #2: objectives + candidate cards in, curriculum JSON out.
 
@@ -350,7 +350,7 @@ def assemble_curriculum(
     # and burning the single repair pass on an impossible correction. This
     # covers the no-YouTube-key path, an empty LeetCode pool, and objectives
     # that are all habit drills with no problem candidates.
-    availability_lines: List[str] = []
+    availability_lines: list[str] = []
     if not video_candidates:
         availability_lines.append(
             '- The video candidate list is EMPTY: every stage\'s "video_ref" MUST be null. '

@@ -12,7 +12,6 @@ The provider is attempted at most once.
 """
 import json
 import logging
-from typing import Optional, Tuple
 
 from ..core.llm_router import AdapterClientError, llm_router
 from ..resume import profile_view
@@ -66,7 +65,7 @@ Speak directly to the candidate using "your" and "you". Write exactly 1 or 2 con
 # Direct LLM callers (single-shot adapter calls to guarantee exactly-once semantics)
 # ---------------------------------------------------------------------------
 
-def _try_opencode_once(prompt: str) -> Optional[str]:
+def _try_opencode_once(prompt: str) -> str | None:
     """One explanation attempt through the router's shared adapter-call seam.
 
     Going through the router (rather than calling ``adapter.chat`` directly) is
@@ -144,7 +143,7 @@ def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
 # Public API
 # ---------------------------------------------------------------------------
 
-def generate_explanation(applicant, job, breakdown, db=None) -> Tuple[Optional[str], Optional[str]]:
+def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None, str | None]:
     """Generate a recommendation explanation. The LLM is tried EXACTLY ONCE.
 
     Execution order (fail-fast, no retries) follows the MODEL_EXPLAIN_*
@@ -223,7 +222,7 @@ Respond ONLY with a valid JSON object:
 }}
 """
 
-    def _parse_employer_json(text: str) -> Optional[dict]:
+    def _parse_employer_json(text: str) -> dict | None:
         try:
             import re
             # Strip markdown fences

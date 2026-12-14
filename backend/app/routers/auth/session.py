@@ -16,7 +16,8 @@ from pathlib import Path
 import logging
 import re
 import secrets
-from typing import Awaitable, Callable, NoReturn, Optional
+from typing import NoReturn
+from collections.abc import Awaitable, Callable
 
 from ...api_deps import get_db
 from ...utils import sanitize_text, sanitize_filename, validate_email
@@ -42,7 +43,7 @@ _CONTROL_CHARS = re.compile(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]')
 _SCRIPT_TAG = re.compile(r'<\s*/?\s*script\b', re.IGNORECASE)
 
 
-def clean_profile_text(value: Optional[str], max_length: int) -> str:
+def clean_profile_text(value: str | None, max_length: int) -> str:
     """Normalise a profile field for storage *without* HTML-escaping it.
 
     ``sanitize_text`` calls ``html.escape`` on write. The SPA renders these
@@ -284,9 +285,9 @@ async def get_current_user_info(current_user=Depends(get_current_user)):
 
 @router.patch("/api/auth/profile")
 async def update_profile(
-    name: Optional[str] = Body(None, embed=True),
-    phone: Optional[str] = Body(None, embed=True),
-    location: Optional[str] = Body(None, embed=True),
+    name: str | None = Body(None, embed=True),
+    phone: str | None = Body(None, embed=True),
+    location: str | None = Body(None, embed=True),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):

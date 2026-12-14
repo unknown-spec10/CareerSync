@@ -1,7 +1,6 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 import datetime
-from typing import Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import JSONResponse
@@ -72,7 +71,7 @@ router = APIRouter()
 def cooldown_state(
     applicant_id: int,
     db: Session,
-) -> Tuple[Optional[datetime.datetime], bool, Optional[datetime.datetime]]:
+) -> tuple[datetime.datetime | None, bool, datetime.datetime | None]:
     """Return ``(last_computed, in_cooldown, expires_at)`` for one applicant.
 
     The GET and POST routes each computed the same max(computed_at), window and

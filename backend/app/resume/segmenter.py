@@ -14,10 +14,9 @@ Public API:
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
 
 # Canonical section → header synonyms (lowercased, punctuation stripped).
-SECTION_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+SECTION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "education": (
         "education", "academic background", "academics", "academic qualifications",
         "qualifications", "educational qualifications", "scholastic record",
@@ -58,7 +57,7 @@ SECTION_SYNONYMS: Dict[str, Tuple[str, ...]] = {
     ),
 }
 
-_ALL_HEADERS: Dict[str, str] = {
+_ALL_HEADERS: dict[str, str] = {
     synonym: section for section, synonyms in SECTION_SYNONYMS.items()
     for synonym in synonyms
 }
@@ -70,7 +69,7 @@ _HEADER_RE = re.compile(r"^[\s#*\-\u2022\d.)]*([A-Za-z][A-Za-z &/+,.'()-]*?)"
 _MAX_HEADER_LEN = 60
 
 
-def _header_title(line: str) -> Optional[str]:
+def _header_title(line: str) -> str | None:
     """Normalized header title for a short single line, else None."""
     stripped = line.strip().strip("#*-•").strip()
     if not stripped or len(stripped) > _MAX_HEADER_LEN:
@@ -81,7 +80,7 @@ def _header_title(line: str) -> Optional[str]:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z &/]", "", match.group(1).strip().lower())).strip()
 
 
-def _normalize_header(line: str) -> Optional[str]:
+def _normalize_header(line: str) -> str | None:
     """Return the canonical section for a header line, else None."""
     if re.search(r"[@]", line):  # contact lines are never headers
         return None
@@ -110,9 +109,9 @@ def _is_underline(line: str) -> bool:
         and line.strip()[0] in "-=~_"
 
 
-def split_sections(raw_text: str) -> Dict[str, str]:
+def split_sections(raw_text: str) -> dict[str, str]:
     """Split raw text into the seven canonical sections (missing → "")."""
-    sections: Dict[str, List[str]] = {name: [] for name in
+    sections: dict[str, list[str]] = {name: [] for name in
                                       ("contact", "education", "experience",
                                        "skills", "projects", "certifications",
                                        "extras")}

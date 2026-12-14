@@ -7,7 +7,6 @@ the production port.
 """
 import threading
 import weakref
-from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -21,7 +20,7 @@ def get_owned_live_session(
     db: DBSession,
     *,
     required: bool = True,
-) -> Optional[LiveSession]:
+) -> LiveSession | None:
     """Fetch a live session the applicant owns (404 missing, 403 not theirs).
 
     Same ordering contract as the old ``get_owned_session``: a missing

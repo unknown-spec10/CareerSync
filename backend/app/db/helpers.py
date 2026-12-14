@@ -1,7 +1,6 @@
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import sessionmaker
-from typing import Optional
 from ..config import settings, IS_SUPABASE
 from .base import Base
 from .core import Applicant
@@ -175,7 +174,7 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
-def current_schema_revision() -> Optional[str]:
+def current_schema_revision() -> str | None:
     """The ``alembic_version`` row, or ``None`` when the database predates it."""
     from sqlalchemy import inspect, text
 

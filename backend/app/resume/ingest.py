@@ -25,7 +25,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import pdfplumber  # type: ignore
 
@@ -137,17 +137,17 @@ class PageIngest:
 class IngestResult:
     raw_text: str
     resume_type: ResumeType
-    pages: List[PageIngest] = field(default_factory=list)
-    tables: List[List[List[Optional[str]]]] = field(default_factory=list)
-    flags: List[str] = field(default_factory=list)
-    diagnostics: Dict[str, Any] = field(default_factory=dict)
+    pages: list[PageIngest] = field(default_factory=list)
+    tables: list[list[list[str | None]]] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 # ─────────────────────────────────────────────────────────────
 # Column-aware reading order: sort words on x-position
 # ─────────────────────────────────────────────────────────────
 
-def _split_columns(words: List[dict], page_width: float) -> List[List[dict]]:
+def _split_columns(words: list[dict], page_width: float) -> list[list[dict]]:
     """Split words into 1–2 columns by the largest x-gap. Single job: columns."""
     if len(words) < 4 or not page_width:
         return [words]
@@ -165,9 +165,9 @@ def _split_columns(words: List[dict], page_width: float) -> List[List[dict]]:
     return [left, right]
 
 
-def _column_to_lines(words: List[dict]) -> List[str]:
+def _column_to_lines(words: list[dict]) -> list[str]:
     """Group one column's words into lines (top order, x order within a line)."""
-    lines: Dict[int, List[dict]] = {}
+    lines: dict[int, list[dict]] = {}
     for w in words:
         key = round(w["top"] / _LINE_TOL)
         lines.setdefault(key, []).append(w)
@@ -192,7 +192,7 @@ def _column_aware_text(page) -> str:
     )
 
 
-def _tables_text(page) -> Tuple[str, int]:
+def _tables_text(page) -> tuple[str, int]:
     """Extract tables for tabular resumes; returns (joined_text, table_count)."""
     try:
         tables = page.extract_tables() or []
@@ -232,9 +232,9 @@ def reject_unsafe_docx_xml(xml_bytes: bytes) -> None:
 
 
 def _ingest_pdf(path: Path) -> IngestResult:
-    pages: List[PageIngest] = []
-    all_tables: List[List[List[Optional[str]]]] = []
-    flags: List[str] = []
+    pages: list[PageIngest] = []
+    all_tables: list[list[list[str | None]]] = []
+    flags: list[str] = []
 
     try:
         pdf = pdfplumber.open(str(path))

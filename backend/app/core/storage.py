@@ -2,7 +2,6 @@ import os
 import shutil
 import logging
 from pathlib import Path
-from typing import List, Optional
 
 from .interfaces import FileStorage
 from ..config import settings
@@ -109,7 +108,7 @@ class LocalFileStorage(FileStorage):
         # Since it's a web API, we can route it through /static or return the key
         return f"/static/{remote_path}"
 
-    def list_files(self, prefix: str) -> List[str]:
+    def list_files(self, prefix: str) -> list[str]:
         target_dir = self._get_absolute_path(prefix)
         if not target_dir.exists():
             return []
@@ -279,7 +278,7 @@ class GCSFileStorage(FileStorage):
             logger.info("signed URL unavailable for %s: %s", remote_path, exc)
             return None
 
-    def list_files(self, prefix: str) -> List[str]:
+    def list_files(self, prefix: str) -> list[str]:
         try:
             blobs = self.gcs_client.list_blobs(self.bucket_name, prefix=prefix)
             return [b.name for b in blobs if not b.name.endswith("/")]
@@ -288,7 +287,7 @@ class GCSFileStorage(FileStorage):
             raise
 
 
-_storage_client: Optional[FileStorage] = None
+_storage_client: FileStorage | None = None
 
 def get_storage_client() -> FileStorage:
     """Return the configured active storage client (Singleton)."""

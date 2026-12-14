@@ -12,7 +12,6 @@ of the helpers is byte-identical to the copies they replace.
 """
 import re
 from enum import Enum
-from typing import Tuple
 
 from ..config import ROUTER_THRESHOLDS
 
@@ -23,7 +22,7 @@ class ResumeType(str, Enum):
     SCANNED = "scanned" # Type C — image-only / scanned PDF
 
 
-def router_thresholds() -> Tuple[int, float]:
+def router_thresholds() -> tuple[int, float]:
     """The two configurable detection thresholds: (min_chars_per_page, ws_limit)."""
     return (
         ROUTER_THRESHOLDS.get("min_chars_per_page", 200),
