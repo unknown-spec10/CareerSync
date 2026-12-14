@@ -16,7 +16,7 @@ import time
 from ...api_deps import get_db
 from .refusals import CodedRefusalRoute, refuse_login
 from ...config import settings
-from ...auth import get_password_hash, create_access_token
+from ...auth import create_access_token
 from ..deps import rate_limit
 from ...core.time import utcnow
 
@@ -334,9 +334,7 @@ async def google_callback(
     """
     Callback URI where Google redirects the user.
     """
-    import urllib.parse
     import httpx
-    from ...db import User, Employer
 
     # The callback only proceeds for a state that is signed, unexpired, and
     # bound to this browser by the nonce cookie set at /google/login. A

@@ -298,7 +298,6 @@ async def generate_recommendations_for_applicant(
                 ),
             }
 
-        cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
         cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
 
         credits_spent = 0

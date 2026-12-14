@@ -5,18 +5,16 @@ Part of the former ``routers/auth.py`` monolith, split for separation of
 concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
 from fastapi import (
-    APIRouter, Body, Depends, File, HTTPException, Request, Response,
+    APIRouter, Body, Depends, File, HTTPException, Request,
     UploadFile, status,
 )
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from pathlib import Path
 import logging
 import re
 import secrets
-from typing import Awaitable, Callable, NoReturn, Optional
+from typing import Optional
 
 from ...api_deps import get_db
 from ...utils import sanitize_text, sanitize_filename, validate_email
@@ -83,8 +81,6 @@ def _looks_like_image(content: bytes, file_ext: str) -> bool:
 # Login refusals live in one shared module so OAuth answers the same vocabulary.
 from .refusals import (  # noqa: E402  (grouped with the router construction below)
     CodedRefusalRoute,
-    LoginRefusal,
-    LOGIN_REFUSAL_STATUS,
     refuse_login,
 )
 from ...core.time import utcnow

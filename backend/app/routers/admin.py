@@ -24,7 +24,6 @@ from ..db import (
     CreditAccount,
     CreditTransaction,
     CreditUsageStats,
-    Employer,
     HumanReview,
     InterviewSession,
     Job,

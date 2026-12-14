@@ -47,8 +47,6 @@ def apply_to_job(
     ``asyncio.to_thread`` (SQLAlchemy sessions must not be used concurrently).
     """
 
-    from ..db import Job, JobApplication
-
     # Public-visibility predicate, shared with the listings: approved *and* unexpired.
     # Filtering on status alone let a student apply to a job nobody could see.
     job = (
@@ -85,7 +83,6 @@ def apply_to_job(
     db.add(application)
     
     # Personalization implicit feedback logging
-    from ..db import UserFeedback
     feedback = UserFeedback(
         applicant_id=applicant.id,
         job_id=job_id,

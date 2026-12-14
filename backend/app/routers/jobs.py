@@ -10,7 +10,7 @@ from ..db import (
     JobMetadata,
 )
 from ..db import active_job_criteria
-from typing import Optional, cast
+from typing import Optional
 from ..config import (
     API_MESSAGES,
 )
@@ -53,7 +53,7 @@ def get_jobs(
     wrote a ``job_metadata`` row, so the control silently did nothing. Any
     unknown value falls back to ``recent``.
     """
-    from sqlalchemy import or_, desc, cast, String
+    from sqlalchemy import or_, cast, String
     from sqlalchemy.orm import joinedload
     from ..db import Job, Employer
     
@@ -149,8 +149,6 @@ def get_job_details(job_id: int, db: Session = Depends(get_db)):
     Employers: may view their own jobs (including pending/rejected) via the employer dashboard endpoints.
     Admins: can view any job.
     """
-    from ..db import JobMetadata
-
     # One predicate for public visibility: approved *and* unexpired. Re-writing it here
     # dropped the expiry half, so an expired job stayed readable through this endpoint
     # while `/api/jobs` correctly hid it (see `active_job_criteria` in app/db/helpers.py).
