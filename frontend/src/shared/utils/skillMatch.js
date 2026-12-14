@@ -9,11 +9,6 @@ export const normalizeMatchScore = (rawScore) => {
   return numericScore
 }
 
-export const formatBreakdownLabel = (key) =>
-  String(key)
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (char) => char.toUpperCase())
-
 export const checkSkillMatch = (candidateSkills, requiredSkillName) => {
   if (!candidateSkills || !requiredSkillName) return false
   const reqName = requiredSkillName.toLowerCase().trim()

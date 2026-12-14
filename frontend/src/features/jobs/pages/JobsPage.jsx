@@ -26,7 +26,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
-import { checkSkillMatch, formatBreakdownLabel } from '../../../shared/utils/skillMatch'
+import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
@@ -306,8 +306,8 @@ export default function JobsPage() {
           const requiredSkills = Array.isArray(job.required_skills)
             ? job.required_skills.map(s => (typeof s === 'object' && s !== null ? String(s.name || '') : String(s)).toLowerCase().trim())
             : []
-          const matchedSkills = rec.scoring_breakdown?.skills_breakdown?.matched_skills || []
-          const partialSkills = rec.scoring_breakdown?.skills_breakdown?.partial_matches || []
+          const matchedSkills = Array.isArray(rec.matched_skills) ? rec.matched_skills : []
+          const partialSkills = Array.isArray(rec.partial_skills) ? rec.partial_skills : []
           const recSkills = [...new Set([...matchedSkills, ...partialSkills])].map(s => String(s).toLowerCase().trim())
 
           const allJobSkills = [...new Set([...requiredSkills, ...recSkills])]
@@ -464,8 +464,8 @@ export default function JobsPage() {
             </h1>
             <p className="app-page-subtitle">
               {showApplicantFeatures
-                ? 'Personalized career matches sorted by algorithmic suitability.'
-                : 'Discover opportunities that align with your career specifications.'}
+                ? 'Personalized job matches ranked by your skills, experience, and preferences.'
+                : 'Discover opportunities that match your skills and career goals.'}
             </p>
           </div>
 
@@ -486,7 +486,7 @@ export default function JobsPage() {
                   className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
-                  <span>Refresh Now ({bypassCost}c)</span>
+                  <span>Refresh Matches ({bypassCost} credits)</span>
                   <CooldownTimer
                     expiresAt={cooldownExpiresAt}
                     onCooldownEnd={handleCooldownEnd}
@@ -501,7 +501,7 @@ export default function JobsPage() {
                   className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RefreshCcw className={`h-4 w-4 shrink-0 ${recalcLoading ? 'animate-spin' : ''}`} />
-                  <span>Re-run AI</span>
+                  <span>Refresh Matches</span>
                 </button>
               )}
             </div>
@@ -646,8 +646,8 @@ export default function JobsPage() {
                 {(() => {
                   const recommendation = recommendationDetailsByJobId[selectedJob.id] || null
                   const explanationText = recommendation?.explanation || recommendation?.explain
-                  const breakdownEntries = recommendation?.scoring_breakdown && typeof recommendation.scoring_breakdown === 'object'
-                    ? Object.entries(recommendation.scoring_breakdown).filter(([, value]) => value !== null && value !== undefined)
+                  const matchFactors = Array.isArray(recommendation?.match_factors)
+                    ? recommendation.match_factors
                     : []
 
                   const explanationLines = recommendation?.explanation
@@ -663,49 +663,82 @@ export default function JobsPage() {
                   if (!recommendation) return null
 
                   return (
-                    <div className={`border rounded-panel p-5 space-y-4 ${recommendation?.is_fallback ? 'bg-warning/5 border-warning/25' : 'bg-surface-raised border-hairline'}`}>
-                      <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-6">
+                      <div className={`border rounded-panel p-4 space-y-3 ${recommendation?.is_fallback ? 'bg-warning/5 border-warning/25' : 'bg-surface-sunken border-hairline'}`}>
                         <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <p className="app-label">
-                              Recommendation Insights
-                            </p>
-                          </div>
-                          <h3 className="app-section-title">Why this job is recommended</h3>
+                          <p className="app-label text-primary-600 dark:text-primary-400">
+                            Recommendation Insights
+                          </p>
+                          <h3 className="app-section-title mt-1">Why this job is recommended</h3>
                         </div>
+
+                        {explanationLines.length > 0 ? (
+                          <ul className="space-y-2">
+                            {explanationLines.slice(0, 4).map((line) => (
+                              <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
+                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
+                                <span>{line}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-sm text-ink-muted">
+                            This role is aligned with your skills, location, and experience profile.
+                          </p>
+                        )}
                       </div>
 
-                      {explanationLines.length > 0 ? (
-                        <ul className="space-y-2">
-                          {explanationLines.slice(0, 4).map((line) => (
-                            <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                              <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
-                              <span>{line}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-sm text-ink-muted">
-                          This role is aligned with your skills, location, and experience profile.
-                        </p>
-                      )}
+                      {matchFactors.length > 0 && (
+                        <div className="space-y-4">
+                          {matchFactors.map((factor) => {
+                            const pct = Math.max(0, Math.min(100, Number(factor.score) || 0))
+                            const toneClass = pct >= 75
+                              ? 'text-success-ink'
+                              : pct >= 50
+                                ? 'text-warning-ink'
+                                : 'text-ink-muted'
+                            const barClass = pct >= 75
+                              ? 'bg-success'
+                              : pct >= 50
+                                ? 'bg-warning'
+                                : 'bg-ink-subtle'
 
-                      {breakdownEntries.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                          {breakdownEntries.slice(0, 6).map(([key, value]) => (
-                            <div key={key} className="rounded-card border border-hairline bg-surface-raised p-3">
-                              <p className="app-label">{formatBreakdownLabel(key)}</p>
-                              <p className="mt-1 text-sm font-semibold text-ink break-words">{String(value)}</p>
-                            </div>
-                          ))}
+                            return (
+                              <div key={factor.key || factor.label} className="space-y-1.5">
+                                <div className="flex items-center justify-between text-sm">
+                                  <span className="font-semibold text-ink">{factor.label}</span>
+                                  <span className={`font-medium ${toneClass}`}>
+                                    {pct}% · {factor.tier}
+                                  </span>
+                                </div>
+                                <div
+                                  role="progressbar"
+                                  aria-label={factor.label}
+                                  aria-valuenow={pct}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  className="w-full h-2 bg-surface-sunken rounded-pill overflow-hidden"
+                                >
+                                  <div
+                                    className={`h-full rounded-pill transition-all duration-300 ${barClass}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                {factor.reason && (
+                                  <p className="text-xs text-ink-muted">{factor.reason}</p>
+                                )}
+                              </div>
+                            )
+                          })}
                         </div>
                       )}
+
                       {
                         // Render key skills: prefer explicit job.required_skills, fallback to recommendation matched/partial skills
                         (() => {
                           const explicit = Array.isArray(selectedJob.required_skills) && selectedJob.required_skills.length > 0
-                          const matched = recommendation?.scoring_breakdown?.skills_breakdown?.matched_skills || []
-                          const partial = recommendation?.scoring_breakdown?.skills_breakdown?.partial_matches || []
+                          const matched = Array.isArray(recommendation?.matched_skills) ? recommendation.matched_skills : []
+                          const partial = Array.isArray(recommendation?.partial_skills) ? recommendation.partial_skills : []
                           const fallbackSkills = [...new Set([...matched, ...partial])]
                           const skillsToRender = explicit ? selectedJob.required_skills.slice(0, 8) : fallbackSkills.slice(0, 8)
 
@@ -715,7 +748,7 @@ export default function JobsPage() {
                                 <div className="flex items-start gap-3">
                                   <div className="flex-1 text-sm text-warning-ink">
                                     <div className="font-medium">No role-specific skills available</div>
-                                    <div className="text-xs text-warning-ink/90 mt-1">We couldn't find explicit skills for this job. You can re-run recommendations or update your profile to surface skill matches.</div>
+                                    <div className="text-xs text-warning-ink/90 mt-1">We couldn't find explicit skills for this job. You can refresh your matches or update your profile to surface skill matches.</div>
                                     <div className="mt-3 flex gap-2">
                                       <button
                                         type="button"
@@ -735,9 +768,9 @@ export default function JobsPage() {
                           }
 
                           return (
-                            <div>
+                            <div className="pt-4 border-t border-hairline">
                               <h3 className="text-sm font-semibold text-ink">Key Skills</h3>
-                              <div className="mt-2 flex flex-wrap gap-2">
+                              <div className="mt-3 flex flex-wrap gap-2">
                                 {skillsToRender.map((skill, idx) => {
                                   const skillName = typeof skill === 'string' ? skill : (skill?.name || skill?.skill || `Skill ${idx + 1}`)
                                   const reqName = skillName.toLowerCase().trim()

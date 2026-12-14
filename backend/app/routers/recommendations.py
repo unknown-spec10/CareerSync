@@ -25,8 +25,10 @@ from ..recommendation.presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
     PRESENT_PURPOSES,
+    present_match_details,
     split_present,
 )
+from ..resume import profile_view
 from .deps import authorize_applicant_access, resolve_applicant
 from ..core.time import utcnow
 import asyncio
@@ -166,7 +168,23 @@ async def get_applicant_recommendations(
     else:
         app_status_map = {app.job_id: app.status for app in job_apps}
 
-    full_recommendations = [
+    parsed_record = db.query(LLMParsedRecord).filter(
+        LLMParsedRecord.applicant_id == resolved_id
+    ).first()
+    candidate_skills = (
+        profile_view.skill_names(profile_view.skill_entries(parsed_record))
+        if parsed_record is not None
+        else None
+    )
+
+    full_recommendations = []
+    for rec, job, employer in job_recs:
+        match_details = present_match_details(
+            rec.score_breakdown,
+            job=job,
+            candidate_skills=candidate_skills,
+        )
+        full_recommendations.append(
             {
                 "id": rec.id,
                 "job": {
@@ -185,7 +203,11 @@ async def get_applicant_recommendations(
                 },
                 "match_score": float(rec.score) if rec.score else 0,
                 "score": float(rec.score) if rec.score else 0,
-                "scoring_breakdown": rec.score_breakdown,
+                "match_factors": match_details["match_factors"],
+                "experience_met": match_details["experience_met"],
+                "academic_met": match_details["academic_met"],
+                "matched_skills": match_details["matched_skills"],
+                "partial_skills": match_details["partial_skills"],
                 "explanation": rec.explanation,
                 "explain": rec.explain,
                 "status": rec.status,
@@ -195,8 +217,8 @@ async def get_applicant_recommendations(
                 "application_status": app_status_map.get(job.id),
                 "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
                 "fallback_source": rec.fallback_source,
-            } for rec, job, employer in job_recs
-        ]
+            }
+        )
 
     # Presentation cut: top slice as `recommended`, the rest paged as
     # `more_matches`. The ranked list is served once — a second full copy made

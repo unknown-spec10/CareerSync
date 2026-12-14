@@ -62,8 +62,8 @@ const JobCard = React.memo(({
 
         const showLocGreen = isCityMatched || (!job.location_city && job.work_type === 'remote')
         const showWorkTypeGreen = job.work_type === 'remote' || job.work_type === 'hybrid'
-        const isExpMatched = (rec?.scoring_breakdown?.experience_fit ?? 0) >= 0.5
-        const isCgpaMatched = (rec?.scoring_breakdown?.academic_score ?? 0) >= 0.5
+        const isExpMatched = Boolean(rec?.experience_met)
+        const isCgpaMatched = Boolean(rec?.academic_met)
 
         return (
           <>
@@ -93,8 +93,8 @@ const JobCard = React.memo(({
             {/* Job Skills Section directly inside the card */}
             {(() => {
               const explicit = Array.isArray(job.required_skills) && job.required_skills.length > 0
-              const matched = rec?.scoring_breakdown?.skills_breakdown?.matched_skills || []
-              const partial = rec?.scoring_breakdown?.skills_breakdown?.partial_matches || []
+              const matched = Array.isArray(rec?.matched_skills) ? rec.matched_skills : []
+              const partial = Array.isArray(rec?.partial_skills) ? rec.partial_skills : []
               const fallbackSkills = [...new Set([...matched, ...partial])]
               const skillsToRender = explicit ? job.required_skills.slice(0, 3) : fallbackSkills.slice(0, 3)
 
