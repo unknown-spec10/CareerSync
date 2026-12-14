@@ -14,11 +14,13 @@ import {
   RefreshCcw,
   ArrowRight,
   Zap,
-  Send
+  Send,
+  Upload
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
 import { useRecommendations } from '../../recommendations/hooks/useRecommendations'
+import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
 import api from '../../../shared/api/api'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -35,15 +37,20 @@ import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
 import EmptyState from '../../../shared/components/EmptyState'
+import Spinner from '../../../shared/components/Spinner'
 
 export default function JobsPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
-  const showApplicantFeatures = currentUser?.role === 'student'
+  const isStudent = currentUser?.role === 'student'
+  const showApplicantFeatures = isStudent
 
   const [selectedJob, setSelectedJob] = useState(null)
+  const [showUploadModal, setShowUploadModal] = useState(false)
+  const [selectedResume, setSelectedResume] = useState(null)
+  const [uploadError, setUploadError] = useState(null)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -68,7 +75,7 @@ export default function JobsPage() {
     error: applicationsError,
     refetch: refetchApplications,
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
-    enabled: showApplicantFeatures,
+    enabled: isStudent,
   })
   // A failed read joins the page banner: the Applied badges decide whether
   // Easy Apply is offered, so silence would change what the cards claim.
@@ -98,7 +105,7 @@ export default function JobsPage() {
     q: '',
     location: '',
     work_type: '',
-    sort: showApplicantFeatures ? 'relevance' : 'recent',
+    sort: isStudent ? 'relevance' : 'recent',
   })
   const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
 
@@ -111,17 +118,9 @@ export default function JobsPage() {
   const BATCH_SIZE = 21
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE)
 
-  // Public listings (non-students) and personalized recommendations (students).
-  // Only one path is ever active per role; the combined flags below preserve
-  // the original single loading/error/hasMore semantics exactly.
-  const {
-    jobs,
-    hasMore: jobsHasMore,
-    loading: jobsLoading,
-    fetchError: jobsError,
-    fetchJobs,
-  } = useJobs({ enabled: !showApplicantFeatures, debouncedFilters, page, setPage, pageSize })
-
+  // Personalized recommendations run for students; when a new student has no
+  // applicant profile yet (404 -> needsResume), JobsPage falls back to the
+  // public job catalog via useJobs so they can browse roles immediately.
   const {
     rawRecommendations,
     recommendationDetailsByJobId,
@@ -132,6 +131,7 @@ export default function JobsPage() {
     hasMore: recsHasMore,
     loading: recsLoading,
     fetchError: recsError,
+    needsResume,
     candidateSkills,
     candidateCity,
     cooldownActive,
@@ -144,7 +144,94 @@ export default function JobsPage() {
     handleCooldownEnd,
     handleRecomputeRecommendations,
     fetchRecommendations,
-  } = useRecommendations({ enabled: showApplicantFeatures, toast: recommendationsToast })
+  } = useRecommendations({ enabled: isStudent, toast: recommendationsToast })
+
+  const isPersonalizedMode = isStudent && !needsResume
+
+  // Keep sort aligned with mode transitions: public/needsResume browsing does
+  // not offer `relevance`, while completing a resume upload restores it.
+  const prevNeedsResumeRef = useRef(needsResume)
+  useEffect(() => {
+    const prev = prevNeedsResumeRef.current
+    prevNeedsResumeRef.current = needsResume
+    if (needsResume && !prev) {
+      setFilters((current) => (
+        current.sort === 'relevance' ? { ...current, sort: 'recent' } : current
+      ))
+    } else if (!needsResume && prev && isStudent) {
+      setFilters((current) => (
+        current.sort === 'recent' ? { ...current, sort: 'relevance' } : current
+      ))
+    }
+  }, [needsResume, isStudent])
+
+  // Normalize `relevance` -> `recent` on the public query so entering
+  // needsResume mode issues one GET /api/jobs with `sort=recent` instead of
+  // firing a second request after the filter debounce settles.
+  const publicSort = debouncedFilters.sort === 'relevance' ? 'recent' : debouncedFilters.sort
+  const jobsFilters = useMemo(() => ({
+    q: debouncedFilters.q,
+    location: debouncedFilters.location,
+    work_type: debouncedFilters.work_type,
+    sort: publicSort,
+  }), [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type, publicSort])
+
+  const {
+    jobs,
+    hasMore: jobsHasMore,
+    loading: jobsLoading,
+    fetchError: jobsError,
+    fetchJobs,
+  } = useJobs({ enabled: !isPersonalizedMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
+
+  const resumeUpload = useResumeUpload({
+    refreshResume: useCallback(
+      async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+      []
+    ),
+    refreshRecommendations: useCallback(async () => {
+      await fetchRecommendations()
+      refetchApplications()
+    }, [fetchRecommendations, refetchApplications]),
+  })
+  const { statusMessage: uploadStatusMessage, statusType: uploadStatusType } = resumeUpload.data
+  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
+
+  const openUploadModal = useCallback(() => {
+    setSelectedResume(null)
+    setUploadError(null)
+    resumeUpload.reset()
+    setShowUploadModal(true)
+  }, [resumeUpload])
+
+  const closeUploadModal = useCallback(() => {
+    setSelectedResume(null)
+    setUploadError(null)
+    resumeUpload.reset()
+    setShowUploadModal(false)
+  }, [resumeUpload])
+
+  const handleResumeUploadSubmit = async (e) => {
+    e.preventDefault()
+    setUploadError(null)
+
+    if (!selectedResume) {
+      setUploadError('Please select a resume file')
+      return
+    }
+
+    const form = e.currentTarget
+    const fields = {}
+    const location = form.querySelector('input[name="location"]')?.value
+    const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
+    if (location) fields.location = location
+    if (jeeRank) fields.jee_rank = jeeRank
+
+    await resumeUpload.upload(selectedResume, {
+      fields,
+      onParsed: closeUploadModal,
+    })
+  }
 
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
@@ -162,7 +249,7 @@ export default function JobsPage() {
   // the applied-status read are one incident when the API is down, so they share
   // the surface instead of stacking two notices with the same text.
   const fetchError = jobsError || recsError || appliedStatusError
-  const hasMore = showApplicantFeatures ? recsHasMore : jobsHasMore
+  const hasMore = isPersonalizedMode ? recsHasMore : jobsHasMore
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
@@ -197,6 +284,11 @@ export default function JobsPage() {
     }
     if (user.role !== 'student') {
       toastError('Only students can apply to jobs.')
+      return
+    }
+    if (needsResume) {
+      setSelectedJob(null)
+      openUploadModal()
       return
     }
     // A job already in flight (double click, or a click while its request is
@@ -250,7 +342,7 @@ export default function JobsPage() {
     // is what renders the badge) and is cleared when a read succeeds.
     invalidate(CACHE_KEYS.applications)
     await refetchApplications()
-  }, [navigate, toastSuccess, toastError, refetchApplications])
+  }, [navigate, toastSuccess, toastError, refetchApplications, needsResume, openUploadModal])
 
   const handleOpenDetails = useCallback(async (job) => {
     try {
@@ -267,7 +359,7 @@ export default function JobsPage() {
       q: '',
       location: '',
       work_type: '',
-      sort: showApplicantFeatures ? 'relevance' : 'recent',
+      sort: isPersonalizedMode ? 'relevance' : 'recent',
     })
   }
 
@@ -394,31 +486,32 @@ export default function JobsPage() {
   }, [combinedSortedRecs, visibleCount])
 
   const displayJobs = useMemo(() => {
-    return showApplicantFeatures
+    return isPersonalizedMode
       ? visibleRecs.map(rec => rec.job).filter(Boolean)
       : jobs
-  }, [showApplicantFeatures, visibleRecs, jobs])
+  }, [isPersonalizedMode, visibleRecs, jobs])
 
   // "See more" is available while unshown client items remain, or while the
   // server still holds unfetched more_matches pages (offset paging in
   // useRecommendations stays intact; purpose=browse is preserved there).
-  const showSeeMore = showApplicantFeatures && (hasMoreBatched || canLoadMoreMatches)
-  const studentExhausted = showApplicantFeatures && !hasMoreBatched && !canLoadMoreMatches
+  const showSeeMore = isPersonalizedMode && (hasMoreBatched || canLoadMoreMatches)
+  const studentExhausted = isPersonalizedMode && !hasMoreBatched && !canLoadMoreMatches
 
   // Retry re-issues whichever fetch owns the banner's error: the shared
-  // applications read (students only), the public listings (non-students) or
-  // the recommendation pipeline (students). The applications read is only a
-  // failure surface for a student; retrying it for a visitor would issue a
-  // student-only request with no credential.
+  // applications read (students only), the public listings (non-students or
+  // students in needsResume fallback) or the recommendation pipeline (students).
+  // The applications read is only a failure surface for a student; retrying it
+  // for a visitor would issue a student-only request with no credential.
   const retryFetch = () => {
     // A retried read clears its own error, which removes that part of the
     // banner; re-run whichever reads own the failure.
-    if (showApplicantFeatures && applicationsError) {
+    if (isStudent && applicationsError) {
       refetchApplications()
     }
     if (recsError) {
       fetchRecommendations()
-    } else if (jobsError) {
+    }
+    if (jobsError) {
       fetchJobs()
     }
   }
@@ -462,16 +555,22 @@ export default function JobsPage() {
         <div className="flex flex-col md:flex-row md:items-start md:justify-between mb-6 gap-4">
           <div>
             <h1 className="app-page-title mb-xs">
-              {showApplicantFeatures ? 'Recommended Match Roles' : 'Browse Listings'}
+              {isPersonalizedMode
+                ? 'Recommended Match Roles'
+                : isStudent && needsResume
+                  ? 'Browse Open Roles'
+                  : 'Browse Listings'}
             </h1>
             <p className="app-page-subtitle">
-              {showApplicantFeatures
+              {isPersonalizedMode
                 ? 'Personalized job matches ranked by your skills, experience, and preferences.'
-                : 'Discover opportunities that match your skills and career goals.'}
+                : isStudent && needsResume
+                  ? 'Showing all active listings. Upload your resume to unlock personalized match scores.'
+                  : 'Discover opportunities that match your skills and career goals.'}
             </p>
           </div>
 
-          {showApplicantFeatures && (
+          {isStudent && (
             <div className="flex items-center gap-2 flex-shrink-0">
               <Link
                 to="/dashboard/learning-paths"
@@ -480,31 +579,33 @@ export default function JobsPage() {
                 <span>Learning Paths</span>
                 <ArrowRight className="h-4 w-4 shrink-0" />
               </Link>
-              {cooldownActive ? (
-                <button
-                  type="button"
-                  onClick={() => runRecommendations(false)}
-                  disabled={recalcLoading}
-                  className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
-                  <span>Refresh Matches ({bypassCost} credits)</span>
-                  <CooldownTimer
-                    expiresAt={cooldownExpiresAt}
-                    onCooldownEnd={handleCooldownEnd}
-                    className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
-                  />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => runRecommendations(false)}
-                  disabled={recalcLoading}
-                  className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <RefreshCcw className={`h-4 w-4 shrink-0 ${recalcLoading ? 'animate-spin' : ''}`} />
-                  <span>Refresh Matches</span>
-                </button>
+              {isPersonalizedMode && (
+                cooldownActive ? (
+                  <button
+                    type="button"
+                    onClick={() => runRecommendations(false)}
+                    disabled={recalcLoading}
+                    className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
+                    <span>Refresh Matches ({bypassCost} credits)</span>
+                    <CooldownTimer
+                      expiresAt={cooldownExpiresAt}
+                      onCooldownEnd={handleCooldownEnd}
+                      className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
+                    />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => runRecommendations(false)}
+                    disabled={recalcLoading}
+                    className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCcw className={`h-4 w-4 shrink-0 ${recalcLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh Matches</span>
+                  </button>
+                )
               )}
             </div>
           )}
@@ -515,8 +616,31 @@ export default function JobsPage() {
           updateFilter={updateFilter}
           resetFilters={resetFilters}
           activeFilterCount={activeFilterCount}
-          showApplicantFeatures={showApplicantFeatures}
+          showApplicantFeatures={isPersonalizedMode}
         />
+
+        {isStudent && needsResume && (
+          <section
+            aria-label="Resume upload prompt"
+            className="mb-6 flex flex-col gap-3 rounded-panel border border-primary-200/80 bg-primary-50/80 px-5 py-3.5 dark:border-primary-500/30 dark:bg-primary-500/10 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-pill bg-primary-100 text-primary-700 dark:bg-primary-500/20 dark:text-primary-300">
+                <Upload className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <p className="text-sm font-medium text-ink">
+                Upload your resume to unlock match scores and one-click Easy Apply
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openUploadModal}
+              className="app-btn-primary app-btn-sm shrink-0"
+            >
+              Upload Resume
+            </button>
+          </section>
+        )}
 
         {fetchError && (
           <ErrorNotice className="mb-4" message={fetchError} onRetry={retryFetch} />
@@ -534,7 +658,7 @@ export default function JobsPage() {
               candidateSkills={candidateSkills}
               isApplied={appliedJobIds.has(job.id)}
               isApplying={applyingIds.has(job.id)}
-              showApplicantFeatures={showApplicantFeatures}
+              showApplicantFeatures={isPersonalizedMode}
               onApply={handleApply}
               onOpenDetails={handleOpenDetails}
             />
@@ -550,7 +674,7 @@ export default function JobsPage() {
         )}
 
         <div ref={observerTarget} className="mt-12 text-center">
-          {(showApplicantFeatures ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
+          {(isPersonalizedMode ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
             <p className="text-caption text-ink-muted">No more jobs to load</p>
           )}
         </div>
@@ -571,14 +695,18 @@ export default function JobsPage() {
         {!loading && displayJobs.length === 0 && !fetchError && (
           <EmptyState
             icon={Briefcase}
-            title="No Recommendations / Jobs Found"
-            description="Try adjusting your filters or clearing them to broaden results."
+            title={activeFilterCount > 0 ? 'No matching jobs found' : 'No open jobs available right now'}
+            description={
+              activeFilterCount > 0
+                ? 'Try adjusting your filters or clearing them to broaden results.'
+                : 'Check back soon for new openings.'
+            }
             titleAs="h3"
             className="surface-card mt-10 p-10 text-center"
             iconClassName="w-12 h-12 text-ink-subtle mx-auto mb-3"
             titleClassName="app-section-title"
             descriptionClassName="text-body text-ink-muted mt-2"
-            action={(
+            action={activeFilterCount > 0 ? (
               <button
                 type="button"
                 onClick={resetFilters}
@@ -587,7 +715,7 @@ export default function JobsPage() {
                 <FilterX className="w-4 h-4" />
                 Clear All Filters
               </button>
-            )}
+            ) : null}
           />
         )}
       </div>
@@ -868,6 +996,69 @@ export default function JobsPage() {
           </div>
         </Modal>
       )}
+
+      <Modal
+        isOpen={showUploadModal}
+        onClose={closeUploadModal}
+        size="md"
+        title="Upload Resume"
+      >
+        <form onSubmit={handleResumeUploadSubmit} noValidate className="space-y-4">
+          {uploadError && (
+            <div
+              role="alert"
+              className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
+            >
+              {uploadError}
+            </div>
+          )}
+          {uploadStatusMessage && (
+            <div
+              role={uploadStatusType === 'error' ? 'alert' : 'status'}
+              className={`rounded-card border p-3 text-caption font-semibold ${
+                uploadStatusType === 'success'
+                  ? 'border-success/25 bg-success/10 text-success-ink'
+                  : uploadStatusType === 'error'
+                    ? 'bg-error/10 text-error-ink border-error/25'
+                    : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+              }`}
+            >
+              {uploadStatusMessage}
+            </div>
+          )}
+          <div>
+            <label htmlFor="jobs-resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
+            <input
+              id="jobs-resume-file"
+              type="file"
+              name="resume"
+              required
+              accept=".pdf,.docx,.txt"
+              className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
+              onChange={(e) => setSelectedResume(e.target.files[0])}
+            />
+          </div>
+          {selectedResume && (
+            <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
+              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
+              <span>Selected: {selectedResume.name}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-4">
+            <input name="location" placeholder="Preferred Location" className="app-input" />
+            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
+          </div>
+          <button
+            type="submit"
+            className="app-btn-primary w-full"
+            disabled={uploadBusy}
+            aria-busy={uploadBusy}
+          >
+            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
+          </button>
+        </form>
+      </Modal>
 
       <BypassModal
         open={showBypassModal}

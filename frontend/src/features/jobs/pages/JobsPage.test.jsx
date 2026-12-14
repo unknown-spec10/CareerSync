@@ -85,7 +85,7 @@ const renderJobs = () =>
     </MemoryRouter>
   )
 
-describe('JobsPage — job listing & application contract', () => {
+describe('JobsPage â€” job listing & application contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     __resetAuthTokenForTests()
@@ -364,9 +364,9 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
 
-    // The rejection is still reported honestly…
+    // The rejection is still reported honestlyâ€¦
     expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
-    // …and the shared list was re-read, so the badge flips.
+    // â€¦and the shared list was re-read, so the badge flips.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
     expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
@@ -595,7 +595,7 @@ describe('JobsPage — job listing & application contract', () => {
       await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
 
       const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
-      // Hold past the 74–364 ms window in which the stale close event arrived.
+      // Hold past the 74â€“364 ms window in which the stale close event arrived.
       await new Promise((resolve) => setTimeout(resolve, 500))
 
       expect(screen.getByRole('dialog', { name: 'React Developer' })).toBe(dialog)
@@ -686,7 +686,7 @@ describe('JobsPage — job listing & application contract', () => {
     // C16: Retry used to refetch the shared applications read unconditionally.
     // With no stored user that read is disabled, but refetch() ignored the
     // flag, so a failing /api/jobs sent an unauthenticated GET to a
-    // student-only endpoint — whose 401 ended the session and hard-redirected
+    // student-only endpoint â€” whose 401 ended the session and hard-redirected
     // the visitor to /login.
     sessionStorage.clear()
     api.get.mockImplementation((url) => {
@@ -703,12 +703,12 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByText(/unable to fetch jobs right now/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
 
-    // Retry re-issues the public listing…
+    // Retry re-issues the public listingâ€¦
     await waitFor(() => {
       const publicReads = api.get.mock.calls.filter(([url]) => url.startsWith('/api/jobs'))
       expect(publicReads.length).toBeGreaterThanOrEqual(2)
     })
-    // …and never the student-only applications read.
+    // â€¦and never the student-only applications read.
     expect(api.get.mock.calls.map(([url]) => url)).not.toContain(
       '/api/student/applications/jobs'
     )
@@ -721,7 +721,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     // Curtain structure: outer wrapper sticks, inner card is plain rounded
-    // styling only (locate via testid; no layout engine needed —
+    // styling only (locate via testid; no layout engine needed â€”
     // asserts the Tailwind sticky contract, not computed position).
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
     expect(toolbar.className).toMatch(/(^|\s)sticky(\s|$)/)
@@ -748,7 +748,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(toolbar.className).toMatch(/pt-margin-mobile/)
     expect(toolbar.className).toMatch(/md:pt-margin-desktop/)
     expect(toolbar.className).toMatch(/pb-lg/)
-    // Inner card keeps rounded styling but must NOT stick on its own — only
+    // Inner card keeps rounded styling but must NOT stick on its own â€” only
     // the outer curtain wrapper sticks.
     const innerCard = toolbar.querySelector('[class*="surface-card"]')
     expect(innerCard).not.toBeNull()
@@ -769,7 +769,7 @@ describe('JobsPage — job listing & application contract', () => {
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
 
     // Removed: card title, subtitle, auto-update hint, skills field, and the
-    // old second button row (exactly one button — the reset icon — remains
+    // old second button row (exactly one button â€” the reset icon â€” remains
     // inside the sticky bar).
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
     expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
@@ -859,7 +859,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByTestId('filter-count-badge')).toHaveTextContent('1')
 
     // Ex-`skills` behavior: a keyword present ONLY in required_skills still
-    // matches (union) — the old split Skills field would have matched it.
+    // matches (union) â€” the old split Skills field would have matched it.
     await userEvent.clear(keyword)
     await userEvent.type(keyword, 'kubernetes')
     expect(await screen.findByText('Backend Engineer', {}, { timeout: 3000 })).toBeInTheDocument()
@@ -998,17 +998,290 @@ describe('JobsPage — job listing & application contract', () => {
     const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
 
     expect(within(dialog).getByText('Skills Match')).toBeInTheDocument()
-    expect(within(dialog).getByText('82% · Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('82% Â· Strong')).toBeInTheDocument()
     expect(within(dialog).getByText('Matches React on your profile.')).toBeInTheDocument()
     expect(within(dialog).getByText('Location Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('100% · Exact')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% Â· Exact')).toBeInTheDocument()
     expect(within(dialog).getByText('Experience Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('90% · Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('90% Â· Strong')).toBeInTheDocument()
     expect(within(dialog).getByText('Academic Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('100% · Met')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% Â· Met')).toBeInTheDocument()
     expect(within(dialog).getAllByRole('progressbar')).toHaveLength(4)
 
     // No raw ML debug keys or 0-1 decimals appear in the modal.
     expect(dialog.textContent).not.toMatch(/tfidf|doc similarity|semantic understanding|0\.82/i)
+  })
+
+  describe('needsResume fallback and inline resume upload', () => {
+    function seedNewStudentWithoutResume() {
+      sessionStorage.clear()
+      sessionStorage.setItem('_secure_user', enc({ id: 5, email: 'new@x.com', role: 'student' }))
+      sessionStorage.setItem('_secure_token', enc('tok'))
+      sessionStorage.setItem('_secure_login_time', enc(Date.now()))
+    }
+
+    it('falls back to public jobs with an inline onboarding banner and hides recommendation-only controls when applicant returns 404', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+          })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // Public job listing loads without any error banner.
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+
+      // Header switches to public student copy with Learning Paths only.
+      expect(screen.getByRole('heading', { name: 'Browse Open Roles' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /learning paths/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /re-run ai/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /refresh now/i })).not.toBeInTheDocument()
+
+      // Inline onboarding banner renders with Upload Resume button.
+      const banner = screen.getByRole('region', { name: /resume upload prompt/i })
+      expect(within(banner).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+
+      // Sort defaults to recent and omits Sort: Relevance.
+      const sortSelect = screen.getByLabelText(/sort jobs/i)
+      expect(sortSelect).toHaveValue('recent')
+      expect(within(sortSelect).queryByRole('option', { name: /relevance/i })).not.toBeInTheDocument()
+
+      // GET /api/jobs was requested with sort=recent.
+      const jobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+      expect(jobsCall[1]?.params?.sort).toBe('recent')
+    })
+
+    it('opens the inline resume upload modal from the banner, Easy Apply on a card, and Apply Now in the details modal without posting /apply', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        if (url === '/api/job/11') {
+          return Promise.resolve({ data: { job } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+      await screen.findByText('React Developer')
+
+      // 1. Clicking Upload Resume in the banner opens the modal.
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /close/i }))
+
+      // 2. Clicking Easy Apply on a card opens the upload modal instead of POST /apply.
+      await userEvent.click(screen.getByRole('button', { name: /easy apply/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      expect(api.post).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /close/i }))
+
+      // 3. Clicking Apply Now inside the job details modal also opens the upload modal.
+      await userEvent.click(screen.getByRole('button', { name: /^details$/i }))
+      const detailsDialog = await screen.findByRole('dialog', { name: 'React Developer' })
+      await userEvent.click(within(detailsDialog).getByRole('button', { name: /apply now/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('transitions automatically from needsResume public listings to personalized recommendations after resume upload completes', async () => {
+      seedNewStudentWithoutResume()
+      let hasResume = false
+      const personalizedJob = {
+        ...job,
+        id: 22,
+        title: 'Personalized Staff Engineer',
+        company: 'MatchCorp',
+      }
+      const personalizedRec = {
+        job: personalizedJob,
+        match_score: 0.94,
+        scoring_breakdown: { skills_breakdown: { matched_skills: ['React'], partial_matches: [] } },
+      }
+
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          if (!hasResume) {
+            return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+          }
+          return Promise.resolve({ data: { id: 42, location_city: 'kolkata' } })
+        }
+        if (url.startsWith('/api/student/profile')) {
+          if (!hasResume) {
+            return Promise.resolve({ data: { skills: [], personal_info: {} } })
+          }
+          return Promise.resolve({
+            data: {
+              applicant_id: 'app_1234',
+              skills: [{ name: 'React' }],
+              personal_info: { name: 'New Student', location: 'Kolkata, India' },
+            },
+          })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        if (url.startsWith('/api/recommendations/42')) {
+          return Promise.resolve({ data: { recommended: [personalizedRec], more_matches: [], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      api.post.mockImplementation((url) => {
+        if (url === '/api/upload/resume') {
+          return Promise.resolve({ data: { ok: true, applicant_id: 'app_1234' } })
+        }
+        if (url === '/parse/app_1234') {
+          hasResume = true
+          return Promise.resolve({ data: { ok: true, status: 'completed' } })
+        }
+        return Promise.reject(new Error(`unexpected POST ${url}`))
+      })
+
+      renderJobs()
+
+      // Starts in needsResume public browse mode.
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: /resume upload prompt/i })).toBeInTheDocument()
+
+      // Open upload modal, select a PDF, and submit.
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      const file = new File(['resume content'], 'resume.pdf', { type: 'application/pdf' })
+      await userEvent.upload(fileInput, file)
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      // Modal closes, banner disappears, and personalized recommendations appear automatically.
+      expect(await screen.findByText('Personalized Staff Engineer')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Upload Resume' })).not.toBeInTheDocument()
+      })
+      expect(screen.queryByRole('region', { name: /resume upload prompt/i })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Recommended Match Roles' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /re-run ai/i })).toBeInTheDocument()
+    })
+
+    it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url, config) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          const q = config?.params?.q || ''
+          return Promise.resolve({
+            data: { jobs: q ? [] : [], total: 0 },
+          })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // Zero active filters -> honest empty state with no filter mention or Clear All Filters button.
+      expect(await screen.findByText('No open jobs available right now')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/adjusting your filters/i)).not.toBeInTheDocument()
+
+      // Activate a filter -> shows Clear All Filters and clicking it resets filters.
+      const keyword = screen.getByLabelText(/keyword search/i)
+      await userEvent.type(keyword, 'rust')
+      const clearBtn = await screen.findByRole('button', { name: /clear all filters/i }, { timeout: 3000 })
+      expect(screen.getByText(/adjusting your filters/i)).toBeInTheDocument()
+
+      await userEvent.click(clearBtn)
+      expect(keyword).toHaveValue('')
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
+      })
+    })
+
+    it('still displays ErrorNotice with a working Retry button on a 500 error from /api/student/applicant or /api/jobs', async () => {
+      seedNewStudentWithoutResume()
+      let applicantAttempts = 0
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          applicantAttempts += 1
+          if (applicantAttempts === 1) {
+            return Promise.reject({ response: { status: 500, data: { detail: 'Applicant service unavailable' } } })
+          }
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.reject({ response: { status: 500, data: { detail: 'Jobs service unavailable' } } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // 500 on /api/student/applicant surfaces ErrorNotice with Retry.
+      expect(await screen.findByText('Applicant service unavailable')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+
+      // After retry returns 404 -> falls back to /api/jobs, whose 500 also surfaces ErrorNotice with Retry.
+      expect(await screen.findByText('Jobs service unavailable')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+      await waitFor(() => {
+        expect(api.get.mock.calls.filter(([url]) => url === '/api/jobs').length).toBeGreaterThanOrEqual(2)
+      })
+    })
   })
 })

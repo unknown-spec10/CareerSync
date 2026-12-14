@@ -434,7 +434,37 @@ describe('useRecommendations — presentation cut', () => {
       await waitFor(() => {
         expect(result.current.fetchError).toBe('Applicant read failed')
       })
+      expect(result.current.needsResume).toBe(false)
       // Without an id the cards cannot be addressed at all: no read is issued.
+      expect(
+        api.get.mock.calls.map(([url]) => url).some((url) => url.startsWith('/api/recommendations/'))
+      ).toBe(false)
+    })
+
+    it('treats an applicant 404 with no stored id as a non-error needsResume state', async () => {
+      secureStorage.getItem.mockImplementation(() => null)
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applicant') {
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+          })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+
+      await waitFor(() => {
+        expect(result.current.needsResume).toBe(true)
+      })
+      expect(result.current.fetchError).toBeNull()
+      expect(result.current.rawRecommendations).toEqual([])
       expect(
         api.get.mock.calls.map(([url]) => url).some((url) => url.startsWith('/api/recommendations/'))
       ).toBe(false)
