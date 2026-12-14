@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Eye, Send } from 'lucide-react'
 import Markdown from './Markdown'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 export default function CopilotPanel({ iv }) {
   const [prompt, setPrompt] = useState('')
@@ -28,7 +29,12 @@ export default function CopilotPanel({ iv }) {
         </span>
       </div>
 
-      <div ref={threadRef} onScroll={iv.activity} className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md">
+      <ScrollableRegion
+        ref={threadRef}
+        label="AI coding assistant messages"
+        onScroll={iv.activity}
+        className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md"
+      >
         {iv.copilot.length === 0 && (
           <p className="font-body text-body text-ink-muted text-pretty">
             Ask about syntax, data structures, or edge cases. Every prompt and any code you copy is
@@ -58,7 +64,7 @@ export default function CopilotPanel({ iv }) {
             <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
           </div>
         )}
-      </div>
+      </ScrollableRegion>
 
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md">
         <form

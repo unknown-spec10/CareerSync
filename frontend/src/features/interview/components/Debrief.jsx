@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ClipboardCheck, Download } from 'lucide-react'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
@@ -207,9 +208,13 @@ export default function Debrief({ title, debrief, onNewMock, topActions, mode = 
                     {open && (m.code_diff || m.note) && (
                       <div className="mt-4 flex flex-col gap-3">
                         {m.code_diff && (
-                          <pre className="overflow-x-auto rounded-card border border-hairline bg-surface-raised px-4 py-3">
+                          <ScrollableRegion
+                            as="pre"
+                            label={`Code diff for ${m.headline}`}
+                            className="overflow-x-auto rounded-card border border-hairline bg-surface-raised px-4 py-3"
+                          >
                             <code className="font-mono text-caption text-ink">{m.code_diff}</code>
-                          </pre>
+                          </ScrollableRegion>
                         )}
                         {m.note && (
                           <p className="text-caption text-ink-muted text-pretty">{m.note}</p>

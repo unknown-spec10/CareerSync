@@ -4,6 +4,7 @@ import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import ScratchpadPane from './ScratchpadPane'
 import Statement from './Statement'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 // Monaco is ~4.5 MB. The workspace page chunk is already lazy, but a static
 // import here would drag the editor into it for every session, including the
@@ -321,7 +322,8 @@ export default function Interview({ iv, onEnded }) {
 
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {showProblem && (
-              <div
+              <ScrollableRegion
+                label={discussion ? 'Scenario brief' : 'Problem brief'}
                 className={`${split ? '' : 'flex-1'} min-w-0 min-h-0 overflow-y-auto p-xl bg-canvas`}
                 style={split ? { flexBasis: `${splitPct}%` } : undefined}
                 onScroll={iv.activity}
@@ -330,7 +332,7 @@ export default function Interview({ iv, onEnded }) {
                   text={iv.session.problem.statement}
                   label={discussion ? 'Scenario brief' : 'Problem brief'}
                 />
-              </div>
+              </ScrollableRegion>
             )}
             {split && (
               <PaneDivider
@@ -418,7 +420,11 @@ export default function Interview({ iv, onEnded }) {
               </div>
 
               {drawerOpen && (
-                <div className="p-md flex flex-col gap-md max-h-44 overflow-y-auto" onScroll={iv.activity}>
+                <ScrollableRegion
+                  label="Execution output"
+                  className="p-md flex flex-col gap-md max-h-44 overflow-y-auto"
+                  onScroll={iv.activity}
+                >
                   {drawerTab === 'cases' ? (
                     <div className="flex flex-col gap-md">
                       <div className="flex flex-wrap items-center gap-sm">
@@ -439,17 +445,25 @@ export default function Interview({ iv, onEnded }) {
                         ))}
                       </div>
                       {cases.some((c) => !c.passed && c.error) && (
-                        <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto">
+                        <ScrollableRegion
+                          as="pre"
+                          label="Failed test errors"
+                          className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto"
+                        >
                           {cases.filter((c) => !c.passed && c.error).map((c) => `${c.name}: ${c.error}`).join('\n')}
-                        </pre>
+                        </ScrollableRegion>
                       )}
                     </div>
                   ) : (
-                    <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto leading-relaxed whitespace-pre-wrap">
+                    <ScrollableRegion
+                      as="pre"
+                      label="Console output"
+                      className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto leading-relaxed whitespace-pre-wrap"
+                    >
                       {iv.runResult?.console_output || 'Console output from your last run appears here.'}
-                    </pre>
+                    </ScrollableRegion>
                   )}
-                </div>
+                </ScrollableRegion>
               )}
             </div>
           )}

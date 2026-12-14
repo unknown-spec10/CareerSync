@@ -183,6 +183,15 @@
     outline-offset: 2px;
   }
 
+  /* Inset focus ring for keyboard-scrollable regions so parent overflow-hidden
+     containers and sticky headers never clip the focus indicator. */
+  [data-scrollable-region]:focus-visible,
+  [role='region'][tabindex='0']:focus-visible,
+  main[tabindex='0']:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
   /* Scrollbars: the standard properties are inherited by every scroll
      container and let the UA adapt the thumb to the color scheme and to
      forced-colors mode. ::-webkit-scrollbar survives only as a fallback for

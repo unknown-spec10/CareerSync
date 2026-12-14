@@ -67,7 +67,7 @@ const creditsCalls = () =>
   api.get.mock.calls.filter(([url]) => url === '/api/credits/balance').length
 const meCalls = () => api.get.mock.calls.filter(([url]) => url === '/api/auth/me').length
 
-describe('DashboardLayout — shared credit wallet (P1-24)', () => {
+describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -97,7 +97,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('10 credits per live mock · 10 credits per learning path')
+    expect(dialog).toHaveTextContent('10 credits per live mock Â· 10 credits per learning path')
     // Retired per-question pricing must not reappear anywhere.
     expect(dialog).not.toHaveTextContent(/deep career analyses/i)
     expect(dialog).not.toHaveTextContent(/question count/i)
@@ -154,7 +154,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(dialog).toHaveTextContent(/carried over/i)
     expect(await screen.findByText('Full Interview')).toBeInTheDocument()
     expect(screen.getByText('Weekly Refill')).toBeInTheDocument()
-    expect(screen.getByText('−10')).toBeInTheDocument()
+    expect(screen.getByText('âˆ’10')).toBeInTheDocument()
     expect(screen.getByText('+45')).toBeInTheDocument()
   })
 
@@ -172,7 +172,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 300, weekly_limit: 300, is_premium: true } })
     renderLayout()
 
-    await screen.findByText('available · 300/week')
+    await screen.findByText('available Â· 300/week')
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
     )
@@ -183,16 +183,16 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     renderLayout()
 
     await screen.findByText('AI Credits')
-    expect(screen.getByText('available · 100/week')).toBeInTheDocument()
+    expect(screen.getByText('available Â· 100/week')).toBeInTheDocument()
 
     // UpgradePage completed a plan change elsewhere; the server now reports
     // the refilled allowance.
     mockServer({ credits: { current_credits: 300, weekly_limit: 300 } })
     act(() => invalidate('credits'))
 
-    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available Â· 300/week')).toBeInTheDocument())
     // The stale value never disappears while the revalidation is in flight.
-    expect(screen.queryByText('available · 100/week')).not.toBeInTheDocument()
+    expect(screen.queryByText('available Â· 100/week')).not.toBeInTheDocument()
   })
 
   it('reuses the cached session and wallet on a remount inside the ttl', async () => {
@@ -229,7 +229,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
 
     await waitFor(() => expect(screen.getByText('Nine Rivers')).toBeInTheDocument())
     expect(screen.queryByText('Sam Scholar')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available Â· 300/week')).toBeInTheDocument())
     // Exactly one read of each resource for the new session: the layout no
     // longer detects a mismatch and re-reads /api/auth/me (F7).
     expect(meCalls()).toBe(2)
@@ -286,7 +286,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
     renderLayout()
 
-    await screen.findByText('available · 60/week')
+    await screen.findByText('available Â· 60/week')
 
     // Expanded state: profile link starts with visible name and role, wallet preserves AI Credits text
     const profileLink = screen.getByRole('link', { name: /sam scholar/i })
@@ -294,7 +294,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(profileLink).not.toHaveAttribute('aria-label')
 
     const walletButton = screen.getByRole('button', { name: /ai credits/i })
-    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available · 60\/week$/)
+    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available Â· 60\/week$/)
     expect(walletButton).not.toHaveAttribute('aria-label')
 
     expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
@@ -387,7 +387,7 @@ function mockStudentServer({
   })
 }
 
-describe('DashboardLayout — notifications and fallbacks', () => {
+describe('DashboardLayout â€” notifications and fallbacks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -514,7 +514,7 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(within(panel).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
     first.unmount()
 
-    // Credits read fails with 500 — must NOT show onboarding welcome prompt
+    // Credits read fails with 500 â€” must NOT show onboarding welcome prompt
     clearQueryCache()
     mockStudentServer({ creditsStatus: 500, applications: [] })
     renderLayoutWithPath()
@@ -625,5 +625,28 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     expect(await screen.findByText('Account')).toBeInTheDocument()
     expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument()
+  })
+  it('keeps #main-content skip-link targetable when short and promotes it to tabIndex=0 when overflowing', async () => {
+    mockServer({ credits: { current_credits: 60, weekly_limit: 100 } })
+    renderLayout()
+
+    const main = await screen.findByRole('main')
+    expect(main).toHaveAttribute('id', 'main-content')
+    expect(main).not.toHaveAttribute('role')
+    // Non-overflowing main stays programmatically focusable for the skip link
+    // without adding an extra Tab stop.
+    expect(main).toHaveAttribute('tabindex', '-1')
+    main.focus()
+    expect(document.activeElement).toBe(main)
+
+    // Once content overflows, main enters the Tab order for keyboard scrolling.
+    Object.defineProperty(main, 'clientHeight', { configurable: true, value: 600 })
+    Object.defineProperty(main, 'scrollHeight', { configurable: true, value: 1400 })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    expect(main).toHaveAttribute('tabindex', '0')
+    expect(main).not.toHaveAttribute('role')
   })
 })
