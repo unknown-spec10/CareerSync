@@ -78,6 +78,9 @@ function loginRoutes() {
           </>
         )}
       />
+      <Route path="/student/applications" element={<div>STUDENT_APPS</div>} />
+      <Route path="/admin/dashboard" element={<div>ADMIN_DASH</div>} />
+      <Route path="/admin/users" element={<div>ADMIN_USERS</div>} />
       <Route path="/forgot-password" element={<div>FORGOT</div>} />
       <Route path="/register" element={<div>REGISTER</div>} />
       <Route path="/no-portal" element={<NoPortalPage />} />
@@ -535,5 +538,129 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('_secure_token')).toBeNull()
     expect(sessionStorage.getItem('_secure_user')).toBeNull()
+  })
+})
+
+describe('LoginPage — return URL restoration and session-expired banner', () => {
+  beforeEach(() => {
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    vi.clearAllMocks()
+    localStorage.clear()
+    clearQueryCache()
+    api.get.mockResolvedValue({ data: signedInUser })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('shows an accessible session-expired alert banner, strips the query param, and clears on error', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Invalid email or password' } },
+    })
+
+    renderLogin('/login?reason=session_expired')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'Your session expired. Sign in again to return to where you left off.'
+    )
+    expect(screen.getByTestId('location-search')).toHaveTextContent('')
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'wrong')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('Invalid email or password')).toBeInTheDocument())
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(
+      screen.queryByText('Your session expired. Sign in again to return to where you left off.')
+    ).not.toBeInTheDocument()
+  })
+
+  it('restores a saved student route after password login and clears storage', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '/student/applications?status=applied')
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-student', user: { id: 1, role: 'student' } },
+    })
+
+    renderLogin('/login?reason=session_expired')
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
+  })
+
+  it('restores a saved student route after Google OAuth exchange login', async () => {
+    sessionStorage.setItem('post_login_redirect', '/student/applications')
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-oauth', user: { id: 9, role: 'student' } },
+    })
+
+    renderLogin('/login?exchange=code-redirect')
+
+    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
+  })
+
+  it('restores a saved admin route for an admin login', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '/admin/users')
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-admin', user: { id: 3, role: 'admin' } },
+    })
+
+    renderLogin()
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'admin@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('ADMIN_USERS')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
+  })
+
+  it('blocks open redirects and falls back to the role dashboard', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '//evil.example/phish')
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-student', user: { id: 1, role: 'student' } },
+    })
+
+    renderLogin()
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
+  })
+
+  it('falls back to the signed-in role dashboard when the saved route belongs to another role', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '/admin/users')
+    api.post.mockResolvedValueOnce({
+      data: { access_token: 'tok-student', user: { id: 1, role: 'student' } },
+    })
+
+    renderLogin()
+
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    expect(screen.queryByText('ADMIN_USERS')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 })

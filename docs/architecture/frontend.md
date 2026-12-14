@@ -32,7 +32,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/utils/apiError.js` | `getApiError(err, fallback)` → backend `detail` |
 | `frontend/src/shared/utils/authToken.js` | In-memory JWT holder, sessionStorage as restore mirror |
 | `frontend/src/shared/utils/secureStorage.js` | base64 sessionStorage store, legacy migration, 8 h session window |
-| `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping |
+| `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping plus safe post-login return-URL validation and role-bounded storage helpers |
 | `frontend/src/shared/utils/sanitize.js` | Email validation (`sanitizeEmail`) |
 | `frontend/src/shared/hooks/useToast.js` | Toast queue (success/error/warning/info) |
 | `frontend/src/shared/hooks/useCachedQuery.js` | Server-state cache: `useCachedQuery(key, fetcher, { ttlMs })`, `invalidate(key)`, `clearQueryCache()`, plus the `CACHE_KEYS` registry (the only place the keys and TTLs are defined). One entry per key with in-flight de-duplication, so a mutation on one page updates the persistent shell. Currently owns `credits` (30 s TTL), `user` (5 min) and `applications` (60 s; only the student's own writes change the list and each invalidates it, so the TTL is a backstop for another tab/device). |
@@ -102,9 +102,12 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    `DashboardLayout`. Auth screens hide the `Navbar`; the `Footer` only appears outside the dashboard.
 7. **Gating** — `frontend/src/shared/components/ProtectedRoute.jsx` checks, in order:
    `checkSessionValidity()` (an 8 h `login_time` window), presence of token and user, JWT `exp`
-   decoded from the payload, and role membership. Failure redirects to `/login` or to the user's own
-   dashboard; a role with no portal resolves to `/no-portal` (never a student route its guard would
-   reject and leave blank); while checking it renders `LoadingTransition`.
+   decoded from the payload, and role membership. Before redirecting to login, it saves the requested
+   in-app path via `savePostLoginRedirect()` (rejecting unsafe or auth-loop paths): expired sessions
+   (8 h timeout, expired JWT, or malformed token) redirect to `/login?reason=session_expired`, while
+   signed-out deep links redirect to `/login`. Wrong-role visitors redirect to their own dashboard; a
+   role with no portal resolves to `/no-portal` (never a student route its guard would reject and
+   leave blank); while checking it renders `LoadingTransition`.
 8. **Layout data** — `DashboardLayout` builds role-specific nav in three student groups (Overview,
    Job search, Practice — 6 links; Profile is reached from the user card, which keeps the list inside
    the sidebar's visible area) and 3 admin links,
@@ -123,10 +126,14 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    `index.html` for unknown relative paths, so a bare `/api/...` fetch would fetch HTML, not JSON.
 10. **Request interceptor** — attaches `Authorization: Bearer <token>` from `getAuthToken()` and
     deletes `Content-Type` when the body is `FormData` so the browser can set the boundary.
-11. **401 handling** — the response interceptor first preserves an interview URL in
-    `sessionStorage['post_login_redirect']` (read by `frontend/src/features/auth/pages/LoginPage.jsx`
-    after login), then clears the token and session store and hard-redirects to `/login` unless
-    already on `/login` or `/register`. **One 401 is not a session expiry:** a 401 from
+11. **401 handling** — the response interceptor preserves the current safe in-app URL in
+    `sessionStorage['post_login_redirect']` via `savePostLoginRedirect()` (consumed by
+    `frontend/src/features/auth/pages/LoginPage.jsx` via `consumePostLoginRedirect(user.role)` after
+    login, falling back to `getDashboardPath` if disallowed for the signed-in role), then clears the
+    token and session store and hard-redirects to `/login?reason=session_expired` unless already on
+    `/login` or `/register`. `LoginPage` reads `reason=session_expired`, strips the query parameter,
+    and renders a single inline `role="alert"` warning banner that clears on submit or error. **One
+    401 is not a session expiry:** a 401 from
     `PATCH /api/auth/change-password` is the form's wrong-current-password check (the backend answers
     **400**; the interceptor keeps an older backend's 401 from signing the user out), so the form
     shows it inline and the session stays. 404, 429 and 5xx are logged only.
