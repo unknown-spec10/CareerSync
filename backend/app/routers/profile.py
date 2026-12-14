@@ -1,6 +1,6 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends, Body, status, Query, Request
+from fastapi import APIRouter, HTTPException, Depends, Body, Query, Request
 from fastapi.responses import RedirectResponse, FileResponse
 from sqlalchemy.orm import Session
 from ..api_deps import get_db
@@ -65,7 +65,6 @@ async def get_student_profile(
     # Get parsed resume data
     parsed = applicant.parsed_record
     
-    from ..db import Upload
     upload = db.query(Upload).filter(Upload.applicant_id == applicant.id, Upload.file_type == 'resume').first()
     resume_filename = upload.file_name if upload else None
     
@@ -154,7 +153,6 @@ async def get_student_resume_scorecard(
     db: Session = Depends(get_db)
 ):
     """Calculate and return the student's ATS Resume Score Card"""
-    from ..db import LLMParsedRecord, Job
     from ..resume.ats_scorer import score_resume
     
     # Fetch current student's applicant record
@@ -224,10 +222,7 @@ async def preview_resume(
     via ``?token=``. Session JWTs in the query string are rejected — tokens in
     URLs leak into history, logs, and Referer headers.
     """
-    from fastapi.responses import RedirectResponse, FileResponse
-    from ..db import Upload, User
     from ..core.storage import get_storage_client
-    from ..auth import decode_access_token
 
     # Authenticate: either via Bearer header or via a preview-scoped ?token=.
     # A download is a Bearer-only action: a purpose-bound preview token is for
@@ -357,8 +352,6 @@ async def get_student_job_applications(
     db: Session = Depends(get_db)
 ):
     """Get all job applications by current student"""
-    from ..db import JobApplication, Job, Employer
-    
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return {"applications": [], "total": 0}
@@ -391,8 +384,6 @@ async def update_student_job_application_status(
     current_user = Depends(require_role("student"))
 ):
     """Allows students to accept/decline offers or withdraw their applications"""
-    from ..db import JobApplication, AuditLog
-    
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")

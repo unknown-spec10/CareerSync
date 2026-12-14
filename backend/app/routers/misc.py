@@ -48,7 +48,6 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
     cannot confirm that an applicant's resume exists. The policy runs before the
     GCS redirect too, so no signed URL is minted for a private object.
     """
-    from fastapi.responses import RedirectResponse, FileResponse
     _require_safe_static_path(file_path)
     if not _is_public_static_path(file_path):
         raise HTTPException(status_code=404, detail="File not found")

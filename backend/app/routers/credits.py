@@ -81,8 +81,6 @@ def get_credit_transactions(
     size. A bare ``limit`` used to reach SQLite as ``LIMIT -1`` ("no limit"), so
     ``?limit=-1`` serialised the entire ledger (5,000 rows / ~889 KB in the C12 fixture).
     """
-    from ..db import CreditAccount, CreditTransaction
-    
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
@@ -126,7 +124,6 @@ def upgrade_to_premium(
     Sets is_premium to True, increases weekly limit to 300, and adjusts current credits to 300.
     """
     from ..core.credit_service import CreditService, commit_credits
-    from ..db import CreditTransaction
     
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
@@ -187,7 +184,6 @@ def downgrade_to_free(
     Resets is_premium to False, sets weekly limit to 60, and caps credits at 60.
     """
     from ..core.credit_service import CreditService, commit_credits
-    from ..db import CreditTransaction
     
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
