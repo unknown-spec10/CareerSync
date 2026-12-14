@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
+import { invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
 import Debrief from '../components/Debrief'
 import Evaluating from '../components/Evaluating'
@@ -12,6 +14,7 @@ export default function InterviewResultsPage() {
   const [title, setTitle] = useState('Live interview')
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
+  const [learningCreditError, setLearningCreditError] = useState(false)
   const [learningPathId, setLearningPathId] = useState(null)
 
   useEffect(() => {
@@ -50,10 +53,14 @@ export default function InterviewResultsPage() {
   const createLearningPath = async () => {
     setLearningBusy(true)
     setLearningError('')
+    setLearningCreditError(false)
     try {
       const { data } = await api.post(`/api/interview/generate-learning-path/${sessionId}`)
+      invalidate(CACHE_KEYS.credits)
       if (data?.path_id) setLearningPathId(data.path_id)
     } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? null
+      setLearningCreditError(status === 402)
       setLearningError(getApiError(err, 'Could not create your learning path yet.'))
     } finally {
       setLearningBusy(false)
@@ -77,21 +84,26 @@ export default function InterviewResultsPage() {
           Open Learning Path
         </Link>
       ) : (
-        <button
-          type="button"
-          onClick={() => void createLearningPath()}
-          disabled={learningBusy}
-          className="app-btn-primary app-btn-sm"
-        >
-          {learningBusy
-            ? 'Creating…'
-            : targetRole ? `Create path for ${targetRole}` : 'Create Learning Path'}
-        </button>
+        <div className="inline-flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void createLearningPath()}
+            disabled={learningBusy}
+            className="app-btn-primary app-btn-sm"
+          >
+            {learningBusy
+              ? 'Creating…'
+              : targetRole ? `Create path for ${targetRole}` : 'Create Learning Path'}
+          </button>
+          <span className="text-caption tabular-nums text-ink-subtle">10 credits</span>
+        </div>
       )}
       {learningError && (
-        <p role="alert" className="w-full text-caption text-error-ink">
-          {learningError}
-        </p>
+        <ErrorNotice
+          className="w-full"
+          message={learningError}
+          action={learningCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
+        />
       )}
     </>
   )

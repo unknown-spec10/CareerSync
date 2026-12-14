@@ -317,7 +317,11 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         setShowBypassModal(true)
         toast.info('Recommendations are in cooldown. Spend credits to refresh now!')
       } else if (status === 402) {
-        toast.error(`Insufficient credits: ${data?.detail || 'Upgrade or wait for refill.'}`)
+        toast.error(
+          `Insufficient credits: ${data?.detail || 'Upgrade or wait for refill.'}`,
+          undefined,
+          { status: 402 }
+        )
       } else {
         const detail = data?.detail || err.message || 'Failed to regenerate recommendations'
         toast.error(detail)

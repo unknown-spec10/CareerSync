@@ -178,6 +178,26 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     )
   })
 
+  it('displays daily credit usage and the active daily cap in the credits drawer', async () => {
+    mockServer({
+      credits: {
+        current_credits: 240,
+        weekly_limit: 300,
+        is_premium: true,
+        usage_today: { credits: 40 },
+        limits: { max_daily_credits: 60 },
+      },
+    })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    await act(async () => wallet.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Daily usage')
+    expect(dialog).toHaveTextContent('40 / 60 credits today')
+  })
+
   it('updates the wallet when another surface invalidates the credits key', async () => {
     mockServer({ credits: { current_credits: 60, weekly_limit: 100 } })
     renderLayout()

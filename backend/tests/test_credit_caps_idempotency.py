@@ -223,3 +223,71 @@ def test_weekly_full_interview_limit_is_enforced_by_the_spend(ledger, monkeypatc
     assert balance == 90
     assert used_today == 10
     assert spends == 1
+
+
+def test_pro_account_daily_cap_allows_60_while_free_remains_capped_at_20(ledger):
+    """Practice Pro accounts can spend up to 60 credits/day; Free accounts stay capped at 20."""
+    # Free tier: 20 credits allowed, 21st refused.
+    db = ledger["Session"]()
+    try:
+        service = CreditService(db)
+        summary_free = service.get_account_summary(ledger["applicant_id"])
+        assert summary_free["limits"]["max_daily_credits"] == CREDIT_CONFIG["MAX_DAILY_CREDITS_USAGE"] == 20
+
+        eligible, _, _ = service.check_eligibility(ledger["applicant_id"], "full_interview", custom_cost=20)
+        assert eligible is True
+
+        service.spend_credits(ledger["applicant_id"], "learning_path_generation", 20)
+        db.commit()
+
+        eligible_over, reason_over, ctx_over = service.check_eligibility(
+            ledger["applicant_id"], "recommendation_refresh", custom_cost=5
+        )
+        assert eligible_over is False
+        assert "20/20" in reason_over
+        assert ctx_over["daily_limit_reached"] is True
+
+        with pytest.raises(InsufficientCreditsError, match="Daily usage limit"):
+            service.spend_credits(ledger["applicant_id"], "recommendation_refresh", 5)
+        db.rollback()
+    finally:
+        db.close()
+
+    # Upgrade to Practice Pro: cap rises to 60 credits/day (40 more allowed today).
+    db = ledger["Session"]()
+    try:
+        account = db.query(CreditAccount).filter_by(id=ledger["account_id"]).one()
+        account.is_premium = True
+        account.weekly_credit_limit = 300
+        account.current_credits = 300
+        db.commit()
+
+        service = CreditService(db)
+        summary_pro = service.get_account_summary(ledger["applicant_id"])
+        assert summary_pro["limits"]["max_daily_credits"] == CREDIT_CONFIG["PRO_MAX_DAILY_CREDITS_USAGE"] == 60
+
+        eligible_pro, _, _ = service.check_eligibility(ledger["applicant_id"], "full_interview", custom_cost=40)
+        assert eligible_pro is True
+
+        service.spend_credits(ledger["applicant_id"], "learning_path_generation", 40)
+        db.commit()
+
+        # Total used today is now 60/60; spending 1 more must be refused.
+        eligible_pro_over, reason_pro_over, ctx_pro_over = service.check_eligibility(
+            ledger["applicant_id"], "recommendation_refresh", custom_cost=5
+        )
+        assert eligible_pro_over is False
+        assert "60/60" in reason_pro_over
+        assert ctx_pro_over["daily_limit_reached"] is True
+
+        with pytest.raises(InsufficientCreditsError, match="Daily usage limit"):
+            service.spend_credits(ledger["applicant_id"], "recommendation_refresh", 5)
+        db.rollback()
+    finally:
+        db.close()
+
+    balance, used_today, spends = _balance(ledger["Session"], ledger["account_id"])
+    assert balance == 260
+    assert used_today == 60
+    assert spends == 2
+

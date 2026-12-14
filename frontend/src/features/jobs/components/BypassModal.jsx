@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
   Zap,
@@ -64,7 +65,8 @@ export default function BypassModal({
   bypassCost,
   recalcLoading,
   onConfirmBypass,
-  error = ''
+  error = '',
+  isCreditError = false
 }) {
   return (
     <Modal
@@ -148,7 +150,18 @@ export default function BypassModal({
         {error && (
           <div role="alert" className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
-            <p className="text-caption font-semibold text-error-ink">{error}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-caption font-semibold text-error-ink">{error}</p>
+              {isCreditError && (
+                <Link
+                  to="/dashboard/upgrade"
+                  onClick={onClose}
+                  className="app-btn-secondary app-btn-sm mt-2 inline-flex"
+                >
+                  See plans
+                </Link>
+              )}
+            </div>
           </div>
         )}
 
@@ -159,11 +172,18 @@ export default function BypassModal({
             className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5"
           >
             <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
-            <div>
+            <div className="min-w-0 flex-1">
               <h4 className="text-caption font-bold text-error-ink">Insufficient Credits</h4>
               <p className="text-[11px] text-ink-muted mt-0.5 leading-normal">
                 You need at least {bypassCost} credits to refresh early. Wait for your free refresh or weekly credit refill.
               </p>
+              <Link
+                to="/dashboard/upgrade"
+                onClick={onClose}
+                className="app-btn-secondary app-btn-sm mt-2 inline-flex"
+              >
+                See plans
+              </Link>
             </div>
           </StatusBanner>
         )}

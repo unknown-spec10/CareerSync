@@ -6,10 +6,12 @@ import { loadCredits } from '../../../shared/api/queries'
 import { useToast } from '../../../shared/hooks/useToast'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
 
 export default function UpgradePage() {
   const [processing, setProcessing] = useState(false)
+  const [confirmDowngradeOpen, setConfirmDowngradeOpen] = useState(false)
 
   const toast = useToast()
 
@@ -55,14 +57,23 @@ export default function UpgradePage() {
     try {
       setProcessing(true)
       await api.post('/api/credits/downgrade')
+      setConfirmDowngradeOpen(false)
       invalidate(CACHE_KEYS.credits)
       toast.success('Switched back to the Free tier (demo).')
     } catch (err) {
+      setConfirmDowngradeOpen(false)
       toast.error(getApiError(err, 'Downgrade adjustment failed'))
     } finally {
       setProcessing(false)
     }
   }
+
+  const currentCredits = balance?.current_credits ?? 0
+  const forfeitedCredits = Math.max(0, currentCredits - 60)
+  const downgradeMessage =
+    forfeitedCredits > 0
+      ? `Switching to Free lowers your weekly allowance to 60 credits and your daily cap to 20 credits. Because your balance is ${currentCredits} credits, ${forfeitedCredits} ${forfeitedCredits === 1 ? 'credit' : 'credits'} above 60 will be removed immediately.`
+      : `Switching to Free lowers your weekly allowance to 60 credits and your daily cap to 20 credits. Your current balance of ${currentCredits} credits is at or below 60, so no credits will be removed.`
 
   return (
       <div className="relative text-ink font-body max-w-container-max mx-auto px-4 py-8">
@@ -155,7 +166,7 @@ export default function UpgradePage() {
 
               {balance?.is_premium ? (
                 <button type="button"
-                  onClick={handleDowngrade}
+                  onClick={() => setConfirmDowngradeOpen(true)}
                   disabled={processing}
                   aria-busy={processing}
                   className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 active:scale-95 duration-200"
@@ -203,6 +214,7 @@ export default function UpgradePage() {
                 </div>
                 {[
                   { text: '300 weekly practice credits (5x the free allowance)' },
+                  { text: '60-credit daily usage cap' },
                   { text: 'Same per-action costs as the Free tier' },
                   { text: 'Refills every 7 days' },
                   { text: 'Everything in the Free tier' },
@@ -237,6 +249,18 @@ export default function UpgradePage() {
           </div>
         )}
 
+        <ConfirmDialog
+          isOpen={confirmDowngradeOpen}
+          title="Switch to Free Tier?"
+          message={downgradeMessage}
+          confirmLabel="Confirm downgrade"
+          cancelLabel="Cancel"
+          destructive
+          loading={processing}
+          closeOnOverlayClick={false}
+          onConfirm={handleDowngrade}
+          onClose={() => setConfirmDowngradeOpen(false)}
+        />
       </div>
   )
 }
