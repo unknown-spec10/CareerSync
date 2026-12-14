@@ -5,31 +5,34 @@ without blocking the API response.
 """
 
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional
+
 from .config import settings
-from .db import SessionLocal
 from .core.time import utcnow
+from .db import SessionLocal
 
 logger = logging.getLogger(__name__)
 
 
 class BackgroundTaskRunner:
     """Handles background task execution with error handling and logging."""
-    
+
     @staticmethod
     def log_task_start(task_name: str, details: Optional[Dict[str, Any]] = None):
         """Log the start of a background task."""
         logger.info(f"Background task started: {task_name}", extra={"details": details or {}})
-    
+
     @staticmethod
     def log_task_complete(task_name: str, details: Optional[Dict[str, Any]] = None):
         """Log successful completion of a background task."""
         logger.info(f"Background task completed: {task_name}", extra={"details": details or {}})
-    
+
     @staticmethod
     def log_task_error(task_name: str, error: Exception, details: Optional[Dict[str, Any]] = None):
         """Log background task error."""
-        logger.error(f"Background task failed: {task_name} - {error}", extra={"details": details or {}})
+        logger.error(
+            f"Background task failed: {task_name} - {error}", extra={"details": details or {}}
+        )
 
 
 def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
@@ -58,18 +61,18 @@ def _sync_new_skills_to_db(added: Dict[str, Dict]) -> int:
             display_name = meta.get("display_name", skill_key)
             demand_level = str(meta.get("market_demand", "unknown")).lower()
 
-            existing = db.query(CanonicalSkill).filter(
-                CanonicalSkill.name == display_name
-            ).first()
+            existing = db.query(CanonicalSkill).filter(CanonicalSkill.name == display_name).first()
 
             if not existing:
-                db.add(CanonicalSkill(
-                    name=display_name,
-                    category=meta.get("category", "other"),
-                    aliases=[skill_key] if skill_key.lower() != display_name.lower() else [],
-                    demand_level=demand_level,
-                    market_score=demand_to_score.get(demand_level, 0.0),
-                ))
+                db.add(
+                    CanonicalSkill(
+                        name=display_name,
+                        category=meta.get("category", "other"),
+                        aliases=[skill_key] if skill_key.lower() != display_name.lower() else [],
+                        demand_level=demand_level,
+                        market_score=demand_to_score.get(demand_level, 0.0),
+                    )
+                )
                 inserted += 1
 
         db.commit()
@@ -150,8 +153,9 @@ def cleanup_expired_jobs_async():
     Safe to run repeatedly (idempotent). The application lifespan calls this
     once at startup from ``backend/app/main.py``; there is no admin sweep route.
     """
-    from .db import Job
     from sqlalchemy import update
+
+    from .db import Job
 
     BackgroundTaskRunner.log_task_start("cleanup_expired_jobs")
 
@@ -161,16 +165,18 @@ def cleanup_expired_jobs_async():
         result = db.execute(
             update(Job)
             .where(
-                Job.status == 'approved',
+                Job.status == "approved",
                 Job.expires_at.isnot(None),
                 Job.expires_at <= now,
             )
-            .values(status='expired')
+            .values(status="expired")
         )
         db.commit()
         expired_count = result.rowcount or 0
 
-        BackgroundTaskRunner.log_task_complete("cleanup_expired_jobs", {"expired_count": expired_count})
+        BackgroundTaskRunner.log_task_complete(
+            "cleanup_expired_jobs", {"expired_count": expired_count}
+        )
         return expired_count
 
     except Exception as e:

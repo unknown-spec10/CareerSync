@@ -13,6 +13,7 @@ Extracted from :mod:`app.learning.generator` (P1-10). It owns:
 
 Nothing here orchestrates a learning path; that stays in ``generator``.
 """
+
 import datetime
 import hashlib
 import json
@@ -26,9 +27,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from ..config import settings, INTERVIEW_CONFIG_V2
-from ..db import SystemConfiguration
+from ..config import INTERVIEW_CONFIG_V2, settings
 from ..core.time import utcnow
+from ..db import SystemConfiguration
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,8 @@ def load_leetcode_catalog() -> List[Dict[str, Any]]:
                 problems = payload.get("problems", [])
                 _catalog_cache = [p for p in problems if isinstance(p, dict)]
                 logger.info(
-                    "Loaded %d bundled LeetCode problem(s).", len(_catalog_cache),
+                    "Loaded %d bundled LeetCode problem(s).",
+                    len(_catalog_cache),
                 )
             except Exception as e:
                 logger.error("Could not load the bundled LeetCode catalog: %s", e)
@@ -99,12 +101,37 @@ def _allowed_difficulties(experience_level: str) -> Tuple[str, ...]:
 # default "Software Engineering Core" label does not match every problem on the word
 # "engineering"; the remaining words are mapped to the topic-tag vocabulary the live
 # catalog now exposes.
-_STOPWORDS = frozenset({
-    "and", "are", "for", "from", "with", "using", "the", "level", "core", "basic",
-    "basics", "fundamental", "fundamentals", "concept", "concepts", "knowledge",
-    "understanding", "proficiency", "experience", "interview", "software",
-    "engineering", "developer", "development", "skill", "skills", "problem",
-})
+_STOPWORDS = frozenset(
+    {
+        "and",
+        "are",
+        "for",
+        "from",
+        "with",
+        "using",
+        "the",
+        "level",
+        "core",
+        "basic",
+        "basics",
+        "fundamental",
+        "fundamentals",
+        "concept",
+        "concepts",
+        "knowledge",
+        "understanding",
+        "proficiency",
+        "experience",
+        "interview",
+        "software",
+        "engineering",
+        "developer",
+        "development",
+        "skill",
+        "skills",
+        "problem",
+    }
+)
 
 # Domain terms that do not appear verbatim in a LeetCode title/tag but do have a
 # well-known algorithmic counterpart. Kept small and explicit on purpose: a guessed
@@ -137,8 +164,14 @@ _SYNONYMS: Dict[str, Tuple[str, ...]] = {
 # Only plural forms we actually see in weak-skill labels; never strip a trailing "s"
 # blindly ("async" must stay "async").
 _PLURAL_TO_SINGULAR = {
-    "arrays": "array", "strings": "string", "graphs": "graph", "trees": "tree",
-    "queues": "queue", "stacks": "stack", "heaps": "heap", "lists": "list",
+    "arrays": "array",
+    "strings": "string",
+    "graphs": "graph",
+    "trees": "tree",
+    "queues": "queue",
+    "stacks": "stack",
+    "heaps": "heap",
+    "lists": "list",
     "matrices": "matrix",
 }
 
@@ -227,7 +260,8 @@ def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
 
 
 def _ranked_for_skill(
-    catalog: List[Dict[str, Any]], skill: str,
+    catalog: List[Dict[str, Any]],
+    skill: str,
 ) -> List[Tuple[int, Dict[str, Any]]]:
     """Band-filtered catalog ordered by match strength, stable on catalog order.
 
@@ -238,16 +272,15 @@ def _ranked_for_skill(
     tokens = _skill_tokens(skill)
     if not tokens:
         return []
-    scored = [
-        (_skill_match_score(problem, tokens), problem) for problem in catalog
-    ]
+    scored = [(_skill_match_score(problem, tokens), problem) for problem in catalog]
     scored = [item for item in scored if item[0] > 0]
     scored.sort(key=lambda item: -item[0])
     return scored
 
 
 def _padding_candidates(
-    catalog: List[Dict[str, Any]], tokens: List[str],
+    catalog: List[Dict[str, Any]],
+    tokens: List[str],
 ) -> List[Tuple[int, int, Dict[str, Any]]]:
     """Order the band by relevance to *any* weak skill, then breadth of tags.
 
@@ -355,9 +388,7 @@ def fetch_leetcode_candidates(
                         score += 3
                     scores[index] = score
         score_by_objective.append(scores)
-        ranked_per_objective.append(
-            sorted(scores, key=lambda idx: (-scores[idx], idx))
-        )
+        ranked_per_objective.append(sorted(scores, key=lambda idx: (-scores[idx], idx)))
 
     selected: List[Dict[str, Any]] = []
     seen: set = set()
@@ -432,7 +463,7 @@ TRUSTED_CHANNELS = {
     "CodeWithHarry",
     "Jenny's Lectures CS IT",
     "Apna College",
-    "Kunal Kushwaha"
+    "Kunal Kushwaha",
 }
 
 
@@ -442,7 +473,7 @@ def parse_iso8601_duration(duration_str: str) -> int:
     """
     if not duration_str:
         return 0
-    pattern = re.compile(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?')
+    pattern = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
     match = pattern.match(duration_str)
     if not match:
         return 0
@@ -462,6 +493,7 @@ def parse_iso8601_duration(duration_str: str) -> int:
 # stops hammering a key that is already over quota. When the key is exhausted
 # the caller keeps the LLM-template fallback, labelled source=llm_generated.
 # ---------------------------------------------------------------------------
+
 
 class YouTubeQuotaExhausted(Exception):
     """Raised when the YouTube key is over quota/rate-limited (fall back)."""
@@ -571,12 +603,14 @@ def _save_youtube_cache_payload(
         if row:
             row.value = payload
         else:
-            db.add(SystemConfiguration(
-                key=youtube_cache_key(query),
-                value=payload,
-                description=description,
-                category="cache",
-            ))
+            db.add(
+                SystemConfiguration(
+                    key=youtube_cache_key(query),
+                    value=payload,
+                    description=description,
+                    category="cache",
+                )
+            )
         db.commit()
     except Exception as e:
         logger.warning("YouTube cache save failed for query '%s': %s", query, e)
@@ -594,7 +628,9 @@ def save_youtube_cache(
 ) -> None:
     """Persist search results for (skill, query); never raises."""
     _save_youtube_cache_payload(
-        db, query, videos,
+        db,
+        query,
+        videos,
         negative=False,
         description="Cached YouTube search results for learning-path generation (7d TTL)",
         memory_cache=memory_cache,
@@ -608,7 +644,9 @@ def save_youtube_quota_exhausted(
 ) -> None:
     """Remember that this key was over quota for this query (60-minute negative cache)."""
     _save_youtube_cache_payload(
-        db, query, [],
+        db,
+        query,
+        [],
         negative=True,
         description="Negative YouTube cache: key was over quota (60m TTL)",
         memory_cache=memory_cache,
@@ -616,7 +654,10 @@ def save_youtube_quota_exhausted(
 
 
 def search_youtube(
-    query: str, api_key: str, max_results: int = 5, timeout: float = 10.0,
+    query: str,
+    api_key: str,
+    max_results: int = 5,
+    timeout: float = 10.0,
 ) -> List[Dict[str, Any]]:
     """
     HTTP GET to YouTube Search using httpx.
@@ -636,14 +677,16 @@ def search_youtube(
         "videoDuration": "medium",
         "order": "viewCount",
         "maxResults": max_results,
-        "key": api_key
+        "key": api_key,
     }
     try:
         with httpx.Client() as client:
             response = client.get(url, params=params, timeout=timeout)
             if _is_quota_error(response.status_code, response.text):
                 logger.warning("YouTube quota exhausted for a configured key (query='%s')", query)
-                raise YouTubeQuotaExhausted(f"YouTube quota exhausted (status {response.status_code})")
+                raise YouTubeQuotaExhausted(
+                    f"YouTube quota exhausted (status {response.status_code})"
+                )
             if response.status_code != 200:
                 logger.error("YouTube search error: %s %s", response.status_code, response.text)
                 return []
@@ -655,14 +698,17 @@ def search_youtube(
                 if not video_id:
                     continue
                 snippet = item.get("snippet", {})
-                videos.append({
-                    "video_id": video_id,
-                    "title": snippet.get("title"),
-                    "description": snippet.get("description") or "",
-                    "channel_title": snippet.get("channelTitle"),
-                    "thumbnail_url": snippet.get("thumbnails", {}).get("high", {}).get("url") or snippet.get("thumbnails", {}).get("default", {}).get("url"),
-                    "published_at": snippet.get("publishedAt")
-                })
+                videos.append(
+                    {
+                        "video_id": video_id,
+                        "title": snippet.get("title"),
+                        "description": snippet.get("description") or "",
+                        "channel_title": snippet.get("channelTitle"),
+                        "thumbnail_url": snippet.get("thumbnails", {}).get("high", {}).get("url")
+                        or snippet.get("thumbnails", {}).get("default", {}).get("url"),
+                        "published_at": snippet.get("publishedAt"),
+                    }
+                )
             return videos
     except YouTubeQuotaExhausted:
         raise
@@ -672,7 +718,9 @@ def search_youtube(
 
 
 def fetch_video_stats(
-    video_ids: List[str], api_key: str, timeout: float = 10.0,
+    video_ids: List[str],
+    api_key: str,
+    timeout: float = 10.0,
 ) -> Dict[str, Dict[str, Any]]:
     """
     One batched HTTP GET to YouTube videos using httpx.
@@ -684,19 +732,19 @@ def fetch_video_stats(
         return {}
 
     url = "https://www.googleapis.com/youtube/v3/videos"
-    params = {
-        "part": "statistics,contentDetails",
-        "id": ",".join(video_ids),
-        "key": api_key
-    }
+    params = {"part": "statistics,contentDetails", "id": ",".join(video_ids), "key": api_key}
     try:
         with httpx.Client() as client:
             response = client.get(url, params=params, timeout=timeout)
             if _is_quota_error(response.status_code, response.text):
                 logger.warning("YouTube quota exhausted fetching video stats")
-                raise YouTubeQuotaExhausted(f"YouTube quota exhausted (status {response.status_code})")
+                raise YouTubeQuotaExhausted(
+                    f"YouTube quota exhausted (status {response.status_code})"
+                )
             if response.status_code != 200:
-                logger.error("YouTube videos fetch stats error: %s %s", response.status_code, response.text)
+                logger.error(
+                    "YouTube videos fetch stats error: %s %s", response.status_code, response.text
+                )
                 return {}
 
             data = response.json()
@@ -706,7 +754,9 @@ def fetch_video_stats(
                 stats_map[v_id] = {
                     "view_count": int(item.get("statistics", {}).get("viewCount", 0)),
                     "like_count": int(item.get("statistics", {}).get("likeCount", 0)),
-                    "duration_seconds": parse_iso8601_duration(item.get("contentDetails", {}).get("duration", ""))
+                    "duration_seconds": parse_iso8601_duration(
+                        item.get("contentDetails", {}).get("duration", "")
+                    ),
                 }
             return stats_map
     except YouTubeQuotaExhausted:

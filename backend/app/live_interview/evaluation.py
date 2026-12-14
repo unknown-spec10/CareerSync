@@ -15,6 +15,7 @@ evaluation.py:
 - ``overall_score`` — maps the 0–5 rubric onto the 0.0–1.0 scale the
   recommendation pipeline reads (mean of score/max fractions).
 """
+
 import json
 import re
 from typing import Any
@@ -82,15 +83,21 @@ def check_hard_facts(
 
     # --- execution grounding (skipped while the runner is disabled) ---
     if coding and execution_enabled:
+
         def _frac(name: str) -> float:
             item = payload.rubric.get(name)
             return item.score / item.max if item and item.max > 0 else 0.0
 
         claims_all_passed = bool(
-            re.search(r"all (tests|test cases) passed|passed all|every test passed|all-pass", text_all)
+            re.search(
+                r"all (tests|test cases) passed|passed all|every test passed|all-pass", text_all
+            )
         )
         claims_never_ran = bool(
-            re.search(r"never ran|did not run|didn't run|never executed|no code was (run|executed)", text_all)
+            re.search(
+                r"never ran|did not run|didn't run|never executed|no code was (run|executed)",
+                text_all,
+            )
         )
         high_execution_score = max(_frac("code_quality"), _frac("problem_solving")) >= 0.8
         if (total_runs == 0 or best_passed == 0) and (high_execution_score or claims_all_passed):
@@ -136,10 +143,18 @@ def check_hard_facts(
     # --- verdict vs category average ---
     if fractions:
         avg = sum(fractions) / len(fractions)
-        if avg >= 0.8 and re.search(r"\b(failed|poor|weak|unable to|hard to recommend)\b", text_all):
-            issues.append("rubric sanity: high average score contradicts a negative overall verdict in the text")
-        if avg <= 0.4 and re.search(r"\b(excellent|outstanding|exceptional|strong hire)\b", text_all):
-            issues.append("rubric sanity: low average score contradicts a glowing overall verdict in the text")
+        if avg >= 0.8 and re.search(
+            r"\b(failed|poor|weak|unable to|hard to recommend)\b", text_all
+        ):
+            issues.append(
+                "rubric sanity: high average score contradicts a negative overall verdict in the text"
+            )
+        if avg <= 0.4 and re.search(
+            r"\b(excellent|outstanding|exceptional|strong hire)\b", text_all
+        ):
+            issues.append(
+                "rubric sanity: low average score contradicts a glowing overall verdict in the text"
+            )
 
     return issues
 

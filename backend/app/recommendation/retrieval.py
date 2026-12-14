@@ -5,6 +5,7 @@ lenient location / experience fit) then TF-IDF skill overlap only.
 No embeddings, no network calls. Output is a ranked list of ~100 job IDs
 with their TF-IDF scores, consumed by ranking.py.
 """
+
 import logging
 from typing import Dict, List, Optional, Tuple
 

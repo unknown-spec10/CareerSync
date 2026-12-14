@@ -4,6 +4,7 @@ Every test drives the extracted owner directly against a private in-memory engin
 never ``SessionLocal`` and never a ``TestClient`` — so a future copy of the old inline
 logic (a second cooldown calculation, a bespoke charge, a hardcoded 0.60) fails here.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -19,7 +20,9 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from app import email_verification  # noqa: E402
 from app.core.credit_service import CreditService  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -28,14 +31,12 @@ from app.db import (  # noqa: E402
     JobRecommendation,
 )
 from app.email_verification import _send  # noqa: E402
-from app import email_verification  # noqa: E402
 from app.routers.media import (  # noqa: E402
     avatar_key,
     avatar_object_key,
     avatar_public_url,
 )
 from app.routers.recommendations import cooldown_state  # noqa: E402
-from app.core.time import utcnow
 
 
 @pytest.fixture(name="db")
@@ -95,9 +96,9 @@ def test_charge_for_success_spends_once_and_returns_none(db):
     assert result is None
     db.refresh(account)
     assert account.current_credits == 6
-    transaction = db.query(CreditTransaction).filter_by(
-        account_id=account.id, transaction_type="spend"
-    ).one()
+    transaction = (
+        db.query(CreditTransaction).filter_by(account_id=account.id, transaction_type="spend").one()
+    )
     assert transaction.amount == -4
     assert transaction.reference_type == "interview_session"
 
@@ -113,7 +114,8 @@ def test_charge_for_success_logs_with_traceback_and_reraises(db, monkeypatch, ca
             CreditService(db).charge_for_success(42, "full_interview", 5)
 
     failures = [
-        record for record in caplog.records
+        record
+        for record in caplog.records
         if record.levelno == logging.ERROR and "Credit charge failed" in record.getMessage()
     ]
     assert failures, caplog.text
@@ -127,9 +129,14 @@ def test_cooldown_state_reports_window_expiry_and_absence(db):
     applicant = _applicant(db, "cooldown")
 
     fresh = utcnow() - datetime.timedelta(hours=2)
-    db.add(JobRecommendation(
-        applicant_id=applicant.id, job_id=1, score=0.5, computed_at=fresh,
-    ))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=1,
+            score=0.5,
+            computed_at=fresh,
+        )
+    )
     db.commit()
 
     last_computed, in_cooldown, expires_at = cooldown_state(applicant.id, db)
@@ -139,9 +146,14 @@ def test_cooldown_state_reports_window_expiry_and_absence(db):
 
     db.query(JobRecommendation).delete()
     stale = utcnow() - datetime.timedelta(hours=25)
-    db.add(JobRecommendation(
-        applicant_id=applicant.id, job_id=2, score=0.5, computed_at=stale,
-    ))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=2,
+            score=0.5,
+            computed_at=stale,
+        )
+    )
     db.commit()
     assert cooldown_state(applicant.id, db) == (stale, False, None)
 
@@ -161,9 +173,10 @@ def test_avatar_key_and_url_have_one_scheme():
 def test_avatar_object_key_accepts_keys_and_legacy_urls_but_not_foreign_users():
     assert avatar_object_key("avatars/7/me.jpg", 7) == "avatars/7/me.jpg"
     assert avatar_object_key("/static/avatars/7/old.png", 7) == "avatars/7/old.png"
-    assert avatar_object_key(
-        "https://storage.googleapis.com/bucket/avatars/7/old.png", 7
-    ) == "avatars/7/old.png"
+    assert (
+        avatar_object_key("https://storage.googleapis.com/bucket/avatars/7/old.png", 7)
+        == "avatars/7/old.png"
+    )
     assert avatar_object_key("avatars/8/other.png", 7) == ""
     assert avatar_object_key("", 7) == ""
 
@@ -185,10 +198,16 @@ def test_send_builds_one_multipart_message(monkeypatch):
 
     monkeypatch.setattr(email_verification, "_smtp_send", fake_smtp)
 
-    assert _send(
-        "Subject line", "<p>hi</p>",
-        to_email="user@example.com", text="hi", what="verification email",
-    ) is True
+    assert (
+        _send(
+            "Subject line",
+            "<p>hi</p>",
+            to_email="user@example.com",
+            text="hi",
+            what="verification email",
+        )
+        is True
+    )
 
     msg = delivered["msg"]
     assert msg["To"] == "user@example.com"
@@ -206,8 +225,11 @@ def test_send_returns_false_and_logs_the_sender_specific_message(monkeypatch, ca
 
     with caplog.at_level(logging.ERROR, logger="app.email_verification"):
         ok = _send(
-            "Subject", "<p>x</p>",
-            to_email="user@example.com", text="x", what="password reset code",
+            "Subject",
+            "<p>x</p>",
+            to_email="user@example.com",
+            text="x",
+            what="password reset code",
         )
 
     assert ok is False
@@ -222,12 +244,16 @@ def test_send_without_credentials_returns_false(monkeypatch):
     monkeypatch.setattr(email_verification.settings, "GMAIL_USER", "")
     monkeypatch.setattr(email_verification.settings, "GMAIL_APP_PASSWORD", "")
 
-    assert _send(
-        "Subject", "<p>x</p>",
-        to_email="user@example.com", text="x", what="verification code",
-    ) is False
+    assert (
+        _send(
+            "Subject",
+            "<p>x</p>",
+            to_email="user@example.com",
+            text="x",
+            what="verification code",
+        )
+        is False
+    )
 
 
 # ------------------------------------------------------------ P1-12 weak-skill owner
-
-

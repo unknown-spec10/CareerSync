@@ -16,6 +16,7 @@ Run this offline, from ``backend/``, with ``GOOGLE_API_KEY`` and
 The queue rows are kept (the count is useful); already-mapped skills are skipped
 by the builder, so running this repeatedly is safe.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -45,10 +46,14 @@ def read_queue(db) -> List[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true",
-                        help="actually append to the taxonomy (default is a dry run)")
-    parser.add_argument("--limit", type=int, default=50,
-                        help="max skills to process in one run (default 50)")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="actually append to the taxonomy (default is a dry run)",
+    )
+    parser.add_argument(
+        "--limit", type=int, default=50, help="max skills to process in one run (default 50)"
+    )
     args = parser.parse_args()
 
     db = SessionLocal()
@@ -62,7 +67,7 @@ def main() -> int:
 
     print("queue: unrecognized_skills_queue")
     print(f"distinct unrecognised skills: {len(skills)}")
-    for name in skills[:args.limit]:
+    for name in skills[: args.limit]:
         print(f"  - {name}")
     if len(skills) > args.limit:
         print(f"  ... and {len(skills) - args.limit} more (use --limit to widen)")
@@ -72,11 +77,13 @@ def main() -> int:
         return 0
 
     if not (settings.GOOGLE_API_KEY and settings.GOOGLE_SEARCH_ENGINE_ID):
-        print("\nGOOGLE_API_KEY / GOOGLE_SEARCH_ENGINE_ID are not set; "
-              "the expansion needs Custom Search to describe new skills.")
+        print(
+            "\nGOOGLE_API_KEY / GOOGLE_SEARCH_ENGINE_ID are not set; "
+            "the expansion needs Custom Search to describe new skills."
+        )
         return 2
 
-    batch = skills[:args.limit]
+    batch = skills[: args.limit]
     expand_unrecognized_skills(batch)
     print(f"\nprocessed {len(batch)} skill(s); review the taxonomy diff before committing")
     return 0

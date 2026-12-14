@@ -1,6 +1,6 @@
 import os
 
-from sqlalchemy import Column, JSON
+from sqlalchemy import JSON, Column
 from sqlalchemy.orm import declarative_base
 
 # SQLite has no pgvector type: the demo profile stores embeddings as JSON.
@@ -12,6 +12,7 @@ try:
     if _SQLITE_BACKEND:
         raise ImportError("sqlite backend uses JSON embeddings")
     from pgvector.sqlalchemy import Vector as _PGVector  # type: ignore
+
     _PGVECTOR_AVAILABLE = True
 except ImportError:
     _PGVECTOR_AVAILABLE = False
@@ -66,5 +67,6 @@ def _vector_column(dim: int = LOCAL_EMBEDDING_DIM) -> Column:
     if _PGVECTOR_AVAILABLE and _PGVector is not None:
         return Column(_TolerantVector(dim), nullable=True)
     return Column(JSON, nullable=True)  # fallback — no ANN index support
+
 
 Base = declarative_base()

@@ -6,6 +6,7 @@ Ownership mirrors the old interview package (student role, applicant-scoped,
 eligibility check -> persist -> charge_for_success, delete-on-charge-failure.
 Grading runs inline inside GET /debrief polls — no post-response tasks.
 """
+
 import logging
 import re
 from typing import Optional
@@ -102,10 +103,7 @@ def _clean_role_skills(raw: object) -> list[str]:
 def _skill_names(raw: object) -> list[str]:
     if not isinstance(raw, list):
         return []
-    return [
-        str(s.get("name", "")) if isinstance(s, dict) else str(s)
-        for s in raw
-    ]
+    return [str(s.get("name", "")) if isinstance(s, dict) else str(s) for s in raw]
 
 
 def _resolve_job_role(job: Job) -> dict:
@@ -227,15 +225,15 @@ def _later_rows(db: DBSession, rows: list[dict]) -> None:
 
 def _problem_out(problem: LiveProblem) -> ProblemOut:
     return ProblemOut(
-        id=problem.id, title=problem.title,
-        statement=problem.statement, difficulty=problem.difficulty,
+        id=problem.id,
+        title=problem.title,
+        statement=problem.statement,
+        difficulty=problem.difficulty,
         mode=problem.mode or "coding",
     )
 
 
-def _created_response(
-    session: LiveSession, problem: LiveProblem, language: str
-) -> SessionCreated:
+def _created_response(session: LiveSession, problem: LiveProblem, language: str) -> SessionCreated:
     return SessionCreated(
         session_id=session.id,
         status=session.status,
@@ -299,11 +297,7 @@ def list_problems(
     job = None
     role = None
     if job_id is not None:
-        job = (
-            db.query(Job)
-            .filter(Job.id == job_id, *active_job_criteria(utcnow()))
-            .first()
-        )
+        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -379,11 +373,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # student actually chose, so a role-less create behaves as before.
     role = None
     if data.job_id is not None:
-        job = (
-            db.query(Job)
-            .filter(Job.id == data.job_id, *active_job_criteria(utcnow()))
-            .first()
-        )
+        job = db.query(Job).filter(Job.id == data.job_id, *active_job_criteria(utcnow())).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -392,8 +382,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     role_context = None
     if role is not None:
         role_context = {
-            key: role.get(key)
-            for key in ("job_id", "title", "company", "skills", "source")
+            key: role.get(key) for key in ("job_id", "title", "company", "skills", "source")
         }
 
     # Reuse CREATED or ACTIVE (Phase 3 guard): refreshing between create and
@@ -431,9 +420,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
                 existing.role_source = role_context.get("source") if role_context else None
                 existing.role_title = role_context.get("title") if role_context else None
                 existing.role_context = role_context
-                existing.notepad = Notepad(
-                    code_state=CodeState(language=language)
-                ).model_dump(mode="json")
+                existing.notepad = Notepad(code_state=CodeState(language=language)).model_dump(
+                    mode="json"
+                )
                 db.commit()
                 db.refresh(existing)
             return _created_response(existing, problem, language)
@@ -478,7 +467,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             description=f"Started live interview ({problem.id}, {mode}, {language})",
         )
     except Exception:
-        logger.error("Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True)
+        logger.error(
+            "Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True
+        )
         try:
             db.rollback()
             unpaid = db.get(LiveSession, session_id)
@@ -487,7 +478,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
                 db.commit()
         except Exception:
             db.rollback()
-            logger.exception("Could not delete unpaid live session %s after a failed charge", session_id)
+            logger.exception(
+                "Could not delete unpaid live session %s after a failed charge", session_id
+            )
         raise HTTPException(
             status_code=402, detail="Could not charge credits for this session. Please try again."
         )
@@ -644,7 +637,9 @@ def get_live_history(
 
 
 def _record_ai_usage(notepad: Notepad, event: AiAssistUsedEvent) -> None:
-    entry = CopilotEntry(ts=event.ts, prompt=event.prompt, snippet_copied=event.pasted, audited=False)
+    entry = CopilotEntry(
+        ts=event.ts, prompt=event.prompt, snippet_copied=event.pasted, audited=False
+    )
     if event.pasted:
         for prev in reversed(notepad.copilot_log):
             if prev.prompt == event.prompt:
@@ -673,7 +668,11 @@ def post_events(
                 status_code=409, detail=f"Live session is {session.status}, not active."
             )
         for event in body.events:
-            db.add(LiveSessionEvent(session_id=session_id, type=event.type, payload=event.model_dump(mode="json")))
+            db.add(
+                LiveSessionEvent(
+                    session_id=session_id, type=event.type, payload=event.model_dump(mode="json")
+                )
+            )
             if isinstance(event, CodeSnapshotEvent):
                 notepad.code_state.current_code = event.code
                 notepad.code_state.last_diff_summary = event.diff_summary
@@ -682,7 +681,9 @@ def post_events(
             elif isinstance(event, AiAssistUsedEvent):
                 _record_ai_usage(notepad, event)
             elif isinstance(event, CodeRunEvent):
-                notepad.record_run(event.passed, event.failed, event.exec_time_ms, event.error_summary)
+                notepad.record_run(
+                    event.passed, event.failed, event.exec_time_ms, event.error_summary
+                )
     return {"ok": True}
 
 
@@ -711,7 +712,9 @@ def execute_code(
             detail="Code execution is not available in discussion mode.",
         )
     if session.status != "active":
-        raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
     if not execution_enabled():
         raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
@@ -733,7 +736,9 @@ def execute_code(
         raise HTTPException(status_code=502, detail=str(exc))
 
     with edit_notepad(db, session_id) as (_session, fresh):
-        fresh.record_run(result["passed"], result["failed"], result["exec_time_ms"], _run_error(result))
+        fresh.record_run(
+            result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
+        )
         db.add(
             LiveSessionEvent(
                 session_id=session_id,
@@ -807,7 +812,12 @@ def get_debrief(
 
     row = db.get(LiveDebrief, session.id)
     if row is not None and "error" not in (row.payload or {}):
-        return {"session_id": session.id, "status": "READY", **_session_context(session), **(row.payload or {})}
+        return {
+            "session_id": session.id,
+            "status": "READY",
+            **_session_context(session),
+            **(row.payload or {}),
+        }
     if session.status != "evaluating":
         return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
 
@@ -828,11 +838,21 @@ def get_debrief(
             payload_obj = grade_debrief(db, session)
         except DebriefGradeError as exc:
             _store_error(db, session.id, str(exc), attempts + 1)
-            return {"session_id": session.id, "status": "ERROR", **_session_context(session), "message": str(exc)[:500]}
+            return {
+                "session_id": session.id,
+                "status": "ERROR",
+                **_session_context(session),
+                "message": str(exc)[:500],
+            }
         except Exception:
             logger.exception("live debrief grading crashed for %s", session.id)
             _store_error(db, session.id, "evaluation crashed unexpectedly", attempts + 1)
-            return {"session_id": session.id, "status": "ERROR", **_session_context(session), "message": "evaluation crashed unexpectedly"}
+            return {
+                "session_id": session.id,
+                "status": "ERROR",
+                **_session_context(session),
+                "message": "evaluation crashed unexpectedly",
+            }
 
         payload = payload_obj.model_dump(mode="json")
         if row is not None:
@@ -910,9 +930,7 @@ def _ai_guru_profile(db: DBSession, current_user):
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
 
-    regenerated = generate_live_ai_guru_profile(
-        applicant.id, db, latest_session_id=latest.id
-    )
+    regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
     if regenerated:
         return regenerated
     # Generation is best-effort: never hide an existing profile behind an error.

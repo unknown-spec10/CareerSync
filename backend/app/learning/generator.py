@@ -26,6 +26,7 @@ P1-10 split: the discovery clients (LeetCode, YouTube, cache, heuristics) live i
 :mod:`app.learning.prompts`. This module keeps the orchestration
 (:func:`generate_learning_path`) and its credit-charge step.
 """
+
 # pyright: reportAttributeAccessIssue=false
 import datetime
 import logging
@@ -42,8 +43,9 @@ from sqlalchemy.exc import IntegrityError
 
 # ``settings`` is the shared config object discovery's ``get_youtube_keys``
 # reads (YOUTUBE_DATA_API_KEY); tests patch it as ``gen_mod.settings``.
-from ..config import settings, CREDIT_CONFIG  # noqa: F401
+from ..config import CREDIT_CONFIG, settings  # noqa: F401
 from ..core.credit_service import CreditService, commit_credits
+from ..core.time import utcnow
 from ..db import (
     Applicant,
     CreditAccount,
@@ -57,24 +59,25 @@ from ..db import (
 from ..live_interview.adapters import debrief_objective_digest, debrief_skill_gaps
 from ..schemas import RoadmapStage
 from .discovery import (
-    YouTubeQuotaExhausted,
     _YOUTUBE_MEMORY_CACHE,
+    YouTubeQuotaExhausted,
     fetch_leetcode_candidates,
     fetch_video_stats,
     get_youtube_keys,
-    load_youtube_cache as _discovery_load_youtube_cache,
     rank_candidate_videos,
-    save_youtube_cache as _discovery_save_youtube_cache,
-    save_youtube_quota_exhausted as _discovery_save_youtube_quota_exhausted,
     search_youtube,
 )
+from .discovery import load_youtube_cache as _discovery_load_youtube_cache
+from .discovery import save_youtube_cache as _discovery_save_youtube_cache
+from .discovery import save_youtube_quota_exhausted as _discovery_save_youtube_quota_exhausted
+from .paths import is_deleted, restore
 from .prompts import (
-    ProviderOutputUnavailable,  # re-exported for the router's error mapping
+    ProviderOutputUnavailable as ProviderOutputUnavailable,  # re-exported for the router's error mapping
+)
+from .prompts import (
     assemble_curriculum,
     diagnose_objectives,
 )
-from .paths import is_deleted, restore
-from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +107,9 @@ class PathPurgedError(ValueError):
 
 
 _INVALID_PATH_MESSAGE = (
-    "The learning path could not be generated from the provider's response. "
-    "Please try again."
+    "The learning path could not be generated from the provider's response. Please try again."
 )
-_PURGED_PATH_MESSAGE = (
-    "This interview's learning path was removed. Please start a new interview."
-)
+_PURGED_PATH_MESSAGE = "This interview's learning path was removed. Please start a new interview."
 
 
 # The daily-limit COUNT is advisory (two requests can read the same count). SQLite has
@@ -148,6 +148,7 @@ def _generation_lock(applicant_id: int) -> threading.Lock:
 # ``...search_youtube_with_rotation`` / ``...fetch_video_stats_with_rotation``,
 # and the orchestrator must resolve those names here at call time.
 # ---------------------------------------------------------------------------
+
 
 def search_youtube_with_rotation(
     query: str,
@@ -212,8 +213,11 @@ def _search_youtube_concurrently(
     try:
         future_to_query = {
             pool.submit(
-                search_youtube_with_rotation, query, youtube_keys,
-                YOUTUBE_SEARCH_MAX_RESULTS, YOUTUBE_SEARCH_DEADLINE_SECONDS,
+                search_youtube_with_rotation,
+                query,
+                youtube_keys,
+                YOUTUBE_SEARCH_MAX_RESULTS,
+                YOUTUBE_SEARCH_DEADLINE_SECONDS,
             ): query
             for _skill, query in pending
         }
@@ -232,8 +236,7 @@ def _search_youtube_concurrently(
                     results[query] = ([], False)
         except FuturesTimeout:
             logger.warning(
-                "YouTube discovery hit the %.1fs deadline; keeping the results "
-                "gathered so far.",
+                "YouTube discovery hit the %.1fs deadline; keeping the results gathered so far.",
                 YOUTUBE_SEARCH_DEADLINE_SECONDS,
             )
     finally:
@@ -251,6 +254,7 @@ def _search_youtube_concurrently(
 # the in-memory cache the orchestrator actually uses.
 # ---------------------------------------------------------------------------
 
+
 def load_youtube_cache(db, query: str) -> Optional[List[Dict[str, Any]]]:
     """Return cached search results for (skill, query) when fresh, else None."""
     return _discovery_load_youtube_cache(db, query, memory_cache=_YOUTUBE_MEMORY_CACHE)
@@ -266,8 +270,9 @@ def save_youtube_quota_exhausted(db, query: str) -> None:
     _discovery_save_youtube_quota_exhausted(db, query, memory_cache=_YOUTUBE_MEMORY_CACHE)
 
 
-def _charge_for_path(db, applicant_id: int, path_row: LearningPath, cost: int,
-                     session_id: str) -> None:
+def _charge_for_path(
+    db, applicant_id: int, path_row: LearningPath, cost: int, session_id: str
+) -> None:
     """Charge credits for a persisted learning path, or remove it and fail.
 
     The path is written before the charge so the charge can reference its id. If the charge
@@ -287,7 +292,9 @@ def _charge_for_path(db, applicant_id: int, path_row: LearningPath, cost: int,
         logger.error(
             "Session %s was already charged for path %s, which no longer exists; "
             "removing the replacement path %s instead of charging twice.",
-            session_id, prior_spend.reference_id, path_row.id,
+            session_id,
+            prior_spend.reference_id,
+            path_row.id,
         )
         try:
             db.delete(path_row)
@@ -321,17 +328,19 @@ def _charge_for_path(db, applicant_id: int, path_row: LearningPath, cost: int,
             db.commit()
         except Exception:
             db.rollback()
-            logger.exception(
-                "Could not remove learning path %s after a failed charge", path_row.id
-            )
+            logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
         raise CreditChargeFailed(
             "Could not charge credits for this learning path. Please try again."
         ) from e
 
 
-def _path_payload(path_row: LearningPath, *, already_exists: bool,
-                  source: Optional[str] = None,
-                  generation_source: Optional[str] = None) -> Dict[str, Any]:
+def _path_payload(
+    path_row: LearningPath,
+    *,
+    already_exists: bool,
+    source: Optional[str] = None,
+    generation_source: Optional[str] = None,
+) -> Dict[str, Any]:
     """Serialise a persisted learning path for the generator's callers.
 
     ``source`` is only present on a freshly generated path, matching the response
@@ -343,9 +352,8 @@ def _path_payload(path_row: LearningPath, *, already_exists: bool,
         "id": path_row.id,
         "path_id": path_row.id,
         "already_exists": already_exists,
-        "generation_source": generation_source or getattr(
-            path_row, "generation_source", "llm_generated"
-        ),
+        "generation_source": generation_source
+        or getattr(path_row, "generation_source", "llm_generated"),
         "skill_gaps": path_row.skill_gaps,
         "recommended_courses": path_row.recommended_courses,
         "recommended_projects": path_row.recommended_projects,
@@ -384,11 +392,15 @@ def _existing_path_for_session(db, applicant_id: int, session_id: str) -> Option
     soft-deleted row still answers this lookup (the key does not lapse when a student
     trashes the path); the caller owns what to do with that state.
     """
-    return db.query(LearningPath).filter(
-        LearningPath.applicant_id == applicant_id,
-        LearningPath.generated_from == "interview",
-        LearningPath.source_session_id == str(session_id),
-    ).first()
+    return (
+        db.query(LearningPath)
+        .filter(
+            LearningPath.applicant_id == applicant_id,
+            LearningPath.generated_from == "interview",
+            LearningPath.source_session_id == str(session_id),
+        )
+        .first()
+    )
 
 
 def _existing_spend_for_session(
@@ -479,7 +491,8 @@ def _search_queries_with_cache(
         videos, quota_exhausted = search_results.get(query, ([], False))
         if quota_exhausted:
             logger.warning(
-                "YouTube quota exhausted for query '%s'; no video will be attached.", query,
+                "YouTube quota exhausted for query '%s'; no video will be attached.",
+                query,
             )
             save_youtube_quota_exhausted(db, query)
         elif videos:
@@ -490,7 +503,9 @@ def _search_queries_with_cache(
 
 
 def _fetch_stats_map(
-    db, video_ids: List[str], youtube_keys: List[str],
+    db,
+    video_ids: List[str],
+    youtube_keys: List[str],
 ) -> Dict[str, Dict[str, Any]]:
     """One batched stats call for *new* ids; never inside an open transaction."""
     fresh = [vid for vid in dict.fromkeys(video_ids) if vid]
@@ -537,19 +552,17 @@ def _retrieve_video_candidates(
         youtube_keys,
     )
     ranked_by_objective = {
-        oid: rank_candidate_videos(videos, stats_map)
-        for oid, videos in raw_by_objective.items()
+        oid: rank_candidate_videos(videos, stats_map) for oid, videos in raw_by_objective.items()
     }
 
     needy = [
-        obj for obj in objectives
+        obj
+        for obj in objectives
         if len(ranked_by_objective.get(str(obj.get("id")), [])) < _VIDEO_BACKUP_MIN_SURVIVORS
         and len(_objective_queries(obj)) > 1
     ]
     if needy:
-        backup_pairs = [
-            (str(obj.get("id")), _objective_queries(obj)[1]) for obj in needy
-        ]
+        backup_pairs = [(str(obj.get("id")), _objective_queries(obj)[1]) for obj in needy]
         backup_results = _search_queries_with_cache(db, backup_pairs, youtube_keys)
         new_ids: List[Any] = []
         for obj in needy:
@@ -564,7 +577,8 @@ def _retrieve_video_candidates(
         for obj in needy:
             oid = str(obj.get("id"))
             ranked_by_objective[oid] = rank_candidate_videos(
-                raw_by_objective[oid], stats_map,
+                raw_by_objective[oid],
+                stats_map,
             )
 
     video_by_ref: Dict[str, Dict[str, Any]] = {}
@@ -595,14 +609,16 @@ def _retrieve_video_candidates(
                 "description": str(video.get("description") or "")[:300],
             }
             video_by_ref[ref] = enriched
-            cards.append({
-                "ref": ref,
-                "objective_id": obj.get("id"),
-                "title": enriched["title"],
-                "channel_title": enriched["channel_title"],
-                "duration_minutes": enriched["duration_minutes"],
-                "description": enriched["description"][:150],
-            })
+            cards.append(
+                {
+                    "ref": ref,
+                    "objective_id": obj.get("id"),
+                    "title": enriched["title"],
+                    "channel_title": enriched["channel_title"],
+                    "duration_minutes": enriched["duration_minutes"],
+                    "description": enriched["description"][:150],
+                }
+            )
         if len(cards) >= _MAX_VIDEO_CANDIDATES:
             break
     return cards, video_by_ref
@@ -704,14 +720,16 @@ def _hydrate_and_validate(
             problems_raw = []
         if not isinstance(problems_raw, list):
             raise _AssemblyValidationError(
-                f"{where}.problems must be an array of {{\"problem_ref\": ..., \"practice_focus\": ...}}"
+                f'{where}.problems must be an array of {{"problem_ref": ..., "practice_focus": ...}}'
             )
         hydrated_problems: List[Dict[str, Any]] = []
         problem_refs: List[str] = []
         for p_index, entry in enumerate(problems_raw):
             p_where = f"{where}.problems[{p_index}]"
             if not isinstance(entry, dict):
-                raise _AssemblyValidationError(f"{p_where} must be an object with problem_ref and practice_focus")
+                raise _AssemblyValidationError(
+                    f"{p_where} must be an object with problem_ref and practice_focus"
+                )
             problem_ref = str(entry.get("problem_ref") or "").strip()
             if problem_ref not in problem_by_ref:
                 if not problem_by_ref:
@@ -744,13 +762,15 @@ def _hydrate_and_validate(
             }
             hydrated_problems.append(hydrated_problem)
             problem_refs.append(problem_ref)
-            practice_problems.append({
-                "title": candidate.get("title"),
-                "platform": candidate.get("platform", "LeetCode"),
-                "difficulty": candidate.get("difficulty"),
-                "url": candidate.get("url"),
-                "practice_focus": practice_focus,
-            })
+            practice_problems.append(
+                {
+                    "title": candidate.get("title"),
+                    "platform": candidate.get("platform", "LeetCode"),
+                    "difficulty": candidate.get("difficulty"),
+                    "url": candidate.get("url"),
+                    "practice_focus": practice_focus,
+                }
+            )
             grounded += 1
         if hydrated_problems:
             hydrated["problem_refs"] = problem_refs
@@ -795,17 +815,21 @@ def _hydrate_and_validate(
         raw_skills = project.get("skills_practiced")
         if raw_skills is not None:
             if not isinstance(raw_skills, list) or any(not isinstance(s, str) for s in raw_skills):
-                raise _AssemblyValidationError(f"{where}.skills_practiced must be an array of strings")
+                raise _AssemblyValidationError(
+                    f"{where}.skills_practiced must be an array of strings"
+                )
             skills = [s.strip() for s in raw_skills if s.strip()]
         if _URL_RE.search(f"{title} {description} {' '.join(skills)}"):
             raise _AssemblyValidationError(
                 f"{where} contains a URL; project descriptions must not contain URLs"
             )
-        projects.append({
-            "title": title,
-            "description": description,
-            "skills_practiced": skills,
-        })
+        projects.append(
+            {
+                "title": title,
+                "description": description,
+                "skills_practiced": skills,
+            }
+        )
 
     return {
         "skill_gaps": skill_gaps,
@@ -820,6 +844,7 @@ def _hydrate_and_validate(
         "recommended_projects": projects,
         "source": "youtube" if courses else "llm_generated",
     }
+
 
 def generate_learning_path(session_id: str, db) -> Dict[str, Any]:
     """Orchestration controller; serialised per applicant while it runs."""
@@ -853,7 +878,7 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
 
     if session.status != "ready":
         raise ValueError("Interview session is not completed yet.")
-        
+
     applicant = db.query(Applicant).filter_by(id=session.applicant_id).first()
     if not applicant:
         raise ValueError("Applicant profile not found.")
@@ -888,7 +913,9 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
                 path_id,
                 session_id,
             )
-        logger.info("Found cached learning path matching session_id %s, returning directly.", session_id)
+        logger.info(
+            "Found cached learning path matching session_id %s, returning directly.", session_id
+        )
         return _path_payload(existing_path, already_exists=True)
 
     # The session's idempotency key also guards the spend. A hard purge deletes the
@@ -898,7 +925,8 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
     if prior_spend is not None:
         prior_path = (
             db.get(LearningPath, prior_spend.reference_id)
-            if prior_spend.reference_id is not None else None
+            if prior_spend.reference_id is not None
+            else None
         )
         # Fail fast, before any LLM/YouTube work: a spend keyed to this session
         # whose artefact is gone (hard purge) — or is not this session's path
@@ -920,16 +948,19 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
 
     # 4. Enforce 2-generations-per-day daily limit
     limit_cutoff = utcnow() - datetime.timedelta(hours=24)
-    daily_gen_count = db.query(LearningPath).filter(
-        LearningPath.applicant_id == applicant_id,
-        LearningPath.created_at >= limit_cutoff
-    ).count()
+    daily_gen_count = (
+        db.query(LearningPath)
+        .filter(LearningPath.applicant_id == applicant_id, LearningPath.created_at >= limit_cutoff)
+        .count()
+    )
 
     config_limit = db.query(SystemConfiguration).filter_by(key="learning_path_daily_limit").first()
     daily_limit = int(config_limit.value) if config_limit else 2
 
     if daily_gen_count >= daily_limit:
-        raise ValueError(f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day.")
+        raise ValueError(
+            f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
+        )
 
     # Inputs: the full debrief digest (not rubric labels collapsed in Python),
     # the deterministic skill-gap map, and the problem actually attempted.
@@ -1004,15 +1035,22 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
     if youtube_keys:
         try:
             video_cards, video_by_ref = _retrieve_video_candidates(
-                objectives, db, youtube_keys,
+                objectives,
+                db,
+                youtube_keys,
             )
         except Exception as api_err:
             # Discovery is best-effort: a failed search round ships a video-less
             # (but still grounded-in-problems) path, never a failed generation.
-            logger.error("Error executing YouTube discovery pipeline: %s. Continuing without videos.", api_err)
+            logger.error(
+                "Error executing YouTube discovery pipeline: %s. Continuing without videos.",
+                api_err,
+            )
             video_cards, video_by_ref = [], {}
     else:
-        logger.warning("YOUTUBE_DATA_API_KEY is not configured. Skipping YouTube statistics fetching.")
+        logger.warning(
+            "YOUTUBE_DATA_API_KEY is not configured. Skipping YouTube statistics fetching."
+        )
 
     # A read may have survived the discovery phase (cache hits, quota saves), so
     # end any transaction before the next (pure-code) retrieval step as well.
@@ -1069,7 +1107,9 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
         try:
             learning_path_payload = _assemble_and_hydrate(repair_feedback=str(first_error))
         except _AssemblyValidationError as second_error:
-            logger.warning("Learning path repair also failed validation (%s); aborting.", second_error)
+            logger.warning(
+                "Learning path repair also failed validation (%s); aborting.", second_error
+            )
             raise InvalidGeneratedPath(_INVALID_PATH_MESSAGE) from second_error
 
     # Provenance: a successful assembly came from the model; the display-level
@@ -1091,7 +1131,7 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
         topics_outline=learning_path_payload.get("roadmap_stages"),
         priority_skills=learning_path_payload.get("priority_skills"),
         status="active",
-        progress_percentage=0.0
+        progress_percentage=0.0,
     )
 
     db.add(new_lp)
@@ -1115,8 +1155,14 @@ def _generate_learning_path_locked(session_id: str, db) -> Dict[str, Any]:
     db.refresh(new_lp)
 
     # 7. Deduct credits
-    config_cost = db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first()
-    cost = int(config_cost.value) if config_cost else CREDIT_CONFIG.get('LEARNING_PATH_GENERATION_COST', 10)
+    config_cost = (
+        db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first()
+    )
+    cost = (
+        int(config_cost.value)
+        if config_cost
+        else CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
+    )
 
     # The commit expired `applicant`; pass the captured integer FK so the charge does
     # not trigger a fresh SELECT before it does its own work.

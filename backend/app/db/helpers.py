@@ -1,15 +1,16 @@
+import logging
+import os
+from typing import Optional
+
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import sessionmaker
-from typing import Optional
-from ..config import settings, IS_SUPABASE
+
+from ..config import IS_SUPABASE, settings
 from .base import Base
 from .core import Applicant
 from .jobs import Job
 from .schema_version import SCHEMA_HEAD
-import logging
-import os
-
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ def _apply_sqlite_pragmas(dbapi_connection) -> None:
     finally:
         cursor.close()
 
+
 if _ci_skip_db:
     # CI/test stub: a single shared in-memory SQLite database so that suites
     # which exercise real service logic through SessionLocal can run without
@@ -58,6 +60,7 @@ if _ci_skip_db:
     # database, and the full schema is created up front from the models.
     import sqlalchemy
     from sqlalchemy.pool import StaticPool
+
     engine = sqlalchemy.create_engine(
         "sqlite:///:memory:",
         echo=False,
@@ -129,7 +132,7 @@ else:
             _pg_pass = os.environ.get("PG_PASSWORD") or settings.PG_PASSWORD or ""
             _pg_host = os.environ.get("PG_HOST") or settings.PG_HOST or "localhost"
             _pg_port = int(os.environ.get("PG_PORT") or settings.PG_PORT or 5432)
-            _pg_db   = os.environ.get("PG_DB")   or settings.PG_DB   or "postgres"
+            _pg_db = os.environ.get("PG_DB") or settings.PG_DB or "postgres"
             _url = SA_URL.create(
                 drivername="postgresql+psycopg2",
                 username=_pg_user,
@@ -182,9 +185,7 @@ def current_schema_revision() -> Optional[str]:
     with engine.connect() as connection:
         if not inspect(connection).has_table("alembic_version"):
             return None
-        return connection.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar()
+        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
 
 
 def verify_schema_at_head() -> str:
@@ -221,9 +222,7 @@ def _shim_failure_is_expected(exc: Exception) -> bool:
     """
     message = str(exc).lower()
     return (
-        "already exists" in message
-        or "duplicate column" in message
-        or "no such column" in message
+        "already exists" in message or "duplicate column" in message or "no such column" in message
     )
 
 
@@ -263,8 +262,7 @@ def ensure_schema_shims(target_engine=None) -> None:
         # copies any legacy JSON bookkeeping into these columns and strips the keys.
         "ALTER TABLE learning_paths ADD COLUMN is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE learning_paths ADD COLUMN deleted_at DATETIME",
-        "CREATE INDEX IF NOT EXISTS ix_learning_paths_is_deleted "
-        "ON learning_paths (is_deleted)",
+        "CREATE INDEX IF NOT EXISTS ix_learning_paths_is_deleted ON learning_paths (is_deleted)",
         # Google login filters on login_subject. The model declares index=True, but
         # create_all cannot add an index to a table that already exists and an old
         # snapshot never got one, so every Google login scanned the users table.
@@ -312,8 +310,7 @@ def ensure_schema_shims(target_engine=None) -> None:
         # created before the composite index existed has only ix_jobs_status, so the
         # count and the first page sorted the whole approved set into a temp B-tree.
         # The model declares the same name, so a fresh create_all database gets it too.
-        "CREATE INDEX IF NOT EXISTS ix_jobs_status_created_at "
-        "ON jobs (status, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_jobs_status_created_at ON jobs (status, created_at)",
         # /api/credits/transactions filters account_id and orders by created_at. The
         # three-column idx_account_type_date cannot serve that order unless activity_type
         # is constrained, so every page sorted the account history into a temp B-tree.
@@ -393,6 +390,6 @@ def active_job_criteria(now):
     (x3) and ``resume/ats_scorer.py``. Zero behavior change — same predicates.
     """
     return [
-        Job.status == 'approved',
+        Job.status == "approved",
         ((Job.expires_at.is_(None)) | (Job.expires_at > now)),
     ]

@@ -14,6 +14,7 @@ cannot drift:
 Shared by ``routers/auth/session.py`` (password login) and ``routers/auth/oauth.py``
 (Google callback/exchange); keep the codes stable — the frontend switches on them.
 """
+
 from __future__ import annotations
 
 from typing import Awaitable, Callable, NoReturn

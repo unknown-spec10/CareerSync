@@ -1,14 +1,16 @@
 import logging
 import re
+
 from sqlalchemy.orm import Session, joinedload
-from ...db import UserFeedback, Job
+
+from ...db import Job, UserFeedback
 
 logger = logging.getLogger(__name__)
 
 
 class PersonalizationScorer:
     """Tier 3: Personalization via Implicit Feedback.
-    
+
     Adjusts match scores based on user interactions: clicks (+0.05), saves (+0.10),
     applications (+0.15), and dismissals (-0.10) for jobs in the same tag/category cluster.
     """
@@ -29,14 +31,11 @@ class PersonalizationScorer:
         if not applicant_ids:
             return
 
-        feedbacks = self.db.query(UserFeedback).filter(UserFeedback.applicant_id.in_(applicant_ids)).all()
-        
-        action_weights = {
-            "click": 0.05,
-            "save": 0.10,
-            "apply": 0.15,
-            "dismiss": -0.10
-        }
+        feedbacks = (
+            self.db.query(UserFeedback).filter(UserFeedback.applicant_id.in_(applicant_ids)).all()
+        )
+
+        action_weights = {"click": 0.05, "save": 0.10, "apply": 0.15, "dismiss": -0.10}
 
         # Initialize empty dicts for all requested applicant IDs
         for aid in applicant_ids:
@@ -50,9 +49,9 @@ class PersonalizationScorer:
 
         # Fetch all unique jobs the users have interacted with
         job_ids = list({f.job_id for f in feedbacks})
-        interacted_jobs = self.db.query(Job).options(
-            joinedload(Job.meta)
-        ).filter(Job.id.in_(job_ids)).all()
+        interacted_jobs = (
+            self.db.query(Job).options(joinedload(Job.meta)).filter(Job.id.in_(job_ids)).all()
+        )
         interacted_jobs_dict = {j.id: j for j in interacted_jobs}
 
         for f in feedbacks:
@@ -65,7 +64,7 @@ class PersonalizationScorer:
                 continue
 
             aid = f.applicant_id
-            
+
             # Accumulate tag preferences
             tags = []
             if job.meta and job.meta.tags:
@@ -74,17 +73,24 @@ class PersonalizationScorer:
             for tag in tags:
                 tag_lower = str(tag).lower().strip()
                 if tag_lower:
-                    self.tag_preferences[aid][tag_lower] = self.tag_preferences[aid].get(tag_lower, 0.0) + weight
+                    self.tag_preferences[aid][tag_lower] = (
+                        self.tag_preferences[aid].get(tag_lower, 0.0) + weight
+                    )
 
             # Accumulate title word preferences (ignoring short stopwords)
             title = job.title or ""
             words = re.findall(r"\b\w{4,}\b", title.lower())  # words with at least 4 chars
             for w in words:
-                self.title_word_preferences[aid][w] = self.title_word_preferences[aid].get(w, 0.0) + weight
+                self.title_word_preferences[aid][w] = (
+                    self.title_word_preferences[aid].get(w, 0.0) + weight
+                )
 
     def get_multiplier(self, applicant_id: int, candidate_job: Job) -> float:
         """Calculate the personalization score multiplier for a candidate job based on history."""
-        if applicant_id not in self.tag_preferences or applicant_id not in self.title_word_preferences:
+        if (
+            applicant_id not in self.tag_preferences
+            or applicant_id not in self.title_word_preferences
+        ):
             self.preload_preferences(applicant_id)
 
         app_tag_prefs = self.tag_preferences.get(applicant_id, {})
@@ -97,7 +103,9 @@ class PersonalizationScorer:
         tag_match_sum = 0.0
         candidate_tags = []
         if candidate_job.meta and candidate_job.meta.tags:
-            candidate_tags = candidate_job.meta.tags if isinstance(candidate_job.meta.tags, list) else []
+            candidate_tags = (
+                candidate_job.meta.tags if isinstance(candidate_job.meta.tags, list) else []
+            )
 
         for tag in candidate_tags:
             tag_lower = str(tag).lower().strip()

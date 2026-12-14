@@ -19,6 +19,7 @@ The pipeline makes two chat-provider calls on the happy path:
 ``skill_gaps`` is deliberately *not* model output any more: the generator
 computes it deterministically from the debrief rubric scores.
 """
+
 import json
 import logging
 import re
@@ -39,9 +40,7 @@ class ProviderOutputUnavailable(RuntimeError):
     """
 
 
-_PROVIDER_OUTPUT_MESSAGE = (
-    "The learning path could not be generated right now. Please try again."
-)
+_PROVIDER_OUTPUT_MESSAGE = "The learning path could not be generated right now. Please try again."
 
 _MAX_OBJECTIVES = 4
 _DIFFICULTIES = ("Easy", "Medium", "Hard")
@@ -65,7 +64,7 @@ def parse_json_payload(content: str) -> Any:
         start = min(starts)
         end = max(raw.rfind("}"), raw.rfind("]"))
         if end >= start:
-            raw = raw[start:end + 1]
+            raw = raw[start : end + 1]
     return json.loads(raw)
 
 
@@ -165,15 +164,19 @@ def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
                 cleaned = _clean_str(tag, 60)
                 if cleaned and cleaned not in tags:
                     tags.append(cleaned)
-        objectives.append({
-            "id": f"O{len(objectives) + 1}",
-            "title": title,
-            "evidence": _clean_str(item.get("evidence"), 500),
-            "youtube_queries": _extract_queries(item, title),
-            "leetcode_tags": tags,
-            "leetcode_difficulty_hint": hint if hint in _DIFFICULTIES else None,
-            "kind": "habit_drill" if kind in ("habit_drill", "habit", "non-coding", "non_coding") else "coding",
-        })
+        objectives.append(
+            {
+                "id": f"O{len(objectives) + 1}",
+                "title": title,
+                "evidence": _clean_str(item.get("evidence"), 500),
+                "youtube_queries": _extract_queries(item, title),
+                "leetcode_tags": tags,
+                "leetcode_difficulty_hint": hint if hint in _DIFFICULTIES else None,
+                "kind": "habit_drill"
+                if kind in ("habit_drill", "habit", "non-coding", "non_coding")
+                else "coding",
+            }
+        )
         if len(objectives) >= _MAX_OBJECTIVES:
             break
     return objectives
@@ -181,7 +184,8 @@ def _normalise_objectives(raw: Any) -> List[Dict[str, Any]]:
 
 def _title_tags(title: str) -> List[str]:
     words = [
-        word for word in re.findall(r"[a-z0-9+#]+", title.lower())
+        word
+        for word in re.findall(r"[a-z0-9+#]+", title.lower())
         if len(word) > 2 and word not in {"and", "the", "for", "with", "before", "after"}
     ]
     tags: List[str] = []
@@ -192,7 +196,8 @@ def _title_tags(title: str) -> List[str]:
 
 
 def deterministic_objectives(
-    digest: Dict[str, Any], experience_level: str,
+    digest: Dict[str, Any],
+    experience_level: str,
 ) -> List[Dict[str, Any]]:
     """Objectives built in Python from the digest — the Call #1 fallback.
 
@@ -240,25 +245,28 @@ def deterministic_objectives(
     if not entries:
         add(
             "Software Engineering Core fundamentals",
-            _clean_str(digest.get("executive_summary"), 500) or "No detailed debrief evidence available.",
+            _clean_str(digest.get("executive_summary"), 500)
+            or "No detailed debrief evidence available.",
         )
 
     objectives: List[Dict[str, Any]] = []
     for entry in entries:
         title = entry["title"]
         short_title = title[:80]
-        objectives.append({
-            "id": f"O{len(objectives) + 1}",
-            "title": title,
-            "evidence": entry["evidence"],
-            "youtube_queries": [
-                f"{short_title} tutorial",
-                f"{short_title} explained for beginners",
-            ],
-            "leetcode_tags": _title_tags(title),
-            "leetcode_difficulty_hint": hint,
-            "kind": entry["kind"],
-        })
+        objectives.append(
+            {
+                "id": f"O{len(objectives) + 1}",
+                "title": title,
+                "evidence": entry["evidence"],
+                "youtube_queries": [
+                    f"{short_title} tutorial",
+                    f"{short_title} explained for beginners",
+                ],
+                "leetcode_tags": _title_tags(title),
+                "leetcode_difficulty_hint": hint,
+                "kind": entry["kind"],
+            }
+        )
     return objectives
 
 
@@ -291,9 +299,13 @@ def diagnose_objectives(
         objectives = _normalise_objectives(parse_json_payload(res["content"]))
         if objectives:
             return objectives
-        logger.warning("Diagnose reply carried no usable objective; using the deterministic fallback.")
+        logger.warning(
+            "Diagnose reply carried no usable objective; using the deterministic fallback."
+        )
     except Exception as e:
-        logger.warning("Diagnose call failed (%s); using the deterministic fallback.", type(e).__name__)
+        logger.warning(
+            "Diagnose call failed (%s); using the deterministic fallback.", type(e).__name__
+        )
     return deterministic_objectives(digest, experience_level)
 
 
@@ -400,17 +412,20 @@ def assemble_curriculum(
         prompt = LEARNING_PATH_ASSEMBLE_PROMPT.format(
             target_role=resolve_role(target_role),
             experience_level=experience_level,
-            objectives_json=json.dumps([
-                {
-                    "id": obj.get("id"),
-                    "title": obj.get("title"),
-                    "evidence": obj.get("evidence"),
-                    "kind": obj.get("kind"),
-                    "leetcode_tags": obj.get("leetcode_tags"),
-                    "leetcode_difficulty_hint": obj.get("leetcode_difficulty_hint"),
-                }
-                for obj in objectives
-            ], indent=2),
+            objectives_json=json.dumps(
+                [
+                    {
+                        "id": obj.get("id"),
+                        "title": obj.get("title"),
+                        "evidence": obj.get("evidence"),
+                        "kind": obj.get("kind"),
+                        "leetcode_tags": obj.get("leetcode_tags"),
+                        "leetcode_difficulty_hint": obj.get("leetcode_difficulty_hint"),
+                    }
+                    for obj in objectives
+                ],
+                indent=2,
+            ),
             video_candidates_json=json.dumps(video_candidates, indent=2),
             problem_candidates_json=json.dumps(problem_candidates, indent=2),
             availability_section=availability_section,

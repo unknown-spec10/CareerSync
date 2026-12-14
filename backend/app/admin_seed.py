@@ -5,6 +5,7 @@ ADMIN_PASSWORD are both set and no user with that email exists. Idempotent:
 an existing user with the same email is left untouched. Never logs
 credential values.
 """
+
 import logging
 from typing import Optional
 
@@ -26,8 +27,8 @@ def ensure_admin_user(db: Session, email: str, password: str):
         The existing or newly created ``User``, or ``None`` when inputs
         are empty.
     """
-    from .db import User
     from .auth import get_password_hash
+    from .db import User
 
     normalized = (email or "").strip().lower()
     if not normalized or not password:

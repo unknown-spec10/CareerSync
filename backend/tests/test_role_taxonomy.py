@@ -8,6 +8,7 @@ boundaries directly: no caller-supplied text may survive as a role, whatever
 its format. (The written-interview prompt boundaries were retired with that
 flow at the Phase 5 cutover; taxonomy + accessor + learning boundaries stay.)
 """
+
 from __future__ import annotations
 
 import sys
@@ -28,35 +29,38 @@ CONTAMINATED = "Backend Developer Intern — ibArts (Aug 2026 — Present)"
 # ------------------------------------------------------------------ taxonomy
 
 
-@pytest.mark.parametrize("value,expected", [
-    (CONTAMINATED, "Backend Developer"),
-    ("Sr. Backend Engineer at Acme Corp", "Backend Developer"),
-    ("AI/ML Engineer, Page 1 of 3", "Data Scientist"),
-    ("Data Scientist (Freelance), U.S.-based Client", "Data Scientist"),
-    ("Frontend Developer Intern – ibArts (Aug 2026 – Present)", "Frontend Developer"),
-    ("Backend Developer Intern ‐ ibArts (Aug 2026 ‐ Present)", "Backend Developer"),
-    ("Senior Software Engineer, ibArts", "Software Engineer"),
-    ("Full Stack Developer — Acme Corp", "Software Engineer"),
-    # Explicit precedence: composite before narrower families.
-    ("Full-Stack Backend Developer", "Software Engineer"),
-    ("Frontend / Backend Engineer", "Frontend Developer"),
-    # Word boundaries, not raw substrings.
-    ("Sweden Country Engineer", "General"),
-    ("Answer Analyst", "General"),
-    # Common real-resume aliases.
-    ("SDE, Acme Corp", "Software Engineer"),
-    ("UI Engineer — ibArts", "Frontend Developer"),
-    ("React Developer (Contract)", "Frontend Developer"),
-    ("AI Engineer at Acme", "Data Scientist"),
-    ("Software Engineer", "Software Engineer"),
-    ("Backend Developer", "Backend Developer"),
-    ("Data Engineer", "Data Scientist"),
-    ("", DEFAULT_ROLE),
-    ("   ", DEFAULT_ROLE),
-    (None, DEFAULT_ROLE),
-    ("ibArts only", DEFAULT_ROLE),
-    ("Astronaut Chef", DEFAULT_ROLE),
-])
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (CONTAMINATED, "Backend Developer"),
+        ("Sr. Backend Engineer at Acme Corp", "Backend Developer"),
+        ("AI/ML Engineer, Page 1 of 3", "Data Scientist"),
+        ("Data Scientist (Freelance), U.S.-based Client", "Data Scientist"),
+        ("Frontend Developer Intern – ibArts (Aug 2026 – Present)", "Frontend Developer"),
+        ("Backend Developer Intern ‐ ibArts (Aug 2026 ‐ Present)", "Backend Developer"),
+        ("Senior Software Engineer, ibArts", "Software Engineer"),
+        ("Full Stack Developer — Acme Corp", "Software Engineer"),
+        # Explicit precedence: composite before narrower families.
+        ("Full-Stack Backend Developer", "Software Engineer"),
+        ("Frontend / Backend Engineer", "Frontend Developer"),
+        # Word boundaries, not raw substrings.
+        ("Sweden Country Engineer", "General"),
+        ("Answer Analyst", "General"),
+        # Common real-resume aliases.
+        ("SDE, Acme Corp", "Software Engineer"),
+        ("UI Engineer — ibArts", "Frontend Developer"),
+        ("React Developer (Contract)", "Frontend Developer"),
+        ("AI Engineer at Acme", "Data Scientist"),
+        ("Software Engineer", "Software Engineer"),
+        ("Backend Developer", "Backend Developer"),
+        ("Data Engineer", "Data Scientist"),
+        ("", DEFAULT_ROLE),
+        ("   ", DEFAULT_ROLE),
+        (None, DEFAULT_ROLE),
+        ("ibArts only", DEFAULT_ROLE),
+        ("Astronaut Chef", DEFAULT_ROLE),
+    ],
+)
 def test_resolve_role_classifies_without_echoing_caller_text(value, expected):
     result = resolve_role(value)
 
@@ -109,24 +113,29 @@ def test_learning_prompts_receive_only_a_canonical_role(monkeypatch):
     def fake_chat(**kwargs) -> dict:
         prompts_seen.append(kwargs["messages"][0]["content"])
         if len(prompts_seen) == 1:
-            return {"content": (
-                '{"objectives": [{"title": "Explain the GIL before coding",'
-                ' "youtube_queries": ["python gil tutorial", "python threads explained"],'
-                ' "leetcode_tags": ["concurrency"], "leetcode_difficulty_hint": "Easy",'
-                ' "kind": "coding"}]}'
-            )}
+            return {
+                "content": (
+                    '{"objectives": [{"title": "Explain the GIL before coding",'
+                    ' "youtube_queries": ["python gil tutorial", "python threads explained"],'
+                    ' "leetcode_tags": ["concurrency"], "leetcode_difficulty_hint": "Easy",'
+                    ' "kind": "coding"}]}'
+                )
+            }
         return {"content": "{}"}
 
     monkeypatch.setattr(learning_prompts.llm_router, "generate_chat_completion", fake_chat)
 
     learning_prompts.diagnose_objectives(
         digest={"rubric": [], "study_plan": [], "key_moments": []},
-        target_role=CONTAMINATED, experience_level="junior",
+        target_role=CONTAMINATED,
+        experience_level="junior",
     )
     learning_prompts.assemble_curriculum(
         objectives=[{"id": "O1", "title": "Explain the GIL before coding"}],
-        video_candidates=[], problem_candidates=[],
-        target_role=CONTAMINATED, experience_level="junior",
+        video_candidates=[],
+        problem_candidates=[],
+        target_role=CONTAMINATED,
+        experience_level="junior",
     )
 
     assert len(prompts_seen) == 2

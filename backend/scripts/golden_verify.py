@@ -9,6 +9,7 @@ not embedding availability.
 Reports per-applicant numbers and exits non-zero if recall < 95% or the
 ranking order of retrieved jobs differs from the golden order.
 """
+
 import json
 import os
 import sys
@@ -33,7 +34,9 @@ from golden_capture import APPLICANTS, JOBS, FailingEmbedder, make_applicant
 def main() -> int:
     golden_path = Path(__file__).parent.parent / "tests" / "golden_recommendations.json"
     golden = json.loads(golden_path.read_text())
-    golden_order = {a["applicant_id"]: [r["job_id"] for r in a["ranked"]] for a in golden["applicants"]}
+    golden_order = {
+        a["applicant_id"]: [r["job_id"] for r in a["ranked"]] for a in golden["applicants"]
+    }
     golden_top5 = {aid: order[:5] for aid, order in golden_order.items()}
 
     tfidf = TfidfScorer()
@@ -58,8 +61,6 @@ def main() -> int:
 
         # NEW pipeline: retrieval first, then heavy ranking over candidates.
         candidates = retrieve_candidate_jobs(applicant, JOBS, db=None)
-        retrieved_ids = [j.id for j, _ in candidates]
-        tfidf_by_job = {j.id: s for j, s in candidates}
 
         ranked = []
         for job, tscore in candidates:

@@ -13,6 +13,7 @@ The database is a private in-memory engine; sessions never come from ``SessionLo
 The route is awaited directly, with dependency values passed in, so no client or app
 startup event is involved.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -31,24 +32,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import app.recommendation.service as recommendation_service_module  # noqa: E402
 import app.routers.recommendations as recommendations_router  # noqa: E402
-from app.config import INTERVIEW_CONFIG_V2  # noqa: E402
 from app.core.credit_service import CreditService, InsufficientCreditsError  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
     CreditAccount,
     CreditTransaction,
     Employer,
-    InterviewAnswer,
-    InterviewQuestion,
-    InterviewSession,
     Job,
     JobRecommendation,
     LLMParsedRecord,
-    SystemConfiguration,
     User,
 )
-from app.core.time import utcnow
 from app.recommendation.reranking import persist_recommendations  # noqa: E402
 
 engine = create_engine(
@@ -115,21 +111,25 @@ def _seed_cooldown(db, applicant) -> Job:
     job = Job(employer_id=employer.id, title="Dev", status="approved")
     db.add(job)
     db.flush()
-    db.add(JobRecommendation(
-        applicant_id=applicant.id,
-        job_id=job.id,
-        score=0.5,
-        computed_at=utcnow(),
-        status="recommended",
-    ))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=job.id,
+            score=0.5,
+            computed_at=utcnow(),
+            status="recommended",
+        )
+    )
     db.commit()
     return job
 
 
 def _call_route(db, applicant, user):
-    return asyncio.run(recommendations_router.generate_recommendations_for_applicant(
-        applicant.id, True, db=db, current_user=user
-    ))
+    return asyncio.run(
+        recommendations_router.generate_recommendations_for_applicant(
+            applicant.id, True, db=db, current_user=user
+        )
+    )
 
 
 def _ledger(db, account):
@@ -149,8 +149,11 @@ def test_charge_for_attempt_charges_on_entry_and_keeps_a_successful_charge(db):
     service = CreditService(db)
 
     with service.charge_for_attempt(
-        applicant.id, "recommendation_refresh", 5,
-        description="bypass", reference_id=77,
+        applicant.id,
+        "recommendation_refresh",
+        5,
+        description="bypass",
+        reference_id=77,
     ) as transaction:
         db.expire(account)
         assert account.current_credits == 15, "the spend must land before the body runs"
@@ -202,9 +205,7 @@ def test_refund_restores_total_spent_to_keep_the_balance_invariant(db):
     _user, applicant, account = _student(db, 20)
     service = CreditService(db)
 
-    service.spend_credits(
-        applicant.id, "recommendation_refresh", 5, description="bypass"
-    )
+    service.spend_credits(applicant.id, "recommendation_refresh", 5, description="bypass")
     db.commit()
     db.expire(account)
     assert (account.current_credits, account.total_spent) == (15, 5)
@@ -220,9 +221,7 @@ def test_refund_restores_total_spent_to_keep_the_balance_invariant(db):
     assert account.current_credits == account.total_earned - account.total_spent
 
 
-def test_charge_for_attempt_keeps_the_original_error_when_the_refund_fails(
-    db, monkeypatch, caplog
-):
+def test_charge_for_attempt_keeps_the_original_error_when_the_refund_fails(db, monkeypatch, caplog):
     _user, applicant, account = _student(db, 20)
 
     def refund_boom(*_args, **_kwargs):
@@ -362,9 +361,7 @@ def test_generation_failure_keeps_the_existing_recommendations(db, monkeypatch):
     assert [row.transaction_type for row in _ledger(db, account)] == ["spend", "refund"]
 
 
-def test_a_commit_failure_in_the_paid_body_refunds_and_answers_500(
-    db, monkeypatch, caplog
-):
+def test_a_commit_failure_in_the_paid_body_refunds_and_answers_500(db, monkeypatch, caplog):
     """The body's failed flush must not stop the compensating refund.
 
     Reproduced before the fix: the refund ran on a session in "rollback required"
@@ -374,7 +371,8 @@ def test_a_commit_failure_in_the_paid_body_refunds_and_answers_500(
     user, applicant, account = _student(db, 10)
     seeded_job = _seed_cooldown(db, applicant)
     monkeypatch.setattr(
-        recommendation_service_module, "RecommendationService",
+        recommendation_service_module,
+        "RecommendationService",
         _DuplicateRerankService,
     )
 
@@ -409,9 +407,7 @@ def test_the_route_runs_the_pipeline_on_its_own_session(db, monkeypatch):
         def get_recommendations(self, applicant_id):
             return {"total": 0, "recommended": [], "more_matches": []}
 
-    monkeypatch.setattr(
-        recommendation_service_module, "RecommendationService", _RecordingService
-    )
+    monkeypatch.setattr(recommendation_service_module, "RecommendationService", _RecordingService)
     result = _call_route(db, applicant, user)
     assert result["status"] == "success"
     assert seen["session"] is not db
@@ -430,8 +426,11 @@ def test_charge_for_attempt_marks_a_successful_charge_committed(db):
 
     _user, applicant, account = _student(db, 20)
     with CreditService(db).charge_for_attempt(
-        applicant.id, "recommendation_refresh", 5,
-        description="bypass", reference_id=applicant.id,
+        applicant.id,
+        "recommendation_refresh",
+        5,
+        description="bypass",
+        reference_id=applicant.id,
         reference_type="recommendation_refresh",
     ) as transaction:
         spend_id = transaction.id
@@ -463,9 +462,11 @@ def test_charge_for_attempt_refunds_a_base_exception(db):
     db.expire_all()
     assert account.current_credits == 20
     spend = db.get(CreditTransaction, spend_id)
-    refund = db.query(CreditTransaction).filter_by(
-        transaction_type="refund", reference_id=spend_id
-    ).one()
+    refund = (
+        db.query(CreditTransaction)
+        .filter_by(transaction_type="refund", reference_id=spend_id)
+        .one()
+    )
     assert refund.reference_type == RELEASE_REFERENCE_TYPE
     assert _metadata(spend)[RESERVATION_STATE_KEY] == RESERVATION_RELEASED
     assert _metadata(spend)["refund_transaction_id"] == refund.id
@@ -474,8 +475,8 @@ def test_charge_for_attempt_refunds_a_base_exception(db):
 def test_reconciler_refunds_an_orphaned_reservation_once(db):
     """A spend left reserved by a crash is recovered offline, idempotently."""
     import sys
-    from pathlib import Path
     from datetime import timedelta
+    from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     from reconcile_credit_reservations import reconcile
@@ -501,14 +502,20 @@ def test_reconciler_refunds_an_orphaned_reservation_once(db):
     assert [item["status"] for item in first] == ["refunded"]
     db.expire_all()
     assert account.current_credits == 10
-    assert db.query(CreditTransaction).filter_by(
-        transaction_type="refund", reference_id=spend_id
-    ).count() == 1
+    assert (
+        db.query(CreditTransaction)
+        .filter_by(transaction_type="refund", reference_id=spend_id)
+        .count()
+        == 1
+    )
 
     second = reconcile(db, older_than_minutes=0, apply=True)
     assert second == []
     db.expire_all()
     assert account.current_credits == 10
-    assert db.query(CreditTransaction).filter_by(
-        transaction_type="refund", reference_id=spend_id
-    ).count() == 1
+    assert (
+        db.query(CreditTransaction)
+        .filter_by(transaction_type="refund", reference_id=spend_id)
+        .count()
+        == 1
+    )

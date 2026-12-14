@@ -20,6 +20,7 @@ Usage (from ``backend/``)::
 
 ``backend/tests/test_docs.py`` calls :func:`check` so drift fails the suite.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +28,7 @@ import ast
 import re
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_ROOT = REPO_ROOT / "backend" / "app"
@@ -122,7 +123,9 @@ def _guard_of(fn: ast.AST) -> str:
         for arg in node.args:
             name = ast.unparse(arg)
             if "require_role" in name:
-                role = " ".join(_str(a).lower() for a in arg.args) if isinstance(arg, ast.Call) else ""
+                role = (
+                    " ".join(_str(a).lower() for a in arg.args) if isinstance(arg, ast.Call) else ""
+                )
                 return "admin" if "admin" in role else "user"
             if "require_admin" in name:
                 return "admin"
@@ -153,10 +156,14 @@ def collect_routes(app_root: Path = APP_ROOT) -> List[Route]:
                 if getattr(node.value.func, "id", "") == "APIRouter":
                     prefixes[ast.unparse(node.target)] = _str(_kwarg(node.value, "prefix"))
         # main.py builds the FastAPI app; its decorators carry absolute paths.
-        app_vars = {n.targets[0].id for n in tree.body
-                    if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
-                    and getattr(n.value.func, "id", "") == "FastAPI"
-                    and isinstance(n.targets[0], ast.Name)}
+        app_vars = {
+            n.targets[0].id
+            for n in tree.body
+            if isinstance(n, ast.Assign)
+            and isinstance(n.value, ast.Call)
+            and getattr(n.value.func, "id", "") == "FastAPI"
+            and isinstance(n.targets[0], ast.Name)
+        }
         prefixes.update({v: "" for v in app_vars})
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -172,9 +179,14 @@ def collect_routes(app_root: Path = APP_ROOT) -> List[Route]:
                     continue
                 sub = _str(dec.args[0]) if dec.args else ""
                 prefix = prefixes[router]
-                full = sub if (prefix and sub.startswith(prefix)) else (sub if sub.startswith("/api") and not prefix else prefix + sub)
-                routes.append(Route(method.upper(), full or "/", node.name,
-                                    _area_of(rel), _guard_of(node)))
+                full = (
+                    sub
+                    if (prefix and sub.startswith(prefix))
+                    else (sub if sub.startswith("/api") and not prefix else prefix + sub)
+                )
+                routes.append(
+                    Route(method.upper(), full or "/", node.name, _area_of(rel), _guard_of(node))
+                )
     return sorted(set(routes), key=lambda r: (AREA_ORDER.index(r.area), r.path, r.method))
 
 
@@ -212,8 +224,10 @@ def render_api_reference(routes: Optional[List[Route]] = None) -> str:
             out.append(f"| `{r.method}` | `{r.path}` | `{r.handler}` | {r.guard} |")
         out.append("")
     total = len(routes)
-    out.append(f"---\n\n**{total} routes.** "
-               f"Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.\n")
+    out.append(
+        f"---\n\n**{total} routes.** "
+        f"Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.\n"
+    )
     return "\n".join(out)
 
 
@@ -236,10 +250,39 @@ class Problem(NamedTuple):
 
 PATH_TOKEN = re.compile(r"`([^`\n]+)`")
 MD_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-ROOT_EXTS = {".yml", ".yaml", ".json", ".toml", ".ini", ".txt", ".db", ".sh",
-             ".ps1", ".conf", ".env", ".md"}
-CODE_EXTS = {".py", ".js", ".jsx", ".mjs", ".json", ".yml", ".yaml", ".sh", ".ps1",
-             ".conf", ".md", ".css", ".html", ".txt", ".sql", ".toml", ".ini"}
+ROOT_EXTS = {
+    ".yml",
+    ".yaml",
+    ".json",
+    ".toml",
+    ".ini",
+    ".txt",
+    ".db",
+    ".sh",
+    ".ps1",
+    ".conf",
+    ".env",
+    ".md",
+}
+CODE_EXTS = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".sh",
+    ".ps1",
+    ".conf",
+    ".md",
+    ".css",
+    ".html",
+    ".txt",
+    ".sql",
+    ".toml",
+    ".ini",
+}
 TOP_DIRS = ("backend/", "frontend/", "deploy/", "docs/", "scripts/", "data/")
 
 
@@ -306,8 +349,9 @@ def _check_references(path: Path, repo_root: Optional[Path] = None) -> List[Prob
         for token in PATH_TOKEN.findall(line):
             cands = _candidate_paths(token, repo_root)
             if cands and not any(c.exists() for c in cands):
-                problems.append(Problem("error", path, no,
-                                        f"references a path that does not exist: `{token}`"))
+                problems.append(
+                    Problem("error", path, no, f"references a path that does not exist: `{token}`")
+                )
         for target in MD_LINK.findall(line):
             # Pure-anchor links (`[x](#section)`) are not resolved: headings are not
             # identifiers here, so validating them would need an HTML-anchor model.
@@ -317,13 +361,11 @@ def _check_references(path: Path, repo_root: Optional[Path] = None) -> List[Prob
             if not local:
                 continue
             if not (path.parent / local).exists():
-                problems.append(Problem("error", path, no,
-                                        f"dead relative link: {target}"))
+                problems.append(Problem("error", path, no, f"dead relative link: {target}"))
         low = line.lower()
         for term, why in RETIRED.items():
             if term in low and not NEGATION.search(line):
-                problems.append(Problem("error", path, no,
-                                        f"retired identifier `{term}` — {why}"))
+                problems.append(Problem("error", path, no, f"retired identifier `{term}` — {why}"))
     return problems
 
 
@@ -333,8 +375,14 @@ def _check_api_reference() -> List[Problem]:
     actual = API_REF.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     expected = render_api_reference().replace("\r\n", "\n")
     if actual.strip() != expected.strip():
-        return [Problem("error", API_REF, 0,
-                        "out of date with the routers — run `python scripts/docs_guard.py --write`")]
+        return [
+            Problem(
+                "error",
+                API_REF,
+                0,
+                "out of date with the routers — run `python scripts/docs_guard.py --write`",
+            )
+        ]
     return []
 
 
@@ -350,8 +398,9 @@ def _check_wiki_index(docs_root: Optional[Path] = None) -> List[Problem]:
             continue
         rel = doc.relative_to(wiki_index.parent).as_posix()
         if rel not in index_text:
-            problems.append(Problem("error", doc, 1,
-                                    f"not linked from docs/README.md (expected `{rel}`)"))
+            problems.append(
+                Problem("error", doc, 1, f"not linked from docs/README.md (expected `{rel}`)")
+            )
     return problems
 
 
@@ -372,8 +421,7 @@ def check(
     comparison when there is no generated file. Their defaults reproduce the CLI exactly.
     """
     root = DOCS_ROOT if docs_root is None else Path(docs_root)
-    files = ([Path(p) for p in doc_files] if doc_files is not None
-             else _doc_files(root))
+    files = [Path(p) for p in doc_files] if doc_files is not None else _doc_files(root)
     problems: List[Problem] = []
     for doc in files:
         problems.extend(_check_references(doc, repo_root))
@@ -394,15 +442,16 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     if args.write:
         API_REF.parent.mkdir(parents=True, exist_ok=True)
         API_REF.write_text(render_api_reference(), encoding="utf-8")
-        print(f"wrote {API_REF.relative_to(REPO_ROOT).as_posix()} "
-              f"({len(collect_routes())} routes)")
+        print(f"wrote {API_REF.relative_to(REPO_ROOT).as_posix()} ({len(collect_routes())} routes)")
         if not args.check:
             return 0
 
     problems = check()
     if not problems:
-        print(f"docs OK: {len(_doc_files())} documents, "
-              f"{len(collect_routes())} routes, no broken references")
+        print(
+            f"docs OK: {len(_doc_files())} documents, "
+            f"{len(collect_routes())} routes, no broken references"
+        )
         return 0
     for p in problems:
         print(p)

@@ -9,6 +9,7 @@ Reports per-applicant top-5 agreement. Exits non-zero if any applicant's
 top-5 overlap drops below 3/5 (divergence worth investigating before
 deleting the Gemini code path).
 """
+
 import json
 import os
 import sys
@@ -18,6 +19,8 @@ from unittest.mock import MagicMock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
 
+from golden_capture import APPLICANTS, JOBS, make_applicant  # noqa: E402
+
 from app.recommendation.embedder import Embedder  # noqa: E402
 from app.recommendation.ranking import score_pair  # noqa: E402
 from app.recommendation.retrieval import retrieve_candidate_jobs  # noqa: E402
@@ -26,7 +29,6 @@ from app.recommendation.scorers.personalization_scorer import PersonalizationSco
 from app.recommendation.scorers.semantic_scorer import SemanticScorer  # noqa: E402
 from app.recommendation.scorers.temporal_scorer import TemporalScorer  # noqa: E402
 from app.recommendation.scorers.tfidf_scorer import TfidfScorer  # noqa: E402
-from golden_capture import APPLICANTS, JOBS, FailingEmbedder, make_applicant  # noqa: E402
 
 
 def make_mock_db():
@@ -49,6 +51,7 @@ def rank_with(embedder, mock_db):
         pers = PersonalizationScorer(mock_db)
         pers.preload_preferences = MagicMock()
         from app.recommendation.ranking import RankingContext
+
         ctx = RankingContext.__new__(RankingContext)
         ctx.db = mock_db
         ctx.embedder = embedder
@@ -70,7 +73,9 @@ def rank_with(embedder, mock_db):
 def main() -> int:
     golden_path = Path(__file__).parent.parent / "tests" / "golden_recommendations.json"
     golden = json.loads(golden_path.read_text())
-    golden_order = {a["applicant_id"]: [r["job_id"] for r in a["ranked"]] for a in golden["applicants"]}
+    golden_order = {
+        a["applicant_id"]: [r["job_id"] for r in a["ranked"]] for a in golden["applicants"]
+    }
 
     mock_db = make_mock_db()
     local_embedder = Embedder(mock_db)
@@ -83,8 +88,10 @@ def main() -> int:
     v_ops = local_embedder.embed("AWS Docker Kubernetes pipelines")
     sim_match = Embedder.cosine_similarity(v_py, v_py_job)
     sim_unrelated = Embedder.cosine_similarity(v_py, v_ops)
-    print(f"sanity: cos(matching skills)={sim_match:.3f} (expect > 0.7), "
-          f"cos(unrelated)={sim_unrelated:.3f} (expect < 0.3)")
+    print(
+        f"sanity: cos(matching skills)={sim_match:.3f} (expect > 0.7), "
+        f"cos(unrelated)={sim_unrelated:.3f} (expect < 0.3)"
+    )
     assert sim_match > 0.7, "Local model shows no match signal — aborting A/B"
     assert sim_unrelated < 0.3, "Local model cannot discriminate — aborting A/B"
 
@@ -97,8 +104,10 @@ def main() -> int:
         local_top5 = local_order[:5]
         agree = len(set(base_top5) & set(local_top5))
         fallback_used = any(b.get("embedding_fallback") for _, _, b in local[aid])
-        print(f"{aid:>10} | {str(base_top5):>22} | {str(local_top5):>22} | {agree}/5"
-              f"{'  FALLBACK!' if fallback_used else ''}")
+        print(
+            f"{aid:>10} | {str(base_top5):>22} | {str(local_top5):>22} | {agree}/5"
+            f"{'  FALLBACK!' if fallback_used else ''}"
+        )
         print(f"   base full:  {[r for r in golden_order[aid]]}")
         print(f"   local full: {local_order}")
         if fallback_used:

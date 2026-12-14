@@ -20,6 +20,7 @@ not become a module-scope edge. The parse-dispatch trio is the same shape: each
 edge is a call-time import, so `embedding_tasks` must not grow an eager one.
 Fresh-subprocess checks cover import-order failures the static graph cannot see.
 """
+
 import ast
 import os
 import subprocess
@@ -165,9 +166,7 @@ def _forbidden_resume_imports(path: Path) -> List[str]:
     offences: List[str] = []
 
     def flag(lineno: int, imported: str) -> None:
-        offences.append(
-            f"{path.relative_to(BACKEND_ROOT).as_posix()}:{lineno} imports {imported}"
-        )
+        offences.append(f"{path.relative_to(BACKEND_ROOT).as_posix()}:{lineno} imports {imported}")
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -211,7 +210,7 @@ def _find_cycle(graph: Dict[str, Set[str]]) -> List[str]:
         stack.append(node)
         for nxt in sorted(graph[node]):
             if state.get(nxt) == 1:
-                return stack[stack.index(nxt):] + [nxt]
+                return stack[stack.index(nxt) :] + [nxt]
             if state.get(nxt, 0) == 0:
                 found = visit(nxt)
                 if found:
@@ -247,11 +246,13 @@ def test_persistence_does_not_import_pipeline_stages():
     """The write/read boundary module depends on nothing above it."""
     edges = _collect_edges()
     targets = {target for target, _ in edges["app.recommendation.persistence"]}
-    assert targets.isdisjoint({
-        "app.recommendation.ranking",
-        "app.recommendation.reranking",
-        "app.recommendation.service",
-    }), f"persistence imports a pipeline stage: {sorted(targets)}"
+    assert targets.isdisjoint(
+        {
+            "app.recommendation.ranking",
+            "app.recommendation.reranking",
+            "app.recommendation.service",
+        }
+    ), f"persistence imports a pipeline stage: {sorted(targets)}"
 
 
 def test_resume_parser_modules_do_not_import_each_other_at_module_scope():
@@ -302,16 +303,16 @@ def test_parse_dispatch_edges_stay_lazy():
     )
 
     uploads_edges = {
-        lazy for target, lazy in edges["app.resume.uploads"]
-        if target == "app.tasks.dispatch"
+        lazy for target, lazy in edges["app.resume.uploads"] if target == "app.tasks.dispatch"
     }
     assert uploads_edges == {True}, f"uploads -> dispatch edge lazy flags: {uploads_edges}"
 
     dispatch_edges = {
-        lazy for target, lazy in edges["app.tasks.dispatch"]
-        if target == "app.embedding_tasks"
+        lazy for target, lazy in edges["app.tasks.dispatch"] if target == "app.embedding_tasks"
     }
-    assert dispatch_edges == {True}, f"dispatch -> embedding_tasks edge lazy flags: {dispatch_edges}"
+    assert dispatch_edges == {True}, (
+        f"dispatch -> embedding_tasks edge lazy flags: {dispatch_edges}"
+    )
 
 
 def test_package_inits_are_import_free():

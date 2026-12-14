@@ -13,6 +13,7 @@ the JSON and called ``flag_modified``. This module is the one owner of the contr
 ``skill_gaps`` is now the pure skill -> level map. The generator used to hide a
 ``session_id`` idempotency key in it; idempotency reads ``source_session_id``.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -97,9 +98,7 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
             continue
 
         cleaned = {
-            key: value
-            for key, value in skill_gaps.items()
-            if key not in _LEGACY_BOOKKEEPING_KEYS
+            key: value for key, value in skill_gaps.items() if key not in _LEGACY_BOOKKEEPING_KEYS
         }
 
         raw_deleted_at = skill_gaps.get("deleted_at")
@@ -108,7 +107,8 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
             logger.warning(
                 "Learning path %s: unreadable legacy deleted_at %r; keeping the row "
                 "and storing NULL.",
-                path.id, raw_deleted_at,
+                path.id,
+                raw_deleted_at,
             )
 
         path.skill_gaps = cleaned
@@ -126,7 +126,8 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
     if rewritten:
         db.commit()
         logger.info(
-            "Normalised soft-delete bookkeeping for %d learning path(s).", rewritten,
+            "Normalised soft-delete bookkeeping for %d learning path(s).",
+            rewritten,
         )
     return rewritten
 
@@ -174,6 +175,7 @@ def purge_expired(db: DBSession, now: Optional[datetime.datetime] = None) -> int
         db.commit()
         logger.info(
             "Purged %d learning path(s) soft-deleted more than %d days ago.",
-            len(expired), SOFT_DELETE_RETENTION_DAYS,
+            len(expired),
+            SOFT_DELETE_RETENTION_DAYS,
         )
     return len(expired)

@@ -3,25 +3,27 @@
 Part of the former ``routers/auth.py`` monolith, split for separation of
 concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session
+
 import datetime as dt
 import logging
 import secrets
 
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session
+
 from ...api_deps import get_db
+from ...auth import get_current_user, get_password_hash, verify_password
 from ...config import settings
-from ...auth import get_password_hash, verify_password, get_current_user
+from ...core.time import utcnow
 from ..deps import (
-    get_user_or_404,
-    rate_limit,
-    _record_failed_code_attempt,
+    EMAIL_THROTTLE_WINDOW_SECONDS,
     _clear_code_attempts,
     _code_attempts_exceeded,
     _email_throttle_count,
-    EMAIL_THROTTLE_WINDOW_SECONDS,
+    _record_failed_code_attempt,
+    get_user_or_404,
+    rate_limit,
 )
-from ...core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,7 @@ async def change_password(
     current_password: str = Body(...),
     new_password: str = Body(...),
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Change user password.
 
@@ -52,15 +54,12 @@ async def change_password(
     attempt_key = f"change-password:{user.id}"
 
     if _code_attempts_exceeded(db, attempt_key):
-        raise HTTPException(
-            status_code=429,
-            detail="Too many incorrect attempts. Try again later."
-        )
+        raise HTTPException(status_code=429, detail="Too many incorrect attempts. Try again later.")
 
     # Verify current password. A wrong current password is a form-level
     # credential check, not an authentication failure: 400 keeps it out of the
     # frontend's global 401 handler (which would end the session and redirect).
-    password_hash = getattr(user, 'password_hash', '')
+    password_hash = getattr(user, "password_hash", "")
     if not verify_password(current_password, password_hash):
         _record_failed_code_attempt(db, attempt_key)
         raise HTTPException(status_code=400, detail="Current password is incorrect")
@@ -71,12 +70,12 @@ async def change_password(
 
     # Update password
     new_hash = get_password_hash(new_password)
-    setattr(user, 'password_hash', new_hash)
+    setattr(user, "password_hash", new_hash)
     # Provider-created accounts hold no password; setting one makes the account
     # signable-in both ways from now on.
-    setattr(user, 'login_method', 'password')
+    setattr(user, "login_method", "password")
     # Revoke all existing JWTs for this account (tokens issued before now die).
-    setattr(user, 'password_changed_at', utcnow())
+    setattr(user, "password_changed_at", utcnow())
     db.commit()
     _clear_code_attempts(db, attempt_key)
 
@@ -85,9 +84,7 @@ async def change_password(
 
 @router.post("/api/auth/forgot-password")
 async def forgot_password(
-    request: Request,
-    email: str = Body(..., embed=True),
-    db: Session = Depends(get_db)
+    request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)
 ):
     """Request password reset - sends reset code to email.
 
@@ -133,15 +130,15 @@ async def forgot_password(
         # 6-digit code in the same hour would otherwise collide. Store a
         # composite like verification does; reset compares the prefix only.
         reset_secret = f"{reset_code}-{secrets.token_hex(3)}"
-        setattr(user, 'password_reset_token', reset_secret)
-        setattr(user, 'password_reset_expires', reset_expires)
+        setattr(user, "password_reset_token", reset_secret)
+        setattr(user, "password_reset_expires", reset_expires)
         db.commit()
 
         # Send email with reset code
         email_sent = send_password_reset_code_email(
             to_email=email,
             code=reset_code,
-            user_name=getattr(user, 'name', 'User'),
+            user_name=getattr(user, "name", "User"),
             ttl_minutes=reset_ttl,
         )
 
@@ -152,9 +149,7 @@ async def forgot_password(
             logger.info("Password reset code sent to %s", email)
             # Count only sends that happened, and never clear the counter on
             # success: the 3-codes-per-hour cap cannot be looped by mailbox owners.
-            _record_failed_code_attempt(
-                db, email_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
-            )
+            _record_failed_code_attempt(db, email_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS)
 
         return generic_response
     except Exception as exc:
@@ -163,7 +158,7 @@ async def forgot_password(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to process password reset request"
+            detail="Failed to process password reset request",
         )
 
 
@@ -173,7 +168,7 @@ async def reset_password(
     code: str = Body(...),
     new_password: str = Body(...),
     email: str = Body(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Reset password using reset code.
 
@@ -208,13 +203,12 @@ async def reset_password(
         # Per-account brute-force gate (checked first): too many failed guesses
         # against THIS account invalidates the live code (a resend is required).
         if _code_attempts_exceeded(db, account_key):
-            if user is not None and getattr(user, 'password_reset_token', None):
-                setattr(user, 'password_reset_token', None)
-                setattr(user, 'password_reset_expires', None)
+            if user is not None and getattr(user, "password_reset_token", None):
+                setattr(user, "password_reset_token", None)
+                setattr(user, "password_reset_expires", None)
                 db.commit()
             raise HTTPException(
-                status_code=429,
-                detail="Too many incorrect attempts. Request a new reset code."
+                status_code=429, detail="Too many incorrect attempts. Request a new reset code."
             )
 
         if _code_attempts_exceeded(db, attempt_key):
@@ -222,14 +216,13 @@ async def reset_password(
             # arbitrary wrong code, so no DB invalidation here; the code still
             # expires on its own TTL.)
             raise HTTPException(
-                status_code=429,
-                detail="Too many incorrect attempts. Request a new reset code."
+                status_code=429, detail="Too many incorrect attempts. Request a new reset code."
             )
 
         # Constant-time comparison against the stored code (dummy when no row
         # matched, keeping the no-match/mismatch paths timing-uniform and the
         # response uniform to avoid account enumeration).
-        stored = str(getattr(user, 'password_reset_token', None) or "") if user else ""
+        stored = str(getattr(user, "password_reset_token", None) or "") if user else ""
         # Stored values are ``code-<random>`` (or a legacy bare code); only the
         # prefix is the credential the user was mailed.
         stored_code = stored.split("-", 1)[0]
@@ -239,7 +232,7 @@ async def reset_password(
             raise HTTPException(status_code=400, detail="Invalid or expired reset code")
 
         # Check code expiration (use getattr to avoid type checker issues)
-        expires = getattr(user, 'password_reset_expires', None)
+        expires = getattr(user, "password_reset_expires", None)
         if expires is None or expires < utcnow():
             # Expired-code guesses count toward both the per-IP and the
             # per-account lockouts.
@@ -252,13 +245,13 @@ async def reset_password(
             raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
         # Update password (use setattr to avoid type checker issues)
-        setattr(user, 'password_hash', get_password_hash(new_password))
+        setattr(user, "password_hash", get_password_hash(new_password))
         # A provider-created account that resets its password becomes password-capable.
-        setattr(user, 'login_method', 'password')
-        setattr(user, 'password_reset_token', None)
-        setattr(user, 'password_reset_expires', None)
+        setattr(user, "login_method", "password")
+        setattr(user, "password_reset_token", None)
+        setattr(user, "password_reset_expires", None)
         # Revoke all existing JWTs for this account (tokens issued before now die).
-        setattr(user, 'password_changed_at', utcnow())
+        setattr(user, "password_changed_at", utcnow())
         db.commit()
         _clear_code_attempts(db, attempt_key)
         _clear_code_attempts(db, account_key)
@@ -272,6 +265,5 @@ async def reset_password(
         logger.error("Password reset failed: %s", type(exc).__name__)
         db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to reset password"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to reset password"
         )

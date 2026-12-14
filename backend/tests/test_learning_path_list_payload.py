@@ -9,6 +9,7 @@ full ``LearningPathResponse`` for the detail page.
 Measured with the fixture below before the change: 314,622 B for 50 rows; after:
 ~12 KB (the exact numbers are asserted as a ratio, not a byte count).
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -86,14 +87,22 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add(User(
-        id=STUDENT_ID, email="c11.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="c11.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "c" * 32, display_name="C11 Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "c" * 32,
+        display_name="C11 Student",
     )
     db.add(applicant)
     db.commit()

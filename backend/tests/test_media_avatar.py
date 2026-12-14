@@ -8,6 +8,7 @@ keeps resolving only ``avatars/<user_id>/…`` keys, never a resume or any other
 private object. The signed-URL redirect keeps its own (private, short) cache
 policy; streamed avatar bytes and the placeholder are publicly cacheable.
 """
+
 from __future__ import annotations
 
 import sys
@@ -65,9 +66,14 @@ class FakeStorage:
 
 def _user(user_id: int, name: str, picture_url: str = "") -> User:
     return User(
-        id=user_id, email=f"avatar{user_id}@example.com", password_hash="x",
-        role="student", name=name, profile_picture_url=picture_url,
-        is_active=True, is_verified=True,
+        id=user_id,
+        email=f"avatar{user_id}@example.com",
+        password_hash="x",
+        role="student",
+        name=name,
+        profile_picture_url=picture_url,
+        is_active=True,
+        is_verified=True,
     )
 
 
@@ -75,13 +81,15 @@ def _user(user_id: int, name: str, picture_url: str = "") -> User:
 def env(monkeypatch):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add_all([
-        _user(AVATAR_USER_ID, "Avatar User", "avatars/17/me.png"),
-        _user(PLACEHOLDER_USER_ID, "No Photo"),
-        # A stored value that is not this user's avatar must never be streamed.
-        _user(RESUME_URL_USER_ID, "Resume Row", "resumes/app_secret/cv.pdf"),
-        _user(FOREIGN_AVATAR_USER_ID, "Foreign Row", f"avatars/{PLACEHOLDER_USER_ID}/x.png"),
-    ])
+    db.add_all(
+        [
+            _user(AVATAR_USER_ID, "Avatar User", "avatars/17/me.png"),
+            _user(PLACEHOLDER_USER_ID, "No Photo"),
+            # A stored value that is not this user's avatar must never be streamed.
+            _user(RESUME_URL_USER_ID, "Resume Row", "resumes/app_secret/cv.pdf"),
+            _user(FOREIGN_AVATAR_USER_ID, "Foreign Row", f"avatars/{PLACEHOLDER_USER_ID}/x.png"),
+        ]
+    )
     db.commit()
 
     monkeypatch.setattr(settings, "SECRET_KEY", SECRET)
@@ -169,9 +177,7 @@ def test_signed_redirect_keeps_its_own_cache_policy(env, monkeypatch):
     storage = FakeStorage(signed="https://storage.example/avatars/17/me.png?sig=x")
     monkeypatch.setattr(media, "get_storage_client", lambda: storage)
 
-    resp = env["client"].get(
-        f"/api/media/avatar/{AVATAR_USER_ID}", follow_redirects=False
-    )
+    resp = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}", follow_redirects=False)
 
     assert resp.status_code == 302
     assert resp.headers["location"] == storage.signed

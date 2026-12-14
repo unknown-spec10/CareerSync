@@ -1,6 +1,7 @@
 import logging
-from ..embedder import Embedder
+
 from ...resume.profile_view import skill_names
+from ..embedder import Embedder
 
 logger = logging.getLogger(__name__)
 

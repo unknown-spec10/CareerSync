@@ -5,6 +5,7 @@
 itself — the same two applicant vectors were written twice. It also has to keep a
 committed, accepted parse accepted when the optional recommendation chain fails.
 """
+
 from __future__ import annotations
 
 import sys
@@ -72,14 +73,13 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr("app.recommendation.precompute.ensure_applicant_embeddings", fake_ensure)
     monkeypatch.setattr(
-        embedding_tasks, "generate_recommendations_task",
+        embedding_tasks,
+        "generate_recommendations_task",
         lambda embedded, applicant_id: calls.__setitem__("reco", calls["reco"] + 1) or {"ok": True},
     )
 
     def _must_not_run(applicant_id):
-        raise AssertionError(
-            "generate_resume_embedding_task re-runs ensure_applicant_embeddings"
-        )
+        raise AssertionError("generate_resume_embedding_task re-runs ensure_applicant_embeddings")
 
     monkeypatch.setattr(embedding_tasks, "generate_resume_embedding_task", _must_not_run)
 

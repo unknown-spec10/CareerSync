@@ -12,16 +12,17 @@ Only the ``jobs`` purpose is persisted (``service.get_recommendations`` enforces
 it): digest/skill_gaps are served in memory and must not rewrite the applicant's
 job rows or reset the refresh cooldown.
 """
+
 import logging
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from ..core.time import utcnow
 from ..db import Applicant, Job, JobRecommendation
 from ..resume import profile_view
 from .explainer import generate_explanation
 from .scoring import display_score
-from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +154,7 @@ def rerank_scored(
 def _offline_match_sentence(job: Job, missing_skills: List[str]) -> str:
     """Deterministic skill-overlap sentence used wherever no LLM is bought."""
     matched = [
-        name
-        for name in profile_view.skill_names(job.required_skills)
-        if name not in missing_skills
+        name for name in profile_view.skill_names(job.required_skills) if name not in missing_skills
     ][:2]
     if matched:
         return (
@@ -290,9 +289,9 @@ def persist_recommendations(
 
     light = []
     try:
-        db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == applicant_id
-        ).delete(synchronize_session=False)
+        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant_id).delete(
+            synchronize_session=False
+        )
         for entry in reranked:
             job = entry["job"]
             db.add(
@@ -313,7 +312,9 @@ def persist_recommendations(
                 {"job_id": job.id, "score": entry["score"], "explanation": entry.get("explanation")}
             )
         db.commit()
-        logger.info(f"Persisted {len(light)} reranked recommendations for applicant_id={applicant_id}")
+        logger.info(
+            f"Persisted {len(light)} reranked recommendations for applicant_id={applicant_id}"
+        )
     except Exception as e:
         # End the failed transaction before logging or touching a mapped attribute:
         # every statement on a poisoned session raises PendingRollbackError, which

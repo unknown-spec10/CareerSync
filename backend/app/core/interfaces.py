@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 
 
 class TextExtractor(ABC):
@@ -75,7 +75,6 @@ class FileStorage(ABC):
         ...
 
     @abstractmethod
-
     def healthcheck(self) -> tuple[bool, str]:
         """Return (ok, detail) for a live storage check."""
         raise NotImplementedError
@@ -87,4 +86,3 @@ class FileStorage(ABC):
     def list_files(self, prefix: str) -> List[str]:
         """List files with the given prefix in the storage backend."""
         ...
-

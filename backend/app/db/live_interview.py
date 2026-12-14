@@ -10,15 +10,19 @@ Portability guards for the future Postgres port:
 - JSON columns use the callable ``default=dict``, never a shared ``{}``.
 - No SQLite-only types or SQL anywhere in this module.
 """
+
 import datetime
 import uuid
-from typing import Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 
 from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
 from ..core.time import utcnow
+from .base import Base
+
+if TYPE_CHECKING:
+    from .core import Applicant
 
 DEFAULT_DURATION_SEC = 2700  # 45 minutes; the phase machine scales from this
 
@@ -83,7 +87,9 @@ class LiveSession(Base):
     started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
     ended_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
     completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, index=True
+    )
 
     applicant: Mapped["Applicant"] = relationship("Applicant", back_populates="live_sessions")
     problem: Mapped["LiveProblem"] = relationship("LiveProblem")

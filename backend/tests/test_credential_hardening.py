@@ -13,6 +13,7 @@ Pins the six defects in one place:
   address and a 400 for an unknown one;
 * the "3 per hour" per-address email cap actually counted a 15-minute window.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -105,12 +106,8 @@ def _no_smtp(monkeypatch):
     Gmail credentials; the code paths under test do not depend on delivery."""
     import app.email_verification as email_verification
 
-    monkeypatch.setattr(
-        email_verification, "send_verification_code_email", lambda **_: True
-    )
-    monkeypatch.setattr(
-        email_verification, "send_password_reset_code_email", lambda **_: True
-    )
+    monkeypatch.setattr(email_verification, "send_verification_code_email", lambda **_: True)
+    monkeypatch.setattr(email_verification, "send_password_reset_code_email", lambda **_: True)
 
 
 @pytest.fixture(autouse=True)
@@ -132,6 +129,7 @@ def _login(client, email: str = EMAIL, password: str = PASSWORD):
 # ---------------------------------------------------------------------------
 # 1. Login lockout
 # ---------------------------------------------------------------------------
+
 
 def test_login_locks_out_after_five_failed_passwords(client):
     for _ in range(5):
@@ -173,6 +171,7 @@ def test_login_success_clears_failed_attempts(client):
 # ---------------------------------------------------------------------------
 # 2. Reset must be account-bound (email required)
 # ---------------------------------------------------------------------------
+
 
 def test_reset_password_code_only_request_is_rejected(client, env):
     response = client.post(
@@ -219,15 +218,14 @@ def test_reset_password_attempt_budget_invalidates_the_code(client, env):
 # 3. Mixed-case email lookups
 # ---------------------------------------------------------------------------
 
+
 def test_forgot_password_accepts_mixed_case_email(client, env):
     user = env["user"]
     user.password_reset_token = None
     user.password_reset_expires = None
     env["db"].commit()
 
-    response = client.post(
-        "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 200
 
     env["db"].refresh(user)
@@ -242,9 +240,7 @@ def test_resend_verification_accepts_mixed_case_email(client, env):
     user.verification_token_created_at = utcnow() - dt.timedelta(hours=1)
     env["db"].commit()
 
-    response = client.post(
-        "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 200
 
     env["db"].refresh(user)
@@ -270,6 +266,7 @@ def test_verify_code_accepts_mixed_case_email(client, env):
 # ---------------------------------------------------------------------------
 # 4. Change-password minimum and throttle
 # ---------------------------------------------------------------------------
+
 
 def test_change_password_rejects_a_one_character_password(authed_client, env):
     response = authed_client.patch(
@@ -312,6 +309,7 @@ def test_change_password_without_a_token_is_still_401(client):
 # 5. verify-code is uniform on an already-verified account
 # ---------------------------------------------------------------------------
 
+
 def test_verify_code_on_a_verified_account_is_a_generic_400(client, env):
     user = env["user"]
     user.is_verified = True
@@ -329,16 +327,13 @@ def test_verify_code_on_a_verified_account_is_a_generic_400(client, env):
 # 6. The per-address email cap is 3 sends per HOUR, not 3 per 15 minutes
 # ---------------------------------------------------------------------------
 
+
 def test_forgot_password_fourth_send_within_the_hour_is_throttled(client):
     for _ in range(3):
-        response = client.post(
-            "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-        )
+        response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
-    response = client.post(
-        "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 429
 
 
@@ -363,12 +358,8 @@ def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, en
     env["db"].commit()
 
     for _ in range(3):
-        response = client.post(
-            "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-        )
+        response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
-    response = client.post(
-        "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 429

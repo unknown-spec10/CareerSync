@@ -4,42 +4,52 @@
 Part of the former ``routers/auth.py`` monolith, split for separation of
 concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
-from fastapi import (
-    APIRouter, Body, Depends, File, HTTPException, Request, Response,
-    UploadFile, status,
-)
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
-from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy.orm import Session
-from pathlib import Path
+
 import logging
 import re
 import secrets
-from typing import Awaitable, Callable, NoReturn, Optional
+from pathlib import Path
+from typing import Optional
+
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
-from ...utils import sanitize_text, sanitize_filename, validate_email
-from ...config import settings
-from ...schemas import UserRegister, Token, UserResponse
 from ...auth import (
-    get_password_hash, verify_password, create_access_token,
+    create_access_token,
     get_current_user,
+    get_password_hash,
+    verify_password,
 )
+from ...config import settings
+from ...core.time import utcnow
+from ...db.helpers import latest_applicant_for_user
+from ...schemas import Token, UserRegister, UserResponse
+from ...utils import sanitize_filename, sanitize_text, validate_email
 from ..deps import (
-    get_user_or_404,
-    rate_limit,
     _clear_code_attempts,
     _code_attempts_exceeded,
     _record_failed_code_attempt,
+    get_user_or_404,
+    rate_limit,
 )
-from ...db.helpers import latest_applicant_for_user
+from .refusals import CodedRefusalRoute, refuse_login
 
 logger = logging.getLogger(__name__)
 
 
-_CONTROL_CHARS = re.compile(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]')
-_SCRIPT_TAG = re.compile(r'<\s*/?\s*script\b', re.IGNORECASE)
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]")
+_SCRIPT_TAG = re.compile(r"<\s*/?\s*script\b", re.IGNORECASE)
 
 
 def clean_profile_text(value: Optional[str], max_length: int) -> str:
@@ -80,15 +90,6 @@ def _looks_like_image(content: bytes, file_ext: str) -> bool:
     return False
 
 
-# Login refusals live in one shared module so OAuth answers the same vocabulary.
-from .refusals import (  # noqa: E402  (grouped with the router construction below)
-    CodedRefusalRoute,
-    LoginRefusal,
-    LOGIN_REFUSAL_STATUS,
-    refuse_login,
-)
-from ...core.time import utcnow
-
 router = APIRouter(route_class=CodedRefusalRoute)
 
 
@@ -96,12 +97,9 @@ router = APIRouter(route_class=CodedRefusalRoute)
 # AUTHENTICATION ENDPOINTS
 # ============================================================
 
+
 @router.post("/api/auth/register", response_model=UserResponse)
-async def register(
-    user_data: UserRegister,
-    request: Request,
-    db: Session = Depends(get_db)
-):
+async def register(user_data: UserRegister, request: Request, db: Session = Depends(get_db)):
     """Register a new user and send verification email"""
 
     from ...db import User
@@ -146,7 +144,7 @@ async def register(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Registration failed. Please try again."
+            detail="Registration failed. Please try again.",
         )
 
     # Always generate a verification CODE (link flow disabled)
@@ -166,7 +164,7 @@ async def register(
             is_active=True,
             is_verified=False,
             verification_token=verification_secret,
-            verification_token_created_at=utcnow()
+            verification_token_created_at=utcnow(),
         )
         db.add(new_user)
         db.commit()
@@ -177,16 +175,14 @@ async def register(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create user account"
+            detail="Failed to create user account",
         )
 
     # Send verification email (non-blocking - don't fail registration if email fails).
     # The message is HTML, so escape the raw stored name for this one boundary.
     try:
         email_sent = send_verification_code_email(
-            to_email=user_data.email,
-            code=base_code,
-            user_name=sanitize_text(name, max_length=200)
+            to_email=user_data.email, code=base_code, user_name=sanitize_text(name, max_length=200)
         )
         if not email_sent:
             logger.warning(f"Failed to send verification email to {user_data.email}")
@@ -200,10 +196,7 @@ async def register(
 
 
 @router.post("/api/auth/login", response_model=Token)
-async def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db)
-):
+async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     """Login and receive access token"""
     from ...db import User
 
@@ -231,17 +224,17 @@ async def login(
         refuse_login("login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE)
 
     # Verify password
-    password_hash = getattr(user, 'password_hash', '')
+    password_hash = getattr(user, "password_hash", "")
     if not verify_password(form_data.password, password_hash):
         _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")
 
-    is_active = getattr(user, 'is_active', True)
+    is_active = getattr(user, "is_active", True)
     if not is_active:
         refuse_login("account_deactivated", "Account is deactivated")
 
     # Require email verification before issuing tokens
-    if not getattr(user, 'is_verified', False):
+    if not getattr(user, "is_verified", False):
         refuse_login(
             "email_not_verified",
             "Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification.",
@@ -261,15 +254,17 @@ async def login(
             "email": user.email,
             "name": user.name,
             "role": user.role,
-            "is_verified": user.is_verified
-        }
+            "is_verified": user.is_verified,
+        },
     }
 
 
 @router.get("/api/auth/me", response_model=UserResponse)
 async def get_current_user_info(current_user=Depends(get_current_user)):
     """Get current user information"""
-    logger.info(f"get_current_user_info called for user: {current_user.email} (id: {current_user.id})")
+    logger.info(
+        f"get_current_user_info called for user: {current_user.email} (id: {current_user.id})"
+    )
     logger.info(f"current_user.profile_picture_url in DB: {current_user.profile_picture_url}")
     user_response = UserResponse.model_validate(current_user)
     if user_response.profile_picture_url:
@@ -288,7 +283,7 @@ async def update_profile(
     phone: Optional[str] = Body(None, embed=True),
     location: Optional[str] = Body(None, embed=True),
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Update user profile (name, phone, location).
 
@@ -300,14 +295,14 @@ async def update_profile(
     user = get_user_or_404(db, current_user.id)
 
     if name is not None:
-        setattr(user, 'name', clean_profile_text(name, max_length=200))
+        setattr(user, "name", clean_profile_text(name, max_length=200))
     if phone is not None:
-        setattr(user, 'phone', clean_profile_text(phone, max_length=20) or None)
+        setattr(user, "phone", clean_profile_text(phone, max_length=20) or None)
 
     if location is not None:
         applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
-            setattr(applicant, 'location_city', clean_profile_text(location, max_length=100))
+            setattr(applicant, "location_city", clean_profile_text(location, max_length=100))
 
     db.commit()
 
@@ -315,18 +310,15 @@ async def update_profile(
 
 
 @router.patch("/api/auth/deactivate")
-async def deactivate_account(
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
+async def deactivate_account(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     """Deactivate currently authenticated user account."""
 
     user = get_user_or_404(db, current_user.id)
 
-    if not getattr(user, 'is_active', True):
+    if not getattr(user, "is_active", True):
         return {"status": "success", "message": "Account already deactivated"}
 
-    setattr(user, 'is_active', False)
+    setattr(user, "is_active", False)
     db.commit()
 
     return {"status": "success", "message": "Account deactivated successfully"}
@@ -336,7 +328,7 @@ async def deactivate_account(
 async def upload_profile_picture(
     file: UploadFile = File(...),
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
     from ...core.storage import get_storage_client
@@ -347,22 +339,19 @@ async def upload_profile_picture(
     if file_ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
         raise HTTPException(
             status_code=400,
-            detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF"
+            detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",
         )
 
     # 2. Validate file size (max 2MB)
     max_size_bytes = 2 * 1024 * 1024
     content = await file.read()
     if len(content) > max_size_bytes:
-        raise HTTPException(
-            status_code=400,
-            detail="File size exceeds maximum limit of 2MB"
-        )
+        raise HTTPException(status_code=400, detail="File size exceeds maximum limit of 2MB")
     # 2b. Magic-bytes sniffing: extension alone is not trustworthy.
     if not _looks_like_image(content, file_ext):
         raise HTTPException(
             status_code=400,
-            detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF"
+            detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",
         )
     await file.seek(0)
 
@@ -387,10 +376,7 @@ async def upload_profile_picture(
         db.commit()
     except Exception as exc:
         logger.error("Failed to upload profile picture: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to save profile picture"
-        )
+        raise HTTPException(status_code=500, detail="Failed to save profile picture")
 
     if old_key and old_key != new_avatar_key:
         try:
@@ -398,7 +384,8 @@ async def upload_profile_picture(
         except Exception as del_exc:
             logger.warning(
                 "Failed to delete old avatar object (%s): %s",
-                old_key, type(del_exc).__name__,
+                old_key,
+                type(del_exc).__name__,
             )
 
     # The row holds the object key, never an absolute bucket URL: the bucket,
@@ -408,14 +395,13 @@ async def upload_profile_picture(
     return {
         "status": "success",
         "profile_picture_url": avatar_display_url,
-        "message": "Profile picture updated successfully"
+        "message": "Profile picture updated successfully",
     }
 
 
 @router.delete("/api/auth/profile/picture")
 async def delete_profile_picture(
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
+    current_user=Depends(get_current_user), db: Session = Depends(get_db)
 ):
     """Delete the profile picture for the current user"""
     from ...core.storage import get_storage_client
@@ -436,7 +422,8 @@ async def delete_profile_picture(
         except Exception as exc:
             logger.warning(
                 "Failed to delete avatar file %s from storage: %s",
-                old_key, type(exc).__name__,
+                old_key,
+                type(exc).__name__,
             )
 
     setattr(user, "profile_picture_url", None)

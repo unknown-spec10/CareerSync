@@ -17,6 +17,7 @@ issue real SQL. Only the non-SQL seams are patched, each named below:
 
 Nothing in the retrieve -> rank -> rerank -> persist path is patched.
 """
+
 import datetime
 import hashlib
 import os
@@ -51,9 +52,7 @@ OFFLINE_EXPLANATION = "Offline match from the real database."
 @pytest.fixture(name="db")
 def fixture_db():
     """A private in-memory database; never the process-wide pytest stub."""
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}
-    )
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=engine)
     session = sessionmaker(bind=engine)()
     try:
@@ -161,17 +160,20 @@ def test_pipeline_runs_against_real_sql(db, monkeypatch):
     # The employer join is real, not a MagicMock attribute.
     assert {entry["company"] for entry in recommended} == {"Real DB Co"}
     # Required skills round-trip from the JSON columns through ranking to the response.
-    assert {
-        skill["name"] for entry in recommended for skill in entry["required_skills"]
-    } == {"Python", "Django", "React", "JavaScript", "SQL", "PostgreSQL"}
+    assert {skill["name"] for entry in recommended for skill in entry["required_skills"]} == {
+        "Python",
+        "Django",
+        "React",
+        "JavaScript",
+        "SQL",
+        "PostgreSQL",
+    }
     for entry in recommended:
         assert entry["match_breakdown"]
         assert entry["explanation"] == OFFLINE_EXPLANATION
 
     persisted = (
-        db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant.id)
-        .all()
+        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).all()
     )
     assert {row.job_id for row in persisted} == expected_ids
     assert len(persisted) == 3
@@ -190,13 +192,15 @@ def test_apply_precompute_does_not_reset_the_cooldown(db, monkeypatch):
     applicant, jobs = _seed(db)
     # A previous full run at a fixed T0.
     t0 = utcnow() - datetime.timedelta(hours=3)
-    db.add(JobRecommendation(
-        applicant_id=applicant.id,
-        job_id=jobs[0].id,
-        score=70.0,
-        computed_at=t0,
-        engine_version="v2",
-    ))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=jobs[0].id,
+            score=70.0,
+            computed_at=t0,
+            engine_version="v2",
+        )
+    )
     db.commit()
 
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
@@ -204,20 +208,21 @@ def test_apply_precompute_does_not_reset_the_cooldown(db, monkeypatch):
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
     monkeypatch.setattr(ranking_module, "generate_explanation", _offline_explanation)
     monkeypatch.setattr(
-        ranking_module, "generate_employer_match_analysis",
+        ranking_module,
+        "generate_employer_match_analysis",
         lambda *a, **k: {"reasons": "r", "gaps": "g", "source": "offline_fallback"},
     )
 
-    rec = ranking_module.ensure_applicant_job_recommendation(
-        applicant.id, jobs[1].id, db
-    )
+    rec = ranking_module.ensure_applicant_job_recommendation(applicant.id, jobs[1].id, db)
     assert rec is not None
     db.refresh(rec)
 
     assert rec.computed_at is None, "a one-job precompute must not start the cooldown"
-    cooldown_clock = db.query(func.max(JobRecommendation.computed_at)).filter(
-        JobRecommendation.applicant_id == applicant.id
-    ).scalar()
+    cooldown_clock = (
+        db.query(func.max(JobRecommendation.computed_at))
+        .filter(JobRecommendation.applicant_id == applicant.id)
+        .scalar()
+    )
     assert cooldown_clock == t0
 
     assert rec.score == display_score(rec.score_breakdown["final_score"])

@@ -1,13 +1,14 @@
 import logging
-from ..embedder import Embedder
+
 from ...resume import profile_view
+from ..embedder import Embedder
 
 logger = logging.getLogger(__name__)
 
 
 class DocumentScorer:
     """Tier 5: Full Semantic Understanding via Document Embeddings.
-    
+
     Compares the full resume profile summary text against the complete job description text.
     Uses cached job embeddings in the DB.
     """
@@ -99,6 +100,7 @@ class DocumentScorer:
         # Helper payload builder for caching job document text
         def _build_job_doc_payload(j) -> str:
             from ...utils import truncate_for_llm
+
             skills_str = ", ".join(profile_view.skill_names(j.required_skills))
 
             desc_safe = truncate_for_llm(j.description or "", "recommendation_max_chars")

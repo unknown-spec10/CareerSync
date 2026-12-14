@@ -6,6 +6,7 @@ Cloud Run ``--sandbox-launcher`` executor — routes never learn the runner's
 address, transport, or auth beyond this module. With ``RUNNER_URL`` unset
 the routes answer 503 before ever calling here.
 """
+
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -26,9 +27,7 @@ def run_code(
 ) -> Dict[str, Any]:
     """Run candidate code + harness on the runner; never trusts its totals
     beyond the per-case booleans the runner itself validated."""
-    headers = (
-        {"X-Runner-Token": settings.RUNNER_TOKEN} if settings.RUNNER_TOKEN else {}
-    )
+    headers = {"X-Runner-Token": settings.RUNNER_TOKEN} if settings.RUNNER_TOKEN else {}
     payload = {
         "language": language,
         "code": code,
@@ -46,9 +45,7 @@ def run_code(
                 headers=headers,
             )
     except httpx.HTTPError as exc:
-        raise RunnerError(
-            f"cadence-runner unreachable at {settings.RUNNER_URL}: {exc}"
-        ) from exc
+        raise RunnerError(f"cadence-runner unreachable at {settings.RUNNER_URL}: {exc}") from exc
     if resp.status_code != 200:
         raise RunnerError(f"cadence-runner HTTP {resp.status_code}: {resp.text[:200]}")
     return resp.json()

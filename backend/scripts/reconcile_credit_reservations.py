@@ -20,6 +20,7 @@ Usage, from ``backend/``:
     python scripts/reconcile_credit_reservations.py --apply         # refund
     python scripts/reconcile_credit_reservations.py --apply --older-than-minutes 60
 """
+
 from __future__ import annotations
 
 import argparse
@@ -178,9 +179,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(outcome)
     if not args.apply:
         print(f"\nDry run: {len(outcomes)} row(s). Re-run with --apply to release them.")
-    return 0 if all(item["status"] in {
-        "would_refund", "would_mark_released", "refunded", "marked_released"
-    } for item in outcomes) else 1
+    return (
+        0
+        if all(
+            item["status"] in {"would_refund", "would_mark_released", "refunded", "marked_released"}
+            for item in outcomes
+        )
+        else 1
+    )
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ for the producer thread, so no producer is left draining a queue nobody
 reads and the per-session turn lock (released by the route's ``finally``)
 is never held hostage by an abandoned stream.
 """
+
 import asyncio
 import json
 import logging
@@ -93,9 +94,7 @@ async def run_generator_in_thread(sync_gen: Iterator[str]) -> AsyncGenerator[str
             pass
         if not producer_done.done():
             try:
-                await asyncio.wait_for(
-                    asyncio.shield(producer_done), SSE_PRODUCER_STOP_SECONDS
-                )
+                await asyncio.wait_for(asyncio.shield(producer_done), SSE_PRODUCER_STOP_SECONDS)
             except asyncio.TimeoutError:
                 logger.warning(
                     "Stream producer still running %.1fs after the consumer stopped; "

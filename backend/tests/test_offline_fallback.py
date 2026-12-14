@@ -4,27 +4,25 @@ The parser runs fully offline by design, so these tests prove the old
 "LLM failed → offline fallback" path is now the only path: plain sample
 text in, structured resume dict out, no network, no mocks.
 """
+
 import sys
-import pathlib
 import tempfile
-import pytest
 from pathlib import Path
 
-p = pathlib.Path(__file__).resolve().parents[1]
-if str(p) not in sys.path:
-    sys.path.insert(0, str(p))
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.resume.parse_service import ResumeParserService
 
 
 def _parse_text(sample_text: str, name: str = "resume.txt") -> dict:
     import asyncio
+
     service = ResumeParserService()
     with tempfile.TemporaryDirectory() as tmpdir:
         Path(tmpdir, name).write_text(sample_text, encoding="utf-8")
-        return asyncio.run(
-            service.run_parse_async(tmpdir, "app_test_123", db_session=None)
-        )
+        return asyncio.run(service.run_parse_async(tmpdir, "app_test_123", db_session=None))
 
 
 @pytest.mark.asyncio

@@ -20,8 +20,14 @@ def main() -> None:
     print("Starting database migration for job tracker...")
     with engine.begin() as conn:
         try:
-            conn.execute(text("ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS is_saved BOOLEAN DEFAULT FALSE;"))
-            print("OK: ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS is_saved BOOLEAN DEFAULT FALSE;")
+            conn.execute(
+                text(
+                    "ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS is_saved BOOLEAN DEFAULT FALSE;"
+                )
+            )
+            print(
+                "OK: ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS is_saved BOOLEAN DEFAULT FALSE;"
+            )
         except Exception as exc:
             print(f"ERROR: -> {exc}")
 

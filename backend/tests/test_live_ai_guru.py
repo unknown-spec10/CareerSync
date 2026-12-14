@@ -6,6 +6,7 @@ so the page reported a June snapshot no matter how many interviews were graded
 (the demo profile sat at "last analyzed 2026-06-05" with three READY sessions).
 These tests pin the override.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -52,10 +53,17 @@ def db():
     )
     Base.metadata.create_all(bind=engine)
     session = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
-    session.add(User(
-        id=1, email="guru.provenance@example.com", password_hash="x",
-        role="student", name="Provenance", is_active=True, is_verified=True,
-    ))
+    session.add(
+        User(
+            id=1,
+            email="guru.provenance@example.com",
+            password_hash="x",
+            role="student",
+            name="Provenance",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     session.add(Applicant(user_id=1, applicant_id="app_" + "9" * 32, display_name="Provenance"))
     session.commit()
     try:

@@ -7,6 +7,7 @@ write transaction after). The latest session's evidence is the debrief
 payload + transcript tail instead of per-answer grades. Returns None (and
 persists nothing) when the provider is unavailable — never a fake profile.
 """
+
 import json
 import logging
 from typing import Optional
@@ -163,13 +164,11 @@ def generate_live_ai_guru_profile(
         debrief_row = db.get(LiveDebrief, latest.id)
         payload = (debrief_row.payload or {}) if debrief_row else {}
         transcript = (
-            db.query(LiveTurn)
-            .filter(LiveTurn.session_id == latest.id)
-            .order_by(LiveTurn.id)
-            .all()
+            db.query(LiveTurn).filter(LiveTurn.session_id == latest.id).order_by(LiveTurn.id).all()
         )
         convo = "\n".join(
-            f"{'Candidate' if t.role == 'candidate' else 'Interviewer'}: {t.text}" for t in transcript
+            f"{'Candidate' if t.role == 'candidate' else 'Interviewer'}: {t.text}"
+            for t in transcript
         )
 
         latest_session_data = {
@@ -180,7 +179,9 @@ def generate_live_ai_guru_profile(
             # says nothing about code quality, and a role says which stack the
             # candidate was measured against.
             "mode": latest.mode or "coding",
-            "role": (latest.role_context or {}).get("title") if latest.role_context else latest.role_title,
+            "role": (latest.role_context or {}).get("title")
+            if latest.role_context
+            else latest.role_title,
             "role_skills": role_skills(latest.role_context),
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),
@@ -230,7 +231,9 @@ def generate_live_ai_guru_profile(
 
         applicant_row = db.query(Applicant).filter_by(id=applicant_id).first()
         if not applicant_row:
-            logger.error("Live AI Guru: Applicant %d disappeared before the profile write", applicant_id)
+            logger.error(
+                "Live AI Guru: Applicant %d disappeared before the profile write", applicant_id
+            )
             db.rollback()
             return None
         applicant_row.candidate_profile = profile_json

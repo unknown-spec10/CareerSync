@@ -5,6 +5,7 @@ Mirrors the old interview package's helper contracts (404 before ownership,
 correct for the demo's single instance, swapped for Postgres row locks on
 the production port.
 """
+
 import threading
 import weakref
 from typing import Optional

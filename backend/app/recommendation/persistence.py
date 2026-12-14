@@ -17,14 +17,14 @@ that still imports it; removing it lands together with that caller's update
 This module imports neither ``ranking`` nor ``reranking``, which keeps the
 dependency graph one-directional: stages -> persistence.
 """
+
 import logging
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from ..live_interview.adapters import fetch_live_interview_score
-
 from ..db import Applicant, Job, JobRecommendation
+from ..live_interview.adapters import fetch_live_interview_score
 from .explainer import generate_explanation
 
 # A recommendation row that failed to get an explanation this many times
@@ -86,7 +86,9 @@ def retry_null_explanations(applicant_id: int, db: Session, limit: int = 10) -> 
                     "summary": explanation,
                     "key_strengths": [],
                     "improvement_areas": [],
-                    "employer_reasons": rec.explain.get("employer_reasons") if rec.explain else None,
+                    "employer_reasons": rec.explain.get("employer_reasons")
+                    if rec.explain
+                    else None,
                     "employer_gaps": rec.explain.get("employer_gaps") if rec.explain else None,
                 }
         except Exception as e:

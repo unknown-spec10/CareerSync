@@ -9,12 +9,14 @@ through to the aggregator (no recompute, no second corpus build).
 The scorers/ directory is untouched behind this uniform entry point:
 score_pair() -> rank_candidates().
 """
+
 import logging
 from typing import List, Optional, Tuple
 
 from sqlalchemy import null
 from sqlalchemy.orm import Session, joinedload
 
+from ..core.time import utcnow
 from ..db import Applicant, Job, JobRecommendation, active_job_criteria
 from ..resume import profile_view
 from .aggregator import (
@@ -24,7 +26,7 @@ from .aggregator import (
     compute_location_match,
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
-from .explainer import generate_explanation, generate_employer_match_analysis
+from .explainer import generate_employer_match_analysis, generate_explanation
 
 # Persistence-side helper: the interview-domain read used by the scoring stage.
 # The bounded explanation-retry write lives in .persistence too, but its owner is
@@ -32,13 +34,12 @@ from .explainer import generate_explanation, generate_employer_match_analysis
 # ranking does not re-export it.
 from .persistence import fetch_interview_score
 from .retrieval import get_tfidf_scorer, retrieve_candidate_jobs
-from .scoring import display_score
 from .scorers.document_scorer import DocumentScorer
 from .scorers.personalization_scorer import PersonalizationScorer
 from .scorers.semantic_scorer import SemanticScorer
 from .scorers.temporal_scorer import TemporalScorer
 from .scorers.tfidf_scorer import TfidfScorer
-from ..core.time import utcnow
+from .scoring import display_score
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +185,7 @@ def rank_candidates(
             scored.append((job, breakdown, breakdown["final_score"] * 100))
         except Exception as e:
             logger.error(
-                f"Failed to calculate score for applicant_id={applicant.id}, "
-                f"job_id={job.id}: {e}",
+                f"Failed to calculate score for applicant_id={applicant.id}, job_id={job.id}: {e}",
                 exc_info=True,
             )
     scored.sort(key=lambda x: x[2], reverse=True)
@@ -288,9 +288,7 @@ def ensure_applicant_job_recommendation(
 
     try:
         user_skills = profile_view.skills(applicant)
-        breakdown = score_pair(
-            applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id)
-        )
+        breakdown = score_pair(applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id))
 
         explanation, explanation_source = generate_explanation(applicant, job, breakdown, db=db)
         breakdown["explanation_source"] = explanation_source
@@ -301,7 +299,9 @@ def ensure_applicant_job_recommendation(
         employer_gaps = analysis.get("gaps")
         analysis_source = analysis.get("source", "offline_fallback")
 
-        is_fallback = explanation_source == "offline_fallback" or analysis_source == "offline_fallback"
+        is_fallback = (
+            explanation_source == "offline_fallback" or analysis_source == "offline_fallback"
+        )
         fallback_sources = []
         if explanation_source == "offline_fallback":
             fallback_sources.append("explainer")

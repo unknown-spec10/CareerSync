@@ -40,6 +40,7 @@ the classification, but it can never leak into a prompt.
 
 This module is pure standard-library Python: no LLM, no network, no database.
 """
+
 from __future__ import annotations
 
 import re

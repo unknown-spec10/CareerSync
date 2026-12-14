@@ -1,18 +1,19 @@
-import os
 import io
+import os
 import tempfile
-import pytest
-from unittest.mock import MagicMock, patch
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+import pytest
 
 from app.config import settings
-from app.core.storage import get_storage_client, LocalFileStorage, get_local_directory
+from app.core.storage import LocalFileStorage, get_local_directory, get_storage_client
 
 
 @pytest.fixture(autouse=True)
 def reset_storage_singleton():
     import app.core.storage as storage_mod
+
     storage_mod._storage_client = None
     yield
     storage_mod._storage_client = None
@@ -28,35 +29,35 @@ def test_get_storage_client_default():
 def test_local_file_storage_lifecycle():
     with tempfile.TemporaryDirectory() as temp_root:
         storage = LocalFileStorage(base_path=temp_root)
-        
+
         # 1. Test upload_fileobj
         content = b"hello local storage"
         fileobj = io.BytesIO(content)
         remote_path = "resumes/app_test1/resume.pdf"
-        
+
         storage.upload_fileobj(fileobj, remote_path)
-        
+
         # Check that file was written locally
         local_filepath = Path(temp_root) / remote_path
         assert local_filepath.exists()
         assert local_filepath.read_bytes() == content
-        
+
         # 2. Test list_files
         files = storage.list_files("resumes/app_test1")
         assert len(files) == 1
         assert files[0] == remote_path
-        
+
         # 3. Test download_file
         with tempfile.NamedTemporaryFile(delete=False) as tf:
             tf_path = tf.name
-        
+
         try:
             storage.download_file(remote_path, tf_path)
             assert Path(tf_path).read_bytes() == content
         finally:
             if os.path.exists(tf_path):
                 os.remove(tf_path)
-                
+
         # 4. Test delete_file
         storage.delete_file(remote_path)
         assert not local_filepath.exists()
@@ -72,9 +73,10 @@ def test_gcs_file_storage_lifecycle(mock_gcs_client_cls):
     mock_bucket = MagicMock()
     mock_gcs_client.bucket.return_value = mock_bucket
 
-    with patch.object(settings, "STORAGE_BACKEND", "gcs"), \
-         patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"):
-
+    with (
+        patch.object(settings, "STORAGE_BACKEND", "gcs"),
+        patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"),
+    ):
         storage = GCSFileStorage()
 
         # 1. Test upload_fileobj
@@ -137,8 +139,10 @@ def test_gcs_upload_uses_exact_key_and_guessed_content_type(mock_gcs_client_cls)
     blob = MagicMock()
     bucket.blob.return_value = blob
 
-    with patch.object(settings, "STORAGE_BACKEND", "gcs"), \
-         patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"):
+    with (
+        patch.object(settings, "STORAGE_BACKEND", "gcs"),
+        patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"),
+    ):
         storage = GCSFileStorage()
         key = "avatars/17/me.png"
         payload = b"png-bytes"
@@ -167,16 +171,22 @@ def test_get_local_directory_gcs(mock_gcs_client_cls):
 
     # Track downloaded files
     downloaded = []
+
     def mock_download(remote_path, local_path):
         downloaded.append((remote_path, local_path))
         with open(local_path, "wb") as f:
             f.write(b"content")
 
-    with patch.object(settings, "STORAGE_BACKEND", "gcs"), \
-         patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"), \
-         patch.object(GCSFileStorage, "download_file", autospec=True,
-                      side_effect=lambda self, remote, local: mock_download(remote, local)):
-
+    with (
+        patch.object(settings, "STORAGE_BACKEND", "gcs"),
+        patch.object(settings, "GCS_BUCKET_NAME", "my-test-bucket"),
+        patch.object(
+            GCSFileStorage,
+            "download_file",
+            autospec=True,
+            side_effect=lambda self, remote, local: mock_download(remote, local),
+        ),
+    ):
         with get_local_directory("app_test3") as local_dir:
             assert Path(local_dir).exists()
             assert (Path(local_dir) / "resume.pdf").exists()

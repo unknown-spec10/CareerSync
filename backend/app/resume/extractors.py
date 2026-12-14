@@ -46,56 +46,106 @@ _validator = SimpleNumericValidator()
 
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 _PHONE_RE = re.compile(
-    r"(?:\+\d{1,3}[-.\s]?)?\d{4,5}[-.\s]?\d{5,6}"          # +91 6289622872, +91-9876543210
+    r"(?:\+\d{1,3}[-.\s]?)?\d{4,5}[-.\s]?\d{5,6}"  # +91 6289622872, +91-9876543210
     r"|(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}"
     r"|\+?\d{10,12}"
 )
 _LINKEDIN_RE = re.compile(
-    r"(?:https?://)?(?:www\.)?linkedin\.com/in/[a-zA-Z0-9_/-]+", re.IGNORECASE)
-_GITHUB_RE = re.compile(
-    r"(?:https?://)?(?:www\.)?github\.com/[a-zA-Z0-9_/-]+", re.IGNORECASE)
+    r"(?:https?://)?(?:www\.)?linkedin\.com/in/[a-zA-Z0-9_/-]+", re.IGNORECASE
+)
+_GITHUB_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[a-zA-Z0-9_/-]+", re.IGNORECASE)
 _URL_RE = re.compile(r"https?://[a-zA-Z0-9_.-]+\.[a-zA-Z]{2,}[a-zA-Z0-9./_+-]*")
 
 # ─────────────────────────────────────────────────────────────
 # Shared entry parser: date-range boundaries + keyword lists
 # ─────────────────────────────────────────────────────────────
 
-_MONTH = ("(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-          "jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
-          "nov(?:ember)?|dec(?:ember)?)")
+_MONTH = (
+    "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    "jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+    "nov(?:ember)?|dec(?:ember)?)"
+)
 _DATE_TOKEN_RE = re.compile(
-    rf"\b(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}\b|\bpresent\b|\bcurrent\b",
-    re.IGNORECASE)
+    rf"\b(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}\b|\bpresent\b|\bcurrent\b", re.IGNORECASE
+)
 _DATE_RANGE_RE = re.compile(
-    rf"\b(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}\s*(?:[-–—]|to)\s*" +
-    rf"(?:(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}|present|current|now|till\s+date)\b",
-    re.IGNORECASE)
+    rf"\b(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}\s*(?:[-–—]|to)\s*"
+    + rf"(?:(?:{_MONTH}\.?\s+)?(?:19|20)\d{{2}}|present|current|now|till\s+date)\b",
+    re.IGNORECASE,
+)
 # Label-led lines never start an entry ("CGPA: 8.75", "Duration: 2019-2023").
 _LABEL_LINE_RE = re.compile(
     r"^[\s\(\[]*(duration|period|cgpa|gpa|grade|percentage|percent|year|rank|jee|"
     r"coursework|courses|score|marks|sgpa|graduating|graduation|expected)"
-    r"\b[^:\n]*:", re.IGNORECASE)
+    r"\b[^:\n]*:",
+    re.IGNORECASE,
+)
 # Date-context lines attach to the current entry ("Graduating 2026").
-_DATE_CONTEXT_RE = re.compile(
-    r"^[\s\(\[]*(graduating|graduation|expected)\b", re.IGNORECASE)
+_DATE_CONTEXT_RE = re.compile(r"^[\s\(\[]*(graduating|graduation|expected)\b", re.IGNORECASE)
 _BULLET_RE = re.compile(r"^[\s]*([-•*·▪▫●○■□►»⋄>|]|(\d+[.)]))\s+")
 _DATE_ONLY_RE = re.compile(
     rf"^[\s(]*{_MONTH}?\.?\s*(?:(?:19|20)\d{{2}}\s*(?:[-–—]|to)?\s*)+"
     r"(?:present|current|now)?[\s)]*$",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
 
-_EDU_ORG_WORDS = ("university", "college", "institute", "institution", "school",
-                  "iit", "nit", "iiit", "board", "academy", "vidyalaya",
-                  "polytechnic", "varsity")
-_EDU_DEGREE_WORDS = ("b.tech", "btech", "b.e", "m.tech", "mtech", "bca", "mca",
-                     "b.sc", "m.sc", "bsc", "msc", "bachelor", "master", "mba",
-                     "phd", "ph.d", "diploma", "class", "hsc", "ssc", "xii",
-                     "intermediate", "b.com", "m.com", "b.a", "m.a", "bba",
-                     "associate", "undergraduate", "postgraduate")
-_EXP_TYPE_WORDS = {"internship": "internship", "intern": "internship",
-                   "contract": "contract", "part-time": "part-time",
-                   "part time": "part-time", "full-time": "full-time",
-                   "full time": "full-time", "freelance": "contract"}
+_EDU_ORG_WORDS = (
+    "university",
+    "college",
+    "institute",
+    "institution",
+    "school",
+    "iit",
+    "nit",
+    "iiit",
+    "board",
+    "academy",
+    "vidyalaya",
+    "polytechnic",
+    "varsity",
+)
+_EDU_DEGREE_WORDS = (
+    "b.tech",
+    "btech",
+    "b.e",
+    "m.tech",
+    "mtech",
+    "bca",
+    "mca",
+    "b.sc",
+    "m.sc",
+    "bsc",
+    "msc",
+    "bachelor",
+    "master",
+    "mba",
+    "phd",
+    "ph.d",
+    "diploma",
+    "class",
+    "hsc",
+    "ssc",
+    "xii",
+    "intermediate",
+    "b.com",
+    "m.com",
+    "b.a",
+    "m.a",
+    "bba",
+    "associate",
+    "undergraduate",
+    "postgraduate",
+)
+_EXP_TYPE_WORDS = {
+    "internship": "internship",
+    "intern": "internship",
+    "contract": "contract",
+    "part-time": "part-time",
+    "part time": "part-time",
+    "full-time": "full-time",
+    "full time": "full-time",
+    "freelance": "contract",
+}
 
 
 # Max length of a dateless title line that may start a new entry.
@@ -105,8 +155,11 @@ _TITLE_MAX_LEN = 100
 def _is_empty_bullet(line: str) -> bool:
     """True for lines holding only bullet/separator characters (no text)."""
     s = line.strip()
-    return bool(s) and not re.search(r"[A-Za-z0-9]", s) \
+    return (
+        bool(s)
+        and not re.search(r"[A-Za-z0-9]", s)
         and bool(re.search(r"[•*·▪▫●○■□►»⋄│\uf0b7>|*\-+]", s))
+    )
 
 
 def _looks_like_entry_title(line: str, current: List[str]) -> bool:
@@ -127,7 +180,7 @@ def _looks_like_entry_title(line: str, current: List[str]) -> bool:
         return False
     if s[-1] in ".!?;:,—–-":
         return False
-    return any(_BULLET_RE.match(l) for l in current)
+    return any(_BULLET_RE.match(item) for item in current)
 
 
 def _split_entries(block: str) -> List[List[str]]:
@@ -166,8 +219,7 @@ def _split_entries(block: str) -> List[List[str]]:
                 pending_boundary = True
             continue
         is_bullet = bool(_BULLET_RE.match(line))
-        is_label = bool(_LABEL_LINE_RE.match(line)) \
-            or bool(_DATE_CONTEXT_RE.match(line))
+        is_label = bool(_LABEL_LINE_RE.match(line)) or bool(_DATE_CONTEXT_RE.match(line))
         has_date = bool(_DATE_TOKEN_RE.search(line))
         date_only = bool(_DATE_ONLY_RE.match(line))
 
@@ -176,8 +228,7 @@ def _split_entries(block: str) -> List[List[str]]:
             pending_boundary = False
         elif is_bullet or is_label or date_only or not has_date:
             if pending_boundary:
-                if (is_bullet or is_label or date_only
-                        or _is_empty_bullet(line)):
+                if is_bullet or is_label or date_only or _is_empty_bullet(line):
                     current.append(line)
                 else:
                     flush()
@@ -201,8 +252,7 @@ def _entry_dates(lines: List[str]) -> Tuple[Optional[str], Optional[str]]:
     for line in lines:
         m = _DATE_RANGE_RE.search(line)
         if m:
-            parts = re.split(r"[-–—]|to", m.group(0), maxsplit=1,
-                             flags=re.IGNORECASE)
+            parts = re.split(r"[-–—]|to", m.group(0), maxsplit=1, flags=re.IGNORECASE)
             return parts[0].strip(), parts[1].strip()
     for line in lines:
         years = re.findall(r"\b((?:19|20)\d{2})\b", line)
@@ -221,6 +271,7 @@ def _strip_bullet(line: str) -> str:
 # ─────────────────────────────────────────────────────────────
 # Contact
 # ─────────────────────────────────────────────────────────────
+
 
 def extract_contact(contact_section: str) -> dict:
     """Email/phone/URL regexes; name = first non-empty header-like line."""
@@ -266,8 +317,9 @@ def extract_contact(contact_section: str) -> dict:
                 continue
             # City + Region only; drop tokens carrying email spillover.
             parts = [p.strip() for p in m.group(1).split(",")]
-            region_words = [w for w in parts[1].split()
-                            if "." not in w and "@" not in w and "/" not in w][:2]
+            region_words = [
+                w for w in parts[1].split() if "." not in w and "@" not in w and "/" not in w
+            ][:2]
             if parts[0] and region_words and len(parts[0]) <= 30:
                 location = f"{parts[0]}, {' '.join(region_words)}"
                 break
@@ -289,15 +341,16 @@ def extract_contact(contact_section: str) -> dict:
 # Education / experience / projects (via the shared entry parser)
 # ─────────────────────────────────────────────────────────────
 
+
 def _grade_from_lines(lines: List[str]) -> Tuple[Any, Any, Any]:
     for line in lines:
-        m = re.search(r"(?:cgpa|gpa|sgpa)\s*:?\s*([0-9]+\.?[0-9]*)(?:\s*/\s*([0-9]+))?",
-                      line, re.IGNORECASE)
+        m = re.search(
+            r"(?:cgpa|gpa|sgpa)\s*:?\s*([0-9]+\.?[0-9]*)(?:\s*/\s*([0-9]+))?", line, re.IGNORECASE
+        )
         if m:
             raw = m.group(1) + (f"/{m.group(2)}" if m.group(2) else "")
             norm = _validator.normalize_cgpa(raw)
-            return (norm["normalized"],
-                    float(m.group(2)) if m.group(2) else 10.0, "cgpa")
+            return (norm["normalized"], float(m.group(2)) if m.group(2) else 10.0, "cgpa")
         m = re.search(r"([0-9]{1,3}\.?[0-9]*)\s*%", line)
         if m:
             norm = _validator.normalize_cgpa(m.group(1))
@@ -305,55 +358,90 @@ def _grade_from_lines(lines: List[str]) -> Tuple[Any, Any, Any]:
     return None, None, None
 
 
-_EDU_FIELD_WORDS = ("computer applications", "computer science", "information technology",
-                   "data science", "electronics", "mechanical", "civil", "electrical",
-                   "artificial intelligence", "machine learning", "commerce", "arts",
-                   "physics", "chemistry", "mathematics", "statistics", "business")
+_EDU_FIELD_WORDS = (
+    "computer applications",
+    "computer science",
+    "information technology",
+    "data science",
+    "electronics",
+    "mechanical",
+    "civil",
+    "electrical",
+    "artificial intelligence",
+    "machine learning",
+    "commerce",
+    "arts",
+    "physics",
+    "chemistry",
+    "mathematics",
+    "statistics",
+    "business",
+)
 
 
 def extract_education(section: str) -> dict:
     out = []
     for lines in _split_entries(section or ""):
-        lines = [_strip_bullet(l) for l in lines]
+        lines = [_strip_bullet(line) for line in lines]
         # One line carrying both degree and org ("BCA — Institute of X"):
         # split on the dash so each half is searchable on its own.
         expanded: List[str] = []
         for line in lines:
             parts = re.split(r"\s+[—–-]\s+", line, maxsplit=1)
-            if len(parts) == 2 and any(
-                    w in parts[0].lower() for w in _EDU_DEGREE_WORDS):
+            if len(parts) == 2 and any(w in parts[0].lower() for w in _EDU_DEGREE_WORDS):
                 expanded.extend([parts[0].strip(), parts[1].strip()])
             else:
                 expanded.append(line)
         lines = expanded
         low = [line.lower() for line in lines]
         degree = next(
-            (lines[i] for i, l in enumerate(low)
-             if any(w in l for w in _EDU_DEGREE_WORDS)), lines[0] if lines else None)
+            (
+                lines[i]
+                for i, low_line in enumerate(low)
+                if any(w in low_line for w in _EDU_DEGREE_WORDS)
+            ),
+            lines[0] if lines else None,
+        )
         institution = next(
-            (lines[i] for i, l in enumerate(low)
-             if any(w in l for w in _EDU_ORG_WORDS)
-             and lines[i] != degree
-             and not _LABEL_LINE_RE.match(lines[i])
-             and not _DATE_CONTEXT_RE.match(lines[i])), None)
+            (
+                lines[i]
+                for i, low_line in enumerate(low)
+                if any(w in low_line for w in _EDU_ORG_WORDS)
+                and lines[i] != degree
+                and not _LABEL_LINE_RE.match(lines[i])
+                and not _DATE_CONTEXT_RE.match(lines[i])
+            ),
+            None,
+        )
         if institution is None:
             institution = next(
-                (lines[i] for i, l in enumerate(low)
-                 if any(w in l for w in _EDU_ORG_WORDS)
-                 and not _LABEL_LINE_RE.match(lines[i])), None)
+                (
+                    lines[i]
+                    for i, low_line in enumerate(low)
+                    if any(w in low_line for w in _EDU_ORG_WORDS)
+                    and not _LABEL_LINE_RE.match(lines[i])
+                ),
+                None,
+            )
         if institution:
             # Org name wrapped across lines ("Institute of ... and" +
             # "Management, Kolkata"): append the next substantive line,
             # skipping date-context/label lines in between.
             idx = lines.index(institution)
             if re.search(r"(and|,)\s*$", institution):
-                for nxt in lines[idx + 1:]:
-                    if not nxt.strip() or _LABEL_LINE_RE.match(nxt) \
-                            or _DATE_CONTEXT_RE.match(nxt) \
-                            or _DATE_ONLY_RE.match(nxt):
+                for nxt in lines[idx + 1 :]:
+                    if (
+                        not nxt.strip()
+                        or _LABEL_LINE_RE.match(nxt)
+                        or _DATE_CONTEXT_RE.match(nxt)
+                        or _DATE_ONLY_RE.match(nxt)
+                    ):
                         continue
-                    if len(nxt) < 50 and not _DATE_TOKEN_RE.search(nxt) \
-                            and not _BULLET_RE.match(nxt):
+                    if (
+                        len(nxt) < 50
+                        and not _DATE_TOKEN_RE.search(nxt)
+                        and not _BULLET_RE.match(nxt)
+                    ):
                         institution = f"{institution} {nxt}".strip()
                     break
         field = None
@@ -364,7 +452,9 @@ def extract_education(section: str) -> dict:
                 break
             m = re.search(
                 r"(?:bachelor|master|b\.?tech|b\.?e\.?|m\.?tech|bca|mca)\s+"
-                r"(?:of\s+|in\s+)?([A-Z][A-Za-z &]+)", line)
+                r"(?:of\s+|in\s+)?([A-Z][A-Za-z &]+)",
+                line,
+            )
             if m and len(m.group(1)) < 60:
                 field = m.group(1).strip()
                 break
@@ -374,15 +464,20 @@ def extract_education(section: str) -> dict:
                 break
         start, end = _entry_dates(lines)
         grade, scale, gtype = _grade_from_lines(lines)
-        out.append({
-            "institution": institution,
-            "degree": degree,
-            "field": field,
-            "start_year": start, "end_year": end,
-            "grade": grade, "grade_scale": scale, "grade_type": gtype,
-            "board_university": institution,
-            "coursework": [],
-        })
+        out.append(
+            {
+                "institution": institution,
+                "degree": degree,
+                "field": field,
+                "start_year": start,
+                "end_year": end,
+                "grade": grade,
+                "grade_scale": scale,
+                "grade_type": gtype,
+                "board_university": institution,
+                "coursework": [],
+            }
+        )
     return {"education": out}
 
 
@@ -408,23 +503,27 @@ def extract_experience(section: str) -> dict:
         title, company = _split_title_company(first)
         if len(lines) > 1 and not company:
             nxt = _strip_bullet(lines[1])
-            if not _BULLET_RE.match(lines[1]) and not _DATE_TOKEN_RE.search(nxt) \
-                    and len(nxt) < 60:
+            if not _BULLET_RE.match(lines[1]) and not _DATE_TOKEN_RE.search(nxt) and len(nxt) < 60:
                 company = nxt
         start, end = _entry_dates(lines)
         blob = " ".join(lines).lower()
         emp_type = next((v for k, v in _EXP_TYPE_WORDS.items() if k in blob), None)
-        responsibilities = [_strip_bullet(l) for l in lines[1:]
-                            if _BULLET_RE.match(l)]
+        responsibilities = [_strip_bullet(line) for line in lines[1:] if _BULLET_RE.match(line)]
         if not responsibilities:
-            responsibilities = [_strip_bullet(l) for l in lines[1:]
-                                if len(_strip_bullet(l)) > 20]
-        out.append({
-            "company": company, "title": title,
-            "employment_type": emp_type,
-            "start_date": start, "end_date": end,
-            "location": None, "responsibilities": responsibilities,
-        })
+            responsibilities = [
+                _strip_bullet(line) for line in lines[1:] if len(_strip_bullet(line)) > 20
+            ]
+        out.append(
+            {
+                "company": company,
+                "title": title,
+                "employment_type": emp_type,
+                "start_date": start,
+                "end_date": end,
+                "location": None,
+                "responsibilities": responsibilities,
+            }
+        )
     return {"experience": out}
 
 
@@ -433,19 +532,23 @@ def extract_projects(section: str) -> dict:
     out = []
     for lines in _split_entries(section or ""):
         name = _strip_bullet(lines[0]) or None
-        body = [_strip_bullet(l) for l in lines[1:]]
+        body = [_strip_bullet(line) for line in lines[1:]]
         description = " ".join(b for b in body if b) or None
         blob = " ".join(lines)
-        tech = sorted({canonical for canonical in tax
-                       if _skill_in_text(canonical, blob)})
+        tech = sorted({canonical for canonical in tax if _skill_in_text(canonical, blob)})
         url_m = _URL_RE.search(blob)
         start, end = _entry_dates(lines)
-        out.append({
-            "name": name, "description": description,
-            "tech_stack": tech,
-            "url": url_m.group(0) if url_m else None,
-            "role": None, "start_date": start, "end_date": end,
-        })
+        out.append(
+            {
+                "name": name,
+                "description": description,
+                "tech_stack": tech,
+                "url": url_m.group(0) if url_m else None,
+                "role": None,
+                "start_date": start,
+                "end_date": end,
+            }
+        )
     return {"projects": out}
 
 
@@ -467,32 +570,33 @@ def _load_taxonomy() -> Dict[str, str]:
             candidates.append(Path(settings.SKILL_TAXONOMY_PATH))
     except Exception:
         pass
-    candidates.append(
-        Path(__file__).resolve().parent / "skill_taxonomy.json")
+    candidates.append(Path(__file__).resolve().parent / "skill_taxonomy.json")
     for path in candidates:
         try:
             if path and path.exists():
                 with open(path) as f:
                     raw = json.load(f)
                 _taxonomy_cache = {str(k).lower(): str(k) for k in raw.keys()}
-                logger.info(f"extractors: loaded {len(_taxonomy_cache)} "
-                            f"taxonomy skills from {path}")
+                logger.info(
+                    f"extractors: loaded {len(_taxonomy_cache)} taxonomy skills from {path}"
+                )
                 return _taxonomy_cache
         except Exception as e:
             logger.warning(f"extractors: taxonomy load failed for {path}: {e}")
-    _taxonomy_cache = {k: k for k in
-                       ("python", "java", "c++", "machine learning",
-                        "data analysis")}
+    _taxonomy_cache = {k: k for k in ("python", "java", "c++", "machine learning", "data analysis")}
     return _taxonomy_cache
 
 
 def _skill_in_text(canonical_lower: str, text: str) -> bool:
     if len(canonical_lower) < 3:
-        return canonical_lower.lower() == text.lower().strip() or \
-            bool(re.search(r"(?<![A-Za-z0-9+#])" + re.escape(canonical_lower) +
-                           r"(?![A-Za-z0-9+#])", text, re.IGNORECASE))
-    return bool(re.search(r"\b" + re.escape(canonical_lower) + r"\b",
-                          text, re.IGNORECASE))
+        return canonical_lower.lower() == text.lower().strip() or bool(
+            re.search(
+                r"(?<![A-Za-z0-9+#])" + re.escape(canonical_lower) + r"(?![A-Za-z0-9+#])",
+                text,
+                re.IGNORECASE,
+            )
+        )
+    return bool(re.search(r"\b" + re.escape(canonical_lower) + r"\b", text, re.IGNORECASE))
 
 
 def _match_skill(candidate: str, tax: Dict[str, str]) -> Optional[Tuple[str, str, float]]:
@@ -521,15 +625,18 @@ def _match_skill(candidate: str, tax: Dict[str, str]) -> Optional[Tuple[str, str
     except ImportError:
         return None
     partial = rf_process.extractOne(
-        low, list(tax.keys()), scorer=rf_fuzz.partial_ratio,
-        score_cutoff=90.0)
+        low, list(tax.keys()), scorer=rf_fuzz.partial_ratio, score_cutoff=90.0
+    )
     if partial:
         key, score, _ = partial
         if len(key) >= 3:
             return tax[key], "substring", 0.95
     match = rf_process.extractOne(
-        cand, list(tax.values()), scorer=rf_fuzz.WRatio,
-        score_cutoff=getattr(settings, "SKILL_FUZZY_THRESHOLD", 82.0))
+        cand,
+        list(tax.values()),
+        scorer=rf_fuzz.WRatio,
+        score_cutoff=getattr(settings, "SKILL_FUZZY_THRESHOLD", 82.0),
+    )
     if match:
         return match[0], "fuzzy", round(match[1] / 100.0, 4)
     return None
@@ -574,26 +681,39 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
             display, mtype, conf = hit
             if display.lower() not in matched:
                 matched[display.lower()] = {
-                    "name": display, "canonical_id": None,
-                    "match_confidence": conf, "match_type": mtype}
+                    "name": display,
+                    "canonical_id": None,
+                    "match_confidence": conf,
+                    "match_type": mtype,
+                }
                 order.append(display.lower())
         else:
             # Keep plausible skill-like candidates as unrecognized (same
             # role as NormalizationResult.unrecognized in the LLM pipeline).
             clean = cand.strip().strip("-•*·|").strip()
-            if clean and len(clean) <= 40 and len(clean.split()) <= 3 \
-                    and re.match(r"^[A-Za-z0-9][A-Za-z0-9 +#./-]*$", clean) \
-                    and clean.lower() not in matched:
+            if (
+                clean
+                and len(clean) <= 40
+                and len(clean.split()) <= 3
+                and re.match(r"^[A-Za-z0-9][A-Za-z0-9 +#./-]*$", clean)
+                and clean.lower() not in matched
+            ):
                 matched[clean.lower()] = {
-                    "name": clean, "canonical_id": None,
-                    "match_confidence": None, "match_type": "unrecognized"}
+                    "name": clean,
+                    "canonical_id": None,
+                    "match_confidence": None,
+                    "match_type": "unrecognized",
+                }
                 order.append(clean.lower())
     if not order and fallback_text:
         for key, display in tax.items():
             if _skill_in_text(key, fallback_text) and display.lower() not in matched:
                 matched[display.lower()] = {
-                    "name": display, "canonical_id": None,
-                    "match_confidence": 1.0, "match_type": "exact"}
+                    "name": display,
+                    "canonical_id": None,
+                    "match_confidence": 1.0,
+                    "match_type": "exact",
+                }
                 order.append(display.lower())
     skills = [matched[k] for k in order]
     # Attach canonical ids from the taxonomy file values when available.
@@ -617,25 +737,43 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
 
 # Cert words: certified / certificate / certification, license / licence
 # (+ licensed/licensing), credential(s), accredit(ed/ation).
-_CERT_SIGNAL_RE = re.compile(
-    r"certif|licens|licenc|credential|accredit", re.IGNORECASE)
+_CERT_SIGNAL_RE = re.compile(r"certif|licens|licenc|credential|accredit", re.IGNORECASE)
 # Known issuers / awarding bodies (word-boundary matched).
 _CERT_ISSUER_RE = re.compile(
     r"\b(linkedin|udemy|coursera|edx|udacity|pluralsight|datacamp|kaggle|"
     r"nptel|swayam|freecodecamp|hackerrank|aws|amazon|azure|microsoft|"
     r"google|gcp|oracle|cisco|ibm|comptia|pmi|scrum|isaca|salesforce|"
-    r"adobe|meta|cloudera|snowflake|databricks)\b", re.IGNORECASE)
+    r"adobe|meta|cloudera|snowflake|databricks)\b",
+    re.IGNORECASE,
+)
 
 
 def _is_certification_line(text: str) -> bool:
     """True when a line carries a certification signal or known issuer."""
-    return bool(_CERT_SIGNAL_RE.search(text)
-                or _CERT_ISSUER_RE.search(text))
+    return bool(_CERT_SIGNAL_RE.search(text) or _CERT_ISSUER_RE.search(text))
 
-_LANGUAGE_LIST = ("english", "hindi", "bengali", "tamil", "telugu", "marathi",
-                  "gujarati", "kannada", "malayalam", "punjabi", "urdu",
-                  "french", "german", "spanish", "japanese", "chinese",
-                  "tamil", "odia", "assamese")
+
+_LANGUAGE_LIST = (
+    "english",
+    "hindi",
+    "bengali",
+    "tamil",
+    "telugu",
+    "marathi",
+    "gujarati",
+    "kannada",
+    "malayalam",
+    "punjabi",
+    "urdu",
+    "french",
+    "german",
+    "spanish",
+    "japanese",
+    "chinese",
+    "tamil",
+    "odia",
+    "assamese",
+)
 
 
 _SUMMARY_HEADER_RE = re.compile(
@@ -675,12 +813,13 @@ def extract_summary(raw_text: str) -> str:
     return " ".join(lines).strip()
 
 
-def extract_extras(certifications_section: str, extras_section: str,
-                   summary_section: str = "") -> dict:
+def extract_extras(
+    certifications_section: str, extras_section: str, summary_section: str = ""
+) -> dict:
     certs, awards, pubs, volunteer, langs = [], [], [], [], []
     summary_parts = [
-        part for part in (_strip_bullet(line).strip()
-                          for line in (summary_section or "").split("\n"))
+        part
+        for part in (_strip_bullet(line).strip() for line in (summary_section or "").split("\n"))
         if part
     ]
     inferred_summary: List[str] = []
@@ -689,38 +828,64 @@ def extract_extras(certifications_section: str, extras_section: str,
         # Certification signal gate: bullets without a cert word or known
         # issuer (e.g. stray skill lists under the header) stay out.
         if line and _is_certification_line(line):
-            certs.append({"name": line, "issuer": None, "issue_date": None,
-                          "expiry_date": None, "credential_id": None,
-                          "url": None})
+            certs.append(
+                {
+                    "name": line,
+                    "issuer": None,
+                    "issue_date": None,
+                    "expiry_date": None,
+                    "credential_id": None,
+                    "url": None,
+                }
+            )
     for line in (extras_section or "").split("\n"):
         clean = _strip_bullet(line)
         if not clean:
             continue
         low = clean.lower()
-        if any(w in low for w in ("prize", "award", "won", "winner", "rank 1",
-                                  "first prize", "hackathon", "scholarship",
-                                  "honor", "honour")):
+        if any(
+            w in low
+            for w in (
+                "prize",
+                "award",
+                "won",
+                "winner",
+                "rank 1",
+                "first prize",
+                "hackathon",
+                "scholarship",
+                "honor",
+                "honour",
+            )
+        ):
             awards.append({"title": clean, "issuer": None, "year": _year(clean)})
-        elif any(w in low for w in ("publish", "paper", "journal", "conference",
-                                    "icml", "arxiv")):
+        elif any(w in low for w in ("publish", "paper", "journal", "conference", "icml", "arxiv")):
             pubs.append({"title": clean, "venue": None, "year": _year(clean)})
         elif "volunteer" in low:
-            volunteer.append({"organization": None, "role": None,
-                              "description": clean})
-        elif any(w in low for w in ("certif", "course", "udemy", "coursera",
-                                    "aws", "azure", "gcp", "credential")) \
-                and _is_certification_line(clean):
-            certs.append({"name": clean, "issuer": None, "issue_date": None,
-                          "expiry_date": None, "credential_id": None,
-                          "url": None})
+            volunteer.append({"organization": None, "role": None, "description": clean})
+        elif any(
+            w in low
+            for w in ("certif", "course", "udemy", "coursera", "aws", "azure", "gcp", "credential")
+        ) and _is_certification_line(clean):
+            certs.append(
+                {
+                    "name": clean,
+                    "issuer": None,
+                    "issue_date": None,
+                    "expiry_date": None,
+                    "credential_id": None,
+                    "url": None,
+                }
+            )
         else:
-            found = [L for L in _LANGUAGE_LIST if re.search(
-                r"\b" + L + r"\b", low)]
+            found = [L for L in _LANGUAGE_LIST if re.search(r"\b" + L + r"\b", low)]
             if found and len(clean.split()) <= 6:
-                langs.extend(L.title() for L in found
-                             if L.title() not in langs)
-            elif (not summary_parts and len(clean.split()) >= 5
-                  and not re.search(r"\b(?:19|20)\d{2}\b", clean)):
+                langs.extend(L.title() for L in found if L.title() not in langs)
+            elif (
+                not summary_parts
+                and len(clean.split()) >= 5
+                and not re.search(r"\b(?:19|20)\d{2}\b", clean)
+            ):
                 # Direct callers pass the segmenter's `extras` bucket, where a
                 # SUMMARY/OBJECTIVE block lives without its header. Keep that
                 # prose available instead of scoring it as a missing section;
@@ -728,10 +893,14 @@ def extract_extras(certifications_section: str, extras_section: str,
                 inferred_summary.append(clean)
     if not summary_parts:
         summary_parts = inferred_summary
-    return {"certifications": certs, "awards": awards,
-            "languages_spoken": langs, "publications": pubs,
-            "volunteer": volunteer,
-            "summary": " ".join(summary_parts).strip()}
+    return {
+        "certifications": certs,
+        "awards": awards,
+        "languages_spoken": langs,
+        "publications": pubs,
+        "volunteer": volunteer,
+        "summary": " ".join(summary_parts).strip(),
+    }
 
 
 def _year(text: str) -> Optional[str]:
@@ -743,29 +912,29 @@ def _year(text: str) -> Optional[str]:
 # Numeric snippets: base patterns plus extended GPA/JEE/duration
 # ─────────────────────────────────────────────────────────────
 
+
 def extract_numeric_snippets(text: str) -> dict:
     snippets = {}
     cgpa_match = re.search(r"(CGPA[:\s]*)([0-9]+\.?[0-9]*)(/\d+\.?\d*)?", text, re.I)
     if cgpa_match:
-        snippets['cgpa'] = cgpa_match.group(2)
+        snippets["cgpa"] = cgpa_match.group(2)
     perc = re.search(r"([0-9]{1,3}\.?[0-9]*)\s*%", text)
     if perc:
-        snippets['percentage'] = perc.group(1)
+        snippets["percentage"] = perc.group(1)
     jee = re.search(r"JEE\s*Rank[:\s]*([0-9,]+)", text, re.I)
     if jee:
-        snippets['jee_rank'] = jee.group(1).replace(',', '')
+        snippets["jee_rank"] = jee.group(1).replace(",", "")
     # Match full 4-digit years only
     years = re.findall(r"\b(?:19|20)\d{2}\b", text)
     if years:
-        snippets['years'] = list(set(years))
+        snippets["years"] = list(set(years))
     return snippets
 
 
 def extract_numeric_snippets_ext(text: str) -> dict:
     """Base extract_numeric_snippets plus extra GPA/JEE/duration patterns."""
     snippets = dict(extract_numeric_snippets(text))
-    m = re.search(r"(?:GPA|SGPA)\s*:?\s*([0-9]+\.?[0-9]*)(?:\s*/\s*([0-9]+))?",
-                  text, re.IGNORECASE)
+    m = re.search(r"(?:GPA|SGPA)\s*:?\s*([0-9]+\.?[0-9]*)(?:\s*/\s*([0-9]+))?", text, re.IGNORECASE)
     if m and "cgpa" not in snippets:
         snippets["cgpa"] = m.group(1)
         if m.group(2):
@@ -773,12 +942,14 @@ def extract_numeric_snippets_ext(text: str) -> dict:
     m = re.search(r"([0-9]+\.?[0-9]*)\s*/\s*10(?:\.0)?\b", text)
     if m and "cgpa" not in snippets:
         snippets["cgpa"] = m.group(1)
-    m = re.search(r"JEE\s*(?:Main|Advanced)?\s*Rank\s*:?\s*([0-9,]+)",
-                  text, re.IGNORECASE)
+    m = re.search(r"JEE\s*(?:Main|Advanced)?\s*Rank\s*:?\s*([0-9,]+)", text, re.IGNORECASE)
     if m:
         snippets["jee_rank"] = m.group(1).replace(",", "")
-    m = re.search(r"Duration\s*:?\s*((?:19|20)\d{2}\s*[-–—]\s*(?:(?:19|20)\d{2}|present))",
-                  text, re.IGNORECASE)
+    m = re.search(
+        r"Duration\s*:?\s*((?:19|20)\d{2}\s*[-–—]\s*(?:(?:19|20)\d{2}|present))",
+        text,
+        re.IGNORECASE,
+    )
     if m:
         snippets["duration"] = m.group(1)
     return snippets

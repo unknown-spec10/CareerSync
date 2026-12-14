@@ -62,67 +62,106 @@ class ProblemSpec:
 # duration_sec).
 _REGISTRY: dict[str, ProblemSpec] = {
     "rate-limiter": ProblemSpec(
-        "Design a Sliding-Window Rate Limiter", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Design a Sliding-Window Rate Limiter",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("backend", "platform"),
         ("apis", "rate-limiting", "throttling", "gateways", "quotas", "concurrency"),
     ),
     "lru-cache": ProblemSpec(
-        "Design an LRU Cache", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Design an LRU Cache",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("backend", "platform"),
         ("caching", "cache", "redis", "in-memory", "hashing"),
     ),
     "merge-intervals": ProblemSpec(
-        "Merge Overlapping Intervals", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Merge Overlapping Intervals",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("generalist", "data"),
         ("intervals", "scheduling", "calendars", "sorting"),
     ),
     "word-frequency": ProblemSpec(
-        "Top Words in Text", "easy", 1800, CODING,
+        "Top Words in Text",
+        "easy",
+        1800,
+        CODING,
         ("data", "generalist"),
         ("text", "strings", "tokenization", "parsing"),
     ),
     "bracket-validation": ProblemSpec(
-        "Bracket Sequence Validation", "easy", 1800, CODING,
+        "Bracket Sequence Validation",
+        "easy",
+        1800,
+        CODING,
         ("generalist", "platform"),
         ("parsers", "compilers", "validation", "strings"),
     ),
     "top-k-stream": ProblemSpec(
-        "Top-K Items in a Stream", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Top-K Items in a Stream",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("data", "ml"),
         ("streaming", "kafka", "spark", "analytics", "ranking"),
     ),
     "event-bus": ProblemSpec(
-        "Pub/Sub Event Bus with Error Isolation", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Pub/Sub Event Bus with Error Isolation",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("frontend", "fullstack"),
         ("events", "pubsub", "react", "javascript", "typescript", "dom"),
     ),
     "build-order": ProblemSpec(
-        "Build Order from Dependencies", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Build Order from Dependencies",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("platform", "sre"),
         ("dependencies", "kubernetes", "docker", "devops", "deployment", "pipelines"),
     ),
     "ttl-lru-cache": ProblemSpec(
-        "LRU Cache with TTL Eviction", "hard", DEFAULT_DURATION_SEC, CODING,
+        "LRU Cache with TTL Eviction",
+        "hard",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("backend", "platform"),
         ("ttl", "eviction", "expiry", "caching", "redis"),
     ),
     "preemptive-scheduler": ProblemSpec(
-        "Preemptive Priority Scheduler Timeline", "hard", DEFAULT_DURATION_SEC, CODING,
+        "Preemptive Priority Scheduler Timeline",
+        "hard",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("platform", "sre"),
         ("schedulers", "concurrency", "priorities", "deadlines", "celery"),
     ),
     "streaming-median": ProblemSpec(
-        "Running Median of a Stream", "hard", DEFAULT_DURATION_SEC, CODING,
+        "Running Median of a Stream",
+        "hard",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("data", "ml"),
         ("statistics", "percentiles", "streaming", "analytics"),
     ),
     "top-customers": ProblemSpec(
-        "Top Customers by Revenue", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Top Customers by Revenue",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("data", "backend"),
         ("sql", "joins", "databases", "reporting", "orm"),
     ),
     "ring-buffer": ProblemSpec(
-        "Fixed-Capacity Ring Buffer", "medium", DEFAULT_DURATION_SEC, CODING,
+        "Fixed-Capacity Ring Buffer",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        CODING,
         ("platform", "sre"),
         ("buffers", "memory", "fixed-capacity", "firmware", "embedded"),
     ),
@@ -130,22 +169,34 @@ _REGISTRY: dict[str, ProblemSpec] = {
     # are expressed in this module's closed vocabulary (ai-ml -> ml,
     # devops -> platform, product-engineering -> fullstack).
     "notification-webhook-system": ProblemSpec(
-        "Design a Reliable Webhook Delivery System", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        "Design a Reliable Webhook Delivery System",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        DISCUSSION,
         ("backend", "platform", "fullstack"),
         ("apis", "queues", "distributed-systems", "databases", "reliability", "security"),
     ),
     "rag-pipeline-architecture": ProblemSpec(
-        "Design an Enterprise RAG Pipeline", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        "Design an Enterprise RAG Pipeline",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        DISCUSSION,
         ("ml", "data", "backend"),
         ("llm", "rag", "search", "data-pipelines", "evaluation"),
     ),
     "realtime-dashboard-architecture": ProblemSpec(
-        "Design a Real-Time Operations Dashboard", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        "Design a Real-Time Operations Dashboard",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        DISCUSSION,
         ("frontend", "fullstack"),
         ("react", "websockets", "sse", "state-management", "performance", "browser"),
     ),
     "production-latency-incident": ProblemSpec(
-        "Triage a Tail-Latency Production Incident", "medium", DEFAULT_DURATION_SEC, DISCUSSION,
+        "Triage a Tail-Latency Production Incident",
+        "medium",
+        DEFAULT_DURATION_SEC,
+        DISCUSSION,
         ("sre", "platform", "backend", "generalist"),
         ("debugging", "observability", "databases", "caching", "incident-response", "networking"),
     ),
@@ -174,62 +225,102 @@ def _load_problem(slug: str, spec: ProblemSpec) -> dict:
 
 # Same shape the seed and the API consume: slug -> title/statement/difficulty/
 # duration_sec/mode/role_families/skills/starter_code.
-PROBLEMS: dict[str, dict] = {
-    slug: _load_problem(slug, spec) for slug, spec in _REGISTRY.items()
-}
+PROBLEMS: dict[str, dict] = {slug: _load_problem(slug, spec) for slug, spec in _REGISTRY.items()}
 
 # Exact case suites for host-side result validation. Every language harness for
 # a coding problem must emit these IDs once each, in any order. Discussion
 # scenarios have no harness and no case contract.
 CASE_IDS: dict[str, list[str]] = {
     "rate-limiter": [
-        "basic_burst", "sliding_eviction", "rejects_not_stored", "stress_20k_ops",
+        "basic_burst",
+        "sliding_eviction",
+        "rejects_not_stored",
+        "stress_20k_ops",
     ],
     "lru-cache": [
-        "basic_eviction", "update_refreshes", "get_refreshes", "capacity_one",
+        "basic_eviction",
+        "update_refreshes",
+        "get_refreshes",
+        "capacity_one",
         "stress_20k_ops",
     ],
     "merge-intervals": [
-        "overlapping_pair", "touching_merges", "unsorted_input", "contained_dropped",
-        "empty_input", "single_point", "stress_5k_intervals",
+        "overlapping_pair",
+        "touching_merges",
+        "unsorted_input",
+        "contained_dropped",
+        "empty_input",
+        "single_point",
+        "stress_5k_intervals",
     ],
     "word-frequency": [
-        "basic_counts", "ties_alpha_order", "normalization", "empty_input",
+        "basic_counts",
+        "ties_alpha_order",
+        "normalization",
+        "empty_input",
     ],
     "bracket-validation": [
-        "mixed_nested", "wrong_closing_order", "unmatched_brackets",
+        "mixed_nested",
+        "wrong_closing_order",
+        "unmatched_brackets",
         "ignores_other_chars",
     ],
     "top-k-stream": [
-        "basic_ranking", "ties_alpha", "late_comer_rises", "growing_counts",
+        "basic_ranking",
+        "ties_alpha",
+        "late_comer_rises",
+        "growing_counts",
         "stress_20k_observes",
     ],
     "event-bus": [
-        "ordered_delivery", "error_isolation", "unsubscribe_stops_calls",
-        "once_auto_removes", "unknown_event_zero",
+        "ordered_delivery",
+        "error_isolation",
+        "unsubscribe_stops_calls",
+        "once_auto_removes",
+        "unknown_event_zero",
     ],
     "build-order": [
-        "linear_chain", "alphabetical_tiebreak", "cycle_returns_empty",
-        "diamond_dependencies", "stress_3k_edges",
+        "linear_chain",
+        "alphabetical_tiebreak",
+        "cycle_returns_empty",
+        "diamond_dependencies",
+        "stress_3k_edges",
     ],
     "ttl-lru-cache": [
-        "basic_ttl_miss", "lru_evicts_least_recent", "expired_frees_slot",
-        "put_refreshes_ttl_and_recency", "capacity_one", "stress_20k_ops",
+        "basic_ttl_miss",
+        "lru_evicts_least_recent",
+        "expired_frees_slot",
+        "put_refreshes_ttl_and_recency",
+        "capacity_one",
+        "stress_20k_ops",
     ],
     "preemptive-scheduler": [
-        "single_task_segment", "priority_preempts", "tie_earlier_then_alpha",
-        "idle_gap_skipped", "stress_2k_units",
+        "single_task_segment",
+        "priority_preempts",
+        "tie_earlier_then_alpha",
+        "idle_gap_skipped",
+        "stress_2k_units",
     ],
     "streaming-median": [
-        "odd_median", "even_median", "running_median",
-        "duplicates_and_negatives", "stress_20k_observes",
+        "odd_median",
+        "even_median",
+        "running_median",
+        "duplicates_and_negatives",
+        "stress_20k_observes",
     ],
     "top-customers": [
-        "basic_join", "ties_alpha", "unknown_items_dropped", "empty_input",
+        "basic_join",
+        "ties_alpha",
+        "unknown_items_dropped",
+        "empty_input",
     ],
     "ring-buffer": [
-        "fifo_order", "full_push_rejected", "wrap_around",
-        "interleaved_ops", "empty_pop_miss", "stress_100k_ops",
+        "fifo_order",
+        "full_push_rejected",
+        "wrap_around",
+        "interleaved_ops",
+        "empty_pop_miss",
+        "stress_100k_ops",
     ],
 }
 
@@ -275,15 +366,25 @@ ROLE_CATALOG: dict[str, dict] = {
     "Backend Engineer": {
         "role_families": ["backend", "platform"],
         "skills": [
-            "apis", "databases", "caching", "queues", "concurrency",
-            "reliability", "distributed-systems",
+            "apis",
+            "databases",
+            "caching",
+            "queues",
+            "concurrency",
+            "reliability",
+            "distributed-systems",
         ],
     },
     "Frontend Engineer": {
         "role_families": ["frontend"],
         "skills": [
-            "react", "javascript", "typescript", "css", "rendering",
-            "websockets", "performance",
+            "react",
+            "javascript",
+            "typescript",
+            "css",
+            "rendering",
+            "websockets",
+            "performance",
         ],
     },
     "Full-Stack Engineer": {
@@ -301,15 +402,25 @@ ROLE_CATALOG: dict[str, dict] = {
     "Platform / DevOps Engineer": {
         "role_families": ["platform", "sre"],
         "skills": [
-            "kubernetes", "docker", "deployment", "dependencies",
-            "observability", "networking", "reliability",
+            "kubernetes",
+            "docker",
+            "deployment",
+            "dependencies",
+            "observability",
+            "networking",
+            "reliability",
         ],
     },
     "Site Reliability Engineer": {
         "role_families": ["sre", "platform"],
         "skills": [
-            "incidents", "incident-response", "observability", "latency",
-            "debugging", "schedulers", "deadlines",
+            "incidents",
+            "incident-response",
+            "observability",
+            "latency",
+            "debugging",
+            "schedulers",
+            "deadlines",
         ],
     },
     "Product Manager": {
@@ -381,10 +492,7 @@ def infer_families(role_title: str, skills: Sequence[str] = ()) -> list[str]:
     for a title + skills pair.
     """
     tokens = _tokens(" ".join([str(role_title or ""), *[str(s) for s in skills or ()]]))
-    found = [
-        family for family, aliases in FAMILY_ALIASES.items()
-        if tokens.intersection(aliases)
-    ]
+    found = [family for family, aliases in FAMILY_ALIASES.items() if tokens.intersection(aliases)]
     return found
 
 
@@ -444,12 +552,12 @@ def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[d
         if mode is not None and spec.mode != mode:
             continue
         matched_families = sorted(
-            family for family in spec.role_families
+            family
+            for family in spec.role_families
             if family in families or title_tokens.intersection(FAMILY_ALIASES.get(family, ()))
         )
         matched_skills = [
-            skill for skill in spec.skills
-            if (tag := _stems(skill)) and tag <= skill_tokens
+            skill for skill in spec.skills if (tag := _stems(skill)) and tag <= skill_tokens
         ][:3]
         score = (2 if matched_families else 0) + 2 * len(matched_skills)
         if score:
@@ -464,19 +572,21 @@ def rank_problems(role: Optional[dict], *, mode: Optional[str] = None) -> list[d
         else:
             matched_families = []
             why = "No stack tags matched — this is from the general practice set."
-        ranked.append({
-            "id": slug,
-            "title": spec.title,
-            "difficulty": spec.difficulty,
-            "duration_sec": spec.duration_sec,
-            "mode": spec.mode,
-            "matched_families": matched_families,
-            "matched_skills": matched_skills,
-            "score": score,
-            "match_strength": "role" if score else "general",
-            "why": why,
-            "_order": index,
-        })
+        ranked.append(
+            {
+                "id": slug,
+                "title": spec.title,
+                "difficulty": spec.difficulty,
+                "duration_sec": spec.duration_sec,
+                "mode": spec.mode,
+                "matched_families": matched_families,
+                "matched_skills": matched_skills,
+                "score": score,
+                "match_strength": "role" if score else "general",
+                "why": why,
+                "_order": index,
+            }
+        )
     ranked.sort(key=lambda row: (-row["score"], row["_order"]))
     for row in ranked:
         row.pop("_order", None)

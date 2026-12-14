@@ -1,12 +1,13 @@
 import datetime
 import math
-from ...db import Job
+
 from ...core.time import utcnow
+from ...db import Job
 
 
 class TemporalScorer:
     """Tier 4: Temporal Decay & Job Market Awareness.
-    
+
     Determines opportunity multipliers based on posting freshness and applicant interest.
     Applies exponential decay for age and adjusts for high/low applicant volumes.
     """

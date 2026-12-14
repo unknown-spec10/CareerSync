@@ -5,6 +5,7 @@ Every endpoint requires the ``admin`` role via :func:`auth.require_role`.
 Read endpoints aggregate existing models; write endpoints record an
 :class:`db.AuditLog` row describing actor, action, and target.
 """
+
 import logging
 from typing import Optional
 
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
 from ..auth import require_role
-from ..db.helpers import latest_applicant_for_user
+from ..core.time import utcnow
 from ..db import (
     Applicant,
     ApplicantEmbedding,
@@ -24,7 +25,6 @@ from ..db import (
     CreditAccount,
     CreditTransaction,
     CreditUsageStats,
-    Employer,
     HumanReview,
     InterviewSession,
     Job,
@@ -39,8 +39,8 @@ from ..db import (
     User,
     UserFeedback,
 )
+from ..db.helpers import latest_applicant_for_user
 from ..schemas import AdminCreditAdjustment
-from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -115,37 +115,25 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
     if applicant is not None:
         applicant_id = applicant.id
         counts["applications"] = (
-            db.query(JobApplication)
-            .filter(JobApplication.applicant_id == applicant_id)
-            .count()
+            db.query(JobApplication).filter(JobApplication.applicant_id == applicant_id).count()
         )
         counts["recommendations"] = (
             db.query(JobRecommendation)
             .filter(JobRecommendation.applicant_id == applicant_id)
             .count()
         )
-        counts["uploads"] = (
-            db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
-        )
+        counts["uploads"] = db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
         counts["interviews"] = (
-            db.query(InterviewSession)
-            .filter(InterviewSession.applicant_id == applicant_id)
-            .count()
+            db.query(InterviewSession).filter(InterviewSession.applicant_id == applicant_id).count()
         )
         counts["live_interviews"] = (
-            db.query(LiveSession)
-            .filter(LiveSession.applicant_id == applicant_id)
-            .count()
+            db.query(LiveSession).filter(LiveSession.applicant_id == applicant_id).count()
         )
         counts["learning_paths"] = (
-            db.query(LearningPath)
-            .filter(LearningPath.applicant_id == applicant_id)
-            .count()
+            db.query(LearningPath).filter(LearningPath.applicant_id == applicant_id).count()
         )
         counts["parsed_records"] = (
-            db.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == applicant_id)
-            .count()
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).count()
         )
         counts["applicant_embeddings"] = (
             db.query(ApplicantEmbedding)
@@ -153,20 +141,12 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
             .count()
         )
         counts["user_feedback"] = (
-            db.query(UserFeedback)
-            .filter(UserFeedback.applicant_id == applicant_id)
-            .count()
+            db.query(UserFeedback).filter(UserFeedback.applicant_id == applicant_id).count()
         )
         counts["human_reviews"] = (
-            db.query(HumanReview)
-            .filter(HumanReview.applicant_id == applicant_id)
-            .count()
+            db.query(HumanReview).filter(HumanReview.applicant_id == applicant_id).count()
         )
-        account = (
-            db.query(CreditAccount)
-            .filter(CreditAccount.applicant_id == applicant_id)
-            .first()
-        )
+        account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
         if account is not None:
             counts["credit_accounts"] = 1
             counts["credit_transactions"] = (
@@ -175,13 +155,9 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
                 .count()
             )
             counts["credit_usage_stats"] = (
-                db.query(CreditUsageStats)
-                .filter(CreditUsageStats.account_id == account.id)
-                .count()
+                db.query(CreditUsageStats).filter(CreditUsageStats.account_id == account.id).count()
             )
-    counts["audit_entries"] = (
-        db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
-    )
+    counts["audit_entries"] = db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
     return counts
 
 
@@ -269,6 +245,7 @@ def _escape_like(value: str) -> str:
 # OVERVIEW
 # ============================================================
 
+
 @router.get("/api/admin/overview")
 async def admin_overview(
     current_user=Depends(require_role("admin")),
@@ -309,9 +286,7 @@ async def admin_overview(
     # Two row-set reads remain: they cannot be folded into the statement above
     # without a JSON aggregate, which SQLite (used by the test suite) lacks.
     latest_audits = db.query(AuditLog).order_by(desc(AuditLog.id)).limit(10).all()
-    recent_attempts = (
-        db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
-    )
+    recent_attempts = db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
 
     users_total = agg["users_total"] or 0
     applicants_total = agg["applicants_total"] or 0
@@ -360,6 +335,7 @@ async def admin_overview(
 # ============================================================
 # USERS
 # ============================================================
+
 
 @router.get("/api/admin/users")
 async def admin_list_users(
@@ -540,6 +516,7 @@ async def admin_delete_user(
 # JOBS
 # ============================================================
 
+
 @router.get("/api/admin/jobs")
 async def admin_list_jobs(
     status_filter: str = Query(default="pending", alias="status"),
@@ -654,6 +631,7 @@ async def admin_reject_job(
 # CREDITS
 # ============================================================
 
+
 @router.get("/api/admin/credits/transactions")
 async def admin_list_credit_transactions(
     skip: int = 0,
@@ -666,7 +644,9 @@ async def admin_list_credit_transactions(
     search filter."""
     skip, limit = _clamp_pagination(skip, limit)
     query = (
-        db.query(CreditTransaction, User.email.label("user_email"), Applicant.id.label("applicant_id"))
+        db.query(
+            CreditTransaction, User.email.label("user_email"), Applicant.id.label("applicant_id")
+        )
         .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
         .join(Applicant, CreditAccount.applicant_id == Applicant.id)
         .join(User, Applicant.user_id == User.id)
@@ -760,9 +740,7 @@ async def admin_adjust_credits(
             },
             commit=False,
         )
-        commit_credits(
-            db, context=f"admin credit adjustment for applicant {applicant.id}"
-        )
+        commit_credits(db, context=f"admin credit adjustment for applicant {applicant.id}")
     except Exception:
         db.rollback()
         logger.error(
@@ -794,6 +772,7 @@ async def admin_adjust_credits(
 # ============================================================
 # CONFIG + AUDIT LOGS
 # ============================================================
+
 
 @router.get("/api/admin/config")
 async def admin_list_config(

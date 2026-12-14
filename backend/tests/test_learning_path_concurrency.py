@@ -13,6 +13,7 @@ is reproduced deterministically: the competing request commits its path *between
 generator's idempotency read and its insert. That is the exact instant the unique index is
 there to catch. Every test owns a private in-memory engine.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -24,6 +25,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.credit_service import CreditService
+from app.core.time import utcnow
 from app.db import (
     Applicant,
     Base,
@@ -37,7 +39,6 @@ from app.db import (
 )
 from app.learning import generator as generator_module
 from app.learning.generator import generate_learning_path
-from app.core.time import utcnow
 
 
 @pytest.fixture()
@@ -80,22 +81,38 @@ def _seed(db):
         db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
         db.flush()
     interview = LiveSession(
-        applicant_id=applicant.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.3, completed_at=utcnow(),
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.3,
+        completed_at=utcnow(),
     )
     db.add(interview)
     db.flush()
-    db.add(LiveDebrief(session_id=interview.id, payload={
-        "executive_summary": "Weak on Python concurrency.",
-        "rubric": {
-            "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
-            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
-            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
-            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
-        },
-        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow."}],
-        "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
-    }))
+    db.add(
+        LiveDebrief(
+            session_id=interview.id,
+            payload={
+                "executive_summary": "Weak on Python concurrency.",
+                "rubric": {
+                    "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
+                    "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+                },
+                "key_moments": [
+                    {
+                        "id": "m1",
+                        "timestamp": "01:00",
+                        "headline": "Python GIL gaps",
+                        "code_diff": "",
+                        "note": "Shallow.",
+                    }
+                ],
+                "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
+            },
+        )
+    )
     db.commit()
     db.refresh(interview)
     return applicant, account, interview
@@ -103,15 +120,25 @@ def _seed(db):
 
 def _payload(**kwargs):
     return {
-        "roadmap_stages": [{
-            "week": "Week 1", "objective_ref": "O1", "skill_focus": "Python",
-            "action": "Practise core Python.", "why_recommended": "Weakest area.",
-            "what_it_achieves": "Idiomatic Python.", "video_ref": None, "problems": [],
-        }],
-        "recommended_projects": [{
-            "title": "CLI tool", "description": "Build a small CLI; done when it handles bad input.",
-            "skills_practiced": ["Python"],
-        }],
+        "roadmap_stages": [
+            {
+                "week": "Week 1",
+                "objective_ref": "O1",
+                "skill_focus": "Python",
+                "action": "Practise core Python.",
+                "why_recommended": "Weakest area.",
+                "what_it_achieves": "Idiomatic Python.",
+                "video_ref": None,
+                "problems": [],
+            }
+        ],
+        "recommended_projects": [
+            {
+                "title": "CLI tool",
+                "description": "Build a small CLI; done when it handles bad input.",
+                "skills_practiced": ["Python"],
+            }
+        ],
     }
 
 
@@ -119,17 +146,21 @@ def _offline(monkeypatch):
     """Keep the pipeline off the network/LLM regardless of the ambient environment."""
     monkeypatch.setattr(generator_module.settings, "YOUTUBE_DATA_API_KEY", "")
     monkeypatch.setattr(
-        generator_module, "diagnose_objectives",
-        lambda **kw: [{
-            "id": "O1", "title": "Python core", "evidence": "",
-            "youtube_queries": ["python tutorial", "python explained"],
-            "leetcode_tags": ["array"], "leetcode_difficulty_hint": "Easy",
-            "kind": "coding",
-        }],
+        generator_module,
+        "diagnose_objectives",
+        lambda **kw: [
+            {
+                "id": "O1",
+                "title": "Python core",
+                "evidence": "",
+                "youtube_queries": ["python tutorial", "python explained"],
+                "leetcode_tags": ["array"],
+                "leetcode_difficulty_hint": "Easy",
+                "kind": "coding",
+            }
+        ],
     )
-    monkeypatch.setattr(
-        generator_module, "fetch_leetcode_candidates", lambda *a, **kw: []
-    )
+    monkeypatch.setattr(generator_module, "fetch_leetcode_candidates", lambda *a, **kw: [])
 
 
 def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
@@ -158,10 +189,21 @@ def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
     assert result["already_exists"] is True
     assert result["id"] == existing.id
     assert set(result) == {
-        "id", "path_id", "already_exists", "skill_gaps", "recommended_courses",
-        "recommended_projects", "practice_problems", "topics_outline",
-        "priority_skills", "status", "progress_percentage", "is_deleted",
-        "deleted_at", "generation_source", "path",
+        "id",
+        "path_id",
+        "already_exists",
+        "skill_gaps",
+        "recommended_courses",
+        "recommended_projects",
+        "practice_problems",
+        "topics_outline",
+        "priority_skills",
+        "status",
+        "progress_percentage",
+        "is_deleted",
+        "deleted_at",
+        "generation_source",
+        "path",
     }
     db.refresh(account)
     assert account.current_credits == 50
@@ -214,20 +256,24 @@ def test_lost_insert_race_returns_the_winner_without_a_second_charge(db, monkeyp
 
 def test_a_fresh_schema_rejects_a_second_path_for_the_same_session(db):
     applicant, _, interview = _seed(db)
-    db.add(LearningPath(
-        applicant_id=applicant.id,
-        generated_from="interview",
-        source_session_id=str(interview.id),
-        skill_gaps={"Python": "weak"},
-    ))
+    db.add(
+        LearningPath(
+            applicant_id=applicant.id,
+            generated_from="interview",
+            source_session_id=str(interview.id),
+            skill_gaps={"Python": "weak"},
+        )
+    )
     db.commit()
 
-    db.add(LearningPath(
-        applicant_id=applicant.id,
-        generated_from="interview",
-        source_session_id=str(interview.id),
-        skill_gaps={"Python": "weak"},
-    ))
+    db.add(
+        LearningPath(
+            applicant_id=applicant.id,
+            generated_from="interview",
+            source_session_id=str(interview.id),
+            skill_gaps={"Python": "weak"},
+        )
+    )
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()

@@ -20,6 +20,7 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
+
 from app.core.time import utcnow
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -48,8 +49,16 @@ ALLOWED_WORK_TYPES = ("remote", "on-site", "hybrid")
 
 # Resumes carry no location; rotate deterministically through Indian hubs.
 INDIAN_CITIES = [
-    "Bangalore", "Pune", "Delhi", "Chennai", "Hyderabad",
-    "Mumbai", "Kolkata", "Ahmedabad", "Jaipur", "Kochi",
+    "Bangalore",
+    "Pune",
+    "Delhi",
+    "Chennai",
+    "Hyderabad",
+    "Mumbai",
+    "Kolkata",
+    "Ahmedabad",
+    "Jaipur",
+    "Kochi",
 ]
 
 
@@ -101,7 +110,9 @@ def skill_objs(names: list) -> list:
     """Map skill names onto db required_skills shape [{name, level}]."""
     objs = []
     for i, name in enumerate(names):
-        level = "advanced" if i < 2 and len(names) > 2 else ("advanced" if i == 0 else "intermediate")
+        level = (
+            "advanced" if i < 2 and len(names) > 2 else ("advanced" if i == 0 else "intermediate")
+        )
         objs.append({"name": name, "level": level})
     return objs
 
@@ -120,9 +131,18 @@ def stream_tech_sample(jobs_path: Path, sample_jobs: int, seed: int) -> list:
     buckets: dict = defaultdict(list)
     scanned = tech_hits = 0
     keep_cols = (
-        "Job Id", "Experience", "location", "Country", "Work Type",
-        "Job Title", "Role", "Job Portal", "Job Description",
-        "skills", "Responsibilities", "Company",
+        "Job Id",
+        "Experience",
+        "location",
+        "Country",
+        "Work Type",
+        "Job Title",
+        "Role",
+        "Job Portal",
+        "Job Description",
+        "skills",
+        "Responsibilities",
+        "Company",
     )
     with open(jobs_path, encoding="utf-8", errors="replace", newline="") as f:
         for row in csv.DictReader(f):
@@ -149,7 +169,9 @@ def stream_tech_sample(jobs_path: Path, sample_jobs: int, seed: int) -> list:
             if idx < len(buckets[r]):
                 sampled.append((r, buckets[r][idx]))
         idx += 1
-    logger.info(f"scanned={scanned} tech_hits={tech_hits} roles={len(roles)} sampled={len(sampled)}")
+    logger.info(
+        f"scanned={scanned} tech_hits={tech_hits} roles={len(roles)} sampled={len(sampled)}"
+    )
     return sampled
 
 
@@ -175,8 +197,11 @@ def build_job(i: int, role: str, row: dict, rng: random.Random, today) -> tuple:
         "optional_skills": [],
         "status": "approved",
         "expires_at": (today + timedelta(days=rng.randint(30, 90))).isoformat(),
-        "source": {"job_id": row.get("Job Id", ""), "role": role,
-                   "portal": row.get("Job Portal", "")},
+        "source": {
+            "job_id": row.get("Job Id", ""),
+            "role": role,
+            "portal": row.get("Job Portal", ""),
+        },
         "company_name": company,  # resolved to employer_id on --load
     }
     employer = {
@@ -219,14 +244,20 @@ def build_applicant(i: int, row: dict, rng: random.Random) -> tuple:
     target = (row.get("Target_Job_Description") or "").strip()
     projects = []
     if target and target.lower() != "none":
-        projects = [{
-            "name": f"Project toward: {' '.join(target.split()[:8])}",
-            "technologies": skills[:3],
-        }]
+        projects = [
+            {
+                "name": f"Project toward: {' '.join(target.split()[:8])}",
+                "technologies": skills[:3],
+            }
+        ]
     normalized = {
-        "personal": {"name": name, "email": email, "phone": phone,
-                     "age": (row.get("Age") or "").strip(),
-                     "gender": (row.get("Gender") or "").strip()},
+        "personal": {
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "age": (row.get("Age") or "").strip(),
+            "gender": (row.get("Gender") or "").strip(),
+        },
         "education": [education],
         "experience": {
             "years": (row.get("Experience_Years") or "").strip(),
@@ -257,8 +288,16 @@ def build_applicant(i: int, row: dict, rng: random.Random) -> tuple:
 def validate(jobs: list, applicants: list, records: list) -> dict:
     errors = []
     for j in jobs:
-        for col in ("title", "description", "location_city", "work_type",
-                     "min_experience_years", "required_skills", "status", "expires_at"):
+        for col in (
+            "title",
+            "description",
+            "location_city",
+            "work_type",
+            "min_experience_years",
+            "required_skills",
+            "status",
+            "expires_at",
+        ):
             if j.get(col) in (None, "", []):
                 errors.append(f"job missing {col}: {j.get('title')!r}")
         if j.get("work_type") not in ALLOWED_WORK_TYPES:
@@ -278,9 +317,12 @@ def validate(jobs: list, applicants: list, records: list) -> dict:
             errors.append(f"record/applicant key mismatch: {a['applicant_key']}")
         if not r["normalized"].get("skills"):
             errors.append(f"empty skills: {a['applicant_key']}")
-    return {"errors": errors, "jobs": len(jobs),
-            "jobs_with_skills": sum(1 for j in jobs if j.get("required_skills")),
-            "applicants": len(applicants)}
+    return {
+        "errors": errors,
+        "jobs": len(jobs),
+        "jobs_with_skills": sum(1 for j in jobs if j.get("required_skills")),
+        "applicants": len(applicants),
+    }
 
 
 def load_to_db(out_dir: Path) -> None:
@@ -296,24 +338,31 @@ def load_to_db(out_dir: Path) -> None:
     sys.path.insert(0, str(REPO_ROOT / "backend"))
     from app.auth import get_password_hash  # noqa: E402
     from app.db import (  # noqa: E402
-        Applicant, CreditAccount, Employer, Job, LLMParsedRecord, SessionLocal, User,
+        Applicant,
+        CreditAccount,
+        Employer,
+        Job,
+        LLMParsedRecord,
+        SessionLocal,
+        User,
     )
+
     jobs = json.loads((out_dir / "jobs.json").read_text(encoding="utf-8"))
     employers = json.loads((out_dir / "employers.json").read_text(encoding="utf-8"))
     applicants = json.loads((out_dir / "applicants.json").read_text(encoding="utf-8"))
-    records = {r["applicant_key"]: r for r in
-               json.loads((out_dir / "llm_parsed_records.json").read_text(encoding="utf-8"))}
+    records = {
+        r["applicant_key"]: r
+        for r in json.loads((out_dir / "llm_parsed_records.json").read_text(encoding="utf-8"))
+    }
     db = SessionLocal()
     # One hash for all seed users (shared password) instead of ~2000 bcrypt rounds.
     pw_hash = get_password_hash("12345678")
     existing_emails = {row[0] for row in db.query(User.email).all()}
-    emp_by_name = {name: eid for eid, name in
-                   db.query(Employer.id, Employer.company_name).all()}
+    emp_by_name = {name: eid for eid, name in db.query(Employer.id, Employer.company_name).all()}
     job_keys = {(row[0], row[1]) for row in db.query(Job.title, Job.employer_id).all()}
-    existing_applicant_keys = {row[0] for row in db.query(Applicant.applicant_id).all()
-                               if row[0]}
-    applicant_ids = {row[0]: row[1] for row in
-                     db.query(Applicant.applicant_id, Applicant.id).all() if row[0]}
+    applicant_ids = {
+        row[0]: row[1] for row in db.query(Applicant.applicant_id, Applicant.id).all() if row[0]
+    }
     record_applicants = {row[0] for row in db.query(LLMParsedRecord.applicant_id).all()}
     credited_applicants = {row[0] for row in db.query(CreditAccount.applicant_id).all()}
     seen_job_keys = set()
@@ -331,16 +380,26 @@ def load_to_db(out_dir: Path) -> None:
                 user = db.query(User).filter_by(email=e["contact_email"]).one()
                 stats["users_skipped"] += 1
             else:
-                user = User(email=e["contact_email"], password_hash=pw_hash,
-                            role="employer", name=e["company_name"],
-                            is_active=True, is_verified=True)
+                user = User(
+                    email=e["contact_email"],
+                    password_hash=pw_hash,
+                    role="employer",
+                    name=e["company_name"],
+                    is_active=True,
+                    is_verified=True,
+                )
                 db.add(user)
                 db.flush()
                 existing_emails.add(e["contact_email"])
                 stats["users_inserted"] += 1
-            emp = Employer(user_id=user.id, company_name=e["company_name"],
-                           location_city=e["location_city"], location_state="",
-                           description=e["description"], is_verified=True)
+            emp = Employer(
+                user_id=user.id,
+                company_name=e["company_name"],
+                location_city=e["location_city"],
+                location_state="",
+                description=e["description"],
+                is_verified=True,
+            )
             db.add(emp)
             db.flush()
             emp_by_name[e["company_name"]] = emp.id
@@ -354,15 +413,22 @@ def load_to_db(out_dir: Path) -> None:
                 stats["jobs_skipped"] += 1
                 continue
             seen_job_keys.add(key)
-            db.add(Job(employer_id=emp_by_name[j["employer_ref"]],
-                       title=j["title"], description=j["description"],
-                       location_city=j["location_city"], location_state="",
-                       work_type=j["work_type"],
-                       min_experience_years=float(j["min_experience_years"]),
-                       min_cgpa=float(j["min_cgpa"]),
-                       required_skills=j["required_skills"],
-                       optional_skills=j["optional_skills"], status="approved",
-                       expires_at=datetime.fromisoformat(j["expires_at"])))
+            db.add(
+                Job(
+                    employer_id=emp_by_name[j["employer_ref"]],
+                    title=j["title"],
+                    description=j["description"],
+                    location_city=j["location_city"],
+                    location_state="",
+                    work_type=j["work_type"],
+                    min_experience_years=float(j["min_experience_years"]),
+                    min_cgpa=float(j["min_cgpa"]),
+                    required_skills=j["required_skills"],
+                    optional_skills=j["optional_skills"],
+                    status="approved",
+                    expires_at=datetime.fromisoformat(j["expires_at"]),
+                )
+            )
             stats["jobs_inserted"] += 1
             if n % 500 == 0:
                 checkpoint()
@@ -375,18 +441,27 @@ def load_to_db(out_dir: Path) -> None:
                     user = db.query(User).filter_by(email=a["email"]).one()
                     stats["users_skipped"] += 1
                 else:
-                    user = User(email=a["email"], password_hash=pw_hash,
-                                role="student", name=a["display_name"],
-                                is_active=True, is_verified=True)
+                    user = User(
+                        email=a["email"],
+                        password_hash=pw_hash,
+                        role="student",
+                        name=a["display_name"],
+                        is_active=True,
+                        is_verified=True,
+                    )
                     db.add(user)
                     db.flush()
                     existing_emails.add(a["email"])
                     stats["users_inserted"] += 1
-                app = Applicant(user_id=user.id, applicant_id=a["applicant_key"],
-                                display_name=a["display_name"],
-                                location_city=a["location_city"], location_state="",
-                                country="India",
-                                preferred_locations=[a["location_city"], "Remote"])
+                app = Applicant(
+                    user_id=user.id,
+                    applicant_id=a["applicant_key"],
+                    display_name=a["display_name"],
+                    location_city=a["location_city"],
+                    location_state="",
+                    country="India",
+                    preferred_locations=[a["location_city"], "Remote"],
+                )
                 db.add(app)
                 db.flush()
                 app_id = app.id
@@ -395,41 +470,56 @@ def load_to_db(out_dir: Path) -> None:
             else:
                 stats["applicants_skipped"] += 1
             if app_id not in record_applicants:
-                db.add(LLMParsedRecord(applicant_id=app_id,
-                                       raw_llm_output=r["raw_llm_output"],
-                                       normalized=r["normalized"],
-                                       per_section_confidence=r["per_section_confidence"],
-                                       llm_provenance=r["llm_provenance"],
-                                       needs_review=False, parse_status="accepted"))
+                db.add(
+                    LLMParsedRecord(
+                        applicant_id=app_id,
+                        raw_llm_output=r["raw_llm_output"],
+                        normalized=r["normalized"],
+                        per_section_confidence=r["per_section_confidence"],
+                        llm_provenance=r["llm_provenance"],
+                        needs_review=False,
+                        parse_status="accepted",
+                    )
+                )
                 record_applicants.add(app_id)
                 stats["records_inserted"] += 1
             else:
                 stats["records_skipped"] += 1
             if app_id not in credited_applicants:
-                db.add(CreditAccount(applicant_id=app_id, current_credits=60,
-                                     total_earned=60, total_spent=0,
-                                     last_refill_at=utcnow(),
-                                     next_refill_at=utcnow() + timedelta(days=7),
-                                     weekly_credit_limit=60, is_premium=False))
+                db.add(
+                    CreditAccount(
+                        applicant_id=app_id,
+                        current_credits=60,
+                        total_earned=60,
+                        total_spent=0,
+                        last_refill_at=utcnow(),
+                        next_refill_at=utcnow() + timedelta(days=7),
+                        weekly_credit_limit=60,
+                        is_premium=False,
+                    )
+                )
                 credited_applicants.add(app_id)
                 stats["credits_inserted"] += 1
             else:
                 stats["credits_skipped"] += 1
             if n % 200 == 0:
                 checkpoint()
-                logger.info(f"... {n}/{len(applicants)} applicants "
-                            f"(+{stats['applicants_inserted']} new)")
+                logger.info(
+                    f"... {n}/{len(applicants)} applicants (+{stats['applicants_inserted']} new)"
+                )
         checkpoint()
-        logger.info(f"✓ Loaded +{stats['employers_inserted']} employers "
-                    f"(skip {stats['employers_skipped']}), "
-                    f"+{stats['jobs_inserted']} jobs (skip {stats['jobs_skipped']}), "
-                    f"+{stats['applicants_inserted']} applicants "
-                    f"(skip {stats['applicants_skipped']}), "
-                    f"+{stats['records_inserted']} records "
-                    f"(skip {stats['records_skipped']}), "
-                    f"+{stats['credits_inserted']} credit accounts "
-                    f"(skip {stats['credits_skipped']}), "
-                    f"+{stats['users_inserted']} users (skip {stats['users_skipped']}).")
+        logger.info(
+            f"✓ Loaded +{stats['employers_inserted']} employers "
+            f"(skip {stats['employers_skipped']}), "
+            f"+{stats['jobs_inserted']} jobs (skip {stats['jobs_skipped']}), "
+            f"+{stats['applicants_inserted']} applicants "
+            f"(skip {stats['applicants_skipped']}), "
+            f"+{stats['records_inserted']} records "
+            f"(skip {stats['records_skipped']}), "
+            f"+{stats['credits_inserted']} credit accounts "
+            f"(skip {stats['credits_skipped']}), "
+            f"+{stats['users_inserted']} users (skip {stats['users_skipped']})."
+        )
     except Exception:
         db.rollback()
         raise
@@ -439,15 +529,24 @@ def load_to_db(out_dir: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build Kaggle seed files (dry-run default).")
-    ap.add_argument("--resumes", default="C:/Users/user/AppData/Local/hermes/cache/scratch/"
-                    "career-datasets/resumes/resume_dataset_1200.csv")
-    ap.add_argument("--jobs", default="C:/Users/user/AppData/Local/hermes/cache/scratch/"
-                    "career-datasets/jobs/job_descriptions.csv")
+    ap.add_argument(
+        "--resumes",
+        default="C:/Users/user/AppData/Local/hermes/cache/scratch/"
+        "career-datasets/resumes/resume_dataset_1200.csv",
+    )
+    ap.add_argument(
+        "--jobs",
+        default="C:/Users/user/AppData/Local/hermes/cache/scratch/"
+        "career-datasets/jobs/job_descriptions.csv",
+    )
     ap.add_argument("--sample-jobs", type=int, default=2000)
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "data" / "seed"))
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--load", action="store_true",
-                    help="Insert the generated files into the DB (default: dry-run).")
+    ap.add_argument(
+        "--load",
+        action="store_true",
+        help="Insert the generated files into the DB (default: dry-run).",
+    )
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -459,7 +558,10 @@ def main() -> None:
     jobs, employers_by_name = [], {}
     for i, (role, row) in enumerate(sampled, 1):
         job, emp = build_job(i, role, row, rng, today)
-        jobs.append({k: v for k, v in job.items() if k != "company_name"} | {"employer_ref": job["company_name"]})
+        jobs.append(
+            {k: v for k, v in job.items() if k != "company_name"}
+            | {"employer_ref": job["company_name"]}
+        )
         employers_by_name.setdefault(job["company_name"], emp)
     employers = list(employers_by_name.values())
 
@@ -471,29 +573,46 @@ def main() -> None:
             records.append(r)
 
     summary = validate(
-        [{**j, "company_name": j["employer_ref"]} for j in jobs], applicants, records)
+        [{**j, "company_name": j["employer_ref"]} for j in jobs], applicants, records
+    )
     if summary["errors"]:
         for e in summary["errors"][:20]:
             logger.error(f"VALIDATION: {e}")
         raise SystemExit(f"validation failed with {len(summary['errors'])} errors")
 
-    (out_dir / "employers.json").write_text(json.dumps(employers, indent=1, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "jobs.json").write_text(json.dumps(jobs, indent=1, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "applicants.json").write_text(json.dumps(applicants, indent=1, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "llm_parsed_records.json").write_text(json.dumps(records, indent=1, ensure_ascii=False), encoding="utf-8")
+    (out_dir / "employers.json").write_text(
+        json.dumps(employers, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
+    (out_dir / "jobs.json").write_text(
+        json.dumps(jobs, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
+    (out_dir / "applicants.json").write_text(
+        json.dumps(applicants, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
+    (out_dir / "llm_parsed_records.json").write_text(
+        json.dumps(records, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
     manifest = {
         "sources": {"resumes": args.resumes, "jobs": args.jobs},
-        "seed": args.seed, "generated_at": utcnow().isoformat(),
-        "counts": {"employers": len(employers), "jobs": len(jobs),
-                   "applicants": len(applicants), "parsed_records": len(records)},
-        "validation": summary, "db_loaded": False,
+        "seed": args.seed,
+        "generated_at": utcnow().isoformat(),
+        "counts": {
+            "employers": len(employers),
+            "jobs": len(jobs),
+            "applicants": len(applicants),
+            "parsed_records": len(records),
+        },
+        "validation": summary,
+        "db_loaded": False,
     }
     if args.load:
         load_to_db(out_dir)
         manifest["db_loaded"] = True
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    logger.info(f"✓ Wrote {len(jobs)} jobs / {len(employers)} employers / "
-                f"{len(applicants)} applicants to {out_dir} (db_loaded={manifest['db_loaded']})")
+    logger.info(
+        f"✓ Wrote {len(jobs)} jobs / {len(employers)} employers / "
+        f"{len(applicants)} applicants to {out_dir} (db_loaded={manifest['db_loaded']})"
+    )
 
 
 if __name__ == "__main__":

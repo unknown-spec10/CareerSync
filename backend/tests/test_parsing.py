@@ -1,32 +1,28 @@
-import sys
-import pathlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 # Add parent to path for imports
-p = pathlib.Path(__file__).resolve().parents[1]
-if str(p) not in sys.path:
-    sys.path.insert(0, str(p))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.resume.ingest import clean_text, PdfTextExtractor
 from app.resume.extractors import extract_numeric_snippets, extract_skills
-from app.resume.preprocess_ocr import TesseractOCR
-from app.resume.validators_numeric import SimpleNumericValidator
+from app.resume.ingest import clean_text
 from app.resume.parse_service import ResumeParserService
+from app.resume.validators_numeric import SimpleNumericValidator
 
 
 def test_text_extraction():
     """Test basic text extraction and cleaning."""
     print("\n=== Test 1: Text Extraction and Cleaning ===")
-    
+
     sample_text = "Raj Kumar\r\nCGPA: 8.75/10\n\n\nJEE Rank: 2487"
     cleaned = clean_text(sample_text)
-    
+
     print(f"Original: {repr(sample_text)}")
     print(f"Cleaned: {repr(cleaned)}")
-    
+
     assert "Raj Kumar" in cleaned
     assert "CGPA" in cleaned
     assert "\r" not in cleaned
@@ -36,44 +32,44 @@ def test_text_extraction():
 def test_numeric_extraction():
     """Test numeric snippet extraction from text."""
     print("\n=== Test 2: Numeric Extraction ===")
-    
+
     text = """
     CGPA: 8.75/10
     Percentage: 92.5%
     JEE Rank: 2,487
     Years: 2019-2023
     """
-    
+
     snippets = extract_numeric_snippets(text)
     print(f"Extracted snippets: {json.dumps(snippets, indent=2)}")
-    
-    assert snippets.get('cgpa') == '8.75'
-    assert snippets.get('percentage') == '92.5'
-    assert snippets.get('jee_rank') == '2487'
-    assert '2019' in snippets.get('years', [])
-    assert '2023' in snippets.get('years', [])
+
+    assert snippets.get("cgpa") == "8.75"
+    assert snippets.get("percentage") == "92.5"
+    assert snippets.get("jee_rank") == "2487"
+    assert "2019" in snippets.get("years", [])
+    assert "2023" in snippets.get("years", [])
     print("[OK] Numeric extraction works correctly")
 
 
 def test_cgpa_normalization():
     """Test CGPA normalization with different formats."""
     print("\n=== Test 3: CGPA Normalization ===")
-    
+
     validator = SimpleNumericValidator()
-    
+
     test_cases = [
         ("8.75", 8.75),
         ("8.75/10", 8.75),
         ("87.5", 8.75),  # out of 100
         ("9.12/10", 9.12),
     ]
-    
+
     for input_val, expected in test_cases:
         result = validator.normalize_cgpa(input_val)
         print(f"Input: {input_val} -> Normalized: {result['normalized']}, Flags: {result['flags']}")
-        assert result['normalized'] is not None, f"{input_val} should normalize"
-        assert result['normalized'] == pytest.approx(expected)
-    
+        assert result["normalized"] is not None, f"{input_val} should normalize"
+        assert result["normalized"] == pytest.approx(expected)
+
     print("[OK] CGPA normalization works correctly")
 
 
@@ -100,86 +96,104 @@ def test_skill_mapping():
 def test_full_resume_parse():
     """Test full resume parsing pipeline with sample resumes."""
     print("\n=== Test 5: Full Resume Parsing ===")
-    
+
     parser = ResumeParserService()
     test_dir = Path(__file__).parent
-    
+
     # Test with sample resume 1
     print("\nParsing sample_resume_1.txt...")
     resume1_path = test_dir / "sample_resume_1.txt"
-    
+
     # Create a temp directory structure
-    import tempfile
     import shutil
+    import tempfile
+
     with tempfile.TemporaryDirectory() as tmpdir:
         # Copy resume to temp dir
         dest = Path(tmpdir) / "resume.txt"
         shutil.copy(resume1_path, dest)
-        
+
         result = parser.run_parse(tmpdir, "test_app_001")
-        
-        print(f"\nParse Result for Resume 1:")
+
+        print("\nParse Result for Resume 1:")
         print(f"  Applicant ID: {result['applicant_id']}")
         print(f"  Needs Review: {result['needs_review']}")
         print(f"  Flags: {result['flags']}")
         print(f"  LLM Confidence: {result['normalized'].get('llm_confidence')}")
-        
+
         # Check email extraction (may be None in mock mode if not in text)
-        personal = result['normalized'].get('personal_info') or result['normalized'].get('personal') or {}
-        email = personal.get('email')
+        personal = (
+            result["normalized"].get("personal_info") or result["normalized"].get("personal") or {}
+        )
+        email = personal.get("email")
         print(f"  Email: {email}")
         # Email extraction depends on text content; mock may return None
         # assert email is not None and '@' in str(email) if email else True
-        
+
         # Check skills
-        skills = result['normalized'].get('skills', [])
+        skills = result["normalized"].get("skills", [])
         print(f"  Skills found: {len(skills)}")
         for skill in skills[:3]:
             print(f"    - {skill['name']}")
 
         # Exact contract, not just "it did not raise": opaque id, a known skill,
         # the parsed email and every section key the rule parser writes.
-        assert result['applicant_id'] == "test_app_001"
-        assert result['parse_status'] == "accepted"
-        assert personal['email'] == 'raj.kumar@example.com'
-        assert any(s['name'].lower() == 'python' for s in skills)
+        assert result["applicant_id"] == "test_app_001"
+        assert result["parse_status"] == "accepted"
+        assert personal["email"] == "raj.kumar@example.com"
+        assert any(s["name"].lower() == "python" for s in skills)
         assert {
-            'personal', 'summary', 'education', 'experience', 'skills',
-            'projects', 'certifications', 'awards', 'languages_spoken',
-            'publications', 'jee_rank',
-        } <= set(result['normalized'])
+            "personal",
+            "summary",
+            "education",
+            "experience",
+            "skills",
+            "projects",
+            "certifications",
+            "awards",
+            "languages_spoken",
+            "publications",
+            "jee_rank",
+        } <= set(result["normalized"])
 
         print("[OK] Resume 1 parsed successfully")
-    
+
     # Test with sample resume 2
     print("\nParsing sample_resume_2.txt...")
     resume2_path = test_dir / "sample_resume_2.txt"
-    
+
     with tempfile.TemporaryDirectory() as tmpdir:
         dest = Path(tmpdir) / "resume.txt"
         shutil.copy(resume2_path, dest)
-        
+
         result = parser.run_parse(tmpdir, "test_app_002")
-        
-        print(f"\nParse Result for Resume 2:")
+
+        print("\nParse Result for Resume 2:")
         print(f"  Applicant ID: {result['applicant_id']}")
         print(f"  Needs Review: {result['needs_review']}")
-        personal2 = result['normalized'].get('personal_info') or result['normalized'].get('personal') or {}
+        personal2 = (
+            result["normalized"].get("personal_info") or result["normalized"].get("personal") or {}
+        )
         print(f"  Email: {personal2.get('email')}")
         print(f"  Skills found: {len(result['normalized'].get('skills', []))}")
 
-        assert result['applicant_id'] == "test_app_002"
-        assert result['parse_status'] == "accepted"
-        assert personal2['email'] == 'priya.sharma@gmail.com'
-        assert any(
-            s['name'].lower() == 'javascript'
-            for s in result['normalized']['skills']
-        )
+        assert result["applicant_id"] == "test_app_002"
+        assert result["parse_status"] == "accepted"
+        assert personal2["email"] == "priya.sharma@gmail.com"
+        assert any(s["name"].lower() == "javascript" for s in result["normalized"]["skills"])
         assert {
-            'personal', 'summary', 'education', 'experience', 'skills',
-            'projects', 'certifications', 'awards', 'languages_spoken',
-            'publications', 'jee_rank',
-        } <= set(result['normalized'])
+            "personal",
+            "summary",
+            "education",
+            "experience",
+            "skills",
+            "projects",
+            "certifications",
+            "awards",
+            "languages_spoken",
+            "publications",
+            "jee_rank",
+        } <= set(result["normalized"])
 
         print("[OK] Resume 2 parsed successfully")
 
@@ -187,57 +201,20 @@ def test_full_resume_parse():
 def test_student_details_integration():
     """Test that student details (JEE rank, location, preferences) are handled."""
     print("\n=== Test 6: Student Details Integration ===")
-    
+
     # Simulate what upload endpoint would provide
-    student_details = {
-        "jee_rank": 2487,
-        "location": "Bangalore",
-        "preferences": "CS, AI/ML"
-    }
-    
+    student_details = {"jee_rank": 2487, "location": "Bangalore", "preferences": "CS, AI/ML"}
+
     print(f"Student details: {json.dumps(student_details, indent=2)}")
-    
+
     # These would be stored in metadata.json by upload endpoint
     # Parse service should handle JEE rank from OCR or metadata
-    
+
     validator = SimpleNumericValidator()
     jee_parsed = validator.parse_numeric("2487")
     assert jee_parsed == 2487
-    
+
     print("[OK] Student details can be integrated correctly")
-
-
-if __name__ == "__main__":
-    print("=" * 60)
-    print("Running Resume Parsing Tests")
-    print("=" * 60)
-    
-    try:
-        test_text_extraction()
-        test_numeric_extraction()
-        test_cgpa_normalization()
-        test_skill_mapping()
-        test_full_resume_parse()
-        test_student_details_integration()
-        test_truncate_for_llm()
-        test_file_type_router_upgrades()
-        test_rule_parser_golden_bars()
-        test_rule_parser_sections_split()
-        test_rule_parser_shared_entry_parser()
-        test_rule_parser_ingest_and_numeric()
-        
-        print("\n" + "=" * 60)
-        print("[OK] ALL TESTS PASSED")
-        print("=" * 60)
-        
-    except AssertionError as e:
-        print(f"\n[FAIL] TEST FAILED: {e}")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n[ERROR] ERROR: {e}")
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
 
 
 def test_truncate_for_llm():
@@ -282,6 +259,7 @@ def test_file_type_router_upgrades():
     """Test deterministic re-routing: scanned PDFs and images use local OCR, never Vision/LLM."""
     print("\n=== Test 8: FileTypeRouter Deterministic OCR Routing ===")
     from unittest.mock import MagicMock, patch
+
     from app.resume.file_type_router import FileTypeRouter, ResumeType
     from app.resume.ingest import IngestResult, PageIngest
 
@@ -289,16 +267,18 @@ def test_file_type_router_upgrades():
 
     # 1. Scanned PDF (thin text) → offline OCR leg, no Vision calls
     fake = IngestResult(
-        raw_text="", resume_type=ResumeType.SCANNED,
-        pages=[PageIngest(page_no=1, text="", chars=0, scanned=True,
-                          has_images=False, table_count=0)],
+        raw_text="",
+        resume_type=ResumeType.SCANNED,
+        pages=[
+            PageIngest(page_no=1, text="", chars=0, scanned=True, has_images=False, table_count=0)
+        ],
         flags=["all_pages_scanned"],
     )
-    with patch("app.resume.ingest.ingest_resume", return_value=fake), \
-         patch("app.resume.preprocess_ocr.ocr_scanned_pages") as mock_ocr:
-
-        mock_ocr.return_value = MagicMock(
-            pages={1: MagicMock(text="Extracted via local OCR")})
+    with (
+        patch("app.resume.ingest.ingest_resume", return_value=fake),
+        patch("app.resume.preprocess_ocr.ocr_scanned_pages") as mock_ocr,
+    ):
+        mock_ocr.return_value = MagicMock(pages={1: MagicMock(text="Extracted via local OCR")})
 
         text, rtype = router.extract("dummy_resume.pdf")
 
@@ -322,18 +302,20 @@ def test_gcs_storage_backend():
     """Test GCSFileStorage factory instantiation and backend behavior."""
     print("\n=== Test 9: GCS Storage Backend ===")
     from unittest.mock import MagicMock, patch
+
     from app.config import settings
 
-    with patch.object(settings, "STORAGE_BACKEND", "gcs"), \
-         patch("google.cloud.storage.Client") as mock_gcs_client:
-        
+    with (
+        patch.object(settings, "STORAGE_BACKEND", "gcs"),
+        patch("google.cloud.storage.Client") as mock_gcs_client,
+    ):
         mock_bucket = MagicMock()
         mock_gcs_client.return_value.bucket.return_value = mock_bucket
 
-        from app.core.storage import get_storage_client, GCSFileStorage
-        
         # Reset singleton for testing
         import app.core.storage as storage_module
+        from app.core.storage import GCSFileStorage, get_storage_client
+
         storage_module._storage_client = None
 
         client = get_storage_client()
@@ -348,10 +330,13 @@ def test_gcs_storage_backend():
 
 # ── Rule-based parser coverage (deterministic, no LLMs) ──
 
+
 def _skill(name, confidence=1.0, match_type="exact"):
     return {
-        "name": name, "canonical_id": None,
-        "match_confidence": confidence, "match_type": match_type,
+        "name": name,
+        "canonical_id": None,
+        "match_confidence": confidence,
+        "match_type": match_type,
     }
 
 
@@ -364,15 +349,20 @@ def test_rule_parser_golden_bars():
     print("\n=== Test 10: Rule Parser Golden Bars ===")
     import shutil
     import tempfile
+
     from app.resume.rule_parser import RuleBasedParserService
 
     expectations = {
         "sample_resume_1.txt": {
             "normalized": {
                 "personal": {
-                    "name": "Raj Kumar", "email": "raj.kumar@example.com",
-                    "phone": "+91-9876543210", "location": "Bangalore, Karnataka",
-                    "linkedin_url": None, "github_url": None, "portfolio_url": None,
+                    "name": "Raj Kumar",
+                    "email": "raj.kumar@example.com",
+                    "phone": "+91-9876543210",
+                    "location": "Bangalore, Karnataka",
+                    "linkedin_url": None,
+                    "github_url": None,
+                    "portfolio_url": None,
                 },
                 "summary": "",
                 "education": [
@@ -380,16 +370,22 @@ def test_rule_parser_golden_bars():
                         "institution": "Indian Institute of Technology, Delhi",
                         "degree": "B.Tech in Computer Science Engineering",
                         "field": "Computer Science Engineering",
-                        "start_year": "2019", "end_year": "2023",
-                        "grade": 8.75, "grade_scale": 10.0, "grade_type": "cgpa",
+                        "start_year": "2019",
+                        "end_year": "2023",
+                        "grade": 8.75,
+                        "grade_scale": 10.0,
+                        "grade_type": "cgpa",
                         "board_university": "Indian Institute of Technology, Delhi",
                         "coursework": [],
                     },
                     {
                         "institution": "Central Board of Secondary Education",
-                        "degree": "Class XII", "field": None,
-                        "start_year": None, "end_year": "2019",
-                        "grade": 9.25, "grade_scale": 100.0,
+                        "degree": "Class XII",
+                        "field": None,
+                        "start_year": None,
+                        "end_year": "2019",
+                        "grade": 9.25,
+                        "grade_scale": 100.0,
                         "grade_type": "percentage",
                         "board_university": "Central Board of Secondary Education",
                         "coursework": [],
@@ -397,9 +393,13 @@ def test_rule_parser_golden_bars():
                 ],
                 "experience": [],
                 "skills": [
-                    _skill("python"), _skill("java"), _skill("machine learning"),
-                    _skill("data analysis"), _skill("deep learning"),
-                    _skill("sql"), _skill("react"),
+                    _skill("python"),
+                    _skill("java"),
+                    _skill("machine learning"),
+                    _skill("data analysis"),
+                    _skill("deep learning"),
+                    _skill("sql"),
+                    _skill("react"),
                 ],
                 "projects": [
                     {
@@ -409,7 +409,10 @@ def test_rule_parser_golden_bars():
                             "using Python and TensorFlow Achieved 87% accuracy on test dataset"
                         ),
                         "tech_stack": ["python", "tensorflow"],
-                        "url": None, "role": None, "start_date": None, "end_date": None,
+                        "url": None,
+                        "role": None,
+                        "start_date": None,
+                        "end_date": None,
                     },
                     {
                         "name": "Stock Price Predictor",
@@ -418,25 +421,38 @@ def test_rule_parser_golden_bars():
                             "Technologies: Python, Keras, Pandas"
                         ),
                         "tech_stack": ["pandas", "python"],
-                        "url": None, "role": None, "start_date": None, "end_date": None,
+                        "url": None,
+                        "role": None,
+                        "start_date": None,
+                        "end_date": None,
                     },
                 ],
                 "certifications": [],
-                "awards": [{
-                    "title": "Won 1st prize in National Hackathon 2022",
-                    "issuer": None, "year": "2022",
-                }],
+                "awards": [
+                    {
+                        "title": "Won 1st prize in National Hackathon 2022",
+                        "issuer": None,
+                        "year": "2022",
+                    }
+                ],
                 "languages_spoken": [],
-                "publications": [{
-                    "title": "Published research paper in ICML 2023",
-                    "venue": None, "year": "2023",
-                }],
+                "publications": [
+                    {
+                        "title": "Published research paper in ICML 2023",
+                        "venue": None,
+                        "year": "2023",
+                    }
+                ],
                 "volunteer": [],
                 "jee_rank": "2487",
             },
             "per_section_confidence": {
-                "contact": 1.0, "education": 0.9, "experience": 0.8,
-                "skills": 0.875, "projects": 1.0, "extras": 0.85,
+                "contact": 1.0,
+                "education": 0.9,
+                "experience": 0.8,
+                "skills": 0.875,
+                "projects": 1.0,
+                "extras": 0.85,
                 "overall": 0.8825,
             },
             "overall_confidence": 0.8825,
@@ -444,64 +460,99 @@ def test_rule_parser_golden_bars():
         "sample_resume_2.txt": {
             "normalized": {
                 "personal": {
-                    "name": "Priya Sharma", "email": "priya.sharma@gmail.com",
-                    "phone": "+91-8765432109", "location": "Mumbai, Maharashtra",
-                    "linkedin_url": None, "github_url": None, "portfolio_url": None,
+                    "name": "Priya Sharma",
+                    "email": "priya.sharma@gmail.com",
+                    "phone": "+91-8765432109",
+                    "location": "Mumbai, Maharashtra",
+                    "linkedin_url": None,
+                    "github_url": None,
+                    "portfolio_url": None,
                 },
-                "summary": (
-                    "Computer Science graduate seeking placement in top tech companies"
-                ),
+                "summary": ("Computer Science graduate seeking placement in top tech companies"),
                 "education": [
                     {
                         "institution": "University of Mumbai",
                         "degree": "B.E. in Information Technology",
                         "field": "Information Technology",
-                        "start_year": "2020", "end_year": "2024",
-                        "grade": 9.12, "grade_scale": 10.0, "grade_type": "cgpa",
-                        "board_university": "University of Mumbai", "coursework": [],
+                        "start_year": "2020",
+                        "end_year": "2024",
+                        "grade": 9.12,
+                        "grade_scale": 10.0,
+                        "grade_type": "cgpa",
+                        "board_university": "University of Mumbai",
+                        "coursework": [],
                     },
                     {
-                        "institution": "Maharashtra State Board", "degree": "HSC",
-                        "field": None, "start_year": None, "end_year": "2020",
-                        "grade": 8.8, "grade_scale": 100.0,
+                        "institution": "Maharashtra State Board",
+                        "degree": "HSC",
+                        "field": None,
+                        "start_year": None,
+                        "end_year": "2020",
+                        "grade": 8.8,
+                        "grade_scale": 100.0,
                         "grade_type": "percentage",
-                        "board_university": "Maharashtra State Board", "coursework": [],
+                        "board_university": "Maharashtra State Board",
+                        "coursework": [],
                     },
                 ],
-                "experience": [{
-                    "company": "TCS", "title": "Software Development Intern",
-                    "employment_type": "internship", "start_date": None,
-                    "end_date": "2023", "location": None,
-                    "responsibilities": [
-                        "Worked on microservices architecture",
-                        "Used Spring Boot and MySQL",
-                    ],
-                }],
+                "experience": [
+                    {
+                        "company": "TCS",
+                        "title": "Software Development Intern",
+                        "employment_type": "internship",
+                        "start_date": None,
+                        "end_date": "2023",
+                        "location": None,
+                        "responsibilities": [
+                            "Worked on microservices architecture",
+                            "Used Spring Boot and MySQL",
+                        ],
+                    }
+                ],
                 "skills": [
-                    _skill("python"), _skill("c++"), _skill("javascript"),
-                    _skill("html"), _skill("css"), _skill("node.js"),
-                    _skill("sql", 0.95, "substring"), _skill("mongodb"),
-                    _skill("git"), _skill("docker"),
+                    _skill("python"),
+                    _skill("c++"),
+                    _skill("javascript"),
+                    _skill("html"),
+                    _skill("css"),
+                    _skill("node.js"),
+                    _skill("sql", 0.95, "substring"),
+                    _skill("mongodb"),
+                    _skill("git"),
+                    _skill("docker"),
                 ],
                 "projects": [],
                 "certifications": [
                     {
-                        "name": "AWS Certified Cloud Practitioner", "issuer": None,
-                        "issue_date": None, "expiry_date": None,
-                        "credential_id": None, "url": None,
+                        "name": "AWS Certified Cloud Practitioner",
+                        "issuer": None,
+                        "issue_date": None,
+                        "expiry_date": None,
+                        "credential_id": None,
+                        "url": None,
                     },
                     {
                         "name": "Google Data Analytics Professional Certificate",
-                        "issuer": None, "issue_date": None, "expiry_date": None,
-                        "credential_id": None, "url": None,
+                        "issuer": None,
+                        "issue_date": None,
+                        "expiry_date": None,
+                        "credential_id": None,
+                        "url": None,
                     },
                 ],
-                "awards": [], "languages_spoken": [], "publications": [],
-                "volunteer": [], "jee_rank": "5432",
+                "awards": [],
+                "languages_spoken": [],
+                "publications": [],
+                "volunteer": [],
+                "jee_rank": "5432",
             },
             "per_section_confidence": {
-                "contact": 1.0, "education": 0.9, "experience": 0.8,
-                "skills": 1.0, "projects": 0.8, "extras": 0.85,
+                "contact": 1.0,
+                "education": 0.9,
+                "experience": 0.8,
+                "skills": 1.0,
+                "projects": 0.8,
+                "extras": 0.85,
                 "overall": 0.8975,
             },
             "overall_confidence": 0.8975,
@@ -542,8 +593,7 @@ def test_rule_parser_sections_split():
 
     text2 = (test_dir / "sample_resume_2.txt").read_text(encoding="utf-8")
     secs2 = split_sections(text2)
-    for section in ("contact", "education", "experience", "skills",
-                    "certifications", "extras"):
+    for section in ("contact", "education", "experience", "skills", "certifications", "extras"):
         assert secs2[section].strip(), f"sample2 section '{section}' empty"
     assert not secs2["projects"].strip()
     assert "TCS" in secs2["experience"]
@@ -558,8 +608,7 @@ def test_rule_parser_shared_entry_parser():
     from app.resume.segmenter import split_sections
 
     test_dir = Path(__file__).parent
-    secs = split_sections(
-        (test_dir / "sample_resume_2.txt").read_text(encoding="utf-8"))
+    secs = split_sections((test_dir / "sample_resume_2.txt").read_text(encoding="utf-8"))
 
     edu = E.extract_education(secs["education"])["education"]
     assert len(edu) == 2
@@ -573,8 +622,7 @@ def test_rule_parser_shared_entry_parser():
     assert exp[0]["employment_type"] == "internship"
     assert len(exp[0]["responsibilities"]) == 2
 
-    secs1 = split_sections(
-        (test_dir / "sample_resume_1.txt").read_text(encoding="utf-8"))
+    secs1 = split_sections((test_dir / "sample_resume_1.txt").read_text(encoding="utf-8"))
     proj = E.extract_projects(secs1["projects"])["projects"]
     assert len(proj) == 2
     assert proj[0]["name"] == "ML-Based Recommendation System"
@@ -593,14 +641,16 @@ def test_extract_summary_and_extras_emit_the_summary_key():
     )
     assert extract_summary(text) == "Senior engineer with a decade of platform work"
     assert extract_extras("", "")["summary"] == ""
-    assert extract_extras("", "", "Senior engineer with a decade of platform work")[
-        "summary"
-    ] == "Senior engineer with a decade of platform work"
+    assert (
+        extract_extras("", "", "Senior engineer with a decade of platform work")["summary"]
+        == "Senior engineer with a decade of platform work"
+    )
     # The segmenter still folds PROFILE into its extras bucket: direct callers
     # get the prose too, rather than silently losing the section.
-    assert extract_extras("", "Senior engineer with a decade of platform work")[
-        "summary"
-    ] == "Senior engineer with a decade of platform work"
+    assert (
+        extract_extras("", "Senior engineer with a decade of platform work")["summary"]
+        == "Senior engineer with a decade of platform work"
+    )
 
 
 def test_rule_parser_writes_summary_into_normalized(tmp_path):
@@ -613,9 +663,7 @@ def test_rule_parser_writes_summary_into_normalized(tmp_path):
         encoding="utf-8",
     )
     result = RuleBasedParserService().run_parse(str(tmp_path), "app_summary")
-    assert result["normalized"]["summary"] == (
-        "Senior engineer focused on reliable systems"
-    )
+    assert result["normalized"]["summary"] == ("Senior engineer focused on reliable systems")
 
 
 def test_ingest_refuses_docx_declarations_before_parsing(tmp_path):
@@ -646,9 +694,9 @@ def test_ingest_refuses_docx_declarations_before_parsing(tmp_path):
 def test_rule_parser_ingest_and_numeric():
     """Ingest detection signals + extended numeric snippets on real files."""
     print("\n=== Test 13: Ingest Signals and Numeric Snippets ===")
+    from app.resume.extractors import extract_numeric_snippets_ext
     from app.resume.file_type_router import ResumeType
     from app.resume.ingest import ingest_resume
-    from app.resume.extractors import extract_numeric_snippets_ext
 
     test_dir = Path(__file__).parent
     ingested = ingest_resume(str(test_dir / "sample_resume_1.txt"))
@@ -668,3 +716,36 @@ def test_rule_parser_ingest_and_numeric():
 
     print("[OK] Ingest signals and numeric snippets work")
 
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("Running Resume Parsing Tests")
+    print("=" * 60)
+
+    try:
+        test_text_extraction()
+        test_numeric_extraction()
+        test_cgpa_normalization()
+        test_skill_mapping()
+        test_full_resume_parse()
+        test_student_details_integration()
+        test_truncate_for_llm()
+        test_file_type_router_upgrades()
+        test_rule_parser_golden_bars()
+        test_rule_parser_sections_split()
+        test_rule_parser_shared_entry_parser()
+        test_rule_parser_ingest_and_numeric()
+
+        print("\n" + "=" * 60)
+        print("[OK] ALL TESTS PASSED")
+        print("=" * 60)
+
+    except AssertionError as e:
+        print(f"\n[FAIL] TEST FAILED: {e}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"\n[ERROR] ERROR: {e}")
+        import traceback
+
+        traceback.print_exc()
+        sys.exit(1)

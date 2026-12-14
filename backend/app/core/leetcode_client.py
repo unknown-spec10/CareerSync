@@ -10,6 +10,7 @@ Everything tunable comes from :mod:`app.config` (endpoint, timeout, user agent).
 credential is read, stored or logged: failures report only a status code, an exception
 type and the page number, never a URL, request body or response body.
 """
+
 from __future__ import annotations
 
 import logging
@@ -35,9 +36,16 @@ _QUERY_TEMPLATE = (
     "topicTags {{ name slug }} }} }} }}"
 )
 
-_KNOWN_DIFFICULTIES = frozenset({
-    "EASY", "MEDIUM", "HARD", "Easy", "Medium", "Hard",
-})
+_KNOWN_DIFFICULTIES = frozenset(
+    {
+        "EASY",
+        "MEDIUM",
+        "HARD",
+        "Easy",
+        "Medium",
+        "Hard",
+    }
+)
 
 
 class LeetCodeClientError(RuntimeError):
@@ -55,8 +63,12 @@ class LeetCodePageLimitExceeded(LeetCodeClientError):
 def _query_for(skip: int, limit: int) -> str:
     """Build the probed query with validated integer arguments."""
     if (
-        isinstance(skip, bool) or not isinstance(skip, int) or skip < 0
-        or isinstance(limit, bool) or not isinstance(limit, int) or not 0 < limit <= 100
+        isinstance(skip, bool)
+        or not isinstance(skip, int)
+        or skip < 0
+        or isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 0 < limit <= 100
     ):
         raise ValueError(f"invalid pagination arguments: skip={skip!r}, limit={limit!r}")
     return _QUERY_TEMPLATE.format(limit=limit, skip=skip)
@@ -97,9 +109,7 @@ def _request_page(
 
     data = payload.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("problemsetQuestionListV2"), dict):
-        raise LeetCodeResponseError(
-            f"LeetCode page {page} has no problemsetQuestionListV2 object"
-        )
+        raise LeetCodeResponseError(f"LeetCode page {page} has no problemsetQuestionListV2 object")
     return data["problemsetQuestionListV2"]
 
 
@@ -128,9 +138,7 @@ def _validate_question(raw: Any, page: int) -> Dict[str, Any]:
     if raw_tags is None:
         raw_tags = []
     if not isinstance(raw_tags, list):
-        raise LeetCodeResponseError(
-            f"LeetCode page {page} contains non-list topicTags for {slug}"
-        )
+        raise LeetCodeResponseError(f"LeetCode page {page} contains non-list topicTags for {slug}")
     tags: List[Dict[str, str]] = []
     for tag in raw_tags:
         if not isinstance(tag, dict):
@@ -199,16 +207,18 @@ def fetch_problem_list(
                 time.sleep(delay)
 
             envelope = _request_page(
-                session, endpoint, _query_for(skip, page_size), effective_timeout,
-                headers, page,
+                session,
+                endpoint,
+                _query_for(skip, page_size),
+                effective_timeout,
+                headers,
+                page,
             )
 
             if total is None:
                 total = envelope.get("totalLength")
                 if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-                    raise LeetCodeResponseError(
-                        f"LeetCode page {page} has an invalid totalLength"
-                    )
+                    raise LeetCodeResponseError(f"LeetCode page {page} has an invalid totalLength")
             has_more = envelope.get("hasMore")
             if not isinstance(has_more, bool):
                 raise LeetCodeResponseError(f"LeetCode page {page} has a non-boolean hasMore")
@@ -227,14 +237,14 @@ def fetch_problem_list(
 
             logger.info(
                 "LeetCode catalog page %d: %d question(s), %d collected so far",
-                page, len(questions), len(problems),
+                page,
+                len(questions),
+                len(problems),
             )
             if not has_more or len(problems) >= total:
                 return problems
             if added == 0:
-                raise LeetCodeResponseError(
-                    f"LeetCode page {page} did not advance the cursor"
-                )
+                raise LeetCodeResponseError(f"LeetCode page {page} did not advance the cursor")
             skip += len(questions)
 
         raise LeetCodePageLimitExceeded(

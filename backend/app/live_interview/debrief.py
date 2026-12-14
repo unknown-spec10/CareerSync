@@ -9,6 +9,7 @@ status transitions; this module owns producing one validated payload:
     -> DebriefPayload -> check_hard_facts -> one silent corrective retry
     on schema/fact issues (Cadence semantics, capped at 2 provider calls).
 """
+
 import logging
 import time
 from typing import Any, Dict
@@ -77,10 +78,7 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
         raise DebriefGradeError(f"problem '{session.problem_id}' not found")
     notepad = Notepad(**(session.notepad or {}))
     transcript = (
-        db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
-        .order_by(LiveTurn.id)
-        .all()
+        db.query(LiveTurn).filter(LiveTurn.session_id == session.id).order_by(LiveTurn.id).all()
     )
     enabled = execution_enabled()
     mode = session.mode or problem.mode or "coding"
@@ -143,9 +141,7 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
         if attempt == 0:
             time.sleep(1)
             continue
-        logger.warning(
-            "live debrief hard-fact warnings accepted for %s: %s", session.id, issues
-        )
+        logger.warning("live debrief hard-fact warnings accepted for %s: %s", session.id, issues)
         return payload_obj
 
     raise DebriefGradeError((errors[-1] if errors else "unknown error")[:500])

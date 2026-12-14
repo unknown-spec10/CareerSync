@@ -8,9 +8,9 @@ stops the provider-producer thread. A follow-up turn after a barge-in
 therefore never stalls behind an abandoned stream beyond the bounded
 producer-stop wait.
 """
+
 import logging
 import re
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -131,7 +131,9 @@ def interviewer_turn(
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
     if session.status != "active":
-        raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
     problem = db.get(LiveProblem, session.problem_id)
     assert problem is not None
     # Pacing after ownership/state (rejected requests spend no allowance).
@@ -146,7 +148,9 @@ def interviewer_turn(
     handle, lock = turn_locks.acquire_handle(sid)
     lock.acquire()
     try:
-        notepad, remaining, phase_ended, directive, messages = _prepare_turn(db, session, problem, body)
+        notepad, remaining, phase_ended, directive, messages = _prepare_turn(
+            db, session, problem, body
+        )
     except BaseException:
         lock.release()
         raise
@@ -156,7 +160,11 @@ def interviewer_turn(
         try:
             yield sse_event(
                 "state_sync",
-                {"phase": str(notepad.phase), "remaining_sec": remaining, "interviewer_state": "thinking"},
+                {
+                    "phase": str(notepad.phase),
+                    "remaining_sec": remaining,
+                    "interviewer_state": "thinking",
+                },
             )
             chunks: list[str] = []
             pending = ""
@@ -174,9 +182,9 @@ def interviewer_turn(
                     chunks.append(delta)
                     yield sse_event("token", {"delta": delta})
                     pending += delta
-                    while (m := re.search(r"[.!?]+(?:\s|$)", pending)):
+                    while m := re.search(r"[.!?]+(?:\s|$)", pending):
                         sentence = pending[: m.end()].strip()
-                        pending = pending[m.end():]
+                        pending = pending[m.end() :]
                         if sentence:
                             yield sse_event("sentence", {"text": sentence})
             except Exception as exc:
@@ -185,7 +193,7 @@ def interviewer_turn(
                 yield sse_event("error", {"message": "Connection hiccup — try saying that again."})
                 return
 
-            if (pending_tail := pending.strip()):
+            if pending_tail := pending.strip():
                 yield sse_event("sentence", {"text": pending_tail})
 
             text = "".join(chunks)
@@ -205,7 +213,9 @@ def interviewer_turn(
         finally:
             lock.release()
 
-    return StreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)
+    return StreamingResponse(
+        wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS
+    )
 
 
 @router.post("/copilot")
@@ -224,7 +234,9 @@ def copilot(
             detail="The AI assistant is not available in discussion mode.",
         )
     if session.status != "active":
-        raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
     problem = db.get(LiveProblem, session.problem_id)
     assert problem is not None
     check_live_copilot_limits(db, session.id)
@@ -269,4 +281,6 @@ def copilot(
             )
         yield sse_event("complete", {"chars": len(text)})
 
-    return StreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)
+    return StreamingResponse(
+        wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS
+    )

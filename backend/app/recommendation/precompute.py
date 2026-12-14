@@ -7,6 +7,7 @@ the stored vectors through the same Embedder cache, so steady-state requests
 are cache hits with zero network calls. Every helper is best-effort and
 never raises — the pipeline degrades to TF-IDF fallback on any failure.
 """
+
 import logging
 from typing import Dict
 

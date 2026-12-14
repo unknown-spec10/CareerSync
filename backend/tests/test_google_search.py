@@ -21,16 +21,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 # Ensure package is importable when running from tests/ directory
-_repo_root = pathlib.Path(__file__).resolve().parents[1]
-if str(_repo_root) not in sys.path:
-    sys.path.insert(0, str(_repo_root))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.tasks.skill_taxonomy import SkillTaxonomyBuilder
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helper
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 def _has_google_credentials() -> bool:
     builder = SkillTaxonomyBuilder()
@@ -40,6 +38,7 @@ def _has_google_credentials() -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 # Tests
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.integration
 def test_google_search_credentials():
@@ -102,16 +101,25 @@ def test_append_new_skills_no_api():
 
         # Pre-populate with one existing skill so we can verify de-dup
         pathlib.Path(mapping_path).write_text(json.dumps({"python": "skill_001"}))
-        pathlib.Path(metadata_path).write_text(json.dumps({
-            "python": {"skill_id": "skill_001", "display_name": "Python",
-                       "relevance_score": 50.0, "category": "programming",
-                       "related_skills": [], "market_demand": "high"},
-        }))
+        pathlib.Path(metadata_path).write_text(
+            json.dumps(
+                {
+                    "python": {
+                        "skill_id": "skill_001",
+                        "display_name": "Python",
+                        "relevance_score": 50.0,
+                        "category": "programming",
+                        "related_skills": [],
+                        "market_demand": "high",
+                    },
+                }
+            )
+        )
 
         # Use a builder with no API key (search will return zero-score fallback)
         with patch.object(SkillTaxonomyBuilder, "__init__", lambda self: None):
             builder = SkillTaxonomyBuilder()
-            builder.api_key = None          # no Google key
+            builder.api_key = None  # no Google key
             builder.search_engine_id = None
             builder.cache = {}
             builder.base_url = "https://www.googleapis.com/customsearch/v1"
@@ -128,12 +136,18 @@ def test_append_new_skills_no_api():
         meta = json.loads(pathlib.Path(metadata_path).read_text())
 
         assert "quantumentangledframework" in mapping
-        assert any("holol" in k for k in mapping), "HoloLens SDK must be in mapping (normalised key)"
+        assert any("holol" in k for k in mapping), (
+            "HoloLens SDK must be in mapping (normalised key)"
+        )
 
         for key in added:
             assert key in meta
             assert meta[key]["market_demand"] in (
-                "very_high", "high", "medium", "low", "very_low"
+                "very_high",
+                "high",
+                "medium",
+                "low",
+                "very_low",
             ), "market_demand must be a valid level string"
 
 
@@ -142,8 +156,8 @@ def test_taxonomy_expander_bridge(monkeypatch):
     Unit test: expand_unrecognized_skills() must call SkillTaxonomyBuilder.append_new_skills
     and _sync_new_skills_to_db with the returned skills.
     """
-    from app.background_tasks import expand_unrecognized_skills
     import app.background_tasks as bg_tasks
+    from app.background_tasks import expand_unrecognized_skills
 
     fake_added = {
         "rust": {
@@ -164,8 +178,7 @@ def test_taxonomy_expander_bridge(monkeypatch):
     # SkillTaxonomyBuilder is imported lazily inside expand_unrecognized_skills(),
     # so patch at its definition module (where 'from ... import' binds from).
     with (
-        patch("app.tasks.skill_taxonomy.SkillTaxonomyBuilder",
-              return_value=mock_builder),
+        patch("app.tasks.skill_taxonomy.SkillTaxonomyBuilder", return_value=mock_builder),
         patch.object(bg_tasks, "_sync_new_skills_to_db", return_value=1) as mock_sync,
     ):
         expand_unrecognized_skills(["Rust"])
@@ -181,6 +194,7 @@ def test_taxonomy_expander_bridge(monkeypatch):
 if __name__ == "__main__":
     # Diagnostic runner when executed directly (not via pytest)
     import logging
+
     logging.basicConfig(level=logging.INFO)
 
     print("=" * 60)
@@ -195,8 +209,10 @@ if __name__ == "__main__":
         print(f"\nAPI Key (prefix): {str(builder.api_key)[:20]}...")
         for skill in ["Python", "React", "Kubernetes"]:
             r = builder.search_skill_relevance(skill)
-            print(f"  {skill}: score={r['relevance_score']}, category={r['category']}, "
-                  f"demand={builder._score_to_demand(r['relevance_score'])}")
+            print(
+                f"  {skill}: score={r['relevance_score']}, category={r['category']}, "
+                f"demand={builder._score_to_demand(r['relevance_score'])}"
+            )
     else:
         print("\nNo API credentials — Google Search disabled.")
         print("Set GOOGLE_API_KEY and GOOGLE_SEARCH_ENGINE_ID in .env to enable.")

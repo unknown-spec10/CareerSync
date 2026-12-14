@@ -20,6 +20,7 @@ embeddings weighted by the attention mask, 256-token truncation, then L2
 normalization — the same ``Pooling`` + ``Normalize`` stages the tensor build
 applied, so vectors are identical within fp32 noise.
 """
+
 from __future__ import annotations
 
 import logging
@@ -65,9 +66,7 @@ class MiniLMEncoder:
     """Sentence encoder over the pre-exported MiniLM ONNX graph."""
 
     def __init__(self, model_path: Path, tokenizer_path: Path) -> None:
-        session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"]
-        )
+        session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
         output_dim = session.get_outputs()[0].shape[-1]
         if output_dim != EMBEDDING_DIM:
             raise EmbeddingModelUnavailable(

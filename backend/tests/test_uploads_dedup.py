@@ -12,6 +12,7 @@ The fix has three parts, all covered here:
   creates (there is no migration chain, so existing databases need the shim);
 * the router's lookup is scoped to the caller's own applicant.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -48,9 +49,13 @@ def _applicant(session, suffix: str) -> Applicant:
 
 
 def _upload(session, applicant: Applicant, file_hash: str = SAME_BYTES_HASH) -> Upload:
-    upload = Upload(applicant_id=applicant.id, file_name="cv.pdf",
-                    file_type="resume", storage_path="resumes/x/cv.pdf",
-                    file_hash=file_hash)
+    upload = Upload(
+        applicant_id=applicant.id,
+        file_name="cv.pdf",
+        file_type="resume",
+        storage_path="resumes/x/cv.pdf",
+        file_hash=file_hash,
+    )
     session.add(upload)
     session.commit()
     return upload
@@ -73,8 +78,15 @@ def test_same_applicant_cannot_store_the_same_bytes_twice(scratch_db):
     alice = _applicant(session, "alice")
     _upload(session, alice)
 
-    session.add(Upload(applicant_id=alice.id, file_name="cv-copy.pdf", file_type="resume",
-                       storage_path="resumes/x/cv-copy.pdf", file_hash=SAME_BYTES_HASH))
+    session.add(
+        Upload(
+            applicant_id=alice.id,
+            file_name="cv-copy.pdf",
+            file_type="resume",
+            storage_path="resumes/x/cv-copy.pdf",
+            file_hash=SAME_BYTES_HASH,
+        )
+    )
     with pytest.raises(IntegrityError):
         session.commit()
     session.rollback()
@@ -93,13 +105,20 @@ def test_upload_lookup_by_applicant_uses_the_composite_index(scratch_db):
     alice = _applicant(session, "alice")
     _upload(session, alice)
 
-    found = (session.query(Upload)
-             .filter(Upload.applicant_id == alice.id, Upload.file_hash == SAME_BYTES_HASH)
-             .first())
+    found = (
+        session.query(Upload)
+        .filter(Upload.applicant_id == alice.id, Upload.file_hash == SAME_BYTES_HASH)
+        .first()
+    )
     assert found is not None and found.applicant_id == alice.id
 
     from sqlalchemy import text
+
     with engine.connect() as connection:
-        names = [row[0] for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='uploads'"))]
+        names = [
+            row[0]
+            for row in connection.execute(
+                text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='uploads'")
+            )
+        ]
     assert "uq_uploads_applicant_file_hash" in names

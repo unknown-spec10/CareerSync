@@ -1,11 +1,13 @@
+import logging
 import os
 import shutil
-import logging
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Optional
 
-from .interfaces import FileStorage
 from ..config import settings
+from .interfaces import FileStorage
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +59,7 @@ class LocalFileStorage(FileStorage):
         # Handle file upload objects
         if hasattr(fileobj, "seek"):
             fileobj.seek(0)
-        
+
         with open(dest_path, "wb") as f:
             if hasattr(fileobj, "read"):
                 # Handle standard file-like object or Starlette UploadFile
@@ -87,7 +89,6 @@ class LocalFileStorage(FileStorage):
             return None
         return path.read_bytes()
 
-
     def healthcheck(self):
         """Verify the storage path exists and can be written to right now."""
         path = self.base_path
@@ -113,12 +114,12 @@ class LocalFileStorage(FileStorage):
         target_dir = self._get_absolute_path(prefix)
         if not target_dir.exists():
             return []
-        
+
         files = []
         if target_dir.is_file():
             # If the path matches exactly a file
             return [prefix]
-            
+
         for root, _, filenames in os.walk(target_dir):
             for filename in filenames:
                 full_path = Path(root) / filename
@@ -138,22 +139,23 @@ class GCSFileStorage(FileStorage):
                 "google-cloud-storage is required for GCS storage backend. "
                 "Install it using 'pip install google-cloud-storage'."
             )
-        
+
         self.bucket_name = settings.GCS_BUCKET_NAME
         client_kwargs = {}
         if settings.GCS_PROJECT_ID:
             client_kwargs["project"] = settings.GCS_PROJECT_ID
-            
+
         self.gcs_client = gcs.Client(**client_kwargs)
         self.bucket = self.gcs_client.bucket(self.bucket_name)
 
     def upload_file(self, local_path: str, remote_path: str, is_public: bool = False) -> str:
         import mimetypes
+
         blob = self.bucket.blob(remote_path)
         content_type, _ = mimetypes.guess_type(remote_path)
         if content_type:
             blob.content_type = content_type
-            
+
         try:
             blob.upload_from_filename(local_path)
             if is_public:
@@ -167,8 +169,9 @@ class GCSFileStorage(FileStorage):
             raise
 
     def upload_fileobj(self, fileobj, remote_path: str, is_public: bool = False) -> str:
-        import mimetypes
         import io
+        import mimetypes
+
         blob = self.bucket.blob(remote_path)
         content_type, _ = mimetypes.guess_type(remote_path)
         if content_type:
@@ -236,7 +239,6 @@ class GCSFileStorage(FileStorage):
             logger.error("GCS read_bytes failed for %s: %s", remote_path, exc)
             return None
 
-
     def healthcheck(self):
         """Verify the bucket is readable with the current credentials.
 
@@ -290,6 +292,7 @@ class GCSFileStorage(FileStorage):
 
 _storage_client: Optional[FileStorage] = None
 
+
 def get_storage_client() -> FileStorage:
     """Return the configured active storage client (Singleton)."""
     global _storage_client
@@ -304,9 +307,6 @@ def get_storage_client() -> FileStorage:
     return _storage_client
 
 
-from contextlib import contextmanager
-import tempfile
-
 @contextmanager
 def get_local_directory(applicant_id: str):
     """
@@ -317,11 +317,13 @@ def get_local_directory(applicant_id: str):
     storage = get_storage_client()
     base_data_root = Path(settings.FILE_STORAGE_PATH).resolve()
     backend = (settings.STORAGE_BACKEND or "local").lower()
-    
+
     if backend == "gcs":
         with tempfile.TemporaryDirectory() as temp_dir:
             prefix = f"resumes/{applicant_id}/"
-            logger.info(f"Downloading files from {backend.upper()} prefix {prefix} to temporary local directory {temp_dir}")
+            logger.info(
+                f"Downloading files from {backend.upper()} prefix {prefix} to temporary local directory {temp_dir}"
+            )
             try:
                 files = storage.list_files(prefix)
                 for f in files:
@@ -330,7 +332,9 @@ def get_local_directory(applicant_id: str):
                         dest = os.path.join(temp_dir, filename)
                         storage.download_file(f, dest)
             except Exception as e:
-                logger.error(f"Failed to download files from {backend.upper()} for applicant {applicant_id}: {e}")
+                logger.error(
+                    f"Failed to download files from {backend.upper()} for applicant {applicant_id}: {e}"
+                )
             yield temp_dir
     else:
         # Check resumes/app_id path format, then fallback to legacy app_id path format
@@ -342,5 +346,3 @@ def get_local_directory(applicant_id: str):
             yield str(legacy_path)
         else:
             yield str(new_path)
-
-

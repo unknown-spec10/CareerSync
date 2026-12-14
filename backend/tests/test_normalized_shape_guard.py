@@ -20,6 +20,7 @@ standard library only.
 The positive and negative controls keep the scanner honest; the last two tests pin the
 fallbacks the accessors made call sites responsible for.
 """
+
 from __future__ import annotations
 
 import ast
@@ -164,9 +165,9 @@ def test_confidence_scorer_keeps_the_unreadable_section_fallback():
     assert scorer.score_education({"education": []}) == 0.40
     assert scorer.score_education({"education": {"institution": "IIT"}}) == 0.30
     assert scorer.score_experience({"experience": []}, resume_word_count=100) == 0.80
-    assert scorer.score_experience(
-        {"experience": {"company": "Acme"}}, resume_word_count=100
-    ) == 0.30
+    assert (
+        scorer.score_experience({"experience": {"company": "Acme"}}, resume_word_count=100) == 0.30
+    )
 
 
 def test_a_legacy_dict_shaped_section_reads_as_absent_instead_of_raising():

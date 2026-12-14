@@ -17,14 +17,15 @@ Public API (unchanged):
 """
 
 import logging
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Tuple
 
 import pdfplumber  # type: ignore
 
-from .signals import ResumeType, classify_resume_type, clean_resume_text as _clean
+from .signals import ResumeType, classify_resume_type
+from .signals import clean_resume_text as _clean
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,8 @@ def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
             diagnostics["pages_checked"] = len(pages)
 
             total_chars = 0
-            total_ws    = 0
-            has_images  = False
+            total_ws = 0
+            has_images = False
 
             for page in pages:
                 text = page.extract_text() or ""
@@ -59,11 +60,11 @@ def _detect_type(pdf_path: str) -> Tuple[ResumeType, dict]:
                     has_images = True
 
             avg_chars = total_chars / len(pages) if pages else 0
-            ws_ratio  = total_ws / total_chars if total_chars > 0 else 0.0
+            ws_ratio = total_ws / total_chars if total_chars > 0 else 0.0
 
             diagnostics["avg_chars_per_page"] = round(avg_chars, 1)
-            diagnostics["whitespace_ratio"]   = round(ws_ratio, 3)
-            diagnostics["has_images"]          = has_images
+            diagnostics["whitespace_ratio"] = round(ws_ratio, 3)
+            diagnostics["has_images"] = has_images
 
             detected = classify_resume_type(avg_chars, has_images, ws_ratio)
             diagnostics["detected_type"] = detected
@@ -125,12 +126,12 @@ class FileTypeRouter:
 
         ingested = ingest_resume(file_path)
         if ingested.raw_text.strip() and not all(
-                p.scanned for p in ingested.pages if ingested.pages):
+            p.scanned for p in ingested.pages if ingested.pages
+        ):
             return ingested.raw_text, ingested.resume_type
 
         # Thin or fully scanned text → offline OCR leg (no Vision calls).
-        logger.info(f"FileTypeRouter: {path.name} needs OCR "
-                    f"(type={ingested.resume_type.value})")
+        logger.info(f"FileTypeRouter: {path.name} needs OCR (type={ingested.resume_type.value})")
         ocr_text = self._ocr_pdf(file_path, ingested)
         merged = (ingested.raw_text.strip() + "\n\n" + ocr_text.strip()).strip()
         return _clean(merged), ResumeType.SCANNED
@@ -143,8 +144,7 @@ class FileTypeRouter:
         if ingested is not None and ingested.pages:
             scanned = [p.page_no for p in ingested.pages if p.scanned] or None
         result = ocr_scanned_pages(pdf_path, page_nos=scanned)
-        return "\n\n".join(
-            p.text for _, p in sorted(result.pages.items()) if p.text.strip())
+        return "\n\n".join(p.text for _, p in sorted(result.pages.items()) if p.text.strip())
 
     def _ocr_image(self, image_path: str) -> str:
         """Offline OCR for a single image file."""

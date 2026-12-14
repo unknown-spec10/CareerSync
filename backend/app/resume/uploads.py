@@ -174,7 +174,8 @@ def _delete_objects(
 
 
 def _snapshot_objects(
-    storage_client: FileStorage, paths: Iterable[str],
+    storage_client: FileStorage,
+    paths: Iterable[str],
 ) -> Dict[str, Optional[bytes]]:
     """Capture the current bytes at each path before an upload overwrites them.
 
@@ -218,7 +219,8 @@ def _restore_objects(
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not restore prior upload object %s: %s", path, exc)
     _delete_objects(
-        storage_client, [p for p in fallback_paths if p not in handled],
+        storage_client,
+        [p for p in fallback_paths if p not in handled],
     )
 
 
@@ -259,17 +261,22 @@ async def store_upload(
     """
     storage_client = storage.get_storage_client()
     existing_applicant = latest_applicant_for_user(db, user_id)
-    applicant_id = (
-        existing_applicant.applicant_id if existing_applicant else f"app_{uuid4().hex}"
-    )
+    applicant_id = existing_applicant.applicant_id if existing_applicant else f"app_{uuid4().hex}"
 
     files, duplicate = await _store_files(
-        resume=resume, marksheets=marksheets, applicant_id=applicant_id,
-        data_root=data_root, storage_client=storage_client,
-        jee_rank=jee_rank, location=location, preferences=preferences,
+        resume=resume,
+        marksheets=marksheets,
+        applicant_id=applicant_id,
+        data_root=data_root,
+        storage_client=storage_client,
+        jee_rank=jee_rank,
+        location=location,
+        preferences=preferences,
         resolve_duplicate=lambda resume_hash: _resolve_duplicate(
-            db=db, applicant=existing_applicant,
-            applicant_id=applicant_id, resume_hash=resume_hash,
+            db=db,
+            applicant=existing_applicant,
+            applicant_id=applicant_id,
+            resume_hash=resume_hash,
         ),
     )
     if duplicate is not None:
@@ -282,9 +289,13 @@ async def store_upload(
 
     try:
         applicant, upload, superseded = _upsert_applicant(
-            db=db, user_id=user_id, applicant_id=applicant_id,
-            existing_applicant=existing_applicant, files=files,
-            location=location, preferences=preferences,
+            db=db,
+            user_id=user_id,
+            applicant_id=applicant_id,
+            existing_applicant=existing_applicant,
+            files=files,
+            location=location,
+            preferences=preferences,
         )
     except UploadError:
         # The bytes landed before the row did. Restore whatever this upload
@@ -292,7 +303,8 @@ async def store_upload(
         # keys in place) and delete only what did not exist before, so the
         # previous row keeps pointing at a live object.
         _restore_objects(
-            storage_client, files.prior_objects,
+            storage_client,
+            files.prior_objects,
             fallback_paths=[files.storage_path, *files.extra_paths],
         )
         raise
@@ -307,15 +319,14 @@ async def store_upload(
         resume_hash=files.resume_hash,
         duplicate=False,
         parse_task_id=_dispatch_parse(
-            applicant_id=applicant_id, data_root=data_root,
+            applicant_id=applicant_id,
+            data_root=data_root,
             background_tasks=background_tasks,
         ),
     )
 
 
-def _hash_and_store(
-    content: bytes, remote_path: str, storage_client: FileStorage
-) -> str:
+def _hash_and_store(content: bytes, remote_path: str, storage_client: FileStorage) -> str:
     """Hash the resume bytes and write them to storage — the file half of an upload.
 
     This is the blocking work :func:`_store_files` runs through ``asyncio.to_thread``:
@@ -383,9 +394,7 @@ async def _store_files(
         logger.error("Failed to save resume file: %s", exc)
         raise UploadError(500, "Failed to save uploaded file") from exc
 
-    stored = _StoredFiles(
-        file_name=file_name, storage_path=storage_path, resume_hash=resume_hash
-    )
+    stored = _StoredFiles(file_name=file_name, storage_path=storage_path, resume_hash=resume_hash)
     duplicate = resolve_duplicate(resume_hash)
     if duplicate is not None:
         return stored, duplicate
@@ -408,7 +417,8 @@ async def _store_files(
         # this attempt overwrote (same-name re-upload) and remove only what
         # did not exist before it, rather than deleting the live resume.
         _restore_objects(
-            storage_client, prior_objects,
+            storage_client,
+            prior_objects,
             fallback_paths=[storage_path, *marks_paths, metadata_path],
         )
         raise
@@ -447,8 +457,7 @@ def _resolve_duplicate(
     parse_status = getattr(parsed_record, "parse_status", None)
     if parsed_record is not None and parse_status == PARSE_STATUS_ACCEPTED:
         logger.info(
-            "Duplicate resume detected with accepted status. "
-            "Returning existing applicant %s",
+            "Duplicate resume detected with accepted status. Returning existing applicant %s",
             applicant_id,
         )
         return StoredUpload(
@@ -560,10 +569,12 @@ def _upsert_upload_row(
         # rows are gone, nothing remembers which objects to prune.
         superseded = [
             path
-            for (path,) in db.query(Upload.storage_path).filter(
+            for (path,) in db.query(Upload.storage_path)
+            .filter(
                 Upload.applicant_id == applicant.id,
                 Upload.file_type == "resume",
-            ).all()
+            )
+            .all()
             if path
         ]
         db.query(Upload).filter(
@@ -581,7 +592,8 @@ def _upsert_upload_row(
     db.add(upload)
     logger.info(
         "✓ Saved applicant %s to database (ID: %s)",
-        applicant.applicant_id, applicant.id,
+        applicant.applicant_id,
+        applicant.id,
     )
     return upload, superseded
 
@@ -605,11 +617,16 @@ def _upsert_applicant(
     contact = _contact_fields(location, preferences)
     try:
         applicant = _write_applicant(
-            db=db, user_id=user_id, applicant_id=applicant_id,
-            existing_applicant=existing_applicant, contact=contact,
+            db=db,
+            user_id=user_id,
+            applicant_id=applicant_id,
+            existing_applicant=existing_applicant,
+            contact=contact,
         )
         upload, superseded = _upsert_upload_row(
-            db=db, applicant=applicant, files=files,
+            db=db,
+            applicant=applicant,
+            files=files,
             replace_existing=existing_applicant is not None,
         )
         # The service uses the configured weekly allowance and refill window, and
@@ -625,17 +642,19 @@ def _upsert_applicant(
         db.rollback()
         winner = latest_applicant_for_user(db, user_id)
         if winner is None:
-            logger.error(
-                "Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True
-            )
+            logger.error("Failed to persist upload for %s: %s", applicant_id, exc, exc_info=True)
             raise UploadError(500, "Upload could not be saved. Please try again.") from exc
         logger.info(
             "Lost first-upload race for user %s; reusing applicant %s",
-            user_id, winner.applicant_id,
+            user_id,
+            winner.applicant_id,
         )
         try:
             upload, superseded = _upsert_upload_row(
-                db=db, applicant=winner, files=files, replace_existing=True,
+                db=db,
+                applicant=winner,
+                files=files,
+                replace_existing=True,
             )
             CreditService(db).get_or_create_account(winner.id)
             db.commit()
@@ -643,7 +662,9 @@ def _upsert_applicant(
         except Exception as recovery_exc:
             db.rollback()
             logger.error(
-                "Failed to recover upload for %s: %s", applicant_id, recovery_exc,
+                "Failed to recover upload for %s: %s",
+                applicant_id,
+                recovery_exc,
                 exc_info=True,
             )
             raise UploadError(500, "Upload could not be saved. Please try again.") from recovery_exc
@@ -703,9 +724,7 @@ def _prior_upload(
         return None, None
 
     parsed_record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == applicant.id)
-        .first()
+        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
     )
     return prior, parsed_record
 
@@ -727,10 +746,12 @@ async def _store_marksheets(
             ms_name = sanitize_filename(ms.filename or "marksheet_upload")
             # Snapshot before overwriting: a same-name marksheet from the prior
             # upload must survive a failure here, not be deleted with the rest.
-            snapshots.update(_snapshot_objects(
-                storage_client,
-                [_storage_path(applicant_id, ms_name, data_root)],
-            ))
+            snapshots.update(
+                _snapshot_objects(
+                    storage_client,
+                    [_storage_path(applicant_id, ms_name, data_root)],
+                )
+            )
             await ms.seek(0)
             # A storage write is blocking I/O, so it runs in a worker thread like the
             # resume write in ``_store_files``. No session or ORM object crosses.
@@ -813,11 +834,7 @@ def persist_parse_result(
         applicant.location_city = location_parts[0].strip() if location_parts else None
         applicant.location_state = location_parts[1].strip() if len(location_parts) > 1 else None
 
-    record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == applicant.id)
-        .first()
-    )
+    record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
     if record is not None:
         record.raw_llm_output = parsed_result
         record.normalized = normalized
@@ -842,9 +859,7 @@ def persist_parse_result(
 
     from .review_queue import record_unrecognized
 
-    record_unrecognized(
-        db, applicant.applicant_id, parsed_result.get("unrecognized_skills", [])
-    )
+    record_unrecognized(db, applicant.applicant_id, parsed_result.get("unrecognized_skills", []))
 
     db.commit()
 
@@ -881,13 +896,9 @@ def _create_human_review_entry(db: Session, applicant_db_id: int, section_scores
             .first()
         )
         if review is None:
-            review = HumanReview(
-                applicant_id=applicant_db_id, field="parse_confidence"
-            )
+            review = HumanReview(applicant_id=applicant_db_id, field="parse_confidence")
             db.add(review)
-        review.original_value = json.dumps(
-            {"low_confidence_sections": low_sections}
-        )
+        review.original_value = json.dumps({"low_confidence_sections": low_sections})
         review.corrected_value = None
         review.reason = (
             f"Auto-flagged by parse pipeline v2: "

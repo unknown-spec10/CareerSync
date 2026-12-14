@@ -8,6 +8,7 @@ employer, and asserting the guard fires before any handler logic runs.
 Routes are enumerated from the router itself, so a new admin endpoint is covered
 automatically — no list to keep in sync.
 """
+
 from __future__ import annotations
 
 import sys
@@ -21,9 +22,9 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
 from app.db import Base, Employer, User  # noqa: E402
+from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.routers.admin import router as admin_router  # noqa: E402
 
 STUDENT_ID = 1
@@ -31,8 +32,9 @@ ADMIN_ID = 2
 EMPLOYER_ID = 3
 VICTIM_ID = 99  # target for {user_id} / {job_id} paths
 
-engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                       poolclass=StaticPool)
+engine = create_engine(
+    "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -74,16 +76,46 @@ ADMIN_HANDLER_CODES = {
 def db_session():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add_all([
-        User(id=STUDENT_ID, email="student@example.com", password_hash="x",
-             role="student", name="Student", is_active=True, is_verified=True),
-        User(id=ADMIN_ID, email="admin@example.com", password_hash="x",
-             role="admin", name="Admin", is_active=True, is_verified=True),
-        User(id=VICTIM_ID, email="victim@example.com", password_hash="x",
-             role="student", name="Victim", is_active=True, is_verified=True),
-        User(id=EMPLOYER_ID, email="employer@example.com", password_hash="x",
-             role="employer", name="Employer", is_active=True, is_verified=True),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email="student@example.com",
+                password_hash="x",
+                role="student",
+                name="Student",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=ADMIN_ID,
+                email="admin@example.com",
+                password_hash="x",
+                role="admin",
+                name="Admin",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=VICTIM_ID,
+                email="victim@example.com",
+                password_hash="x",
+                role="student",
+                name="Victim",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=EMPLOYER_ID,
+                email="employer@example.com",
+                password_hash="x",
+                role="employer",
+                name="Employer",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.flush()
     db.add(Employer(id=EMPLOYER_ID, user_id=EMPLOYER_ID, company_name="Acme"))
     db.commit()
@@ -97,6 +129,7 @@ def db_session():
 def _override_db(db_session):
     def override():
         yield db_session
+
     return override
 
 

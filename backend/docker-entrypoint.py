@@ -21,6 +21,7 @@ Secret names are the environment variable names themselves, so the mapping is
 one-to-one and documented in ``deploy/gcp/BRINGUP.md`` §6. The image never
 contains a secret file; the VM never keeps a local ``.env``.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -55,14 +56,16 @@ OPTIONAL_SECRETS: tuple[str, ...] = ()
 def _log(message: str, severity: str = "INFO") -> None:
     """One JSON line, so ``docker logs`` stays machine-readable before uvicorn."""
     print(
-        json.dumps({
-            "timestamp": datetime.datetime.now(
-                datetime.timezone.utc
-            ).isoformat().replace("+00:00", "Z"),
-            "severity": severity,
-            "logger": "entrypoint",
-            "message": message,
-        }),
+        json.dumps(
+            {
+                "timestamp": datetime.datetime.now(datetime.timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "severity": severity,
+                "logger": "entrypoint",
+                "message": message,
+            }
+        ),
         flush=True,
     )
 
@@ -83,9 +86,7 @@ def _access_secret(project: str, name: str) -> Optional[str]:
 
     client = secretmanager.SecretManagerServiceClient()
     try:
-        response = client.access_secret_version(
-            request={"name": _secret_path(project, name)}
-        )
+        response = client.access_secret_version(request={"name": _secret_path(project, name)})
     except gcp_exceptions.NotFound:
         return None
     except gcp_exceptions.PermissionDenied:
@@ -207,9 +208,13 @@ def _restore_from_replica() -> bool:
 
     target = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
     command = [
-        "litestream", "restore",
-        "-if-db-not-exists", "-if-replica-exists",
-        "-o", target, replica,
+        "litestream",
+        "restore",
+        "-if-db-not-exists",
+        "-if-replica-exists",
+        "-o",
+        target,
+        replica,
     ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=180)
@@ -242,8 +247,14 @@ def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
     if not replica or not _sqlite_profile():
         return list(command)
     if os.path.exists(LITESTREAM_CONFIG):
-        return ["litestream", "replicate", "-config", LITESTREAM_CONFIG,
-                "-exec", shlex.join(command)]
+        return [
+            "litestream",
+            "replicate",
+            "-config",
+            LITESTREAM_CONFIG,
+            "-exec",
+            shlex.join(command),
+        ]
     db_path = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
     return ["litestream", "replicate", "-exec", shlex.join(command), db_path, replica]
 

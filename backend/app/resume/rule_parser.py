@@ -74,8 +74,7 @@ OCR_BLEND_WEIGHT = 0.15
 # marksheets and with earlier uploads that nothing deletes, so "first parseable file"
 # is not the current resume.
 METADATA_FILE_NAME = "metadata.json"
-PARSEABLE_SUFFIXES = (".pdf", ".docx", ".doc", ".txt",
-                      ".png", ".jpg", ".jpeg")
+PARSEABLE_SUFFIXES = (".pdf", ".docx", ".doc", ".txt", ".png", ".jpg", ".jpeg")
 # Matched against the alphanumeric-only lowercased name: `10th_marksheet.pdf`,
 # `marks-card.pdf` and `Marksheet_1.pdf` are all marksheets, never the resume.
 AUXILIARY_NAME_TOKENS = ("marksheet", "markscard")
@@ -98,7 +97,6 @@ def _is_auxiliary(name: str) -> bool:
     """True for the non-resume files that share an applicant's directory."""
     compact = "".join(ch for ch in name.lower() if ch.isalnum())
     return any(token in compact for token in AUXILIARY_NAME_TOKENS)
-
 
 
 # Unrecognized skills feed taxonomy growth: the parser logs them and returns
@@ -133,13 +131,12 @@ class RuleBasedParserService:
     @staticmethod
     def _fail_oversized(result: dict, chars: int) -> dict:
         """Return the standard failed shape for an oversized text resume."""
-        result["flags"].append(
-            f"{TEXT_TOO_LARGE_FLAG}:{chars}>{MAX_TEXT_RESUME_CHARS}"
-        )
+        result["flags"].append(f"{TEXT_TOO_LARGE_FLAG}:{chars}>{MAX_TEXT_RESUME_CHARS}")
         result["parse_status"] = PARSE_STATUS_FAILED
         logger.warning(
             "rule_parser: refusing oversized text resume (%d chars, limit %d)",
-            chars, MAX_TEXT_RESUME_CHARS,
+            chars,
+            MAX_TEXT_RESUME_CHARS,
         )
         return result
 
@@ -204,25 +201,32 @@ class RuleBasedParserService:
         skills = extract_skills(sections["skills"], fallback_text=raw_text)
         projects = extract_projects(sections["projects"])
         summary = extract_summary(raw_text)
-        extras = extract_extras(
-            sections["certifications"], sections["extras"], summary
-        )
+        extras = extract_extras(sections["certifications"], sections["extras"], summary)
 
         # Stage 4: score with the existing scorer; blend OCR confidence.
         word_count = _count_words(raw_text)
         scores = self.scorer.score_all(
-            {"name": contact["name"], "email": contact["email"],
-             "phone": contact["phone"], "location": contact["location"],
-             "linkedin_url": contact["linkedin_url"],
-             "github_url": contact["github_url"],
-             "portfolio_url": contact["portfolio_url"]},
-            education, experience, skills, projects, extras,
-            resume_text=raw_text, resume_word_count=word_count,
+            {
+                "name": contact["name"],
+                "email": contact["email"],
+                "phone": contact["phone"],
+                "location": contact["location"],
+                "linkedin_url": contact["linkedin_url"],
+                "github_url": contact["github_url"],
+                "portfolio_url": contact["portfolio_url"],
+            },
+            education,
+            experience,
+            skills,
+            projects,
+            extras,
+            resume_text=raw_text,
+            resume_word_count=word_count,
         )
         if ocr_conf is not None:
             scores["overall"] = round(
-                (1 - OCR_BLEND_WEIGHT) * scores["overall"]
-                + OCR_BLEND_WEIGHT * ocr_conf, 4)
+                (1 - OCR_BLEND_WEIGHT) * scores["overall"] + OCR_BLEND_WEIGHT * ocr_conf, 4
+            )
             result["provenance"]["ocr_mean_confidence"] = ocr_conf
         result["per_section_confidence"] = scores
         result["overall_confidence"] = scores["overall"]
@@ -246,17 +250,18 @@ class RuleBasedParserService:
         }
         result["normalized"] = normalized
         result["unrecognized_skills"] = [
-            s["name"] for s in skills["skills"]
-            if s.get("match_type") == "unrecognized"]
+            s["name"] for s in skills["skills"] if s.get("match_type") == "unrecognized"
+        ]
         if result["unrecognized_skills"]:
             logger.warning(
                 "rule_parser: %d unrecognized skills for %s: %s",
-                len(result["unrecognized_skills"]), applicant_id,
-                ", ".join(result["unrecognized_skills"][:20]))
+                len(result["unrecognized_skills"]),
+                applicant_id,
+                ", ".join(result["unrecognized_skills"][:20]),
+            )
 
         # Stage 6: state machine with retuned thresholds.
-        parse_status, needs_review = self._state_machine(
-            scores["overall"], result)
+        parse_status, needs_review = self._state_machine(scores["overall"], result)
         result["parse_status"] = parse_status
         result["needs_review"] = needs_review
         return result
@@ -322,12 +327,11 @@ class RuleBasedParserService:
             return True
         if ext != ".pdf":
             return False  # txt/docx have no pages to render
-        return any(p.scanned for p in ingested.pages) \
-            or len(ingested.raw_text.strip()) < 100
+        return any(p.scanned for p in ingested.pages) or len(ingested.raw_text.strip()) < 100
 
-    def _ocr_leg(self, resume_path: str, ingested: IngestResult,
-                 result: dict) -> tuple:
+    def _ocr_leg(self, resume_path: str, ingested: IngestResult, result: dict) -> tuple:
         from .preprocess_ocr import ocr_image_file, ocr_scanned_pages
+
         self._last_path = resume_path
         ext = Path(resume_path).suffix.lower()
         if ext in (".png", ".jpg", ".jpeg", ".tiff", ".bmp"):
@@ -339,11 +343,9 @@ class RuleBasedParserService:
         if not ocr.pages:
             result["flags"].append("ocr_failed")
             return ingested.raw_text, None
-        result["flags"].append(
-            f"ocr_engine:{next(iter(ocr.pages.values())).engine}")
+        result["flags"].append(f"ocr_engine:{next(iter(ocr.pages.values())).engine}")
         merged = ingested.raw_text.strip()
-        ocr_text = "\n\n".join(p.text for _, p in sorted(ocr.pages.items())
-                               if p.text.strip())
+        ocr_text = "\n\n".join(p.text for _, p in sorted(ocr.pages.items()) if p.text.strip())
         # Re-segment on OCR text when ingest found almost nothing.
         if len(merged) < 100 and ocr_text.strip():
             return ocr_text, ocr.mean_confidence
@@ -351,22 +353,22 @@ class RuleBasedParserService:
             merged = (merged + "\n\n" + ocr_text).strip()
         return merged, ocr.mean_confidence
 
-    def run_parse_file(self, file_path: str,
-                       applicant_id: str = "golden") -> dict:
+    def run_parse_file(self, file_path: str, applicant_id: str = "golden") -> dict:
         """Parse a single file directly (golden-set / debugging helper)."""
         self._last_path = file_path
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmpdir:
             dest = Path(tmpdir) / Path(file_path).name
             import shutil
+
             shutil.copy(file_path, dest)
             self._last_path = str(dest)
             res = self.run_parse(tmpdir, applicant_id)
             self._last_path = file_path
             return res
 
-    def _state_machine(self, overall: float,
-                       result: dict) -> tuple:
+    def _state_machine(self, overall: float, result: dict) -> tuple:
         if overall >= RULE_AUTO_ACCEPT_THRESHOLD:
             logger.info(f"rule_parser: AUTO_ACCEPT ({overall:.3f})")
             return PARSE_STATUS_ACCEPTED, False

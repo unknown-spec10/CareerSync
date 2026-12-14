@@ -6,10 +6,10 @@ import threading
 from typing import Optional
 
 import numpy as np
-
 from sqlalchemy.orm import Session
+
 from ..core.minilm_onnx import EMBEDDING_DIM, MODEL_NAME, get_encoder
-from ..db import JobEmbeddingsCache, ApplicantEmbedding
+from ..db import ApplicantEmbedding, JobEmbeddingsCache
 
 logger = logging.getLogger(__name__)
 
@@ -200,8 +200,7 @@ class Embedder:
         cached = (
             self.db.query(JobEmbeddingsCache)
             .filter(
-                JobEmbeddingsCache.job_id == job_id,
-                JobEmbeddingsCache.source_hash == source_hash
+                JobEmbeddingsCache.job_id == job_id, JobEmbeddingsCache.source_hash == source_hash
             )
             .first()
         )
@@ -220,7 +219,9 @@ class Embedder:
         vector = self.embed(payload, instruction=instruction)
 
         try:
-            cache_entry = JobEmbeddingsCache(job_id=job_id, source_hash=source_hash, embedding=vector)
+            cache_entry = JobEmbeddingsCache(
+                job_id=job_id, source_hash=source_hash, embedding=vector
+            )
             self.db.merge(cache_entry)
             self.db.commit()
             logger.info(f"Cached job embedding in DB for job_id={job_id}")

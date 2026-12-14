@@ -13,7 +13,8 @@ except ImportError:  # groq is an optional dependency (STT only)
     Groq = None  # type: ignore
 
 from ..config import settings
-from .llm_budget import LLMCallBudgetExceeded, consume_llm_call
+from .llm_budget import LLMCallBudgetExceeded as LLMCallBudgetExceeded
+from .llm_budget import consume_llm_call
 from .rate_limiter import groq_limiter, opencode_limiter
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ def _consume_call_budget() -> None:
     used = consume_llm_call(limit)
     if used % 50 == 0:
         logger.info("LLMRouter: %s/%s daily LLM calls used.", used, limit)
+
 
 # Stable per-process session identifier for the OpenCode Go gateway, which
 # requires ``x-opencode-session`` on every request (used for routing/caching).
@@ -78,37 +80,45 @@ def _mock_completion(messages: List[Dict[str, str]]) -> str:
     """Generate a basic mock response for development/test mode."""
     prompt_text = "".join([m.get("content", "") for m in messages]).lower()
     if "question" in prompt_text and "mcq" in prompt_text:
-        return json.dumps({
-            "questions": [{
-                "question_type": "mcq",
-                "question_text": "What is the time complexity of binary search?",
-                "difficulty": "medium",
-                "category": "DSA",
-                "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-                "correct_answer": "O(log n)",
-                "skills_tested": ["Algorithms"],
-                "max_score": 10.0,
-            }]
-        })
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "question_type": "mcq",
+                        "question_text": "What is the time complexity of binary search?",
+                        "difficulty": "medium",
+                        "category": "DSA",
+                        "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
+                        "correct_answer": "O(log n)",
+                        "skills_tested": ["Algorithms"],
+                        "max_score": 10.0,
+                    }
+                ]
+            }
+        )
     if "evaluate" in prompt_text:
-        return json.dumps({
-            "score": 10.0,
-            "is_correct": True,
-            "strengths": ["Clear answer"],
-            "weaknesses": [],
-            "improvement_suggestions": "None",
-            "points_covered": ["Everything"],
-            "points_missed": [],
-        })
+        return json.dumps(
+            {
+                "score": 10.0,
+                "is_correct": True,
+                "strengths": ["Clear answer"],
+                "weaknesses": [],
+                "improvement_suggestions": "None",
+                "points_covered": ["Everything"],
+                "points_missed": [],
+            }
+        )
     if "gap" in prompt_text:
-        return json.dumps({
-            "skill_gaps": {"Python": "strong"},
-            "overall_assessment": "Good performance",
-            "priority_skills": ["Algorithms"],
-            "recommended_courses": [],
-            "recommended_projects": [],
-            "practice_problems": [],
-        })
+        return json.dumps(
+            {
+                "skill_gaps": {"Python": "strong"},
+                "overall_assessment": "Good performance",
+                "priority_skills": ["Algorithms"],
+                "recommended_courses": [],
+                "recommended_projects": [],
+                "practice_problems": [],
+            }
+        )
     return "Mock response from LLMRouter (Mock Mode active)."
 
 
@@ -118,6 +128,7 @@ def _mock_completion(messages: List[Dict[str, str]]) -> str:
 # single configured primary provider for that capability. No model names or
 # URLs live here.
 # ---------------------------------------------------------------------------
+
 
 class GroqAdapter:
     """STT-only transport for Groq Whisper. Chat was removed (Oct 2026 demock):
@@ -153,9 +164,7 @@ class OpenCodeAdapter:
     def _url(self) -> str:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
 
-    def _headers(
-        self, extra_headers: Optional[Dict[str, str]] = None
-    ) -> Dict[str, str]:
+    def _headers(self, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         headers = {
             "Authorization": f"Bearer {settings.OPENCODE_API_KEY}",
             "Content-Type": "application/json",
@@ -219,7 +228,11 @@ class OpenCodeAdapter:
                 self._url(),
                 headers=self._headers(extra_headers),
                 json=self._body(
-                    messages, model, temperature, max_tokens, response_format,
+                    messages,
+                    model,
+                    temperature,
+                    max_tokens,
+                    response_format,
                     reasoning_effort,
                 ),
                 timeout=(5, timeout),
@@ -258,14 +271,21 @@ class OpenCodeAdapter:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         body = self._body(
-            messages, model, temperature, max_tokens, response_format,
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
             reasoning_effort,
         )
         body["stream"] = True
         try:
             r = requests.post(
-                self._url(), headers=self._headers(extra_headers), json=body,
-                timeout=(5, timeout), stream=True,
+                self._url(),
+                headers=self._headers(extra_headers),
+                json=body,
+                timeout=(5, timeout),
+                stream=True,
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
@@ -378,7 +398,9 @@ class LLMRouter:
     def ordered_adapters(self, capability: str = "chat") -> List[Tuple[Any, str]]:
         """Adapter + resolved model for a capability (single provider)."""
         cap = capability if capability in ("chat", "explanation") else "chat"
-        return [(self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)]
+        return [
+            (self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)
+        ]
 
     def is_chat_available(self) -> bool:
         """True when the configured chat primary adapter has credentials."""
@@ -427,9 +449,7 @@ class LLMRouter:
     # Primary completion routing
     # -------------------------------------------------------------------------
 
-    def _resolve_order(
-        self, provider: Optional[str], capability: str
-    ) -> Tuple[List[str], str]:
+    def _resolve_order(self, provider: Optional[str], capability: str) -> Tuple[List[str], str]:
         """Return (single adapter name to try, capability slot for model resolution)."""
         if provider is None:
             cap = capability if capability in ("chat", "explanation") else "chat"

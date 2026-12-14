@@ -10,6 +10,7 @@ the pair mutually dependent.
 Nothing here parses a file: no LLM, no network, no pdfplumber import. Behaviour
 of the helpers is byte-identical to the copies they replace.
 """
+
 import re
 from enum import Enum
 from typing import Tuple
@@ -18,9 +19,9 @@ from ..config import ROUTER_THRESHOLDS
 
 
 class ResumeType(str, Enum):
-    TEXT    = "text"    # Type A — clean ATS-friendly PDF
-    VISUAL  = "visual"  # Type B — designed/multi-column PDF
-    SCANNED = "scanned" # Type C — image-only / scanned PDF
+    TEXT = "text"  # Type A — clean ATS-friendly PDF
+    VISUAL = "visual"  # Type B — designed/multi-column PDF
+    SCANNED = "scanned"  # Type C — image-only / scanned PDF
 
 
 def router_thresholds() -> Tuple[int, float]:

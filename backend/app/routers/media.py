@@ -43,8 +43,14 @@ _AVATAR_MARKER = "avatars/"
 _AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _AVATAR_MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 _DEFAULT_COLOURS = (
-    "#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444",
-    "#8b5cf6", "#14b8a6", "#f472b6",
+    "#4f46e5",
+    "#0ea5e9",
+    "#10b981",
+    "#f59e0b",
+    "#ef4444",
+    "#8b5cf6",
+    "#14b8a6",
+    "#f472b6",
 )
 
 
@@ -131,10 +137,7 @@ def get_avatar(
             },
         )
 
-    key = (
-        avatar_object_key(user.profile_picture_url, user.id)
-        or avatar_key(user.id, "me.jpg")
-    )
+    key = avatar_object_key(user.profile_picture_url, user.id) or avatar_key(user.id, "me.jpg")
     # Prefer a short-lived signed URL: the browser fetches straight from the
     # bucket, so no image bytes pass through the API. Falls back to streaming
     # when signing is not permitted (no SignBlob role) or the backend is local.

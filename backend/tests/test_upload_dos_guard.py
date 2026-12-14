@@ -7,6 +7,7 @@ instance for minutes. The HTTP gate now decodes and counts text characters
 oversized file already on disk. The parse task in these tests is a spy: if a
 guard regresses, the queued-call assertion fails instead of burning CPU.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,10 +50,17 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def env(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID, email="dos@example.com", password_hash="x", role="student",
-        name="DoS Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="dos@example.com",
+            password_hash="x",
+            role="student",
+            name="DoS Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     storage_root = tmp_path / "raw_files"
@@ -132,11 +140,7 @@ def test_a_resume_exactly_at_the_character_cap_is_accepted(env):
 def test_one_character_over_the_cap_is_rejected(env):
     response = env["client"].post(
         "/api/upload/resume",
-        files={
-            "resume": (
-                "boundary.txt", b"a" * (MAX_TEXT_RESUME_CHARS + 1), "text/plain"
-            )
-        },
+        files={"resume": ("boundary.txt", b"a" * (MAX_TEXT_RESUME_CHARS + 1), "text/plain")},
     )
 
     assert response.status_code == 400, response.text
@@ -180,9 +184,7 @@ def test_an_explicit_reparse_refuses_an_oversized_stored_text(
     """A legacy file that predates the gate cannot reach either parse path."""
     monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", async_enabled)
     db = env["db"]
-    applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_legacy_huge", display_name="Legacy"
-    )
+    applicant = Applicant(user_id=STUDENT_ID, applicant_id="app_legacy_huge", display_name="Legacy")
     db.add(applicant)
     db.commit()
 

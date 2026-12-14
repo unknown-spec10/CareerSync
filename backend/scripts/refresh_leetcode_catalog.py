@@ -18,6 +18,7 @@ Run from ``backend/``::
 
 Exit codes: 0 on success (including dry run), 1 on a fetch/validation/write failure.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -112,7 +113,9 @@ def _atomic_write(payload: Dict[str, Any]) -> None:
     """Write a sibling temp file then replace, so a failed run cannot truncate the catalog."""
     CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(
-        prefix=".leetcode_catalog-", suffix=".json", dir=str(CATALOG_PATH.parent),
+        prefix=".leetcode_catalog-",
+        suffix=".json",
+        dir=str(CATALOG_PATH.parent),
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -160,7 +163,10 @@ def refresh(
         problems.append(problem)
 
     if not problems:
-        print("error: the live API returned no usable problems; catalog left untouched", file=sys.stderr)
+        print(
+            "error: the live API returned no usable problems; catalog left untouched",
+            file=sys.stderr,
+        )
         return 1
 
     problems.sort(key=lambda p: (_DIFFICULTY_ORDER[p["difficulty"]], p["slug"]))
@@ -196,7 +202,9 @@ def refresh(
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="report counts, write nothing")
-    parser.add_argument("--page-size", type=int, default=PAGE_SIZE, help="problems per page (max 100)")
+    parser.add_argument(
+        "--page-size", type=int, default=PAGE_SIZE, help="problems per page (max 100)"
+    )
     parser.add_argument("--max-pages", type=int, default=MAX_PAGES, help="hard pagination cap")
     parser.add_argument("--page-delay", type=float, default=None, help="seconds between pages")
     parser.add_argument("--timeout", type=float, default=None, help="HTTP timeout in seconds")

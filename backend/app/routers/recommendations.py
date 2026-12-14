@@ -1,13 +1,21 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
+
+import asyncio
 import datetime
+import logging
+import weakref
 from typing import Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
+from sqlalchemy.orm import Session
+
 from ..api_deps import get_db
+from ..auth import get_current_user
+from ..config import API_MESSAGES, CREDIT_CONFIG
+from ..core.time import utcnow
 from ..db import (
     Applicant,
     Employer,
@@ -18,9 +26,6 @@ from ..db import (
     SessionLocal,
 )
 from ..db.helpers import active_job_criteria
-
-from ..config import API_MESSAGES, CREDIT_CONFIG
-from ..auth import get_current_user
 from ..recommendation.presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
@@ -28,10 +33,6 @@ from ..recommendation.presentation import (
     split_present,
 )
 from .deps import authorize_applicant_access, resolve_applicant
-from ..core.time import utcnow
-import asyncio
-import logging
-import weakref
 
 logger = logging.getLogger(__name__)
 
@@ -79,13 +80,15 @@ def cooldown_state(
     expiry by hand. One owner keeps the two answers — and the refresh bypass they
     gate — in step; both callers may still read the cost from ``CREDIT_CONFIG``.
     """
-    last_computed = db.query(func.max(JobRecommendation.computed_at)).filter(
-        JobRecommendation.applicant_id == applicant_id
-    ).scalar()
+    last_computed = (
+        db.query(func.max(JobRecommendation.computed_at))
+        .filter(JobRecommendation.applicant_id == applicant_id)
+        .scalar()
+    )
     if not last_computed:
         return None, False, None
 
-    cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
+    cooldown_hours = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COOLDOWN_HOURS", 24)
     elapsed_seconds = (utcnow() - last_computed).total_seconds()
     if elapsed_seconds < cooldown_hours * 3600:
         expires_at = last_computed + datetime.timedelta(hours=cooldown_hours)
@@ -100,7 +103,7 @@ async def get_applicant_recommendations(
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_user)
+    current_user=Depends(get_current_user),
 ):
     """Get job recommendations for an applicant.
 
@@ -127,24 +130,26 @@ async def get_applicant_recommendations(
 
     # Job recommendations. Bounded by the same cap the facade persists, so a row
     # set written by an older build cannot inflate the payload.
-    job_recs = db.query(JobRecommendation, Job, Employer).join(
-        Job, JobRecommendation.job_id == Job.id
-    ).join(
-        Employer, Job.employer_id == Employer.id
-    ).filter(
-        JobRecommendation.applicant_id == resolved_id,
-        # H6b: a persisted row is not a public job. Rejected/expired listings must
-        # never resurface through this read, including in `more_matches`.
-        *active_job_criteria(utcnow()),
-    ).order_by(
-        desc(JobRecommendation.score)
-    ).limit(MAX_PERSISTED_RECOMMENDATIONS).all()
-    
+    job_recs = (
+        db.query(JobRecommendation, Job, Employer)
+        .join(Job, JobRecommendation.job_id == Job.id)
+        .join(Employer, Job.employer_id == Employer.id)
+        .filter(
+            JobRecommendation.applicant_id == resolved_id,
+            # H6b: a persisted row is not a public job. Rejected/expired listings must
+            # never resurface through this read, including in `more_matches`.
+            *active_job_criteria(utcnow()),
+        )
+        .order_by(desc(JobRecommendation.score))
+        .limit(MAX_PERSISTED_RECOMMENDATIONS)
+        .all()
+    )
+
     # Cooldown Check
     last_computed, in_cooldown, cooldown_expires_at = cooldown_state(resolved_id, db)
 
-    cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
-    cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
+    cooldown_hours = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COOLDOWN_HOURS", 24)
+    cost = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COST", 5)
 
     # Fetch job applications to determine status tracker. An employer's read scope
     # covers only applicants who applied to *their* jobs: exposing a competitor's
@@ -153,50 +158,47 @@ async def get_applicant_recommendations(
     job_apps = db.query(JobApplication).filter(JobApplication.applicant_id == resolved_id).all()
     employer_id = None
     if getattr(current_user, "role", None) == "employer":
-        employer_id = db.query(Employer.id).filter(
-            Employer.user_id == current_user.id
-        ).scalar()
+        employer_id = db.query(Employer.id).filter(Employer.user_id == current_user.id).scalar()
     if employer_id is not None:
         own_job_ids = {
             row[0] for row in db.query(Job.id).filter(Job.employer_id == employer_id).all()
         }
-        app_status_map = {
-            app.job_id: app.status for app in job_apps if app.job_id in own_job_ids
-        }
+        app_status_map = {app.job_id: app.status for app in job_apps if app.job_id in own_job_ids}
     else:
         app_status_map = {app.job_id: app.status for app in job_apps}
 
     full_recommendations = [
-            {
-                "id": rec.id,
-                "job": {
-                    "id": job.id,
-                    "title": job.title,
-                    "description": job.description,
-                    "company": employer.company_name,
-                    "location_city": job.location_city,
-                    "location_state": job.location_state,
-                    "work_type": job.work_type,
-                    "required_skills": job.required_skills,
-                    "min_experience_years": job.min_experience_years,
-                    "min_cgpa": job.min_cgpa if hasattr(job, 'min_cgpa') else None,
-                    "min_salary": job.min_salary if hasattr(job, 'min_salary') else None,
-                    "max_salary": job.max_salary if hasattr(job, 'max_salary') else None,
-                },
-                "match_score": float(rec.score) if rec.score else 0,
-                "score": float(rec.score) if rec.score else 0,
-                "scoring_breakdown": rec.score_breakdown,
-                "explanation": rec.explanation,
-                "explain": rec.explain,
-                "status": rec.status,
-                # `is_saved` was serialised here but no code path ever wrote the
-                # column, so the field was permanently false and misled the client.
-                # It is removed until a real saved-jobs write path exists.
-                "application_status": app_status_map.get(job.id),
-                "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
-                "fallback_source": rec.fallback_source,
-            } for rec, job, employer in job_recs
-        ]
+        {
+            "id": rec.id,
+            "job": {
+                "id": job.id,
+                "title": job.title,
+                "description": job.description,
+                "company": employer.company_name,
+                "location_city": job.location_city,
+                "location_state": job.location_state,
+                "work_type": job.work_type,
+                "required_skills": job.required_skills,
+                "min_experience_years": job.min_experience_years,
+                "min_cgpa": job.min_cgpa if hasattr(job, "min_cgpa") else None,
+                "min_salary": job.min_salary if hasattr(job, "min_salary") else None,
+                "max_salary": job.max_salary if hasattr(job, "max_salary") else None,
+            },
+            "match_score": float(rec.score) if rec.score else 0,
+            "score": float(rec.score) if rec.score else 0,
+            "scoring_breakdown": rec.score_breakdown,
+            "explanation": rec.explanation,
+            "explain": rec.explain,
+            "status": rec.status,
+            # `is_saved` was serialised here but no code path ever wrote the
+            # column, so the field was permanently false and misled the client.
+            # It is removed until a real saved-jobs write path exists.
+            "application_status": app_status_map.get(job.id),
+            "is_fallback": rec.is_fallback if rec.is_fallback is not None else False,
+            "fallback_source": rec.fallback_source,
+        }
+        for rec, job, employer in job_recs
+    ]
 
     # Presentation cut: top slice as `recommended`, the rest paged as
     # `more_matches`. The ranked list is served once — a second full copy made
@@ -216,7 +218,7 @@ async def get_applicant_recommendations(
         "cooldown_active": in_cooldown,
         "cooldown_expires_at": cooldown_expires_at.isoformat() if cooldown_expires_at else None,
         "cooldown_hours": cooldown_hours,
-        "bypass_cost": cost
+        "bypass_cost": cost,
     }
 
 
@@ -225,7 +227,7 @@ async def generate_recommendations_for_applicant(
     applicant_id: int,
     bypass_cooldown: bool = False,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_user)
+    current_user=Depends(get_current_user),
 ):
     """Generate or refresh job recommendations for an applicant with a 24-hour hybrid cooldown.
 
@@ -241,7 +243,7 @@ async def generate_recommendations_for_applicant(
     # Validate applicant and parsed data
     applicant = db.query(Applicant).filter(Applicant.id == applicant_id).first()
     if not applicant:
-        raise HTTPException(status_code=404, detail=API_MESSAGES['APPLICANT_NOT_FOUND'])
+        raise HTTPException(status_code=404, detail=API_MESSAGES["APPLICANT_NOT_FOUND"])
 
     # Owner-only: `authorize_applicant_access` decides admins and the student's own
     # `applicant.user_id == current_user.id`; `employer_scoped=False` keeps an employer
@@ -249,17 +251,17 @@ async def generate_recommendations_for_applicant(
     # runs before any charge or write.
     authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
 
-    llm_record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).first()
+    llm_record = (
+        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).first()
+    )
     if not llm_record:
-        raise HTTPException(status_code=400, detail=API_MESSAGES['NO_PARSED_DATA'])
+        raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
 
     # Capture the cooldown BEFORE taking the lock. Two bypass requests arriving
     # together both read the same stale timestamp here; the one that waits for the
     # lock must notice that the winner advanced it and return the winner's rows
     # instead of charging and regenerating a second time (H4 double-spend).
-    initial_last_computed, _init_in_cooldown, _init_expires = cooldown_state(
-        applicant_id, db
-    )
+    initial_last_computed, _init_in_cooldown, _init_expires = cooldown_state(applicant_id, db)
 
     # Serialize the whole read-check-charge-rewrite sequence for this applicant.
     lock = _generation_lock(applicant_id)
@@ -278,9 +280,12 @@ async def generate_recommendations_for_applicant(
             commit_credits(
                 db, context=f"concurrent recommendation summary for applicant {applicant_id}"
             )
-            count = db.query(func.count(JobRecommendation.id)).filter(
-                JobRecommendation.applicant_id == applicant_id
-            ).scalar() or 0
+            count = (
+                db.query(func.count(JobRecommendation.id))
+                .filter(JobRecommendation.applicant_id == applicant_id)
+                .scalar()
+                or 0
+            )
             logger.info(
                 "✓ Concurrent refresh for applicant %s reused the generation that "
                 "completed while waiting for the lock",
@@ -291,15 +296,14 @@ async def generate_recommendations_for_applicant(
                 "message": "Recommendations already refreshed by a concurrent request",
                 "job_recommendations_count": count,
                 "credits_spent": 0,
-                "credits_left": summary.get('current_credits', 0),
+                "credits_left": summary.get("current_credits", 0),
                 "cooldown_active": in_cooldown,
                 "cooldown_expires_at": (
                     cooldown_expires_at.isoformat() if cooldown_expires_at else None
                 ),
             }
 
-        cooldown_hours = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COOLDOWN_HOURS', 24)
-        cost = CREDIT_CONFIG.get('RECOMMENDATION_REFRESH_COST', 5)
+        cost = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COST", 5)
 
         credits_spent = 0
         charge = None
@@ -312,8 +316,8 @@ async def generate_recommendations_for_applicant(
                     "last_computed_at": last_computed.isoformat(),
                     "cooldown_expires_at": cooldown_expires_at.isoformat(),
                     "bypass_cost": cost,
-                    "detail": f"Recommendations were refreshed recently. You can wait or spend {cost} credits to bypass."
-                }
+                    "detail": f"Recommendations were refreshed recently. You can wait or spend {cost} credits to bypass.",
+                },
             )
 
         if in_cooldown:
@@ -322,22 +326,18 @@ async def generate_recommendations_for_applicant(
             # `charge_for_attempt` owns the spend and the compensating refund.
             credit_service = CreditService(db)
             eligible, msg, _context = credit_service.check_eligibility(
-                applicant_id,
-                'recommendation_refresh',
-                custom_cost=cost
+                applicant_id, "recommendation_refresh", custom_cost=cost
             )
             # Eligibility may have staged writes (account/stats creation, a due
             # refill, counter resets); the service only flushes, so the route commits
             # — before the 402 return too, preserving the old service-side commit.
-            commit_credits(
-                db, context=f"recommendation eligibility for applicant {applicant_id}"
-            )
+            commit_credits(db, context=f"recommendation eligibility for applicant {applicant_id}")
             if not eligible:
                 raise HTTPException(status_code=402, detail=msg)
 
             charge = credit_service.charge_for_attempt(
                 applicant_id,
-                'recommendation_refresh',
+                "recommendation_refresh",
                 cost,
                 description=f"Bypassed recommendations cooldown (charged {cost} credits)",
                 reference_id=applicant_id,
@@ -403,12 +403,12 @@ async def generate_recommendations_for_applicant(
                 # atomic spend — answer with the proper 402, not a 500.
                 raise HTTPException(
                     status_code=402,
-                    detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown."
+                    detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown.",
                 )
 
         # The facade's `total` is the number of rows this run generated (capped at
         # MAX_PERSISTED_RECOMMENDATIONS); the response carries the count, not the list.
-        job_count = result.get('total', 0)
+        job_count = result.get("total", 0)
 
         logger.info(f"✓ Generated {job_count} job recommendations for applicant {applicant_id}")
 
@@ -417,10 +417,8 @@ async def generate_recommendations_for_applicant(
         summary = credit_service.get_account_summary(applicant_id)
         # The summary may stage a due refill or counter resets; commit it as the old
         # service-side commit did.
-        commit_credits(
-            db, context=f"recommendation credit summary for applicant {applicant_id}"
-        )
-        credits_left = summary.get('current_credits', 0)
+        commit_credits(db, context=f"recommendation credit summary for applicant {applicant_id}")
+        credits_left = summary.get("current_credits", 0)
 
         # Report the cooldown the run just started, not the one it bypassed.
         _last, cooldown_now, expires_now = cooldown_state(applicant_id, db)
@@ -433,5 +431,5 @@ async def generate_recommendations_for_applicant(
             "credits_spent": credits_spent,
             "credits_left": credits_left,
             "cooldown_active": cooldown_now,
-            "cooldown_expires_at": expires_now.isoformat() if expires_now else None
+            "cooldown_expires_at": expires_now.isoformat() if expires_now else None,
         }

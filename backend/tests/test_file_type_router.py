@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 # Ensure package importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -40,7 +38,8 @@ def test_type_a_clean_text_pdf(mock_pdfplumber):
     fake_pdf = make_fake_pdf([FakePage(text=text, has_images=False)])
     mock_pdfplumber.open.return_value = fake_pdf
 
-    from app.resume.file_type_router import _detect_type, ResumeType
+    from app.resume.file_type_router import ResumeType, _detect_type
+
     resume_type, diag = _detect_type("/fake/resume.pdf")
 
     assert resume_type == ResumeType.TEXT
@@ -55,7 +54,8 @@ def test_type_b_has_images(mock_pdfplumber):
     fake_pdf = make_fake_pdf([FakePage(text=text, has_images=True)])
     mock_pdfplumber.open.return_value = fake_pdf
 
-    from app.resume.file_type_router import _detect_type, ResumeType
+    from app.resume.file_type_router import ResumeType, _detect_type
+
     resume_type, diag = _detect_type("/fake/resume.pdf")
 
     assert resume_type == ResumeType.VISUAL
@@ -69,7 +69,8 @@ def test_type_c_scanned_low_chars(mock_pdfplumber):
     fake_pdf = make_fake_pdf([FakePage(text=text, has_images=False)])
     mock_pdfplumber.open.return_value = fake_pdf
 
-    from app.resume.file_type_router import _detect_type, ResumeType
+    from app.resume.file_type_router import ResumeType, _detect_type
+
     resume_type, diag = _detect_type("/fake/resume.pdf")
 
     assert resume_type == ResumeType.SCANNED
@@ -84,7 +85,8 @@ def test_type_b_high_whitespace_ratio(mock_pdfplumber):
     fake_pdf = make_fake_pdf([FakePage(text=text, has_images=False)])
     mock_pdfplumber.open.return_value = fake_pdf
 
-    from app.resume.file_type_router import _detect_type, ResumeType
+    from app.resume.file_type_router import ResumeType, _detect_type
+
     resume_type, _ = _detect_type("/fake/resume.pdf")
 
     # Either VISUAL (high whitespace) or TEXT (chars are enough) — depends on ratio calculation
@@ -97,7 +99,8 @@ def test_detection_fallback_on_exception(mock_pdfplumber):
     """If pdfplumber throws, should fall back to TEXT gracefully."""
     mock_pdfplumber.open.side_effect = Exception("corrupted pdf")
 
-    from app.resume.file_type_router import _detect_type, ResumeType
+    from app.resume.file_type_router import ResumeType, _detect_type
+
     resume_type, diag = _detect_type("/fake/broken.pdf")
 
     assert resume_type == ResumeType.TEXT  # safe fallback
@@ -121,7 +124,7 @@ def test_docx_with_a_dtd_or_entity_is_refused(tmp_path):
         b'<?xml version="1.0"?>'
         b'<!DOCTYPE w:document [<!ENTITY xxe "ENTITY_EXPANDED">]>'
         b'<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>&xxe;</w:t>'
-        b'</w:r></w:p></w:body></w:document>'
+        b"</w:r></w:p></w:body></w:document>"
     )
     from app.resume.file_type_router import FileTypeRouter
 
@@ -135,7 +138,7 @@ def test_benign_docx_still_extracts_its_text(tmp_path):
 
     benign = (
         b'<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p>'
-        b'<w:r><w:t>Hello from a docx</w:t></w:r></w:p></w:body></w:document>'
+        b"<w:r><w:t>Hello from a docx</w:t></w:r></w:p></w:body></w:document>"
     )
     text, resume_type = FileTypeRouter().extract(_write_docx(tmp_path, benign))
     assert "Hello from a docx" in text
@@ -144,7 +147,9 @@ def test_benign_docx_still_extracts_its_text(tmp_path):
 
 def test_non_pdf_txt_extension():
     """TXT files skip routing and return TEXT type without reading PDF."""
-    import tempfile, os
+    import os
+    import tempfile
+
     with tempfile.NamedTemporaryFile(suffix=".txt", mode="w", delete=False) as f:
         f.write("John Doe\nSoftware Engineer\nPython Java SQL")
         tmp = f.name
@@ -154,6 +159,7 @@ def test_non_pdf_txt_extension():
         mock_llm.api_key = "test"
         mock_llm.base_url = "https://example.com"
         from app.resume.file_type_router import FileTypeRouter, ResumeType
+
         router = FileTypeRouter()
         text, rtype = router.extract(tmp)
         assert rtype == ResumeType.TEXT

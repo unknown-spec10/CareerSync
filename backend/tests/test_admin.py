@@ -5,6 +5,7 @@ admin-guard matrix (student 403 / admin 200), audit-log filters/ordering/total,
 deactivate/reactivate flow, job approve/reject from pending, credit adjust +
 transaction list, audit rows.
 """
+
 import sys
 from pathlib import Path
 
@@ -16,12 +17,12 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_db
 from app.auth import get_current_user
+from app.core.time import utcnow
 from app.db import (
-    Base,
     Applicant,
     AuditLog,
+    Base,
     CreditAccount,
     CreditTransaction,
     Employer,
@@ -29,7 +30,7 @@ from app.db import (
     SystemConfiguration,
     User,
 )
-from app.core.time import utcnow
+from app.main import app, get_db
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -90,9 +91,7 @@ def _seed_base(db):
     db.add_all([job_approve, job_reject])
     db.flush()
     db.add(
-        SystemConfiguration(
-            key="test_key", value={"v": 1}, description="test", category="general"
-        )
+        SystemConfiguration(key="test_key", value={"v": 1}, description="test", category="general")
     )
     db.commit()
     return {
@@ -271,15 +270,11 @@ def test_student_forbidden_on_admin_gets_admin_allowed(auth_client):
 def test_student_forbidden_on_admin_writes(auth_client, db_session):
     login_as(auth_client, STUDENT_ID)
     assert (
-        auth_client.patch(
-            f"/api/admin/users/{STUDENT_ID}", json={"is_active": True}
-        ).status_code
+        auth_client.patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": True}).status_code
         == 403
     )
     assert (
-        auth_client.post(
-            f"/api/admin/jobs/{db_session['job_approve_id']}/approve"
-        ).status_code
+        auth_client.post(f"/api/admin/jobs/{db_session['job_approve_id']}/approve").status_code
         == 403
     )
     assert (
@@ -489,9 +484,7 @@ def test_user_search_wildcards_are_literal_text(auth_client, db_session):
 
     underscore = auth_client.get("/api/admin/users", params={"search": "_"})
     assert underscore.status_code == 200
-    assert [u["email"] for u in underscore.json()["users"]] == [
-        "under_score@example.com"
-    ]
+    assert [u["email"] for u in underscore.json()["users"]] == ["under_score@example.com"]
 
 
 def test_self_deactivation_rejected(auth_client):
@@ -568,9 +561,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    before = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    before = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     before_balance = before.current_credits
 
     resp = auth_client.post(
@@ -584,9 +575,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     assert resp.status_code == 200
     assert resp.json()["current_credits"] == before_balance + 15
 
-    tx_list = auth_client.get(
-        "/api/admin/credits/transactions?search=student@example.com"
-    )
+    tx_list = auth_client.get("/api/admin/credits/transactions?search=student@example.com")
     assert tx_list.status_code == 200
     transactions = tx_list.json()["transactions"]
     # The seeded student has no other ledger rows: the adjustment is the one row.
@@ -597,9 +586,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     assert newest["transaction_type"] == "bonus"
     assert newest["account_id"] == before.id
 
-    audit = (
-        db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
-    )
+    audit = db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
     assert audit is not None
 
     # Negative adjustment that would overdraw must fail.
@@ -632,9 +619,7 @@ def test_first_grant_uses_applicant_id_resolved_from_user(auth_client, db_sessio
         )
     )
     db.flush()
-    applicant = Applicant(
-        user_id=603, applicant_id="app_firstgrant", display_name="First Grant"
-    )
+    applicant = Applicant(user_id=603, applicant_id="app_firstgrant", display_name="First Grant")
     db.add(applicant)
     db.commit()
     assert (
@@ -670,9 +655,7 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     earned_before = account.total_earned
     spent_before = account.total_spent
     balance_before = account.current_credits
@@ -689,9 +672,7 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     assert resp.json()["current_credits"] == balance_before - 10
 
     db.expire_all()
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     assert account.current_credits == balance_before - 10
     assert account.total_earned == earned_before
     assert account.total_spent == spent_before + 10
@@ -731,7 +712,6 @@ def _downgraded_account(db_session) -> CreditAccount:
 def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
     """C28: the 100 -> 60 burn belongs in total_spent, so the account still balances."""
     login_as(auth_client, STUDENT_ID)
-    db = db_session["db"]
     _premium_account(db_session)
 
     response = auth_client.post("/api/credits/downgrade")

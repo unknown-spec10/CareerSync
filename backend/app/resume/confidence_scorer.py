@@ -96,7 +96,9 @@ class ConfidenceScorer:
 
         return round(avg, 4)
 
-    def score_experience(self, experience_data: Dict[str, Any], resume_word_count: int = 0) -> float:
+    def score_experience(
+        self, experience_data: Dict[str, Any], resume_word_count: int = 0
+    ) -> float:
         """
         Score based on completeness of experience entries.
         If zero roles extracted but resume is long (>500 words) → likely extraction failure.
@@ -180,7 +182,8 @@ class ConfidenceScorer:
 
         # Check if certifications seem to be in the resume but weren't extracted
         has_cert_mention = bool(
-            resume_text and re.search(
+            resume_text
+            and re.search(
                 r"certif|credential|course|udemy|coursera|aws|gcp|azure",
                 resume_text,
                 re.IGNORECASE,
@@ -234,12 +237,12 @@ class ConfidenceScorer:
             }
         """
         scores = {
-            "contact":    self.score_contact(contact),
-            "education":  self.score_education(education, resume_word_count),
+            "contact": self.score_contact(contact),
+            "education": self.score_education(education, resume_word_count),
             "experience": self.score_experience(experience, resume_word_count),
-            "skills":     self.score_skills(skills),
-            "projects":   self.score_projects(projects),
-            "extras":     self.score_extras(extras, resume_text),
+            "skills": self.score_skills(skills),
+            "projects": self.score_projects(projects),
+            "extras": self.score_extras(extras, resume_text),
         }
         scores["overall"] = self.compute_overall(scores)
         logger.info(f"ConfidenceScorer: {scores}")

@@ -20,10 +20,11 @@ from sqlalchemy.engine import URL
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.db import Base, engine as target_engine  # noqa: E402
-from app.db.alembic_bootstrap import bootstrap  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.core.time import utcnow
+from app.db import Base  # noqa: E402
+from app.db import engine as target_engine
+from app.db.alembic_bootstrap import bootstrap  # noqa: E402
 
 LIMIT = int(os.environ.get("SEED_ROWS", "20"))
 
@@ -207,7 +208,9 @@ def main() -> int:
             "job_recommendations",
             LIMIT,
             [
-                metadata.tables["job_recommendations"].c.applicant_id.in_(ids.get("applicants", [])),
+                metadata.tables["job_recommendations"].c.applicant_id.in_(
+                    ids.get("applicants", [])
+                ),
                 metadata.tables["job_recommendations"].c.job_id.in_(ids.get("jobs", [])),
             ],
         )
@@ -221,14 +224,18 @@ def main() -> int:
             s,
             "interview_questions",
             LIMIT * 4,
-            metadata.tables["interview_questions"].c.session_id.in_(ids.get("interview_sessions", [])),
+            metadata.tables["interview_questions"].c.session_id.in_(
+                ids.get("interview_sessions", [])
+            ),
         )
         take(
             s,
             "interview_answers",
             LIMIT * 4,
             [
-                metadata.tables["interview_answers"].c.session_id.in_(ids.get("interview_sessions", [])),
+                metadata.tables["interview_answers"].c.session_id.in_(
+                    ids.get("interview_sessions", [])
+                ),
                 metadata.tables["interview_answers"].c.question_id.in_(
                     ids.get("interview_questions", [])
                 ),
@@ -252,7 +259,7 @@ def main() -> int:
         print(f"seeded {seed_live_problems(db)} live problem(s)")
 
     # Verify the slice actually answers the dashboard queries.
-    from sqlalchemy import func, text
+    from sqlalchemy import func
 
     from app.db import SessionLocal
 
@@ -262,7 +269,9 @@ def main() -> int:
             % (
                 db.execute(select(func.count()).select_from(metadata.tables["users"])).scalar(),
                 db.execute(select(func.count()).select_from(metadata.tables["jobs"])).scalar(),
-                db.execute(select(func.count()).select_from(metadata.tables["applicants"])).scalar(),
+                db.execute(
+                    select(func.count()).select_from(metadata.tables["applicants"])
+                ).scalar(),
             )
         )
     return 0

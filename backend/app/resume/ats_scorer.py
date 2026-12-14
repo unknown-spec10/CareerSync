@@ -5,8 +5,8 @@ from typing import Any, Tuple
 
 from sqlalchemy.orm import Session
 
-from . import profile_view
 from ..core.time import utcnow
+from . import profile_view
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def _keyword_matches(required: str, candidate: str) -> bool:
         return True
     if len(req) > 1:
         width = len(req)
-        return any(cand[i:i + width] == req for i in range(len(cand) - width + 1))
+        return any(cand[i : i + width] == req for i in range(len(cand) - width + 1))
     return len(req[0]) >= 4 and req[0] in cand
 
 
@@ -108,11 +108,7 @@ def _market_top_skills(db: Session, limit: int = 20) -> list:
         return list(cached[1])
 
     counts: Counter = Counter()
-    rows = (
-        db.query(Job.required_skills)
-        .filter(*active_job_criteria(utcnow()))
-        .all()
-    )
+    rows = db.query(Job.required_skills).filter(*active_job_criteria(utcnow())).all()
     for (skills,) in rows:
         for name in profile_view.skill_names(skills):
             counts[name.lower()] += 1
@@ -124,7 +120,7 @@ def _market_top_skills(db: Session, limit: int = 20) -> list:
 
 def score_resume(parsed_data: dict, job_skills: list = None, db: Session = None) -> dict:
     """Calculate a deterministic ATS score (0-100) and structured suggestions for a parsed resume.
-    
+
     Weights:
     - keyword_match: 35%
     - completeness: 20%
@@ -136,7 +132,9 @@ def score_resume(parsed_data: dict, job_skills: list = None, db: Session = None)
     suggestions = []
 
     # 1. Keyword match (35%)
-    scores["keyword_match"], keyword_suggestions = _calculate_keyword_match(parsed_data, job_skills, db)
+    scores["keyword_match"], keyword_suggestions = _calculate_keyword_match(
+        parsed_data, job_skills, db
+    )
     suggestions.extend(keyword_suggestions)
 
     # 2. Section completeness (20%)
@@ -157,21 +155,23 @@ def score_resume(parsed_data: dict, job_skills: list = None, db: Session = None)
 
     # Calculate weighted average
     total_score = round(
-        (scores["keyword_match"] * 0.35) +
-        (scores["completeness"] * 0.20) +
-        (scores["formatting"] * 0.15) +
-        (scores["experience_depth"] * 0.20) +
-        (scores["contact_info"] * 0.10)
+        (scores["keyword_match"] * 0.35)
+        + (scores["completeness"] * 0.20)
+        + (scores["formatting"] * 0.15)
+        + (scores["experience_depth"] * 0.20)
+        + (scores["contact_info"] * 0.10)
     )
 
     return {
         "total": min(100, max(0, total_score)),
         "breakdown": scores,
-        "suggestions": suggestions[:6]  # Return top 6 actionable suggestions
+        "suggestions": suggestions[:6],  # Return top 6 actionable suggestions
     }
 
 
-def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Session = None) -> tuple:
+def _calculate_keyword_match(
+    parsed_data: dict, job_skills: list = None, db: Session = None
+) -> tuple:
     """Compare parsed skills against target job skills or dynamic market demand baseline."""
     suggestions = []
     # Handle list of dicts/strings for resume skills
@@ -196,14 +196,22 @@ def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Ses
             # A database failure is not an empty market: say so, then use the
             # static fallback below. Swallowing it silently made a broken query
             # indistinguishable from a healthy one with no jobs.
-            logger.warning(
-                "Market baseline query failed; using static fallback skills: %s", exc
-            )
+            logger.warning("Market baseline query failed; using static fallback skills: %s", exc)
             target_skills = []
 
     # Fallback default canonical list if no job or market database skills exist
     if not target_skills:
-        target_skills = ["python", "javascript", "react", "sql", "git", "docker", "fastapi", "html", "css"]
+        target_skills = [
+            "python",
+            "javascript",
+            "react",
+            "sql",
+            "git",
+            "docker",
+            "fastapi",
+            "html",
+            "css",
+        ]
 
     matched_skills = []
     missing_skills = []
@@ -232,11 +240,17 @@ def _calculate_keyword_match(parsed_data: dict, job_skills: list = None, db: Ses
     if missing_skills:
         missing_display = ", ".join([s.title() for s in missing_skills[:3]])
         if is_job_specific:
-            suggestions.append(f"Add key technical skills required by this job description: {missing_display}.")
+            suggestions.append(
+                f"Add key technical skills required by this job description: {missing_display}."
+            )
         else:
-            suggestions.append(f"Improve your general market value by adding in-demand tech keywords: {missing_display}.")
+            suggestions.append(
+                f"Improve your general market value by adding in-demand tech keywords: {missing_display}."
+            )
     else:
-        suggestions.append("Excellent keyword coverage! Your skills perfectly match the target profile.")
+        suggestions.append(
+            "Excellent keyword coverage! Your skills perfectly match the target profile."
+        )
 
     return round(score), suggestions
 
@@ -245,7 +259,7 @@ def _calculate_completeness(parsed_data: dict) -> tuple:
     """Verify presence of core resume sections (Summary, Education, Experience, Skills)."""
     suggestions = []
     points = 0
-    
+
     # 1. Summary
     has_summary = bool(parsed_data.get("summary")) or bool(
         profile_view.personal(parsed_data).get("summary")
@@ -253,7 +267,9 @@ def _calculate_completeness(parsed_data: dict) -> tuple:
     if has_summary:
         points += 25
     else:
-        suggestions.append("Add a professional summary or profile overview at the beginning of your resume.")
+        suggestions.append(
+            "Add a professional summary or profile overview at the beginning of your resume."
+        )
 
     # 2. Education
     # The owner returns only dict entries, and [] for a missing section or a non-list body —
@@ -262,14 +278,18 @@ def _calculate_completeness(parsed_data: dict) -> tuple:
     if len(education) > 0:
         points += 25
     else:
-        suggestions.append("Add an 'Education' section detailing your degrees, institution names, and graduation years.")
+        suggestions.append(
+            "Add an 'Education' section detailing your degrees, institution names, and graduation years."
+        )
 
     # 3. Experience
     experience = profile_view.experience(parsed_data)
     if len(experience) > 0:
         points += 25
     else:
-        suggestions.append("Add an 'Experience' or 'Work History' section listing your relevant roles and responsibilities.")
+        suggestions.append(
+            "Add an 'Experience' or 'Work History' section listing your relevant roles and responsibilities."
+        )
 
     # 4. Skills
     skills = profile_view.skill_entries(parsed_data)
@@ -285,12 +305,12 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
     """Assess resume formatting parseability (clean descriptions, bullet points, standard layouts)."""
     suggestions = []
     score = 100
-    
+
     # Heuristic 1: Check for extremely long unstructured text blocks (suggesting lack of clean lists/bullets)
     exp_list = profile_view.experience(parsed_data)
     has_bullets = False
     has_long_blocks = False
-    
+
     for exp in exp_list:
         desc = _experience_text(exp)
         # Only a line-leading token is a bullet. A substring search credited
@@ -304,7 +324,9 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
 
     if has_long_blocks:
         score -= 20
-        suggestions.append("Structure your experience descriptions with bullet points instead of dense paragraphs for easier scanning.")
+        suggestions.append(
+            "Structure your experience descriptions with bullet points instead of dense paragraphs for easier scanning."
+        )
     elif not has_bullets and len(exp_list) > 0:
         score -= 10
         suggestions.append("Use standard bullet point lists in your work history sections.")
@@ -314,13 +336,17 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
     for exp in exp_list:
         start = _as_text(exp.get("start_date"))
         end = _as_text(exp.get("end_date"))
-        if not re.search(r'\b(?:19|20)\d{2}\b', start) and not re.search(r'\b(?:19|20)\d{2}\b', end):
+        if not re.search(r"\b(?:19|20)\d{2}\b", start) and not re.search(
+            r"\b(?:19|20)\d{2}\b", end
+        ):
             has_proper_dates = False
             break
 
     if not has_proper_dates and len(exp_list) > 0:
         score -= 15
-        suggestions.append("Ensure your employment dates include the year (e.g., '2022' or 'YYYY') so ATS checkers can compute tenure.")
+        suggestions.append(
+            "Ensure your employment dates include the year (e.g., '2022' or 'YYYY') so ATS checkers can compute tenure."
+        )
 
     # Heuristic 3: Check for empty/missing project URLs or links
     proj_list = profile_view.projects(parsed_data)
@@ -329,10 +355,12 @@ def _calculate_formatting(parsed_data: dict) -> tuple:
         if not _project_link(p):
             missing_links = True
             break
-            
+
     if missing_links and len(proj_list) > 0:
         score -= 10
-        suggestions.append("Include clickable GitHub or live URL links to your key projects to prove real-world impact.")
+        suggestions.append(
+            "Include clickable GitHub or live URL links to your key projects to prove real-world impact."
+        )
 
     return max(50, score), suggestions
 
@@ -341,19 +369,23 @@ def _calculate_experience_depth(parsed_data: dict) -> tuple:
     """Measure if candidate quantifies achievements with numbers, percentages, or money metrics."""
     suggestions = []
     exp_list = profile_view.experience(parsed_data)
-    
+
     if not exp_list:
-        return 50, ["Add professional or internship experience to show practical application of skills."]
+        return 50, [
+            "Add professional or internship experience to show practical application of skills."
+        ]
 
     metric_roles = 0
     for exp in exp_list:
         desc = _experience_text(exp)
         # Regex to scan for metrics: percentages, dollar/rupee sums, numbers of users, scale, counts
-        has_metrics = bool(re.search(
-            r'\b\d+(?:\s*%|\+)?\b|\$\s*\d+|\b\d+\s*(?:million|percent|USD|INR|developers|users|clients|projects|team|employees)\b', 
-            desc, 
-            re.IGNORECASE
-        ))
+        has_metrics = bool(
+            re.search(
+                r"\b\d+(?:\s*%|\+)?\b|\$\s*\d+|\b\d+\s*(?:million|percent|USD|INR|developers|users|clients|projects|team|employees)\b",
+                desc,
+                re.IGNORECASE,
+            )
+        )
         if has_metrics:
             metric_roles += 1
 
@@ -361,9 +393,13 @@ def _calculate_experience_depth(parsed_data: dict) -> tuple:
     score = min(100.0, score)
 
     if score < 50.0:
-        suggestions.append("Quantify your achievements! Add metrics like '%' increased, revenue saved, or team scale managed (e.g. 'boosted efficiency by 20%').")
+        suggestions.append(
+            "Quantify your achievements! Add metrics like '%' increased, revenue saved, or team scale managed (e.g. 'boosted efficiency by 20%')."
+        )
     else:
-        suggestions.append("Great job of quantifying impact with performance metrics in your roles!")
+        suggestions.append(
+            "Great job of quantifying impact with performance metrics in your roles!"
+        )
 
     return round(score), suggestions
 
@@ -372,7 +408,7 @@ def _calculate_contact_info(parsed_data: dict) -> tuple:
     """Verify presence of core contact details (Email, Phone, Location, Socials)."""
     suggestions = []
     points = 0
-    
+
     personal = profile_view.personal(parsed_data)
 
     # Email
@@ -390,7 +426,9 @@ def _calculate_contact_info(parsed_data: dict) -> tuple:
         suggestions.append("Include a working mobile phone number.")
 
     # Location
-    location = personal.get("location") or parsed_data.get("location") or parsed_data.get("location_city")
+    location = (
+        personal.get("location") or parsed_data.get("location") or parsed_data.get("location_city")
+    )
     if location:
         points += 15
     else:
@@ -411,6 +449,8 @@ def _calculate_contact_info(parsed_data: dict) -> tuple:
     if has_social:
         points += 20
     else:
-        suggestions.append("Add a link to your LinkedIn or GitHub profile to provide online credibility.")
+        suggestions.append(
+            "Add a link to your LinkedIn or GitHub profile to provide online credibility."
+        )
 
     return points, suggestions

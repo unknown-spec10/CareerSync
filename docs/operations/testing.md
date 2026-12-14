@@ -10,8 +10,9 @@ check; if they were not run, nothing was verified.
 ## Prerequisites
 
 - **Backend.** A venv built from `backend/requirements-dev.txt` — the runtime set plus
-  `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
-  locally, 3.11 in the image.
+  `pytest`, `pytest-asyncio`, `ruff`, `pre-commit`, and (for the seeding script)
+  `psycopg2-binary`. Python 3.12 locally, 3.11 in the image. Run `pre-commit install` once from
+  the repository root to enforce Ruff linting and formatting before commit.
 - **Frontend.** `npm install` in `frontend/`.
 - **`backend/pytest.ini` is the single test configuration.** It sets `testpaths = tests`,
   `addopts = -ra --strict-markers`, the asyncio mode and loop scope, and `filterwarnings` (see
@@ -22,7 +23,11 @@ check; if they were not run, nothing was verified.
 ## What runs
 
 ```powershell
+pre-commit install                     # once per clone, from repo root
+
 cd backend
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 ```
@@ -368,5 +373,5 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Nothing runs these for you.** No CI and no hook: run pytest and Vitest before claiming a
-  change works.
+- **Nothing runs tests for you.** `pre-commit install` runs Ruff on staged backend Python files
+  before commit, but there is no hosted CI: run pytest and Vitest before claiming a change works.

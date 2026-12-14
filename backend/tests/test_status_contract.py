@@ -20,6 +20,7 @@ The fixture shape follows ``test_remaining_routes.py``: a private in-memory data
 with ``StaticPool``, every identity/database dependency overridden, and ``TestClient(app)``
 built without a context manager so the application's startup event never fires.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -42,20 +43,20 @@ from app.auth import (  # noqa: E402
     get_current_user_optional,
     get_password_hash,
 )
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
     CreditAccount,
     Employer,
-    LiveProblem,
-    LiveSession,
     Job,
     JobApplication,
     LearningPath,
+    LiveProblem,
+    LiveSession,
     User,
 )
 from app.main import app, get_db  # noqa: E402
-from app.core.time import utcnow
 
 STUDENT_ID = 401
 NO_PROFILE_ID = 402
@@ -95,28 +96,46 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add_all([
-        User(
-            id=STUDENT_ID, email="contract.student@example.com",
-            password_hash=PASSWORD_HASH, role="student", name="Ada Student",
-            is_active=True, is_verified=True,
-        ),
-        User(
-            id=NO_PROFILE_ID, email="contract.noprofile@example.com",
-            password_hash=PASSWORD_HASH, role="student", name="No Profile",
-            is_active=True, is_verified=True,
-        ),
-        User(
-            id=OTHER_STUDENT_ID, email="contract.other@example.com",
-            password_hash=PASSWORD_HASH, role="student", name="Other Student",
-            is_active=True, is_verified=True,
-        ),
-        User(
-            id=EMPLOYER_USER_ID, email="contract.employer@example.com",
-            password_hash=PASSWORD_HASH, role="employer", name="Employer",
-            is_active=True, is_verified=True,
-        ),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email="contract.student@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Ada Student",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=NO_PROFILE_ID,
+                email="contract.noprofile@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="No Profile",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=OTHER_STUDENT_ID,
+                email="contract.other@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Other Student",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=EMPLOYER_USER_ID,
+                email="contract.employer@example.com",
+                password_hash=PASSWORD_HASH,
+                role="employer",
+                name="Employer",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.commit()
 
     employer = Employer(user_id=EMPLOYER_USER_ID, company_name="Acme Corp")
@@ -125,28 +144,36 @@ def env():
     db.refresh(employer)
 
     student = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "c" * 32,
-        display_name="Ada Student", location_city="Pune", location_state="MH",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "c" * 32,
+        display_name="Ada Student",
+        location_city="Pune",
+        location_state="MH",
     )
     other = Applicant(
-        user_id=OTHER_STUDENT_ID, applicant_id="app_" + "d" * 32,
-        display_name="Other Student", location_city="Pune", location_state="MH",
+        user_id=OTHER_STUDENT_ID,
+        applicant_id="app_" + "d" * 32,
+        display_name="Other Student",
+        location_city="Pune",
+        location_state="MH",
     )
     db.add_all([student, other])
     db.commit()
     db.refresh(student)
     db.refresh(other)
 
-    db.add(CreditAccount(
-        applicant_id=student.id,
-        current_credits=42,
-        total_earned=52,
-        total_spent=10,
-        last_refill_at=utcnow(),
-        next_refill_at=utcnow() + dt.timedelta(days=5),
-        weekly_credit_limit=60,
-        is_premium=False,
-    ))
+    db.add(
+        CreditAccount(
+            applicant_id=student.id,
+            current_credits=42,
+            total_earned=52,
+            total_spent=10,
+            last_refill_at=utcnow(),
+            next_refill_at=utcnow() + dt.timedelta(days=5),
+            weekly_credit_limit=60,
+            is_premium=False,
+        )
+    )
     db.commit()
 
     active_job = _job(db, employer.id, "Backend Engineer")
@@ -154,7 +181,9 @@ def env():
     expired_job = _job(db, employer.id, "Expired Role", days_until_expiry=-1)
 
     application = JobApplication(
-        applicant_id=student.id, job_id=active_job.id, status="applied",
+        applicant_id=student.id,
+        job_id=active_job.id,
+        status="applied",
         cover_letter="Hire me",
     )
     db.add(application)
@@ -164,12 +193,18 @@ def env():
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.commit()
     session = LiveSession(
-        applicant_id=student.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.8, completed_at=utcnow(),
+        applicant_id=student.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.8,
+        completed_at=utcnow(),
     )
     other_session = LiveSession(
-        applicant_id=other.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.8, completed_at=utcnow(),
+        applicant_id=other.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.8,
+        completed_at=utcnow(),
     )
     db.add_all([session, other_session])
     db.commit()
@@ -233,68 +268,122 @@ def _status_cases(env):
     return [
         # POST /api/jobs/{job_id}/apply
         (
-            "post", f"/api/jobs/{env['expired_job'].id}/apply", STUDENT_ID,
-            {"job_id": env["expired_job"].id}, 404, "Job not found or not available",
+            "post",
+            f"/api/jobs/{env['expired_job'].id}/apply",
+            STUDENT_ID,
+            {"job_id": env["expired_job"].id},
+            404,
+            "Job not found or not available",
         ),
         (
-            "post", "/api/jobs/999999/apply", STUDENT_ID,
-            {"job_id": 999999}, 404, "Job not found or not available",
+            "post",
+            "/api/jobs/999999/apply",
+            STUDENT_ID,
+            {"job_id": 999999},
+            404,
+            "Job not found or not available",
         ),
         (
-            "post", f"/api/jobs/{env['active_job'].id}/apply", NO_PROFILE_ID,
-            {"job_id": env["active_job"].id}, 404, "Please upload your resume first",
+            "post",
+            f"/api/jobs/{env['active_job'].id}/apply",
+            NO_PROFILE_ID,
+            {"job_id": env["active_job"].id},
+            404,
+            "Please upload your resume first",
         ),
         (
-            "post", f"/api/jobs/{env['active_job'].id}/apply", STUDENT_ID,
-            {"job_id": env["active_job"].id}, 409, "You have already applied to this job",
+            "post",
+            f"/api/jobs/{env['active_job'].id}/apply",
+            STUDENT_ID,
+            {"job_id": env["active_job"].id},
+            409,
+            "You have already applied to this job",
         ),
         # POST /api/live-interview/{id}/turn on a session that is no longer active
         # (the live equivalent of the retired written-flow answer case)
         (
-            "post", f"/api/live-interview/{env['session'].id}/turn", STUDENT_ID,
+            "post",
+            f"/api/live-interview/{env['session'].id}/turn",
+            STUDENT_ID,
             {"trigger": "USER_MESSAGE", "text": "Too late."},
-            409, "Live session is ready, not active.",
+            409,
+            "Live session is ready, not active.",
         ),
         # PATCH /api/student/applications/{application_id}/status
         (
-            "patch", "/api/student/applications/999999/status", STUDENT_ID,
-            "withdrawn", 404, "Application not found",
+            "patch",
+            "/api/student/applications/999999/status",
+            STUDENT_ID,
+            "withdrawn",
+            404,
+            "Application not found",
         ),
         (
-            "patch", f"/api/student/applications/{env['application'].id}/status", STUDENT_ID,
-            "pending", 400,
+            "patch",
+            f"/api/student/applications/{env['application'].id}/status",
+            STUDENT_ID,
+            "pending",
+            400,
             "Invalid status. Students can only update status to: accepted, rejected, or withdrawn",
         ),
         (
-            "patch", f"/api/student/applications/{env['application'].id}/status", STUDENT_ID,
-            "accepted", 409, "Can only accept or decline when an offer is active",
+            "patch",
+            f"/api/student/applications/{env['application'].id}/status",
+            STUDENT_ID,
+            "accepted",
+            409,
+            "Can only accept or decline when an offer is active",
         ),
         (
-            "patch", f"/api/student/applications/{env['application'].id}/status", NO_PROFILE_ID,
-            "withdrawn", 404, "Applicant profile not found",
+            "patch",
+            f"/api/student/applications/{env['application'].id}/status",
+            NO_PROFILE_ID,
+            "withdrawn",
+            404,
+            "Applicant profile not found",
         ),
         # POST /api/interview/generate-learning-path/{session_id}
         (
-            "post", "/api/interview/generate-learning-path/does-not-exist", STUDENT_ID,
-            None, 404, "Interview session not found.",
+            "post",
+            "/api/interview/generate-learning-path/does-not-exist",
+            STUDENT_ID,
+            None,
+            404,
+            "Interview session not found.",
         ),
         (
-            "post", f"/api/interview/generate-learning-path/{env['other_session'].id}",
-            STUDENT_ID, None, 403, "Not your session.",
+            "post",
+            f"/api/interview/generate-learning-path/{env['other_session'].id}",
+            STUDENT_ID,
+            None,
+            403,
+            "Not your session.",
         ),
         (
-            "post", f"/api/interview/generate-learning-path/{env['session'].id}",
-            NO_PROFILE_ID, None, 404, "Applicant profile not found.",
+            "post",
+            f"/api/interview/generate-learning-path/{env['session'].id}",
+            NO_PROFILE_ID,
+            None,
+            404,
+            "Applicant profile not found.",
         ),
         # /api/learning-paths
         ("get", "/api/learning-paths/999999", STUDENT_ID, None, 404, "Learning path not found."),
         (
-            "get", f"/api/learning-paths/{env['other_path'].id}", STUDENT_ID,
-            None, 404, "Learning path not found.",
+            "get",
+            f"/api/learning-paths/{env['other_path'].id}",
+            STUDENT_ID,
+            None,
+            404,
+            "Learning path not found.",
         ),
         (
-            "get", f"/api/learning-paths/applicant/{env['other'].id}", STUDENT_ID,
-            None, 403, "Unauthorized access to applicant learning paths.",
+            "get",
+            f"/api/learning-paths/applicant/{env['other'].id}",
+            STUDENT_ID,
+            None,
+            403,
+            "Unauthorized access to applicant learning paths.",
         ),
         # /api/credits
         ("get", "/api/credits/balance", NO_PROFILE_ID, None, 404, "Applicant profile not found"),
@@ -329,13 +418,12 @@ def test_learning_generation_maps_the_generator_value_error_channel(env, monkeyp
         ("A validation problem the table does not know", 400),
     ]
     for message, expected in cases:
+
         def _reject(session_id, db, _message=message):
             raise ValueError(_message)
 
         monkeypatch.setattr(learning_router, "generate_learning_path", _reject)
-        response = env["client"].post(
-            f"/api/interview/generate-learning-path/{env['session'].id}"
-        )
+        response = env["client"].post(f"/api/interview/generate-learning-path/{env['session'].id}")
         assert response.status_code == expected, (
             f"{message!r}: expected {expected}, got {response.status_code}"
         )
@@ -351,9 +439,7 @@ def test_learning_generation_charge_failure_is_402(env, monkeypatch):
         raise learning_router.CreditChargeFailed(message)
 
     monkeypatch.setattr(learning_router, "generate_learning_path", _reject)
-    response = env["client"].post(
-        f"/api/interview/generate-learning-path/{env['session'].id}"
-    )
+    response = env["client"].post(f"/api/interview/generate-learning-path/{env['session'].id}")
     assert response.status_code == 402
     assert response.json()["detail"] == message
 
@@ -362,11 +448,12 @@ def test_learning_generation_charge_failure_is_402(env, monkeypatch):
 
 
 def test_apply_success_is_200_and_writes_the_rows(env, monkeypatch):
-    monkeypatch.setattr(
-        ranking_module, "ensure_applicant_job_recommendation", lambda *a, **k: None
-    )
+    monkeypatch.setattr(ranking_module, "ensure_applicant_job_recommendation", lambda *a, **k: None)
     response = _call(
-        env, "post", f"/api/jobs/{env['other_job'].id}/apply", STUDENT_ID,
+        env,
+        "post",
+        f"/api/jobs/{env['other_job'].id}/apply",
+        STUDENT_ID,
         {"job_id": env["other_job"].id},
     )
     assert response.status_code == 200, response.text
@@ -427,8 +514,11 @@ def test_withdrawal_after_a_terminal_decision_is_409(env, terminal_status):
     env["db"].commit()
 
     response = _call(
-        env, "patch", f"/api/student/applications/{application.id}/status",
-        STUDENT_ID, "withdrawn",
+        env,
+        "patch",
+        f"/api/student/applications/{application.id}/status",
+        STUDENT_ID,
+        "withdrawn",
     )
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
@@ -440,8 +530,11 @@ def test_withdrawal_after_a_terminal_decision_is_409(env, terminal_status):
 
 def test_application_status_legal_transition_is_200(env):
     response = _call(
-        env, "patch", f"/api/student/applications/{env['application'].id}/status",
-        STUDENT_ID, "withdrawn",
+        env,
+        "patch",
+        f"/api/student/applications/{env['application'].id}/status",
+        STUDENT_ID,
+        "withdrawn",
     )
     assert response.status_code == 200, response.text
     assert response.json()["message"] == "Application status updated to withdrawn"
@@ -451,12 +544,11 @@ def test_learning_generation_success_is_200(env, monkeypatch):
     learning_router = importlib.import_module("app.learning.router")
 
     monkeypatch.setattr(
-        learning_router, "generate_learning_path",
+        learning_router,
+        "generate_learning_path",
         lambda session_id, db: {"path_id": 4242, "already_exists": False},
     )
-    response = env["client"].post(
-        f"/api/interview/generate-learning-path/{env['session'].id}"
-    )
+    response = env["client"].post(f"/api/interview/generate-learning-path/{env['session'].id}")
     assert response.status_code == 200
     assert response.json() == {"path_id": 4242, "already_exists": False}
 

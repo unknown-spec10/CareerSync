@@ -1,0 +1,13 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        name: ruff (backend)
+        files: ^backend/
+        exclude: ^backend/(app/live_interview/bank|alembic/versions)/
+      - id: ruff-format
+        name: ruff-format (backend)
+        args: [--check]
+        files: ^backend/
+        exclude: ^backend/(app/live_interview/bank|alembic/versions)/

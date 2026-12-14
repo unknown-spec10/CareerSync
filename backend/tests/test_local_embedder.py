@@ -6,10 +6,11 @@ cache reuse, dim-mismatch cosine guard, precompute wiring, end-to-end
 ranking without the TF-IDF fallback flag, and the applicant cache's variant
 key (``applicant_embeddings.embedding_model``).
 """
+
 import datetime
 import hashlib
-import sys
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -23,8 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.config import settings  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
-from app.db import Applicant, Base, JobEmbedding  # noqa: E402
-from app.db import ApplicantEmbedding, LLMParsedRecord  # noqa: E402
+from app.db import Applicant, ApplicantEmbedding, Base, LLMParsedRecord  # noqa: E402  # noqa: E402
 from app.recommendation.embedder import (  # noqa: E402
     EMBEDDING_DIM,
     Embedder,
@@ -106,9 +106,7 @@ def test_legacy_1536_dim_cache_treated_as_miss():
     q.first.side_effect = [legacy_row, None]
 
     embedder = Embedder(mock_db)
-    vector = embedder.get_applicant_embedding(
-        applicant=applicant, text=text, suffix="_skills"
-    )
+    vector = embedder.get_applicant_embedding(applicant=applicant, text=text, suffix="_skills")
     assert len(vector) == 384
     persisted = mock_db.add.call_args[0][0]
     assert isinstance(persisted, ApplicantEmbedding)
@@ -244,9 +242,10 @@ def test_ranking_uses_local_model_without_fallback():
     ctx.temporal_scorer = TemporalScorer()
     ctx.document_scorer = DocumentScorer(ctx.embedder)
 
-    with patch.object(
-        PersonalizationScorer, "get_multiplier", return_value=1.0
-    ), patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0):
+    with (
+        patch.object(PersonalizationScorer, "get_multiplier", return_value=1.0),
+        patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0),
+    ):
         breakdown = score_pair(applicant, FakeJob(), mock_db, ctx, 0.8, None)
 
     assert breakdown["embedding_fallback"] is False

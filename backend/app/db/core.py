@@ -1,28 +1,47 @@
-from typing import Any, List, Optional
 import datetime
+from typing import TYPE_CHECKING, Any, List, Optional
 
 from sqlalchemy import (
-    Integer, String, Text, DateTime, JSON, Boolean, Enum,
-    ForeignKey, Index, text,
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
 from ..core.time import utcnow
+from .base import Base
+
+if TYPE_CHECKING:
+    from .credits import CreditAccount
+    from .interview import InterviewSession, LearningPath
+    from .jobs import HumanReview, Job, JobApplication, JobRecommendation
+    from .live_interview import LiveSession
+    from .resume_models import LLMParsedRecord
 
 
 # ============================================================
 # COMMON / CORE TABLES
 # ============================================================
 
+
 class User(Base):
     """Portal accounts (students, employers, and admins)"""
-    __tablename__ = 'users'
+
+    __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[Optional[str]] = mapped_column(Enum('student', 'employer', 'admin', name='user_role'), default='student')
+    role: Mapped[Optional[str]] = mapped_column(
+        Enum("student", "employer", "admin", name="user_role"), default="student"
+    )
     name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     profile_picture_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
@@ -35,79 +54,133 @@ class User(Base):
     # is what lets each login route decide whether it may serve this account.
     # Nullable matches the pre-Alembic shim's `ADD COLUMN` (which cannot add
     # NOT NULL without a table rebuild); every app write supplies the default.
-    login_method: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default="password", server_default="password")
+    login_method: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, default="password", server_default="password"
+    )
     # Stable subject id from the provider (Google `sub`). Null for password
     # accounts. A second linked provider needs a user_identities table; this
     # single column intentionally covers the one external provider we support.
     login_subject: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
-    verification_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
-    verification_token_created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    password_reset_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
-    password_reset_expires: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    verification_token: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, unique=True, index=True
+    )
+    verification_token_created_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, nullable=True
+    )
+    password_reset_token: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, unique=True, index=True
+    )
+    password_reset_expires: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, nullable=True
+    )
     # Set on password change/reset. JWTs issued before this instant are
     # rejected (see auth.get_current_user) so stolen tokens die with the
     # compromised credential.
-    password_changed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    password_changed_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, nullable=True
+    )
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
     # Relationships
-    applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='user', uselist=False, cascade='all, delete-orphan')
-    employer: Mapped[Optional['Employer']] = relationship('Employer', back_populates='user', uselist=False, cascade='all, delete-orphan')
-    audit_logs: Mapped[List['AuditLog']] = relationship('AuditLog', back_populates='user', cascade='all, delete-orphan')
-    human_reviews: Mapped[List['HumanReview']] = relationship('HumanReview', back_populates='reviewer', foreign_keys='HumanReview.reviewer_id')
+    applicant: Mapped[Optional["Applicant"]] = relationship(
+        "Applicant", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    employer: Mapped[Optional["Employer"]] = relationship(
+        "Employer", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    audit_logs: Mapped[List["AuditLog"]] = relationship(
+        "AuditLog", back_populates="user", cascade="all, delete-orphan"
+    )
+    human_reviews: Mapped[List["HumanReview"]] = relationship(
+        "HumanReview", back_populates="reviewer", foreign_keys="HumanReview.reviewer_id"
+    )
 
 
 class Applicant(Base):
     """Student profile (linked to uploads & parsed data)"""
-    __tablename__ = 'applicants'
+
+    __tablename__ = "applicants"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
-    applicant_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)  # Legacy compatibility
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    applicant_id: Mapped[Optional[str]] = mapped_column(
+        String(64), unique=True, index=True
+    )  # Legacy compatibility
     display_name: Mapped[Optional[str]] = mapped_column(String(200))
     location_city: Mapped[Optional[str]] = mapped_column(String(100), index=True)
     location_state: Mapped[Optional[str]] = mapped_column(String(100))
-    country: Mapped[Optional[str]] = mapped_column(String(100), default='India')
-    preferred_locations: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Array of city/state
+    country: Mapped[Optional[str]] = mapped_column(String(100), default="India")
+    preferred_locations: Mapped[Optional[Any]] = mapped_column(
+        JSON, nullable=True
+    )  # Array of city/state
     candidate_profile: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
     # A user has at most one applicant profile. The index is partial because user_id is
     # nullable: legacy rows without an owner are allowed, two owned rows are not.
     # ensure_schema_shims() creates it for databases that predate this declaration.
     __table_args__ = (
         Index(
-            'uq_applicants_user_id',
-            'user_id',
+            "uq_applicants_user_id",
+            "user_id",
             unique=True,
-            sqlite_where=text('user_id IS NOT NULL'),
-            postgresql_where=text('user_id IS NOT NULL'),
+            sqlite_where=text("user_id IS NOT NULL"),
+            postgresql_where=text("user_id IS NOT NULL"),
         ),
     )
 
     # Relationships
-    user: Mapped[Optional['User']] = relationship('User', back_populates='applicant')
-    uploads: Mapped[List['Upload']] = relationship('Upload', back_populates='applicant', cascade='all, delete-orphan')
-    parsed_record: Mapped[Optional['LLMParsedRecord']] = relationship('LLMParsedRecord', back_populates='applicant', uselist=False, cascade='all, delete-orphan')
-    job_recommendations: Mapped[List['JobRecommendation']] = relationship('JobRecommendation', back_populates='applicant', cascade='all, delete-orphan')
-    job_applications: Mapped[List['JobApplication']] = relationship('JobApplication', back_populates='applicant', cascade='all, delete-orphan')
-    human_reviews: Mapped[List['HumanReview']] = relationship('HumanReview', back_populates='applicant', cascade='all, delete-orphan')
-    interview_sessions: Mapped[List['InterviewSession']] = relationship('InterviewSession', back_populates='applicant', cascade='all, delete-orphan')
-    live_sessions: Mapped[List['LiveSession']] = relationship('LiveSession', back_populates='applicant', cascade='all, delete-orphan')
-    learning_paths: Mapped[List['LearningPath']] = relationship('LearningPath', back_populates='applicant', cascade='all, delete-orphan')
-    credit_account: Mapped[Optional['CreditAccount']] = relationship('CreditAccount', uselist=False, cascade='all, delete-orphan')
+    user: Mapped[Optional["User"]] = relationship("User", back_populates="applicant")
+    uploads: Mapped[List["Upload"]] = relationship(
+        "Upload", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    parsed_record: Mapped[Optional["LLMParsedRecord"]] = relationship(
+        "LLMParsedRecord", back_populates="applicant", uselist=False, cascade="all, delete-orphan"
+    )
+    job_recommendations: Mapped[List["JobRecommendation"]] = relationship(
+        "JobRecommendation", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    job_applications: Mapped[List["JobApplication"]] = relationship(
+        "JobApplication", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    human_reviews: Mapped[List["HumanReview"]] = relationship(
+        "HumanReview", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    interview_sessions: Mapped[List["InterviewSession"]] = relationship(
+        "InterviewSession", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    live_sessions: Mapped[List["LiveSession"]] = relationship(
+        "LiveSession", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    learning_paths: Mapped[List["LearningPath"]] = relationship(
+        "LearningPath", back_populates="applicant", cascade="all, delete-orphan"
+    )
+    credit_account: Mapped[Optional["CreditAccount"]] = relationship(
+        "CreditAccount", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class Upload(Base):
     """Store raw files & hashes"""
-    __tablename__ = 'uploads'
+
+    __tablename__ = "uploads"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(Integer, ForeignKey('applicants.id', ondelete='CASCADE'), nullable=False)
+    applicant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("applicants.id", ondelete="CASCADE"), nullable=False
+    )
     file_name: Mapped[Optional[str]] = mapped_column(String(255))
-    file_type: Mapped[Optional[str]] = mapped_column(Enum('resume', 'marksheet', 'other', name='file_type'))
+    file_type: Mapped[Optional[str]] = mapped_column(
+        Enum("resume", "marksheet", "other", name="file_type")
+    )
     storage_path: Mapped[Optional[str]] = mapped_column(String(1024))
     # Not globally unique: identical bytes are a legitimate upload for a *different*
     # applicant. Uniqueness is per applicant, declared below as a named index so a fresh
@@ -120,13 +193,13 @@ class Upload(Base):
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
-    applicant: Mapped[Optional['Applicant']] = relationship('Applicant', back_populates='uploads')
+    applicant: Mapped[Optional["Applicant"]] = relationship("Applicant", back_populates="uploads")
 
     __table_args__ = (
         # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
         # The composite starts with applicant_id, so it also serves applicant-only
         # lookups; the retired single-column index added write amplification only.
-        Index('uq_uploads_applicant_file_hash', 'applicant_id', 'file_hash', unique=True),
+        Index("uq_uploads_applicant_file_hash", "applicant_id", "file_hash", unique=True),
     )
 
 
@@ -134,12 +207,16 @@ class Upload(Base):
 # JOB-SIDE TABLES (employer profile lives here)
 # ============================================================
 
+
 class Employer(Base):
     """Companies/Employers (linked to user accounts)"""
-    __tablename__ = 'employers'
+
+    __tablename__ = "employers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     company_name: Mapped[str] = mapped_column(String(255), nullable=False)
     website: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     location_city: Mapped[Optional[str]] = mapped_column(String(100))
@@ -148,21 +225,24 @@ class Employer(Base):
     logo_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     is_verified: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
     # Relationships
-    user: Mapped[Optional['User']] = relationship('User', back_populates='employer')
+    user: Mapped[Optional["User"]] = relationship("User", back_populates="employer")
     # Deliberately no `delete-orphan`: deleting a user account must not silently take the
     # company's job listings with it, because each job cascades on to every applicant's
     # `job_applications` and `job_recommendations` rows. `admin_delete_user` refuses while
     # the employer still owns jobs; the FK cascade remains the DB-level backstop for a
     # deliberate, checked deletion.
-    jobs: Mapped[List['Job']] = relationship('Job', back_populates='employer')
+    jobs: Mapped[List["Job"]] = relationship("Job", back_populates="employer")
 
 
 # ============================================================
 # ADMIN / AUXILIARY TABLES (core-owned)
 # ============================================================
+
 
 class SecurityAttempt(Base):
     """Failed security-code attempts (verification / reset lockouts).
@@ -171,21 +251,23 @@ class SecurityAttempt(Base):
     (the previous in-memory defaultdict was per-process and dilutable).
     Rows older than the attempt window are pruned on touch.
     """
-    __tablename__ = 'security_attempts'
+
+    __tablename__ = "security_attempts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Identity-scoped key: e.g. "verify:<email>", "reset:<ip>", "forgot:<email>"
     attempt_key: Mapped[str] = mapped_column(String(255), nullable=False)
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
-
-    __table_args__ = (
-        Index('ix_security_attempts_key_time', 'attempt_key', 'created_at'),
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow, nullable=False, index=True
     )
+
+    __table_args__ = (Index("ix_security_attempts_key_time", "attempt_key", "created_at"),)
 
 
 class AuditLog(Base):
     """Generic LLM / pipeline logs and user action audit trail"""
-    __tablename__ = 'audit_logs'
+
+    __tablename__ = "audit_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entity_type: Mapped[Optional[str]] = mapped_column(String(50))  # 'applicant' or 'job' (legacy)
@@ -193,29 +275,38 @@ class AuditLog(Base):
     action: Mapped[Optional[str]] = mapped_column(String(100), index=True)
     payload: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # Legacy field
     # New fields for user action auditing
-    target_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # 'JobRecommendation' or 'Job'
+    target_type: Mapped[Optional[str]] = mapped_column(
+        String(50), nullable=True
+    )  # 'JobRecommendation' or 'Job'
     target_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
-    user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     details: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # New structured details
-    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, index=True)
+    created_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, default=utcnow, index=True
+    )
 
     # Relationships
-    user: Mapped[Optional['User']] = relationship('User', back_populates='audit_logs')
+    user: Mapped[Optional["User"]] = relationship("User", back_populates="audit_logs")
 
 
 class SystemConfiguration(Base):
     """Admin-configurable system settings"""
-    __tablename__ = 'system_configurations'
+
+    __tablename__ = "system_configurations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
     value: Mapped[Any] = mapped_column(JSON, nullable=False)  # Flexible value storage
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    category: Mapped[Optional[str]] = mapped_column(String(50), default='general')  # 'credits', 'limits', 'costs', etc.
+    category: Mapped[Optional[str]] = mapped_column(
+        String(50), default="general"
+    )  # 'credits', 'limits', 'costs', etc.
 
     updated_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # Admin email
-    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-
-    __table_args__ = (
-        Index('idx_category_key', 'category', 'key'),
+    updated_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
     )
+
+    __table_args__ = (Index("idx_category_key", "category", "key"),)

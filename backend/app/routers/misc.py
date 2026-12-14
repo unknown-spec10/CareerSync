@@ -1,13 +1,16 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import RedirectResponse, FileResponse
-from ..config import settings
+
+import logging
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse
+
 from ..auth import (
     get_current_user,
 )
-from pathlib import Path
-import logging
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +51,12 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
     cannot confirm that an applicant's resume exists. The policy runs before the
     GCS redirect too, so no signed URL is minted for a private object.
     """
-    from fastapi.responses import RedirectResponse, FileResponse
     _require_safe_static_path(file_path)
     if not _is_public_static_path(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     if (settings.STORAGE_BACKEND or "local").lower() == "gcs":
         from ..core.storage import get_storage_client
+
         storage = get_storage_client()
         return RedirectResponse(url=storage.get_file_url(file_path))
     else:
@@ -69,8 +72,11 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
             raise HTTPException(status_code=404, detail="File not found")
 
         import mimetypes
+
         media_type, _ = mimetypes.guess_type(str(local_path))
-        return FileResponse(path=str(local_path), media_type=media_type or "application/octet-stream")
+        return FileResponse(
+            path=str(local_path), media_type=media_type or "application/octet-stream"
+        )
 
 
 def _is_public_static_path(file_path: str) -> bool:

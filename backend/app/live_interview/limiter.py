@@ -6,6 +6,7 @@ survives restarts on the single demo instance like the old limiter.
 Ownership/state checks always run BEFORE these in the routes: a rejected
 request must not spend the applicant's allowance.
 """
+
 import datetime
 from typing import Optional
 

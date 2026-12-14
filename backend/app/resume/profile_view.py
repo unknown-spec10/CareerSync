@@ -20,6 +20,7 @@ Accepts the normalized dict itself, an ``LLMParsedRecord`` (anything with a ``.n
 attribute) or an ORM ``Applicant`` (anything with a ``.parsed_record``), so no caller has to
 unwrap the record by hand.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -34,8 +35,19 @@ _JUNIOR_MAX_YEARS = 2.0
 _MID_MAX_YEARS = 5.0
 
 _MONTHS = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
 }
 _OPEN_ENDED = {"present", "current", "now", "ongoing", "today", ""}
 
@@ -137,8 +149,7 @@ def education(record: Any) -> List[dict]:
 
 
 def project_names(record: Any) -> List[str]:
-    return [str(entry.get("name")).strip() for entry in projects(record)
-            if entry.get("name")]
+    return [str(entry.get("name")).strip() for entry in projects(record) if entry.get("name")]
 
 
 def work_history(record: Any, limit: int = 4) -> List[str]:
@@ -216,9 +227,8 @@ def _parse_year_month(text: Any) -> Optional[Tuple[int, Optional[int]]]:
     year = int(year_match.group(1))
 
     # Only accept a month number that is a separate token, so "2020" yields month=None.
-    month_match = (
-        re.search(r"\b(1[0-2]|0?[1-9])[/-](?:19|20)\d{2}\b", value)
-        or re.search(r"\b(?:19|20)\d{2}[/-](1[0-2]|0?[1-9])\b", value)
+    month_match = re.search(r"\b(1[0-2]|0?[1-9])[/-](?:19|20)\d{2}\b", value) or re.search(
+        r"\b(?:19|20)\d{2}[/-](1[0-2]|0?[1-9])\b", value
     )
     month = int(month_match.group(1)) if month_match else None
     return year, month

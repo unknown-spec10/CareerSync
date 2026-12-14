@@ -9,6 +9,7 @@ reply, and the per-applicant daily cap was an advisory COUNT.
 Each test owns a private in-memory engine (tests never use ``SessionLocal``), and the
 HTTP tests override both dependency seams the way the rest of the learning suite does.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -60,21 +61,30 @@ def env():
 
     tag = uuid.uuid4().hex[:8]
     user = User(
-        email=f"hardening_{tag}@example.com", password_hash="x", role="student",
-        name="Hardening", is_active=True, is_verified=True,
+        email=f"hardening_{tag}@example.com",
+        password_hash="x",
+        role="student",
+        name="Hardening",
+        is_active=True,
+        is_verified=True,
     )
     db.add(user)
     db.commit()
     applicant = Applicant(
-        user_id=user.id, applicant_id=f"app_{tag}", display_name="Hardening",
+        user_id=user.id,
+        applicant_id=f"app_{tag}",
+        display_name="Hardening",
     )
     db.add(applicant)
     db.commit()
     db.refresh(applicant)
 
     account = CreditAccount(
-        applicant_id=applicant.id, current_credits=50, total_earned=50,
-        next_refill_at=utcnow() + datetime.timedelta(days=7), weekly_credit_limit=60,
+        applicant_id=applicant.id,
+        current_credits=50,
+        total_earned=50,
+        next_refill_at=utcnow() + datetime.timedelta(days=7),
+        weekly_credit_limit=60,
     )
     db.add(account)
     db.commit()
@@ -86,22 +96,45 @@ def env():
             db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
             db.flush()
         session = LiveSession(
-            id=str(uuid.uuid4()), applicant_id=applicant.id, problem_id="rate-limiter",
-            status="ready", overall_score=0.3, completed_at=utcnow(),
+            id=str(uuid.uuid4()),
+            applicant_id=applicant.id,
+            problem_id="rate-limiter",
+            status="ready",
+            overall_score=0.3,
+            completed_at=utcnow(),
         )
         db.add(session)
         db.flush()
-        db.add(LiveDebrief(session_id=session.id, payload={
-            "executive_summary": "Weak on Python concurrency.",
-            "rubric": {
-                "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
-                "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
-                "communication": {"score": 3, "max": 5, "summary": "Adequate."},
-                "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
-            },
-            "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow answer."}],
-            "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
-        }))
+        db.add(
+            LiveDebrief(
+                session_id=session.id,
+                payload={
+                    "executive_summary": "Weak on Python concurrency.",
+                    "rubric": {
+                        "problem_solving": {
+                            "score": 1,
+                            "max": 5,
+                            "summary": "Misunderstood the GIL.",
+                        },
+                        "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+                        "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+                        "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+                    },
+                    "key_moments": [
+                        {
+                            "id": "m1",
+                            "timestamp": "01:00",
+                            "headline": "Python GIL gaps",
+                            "code_diff": "",
+                            "note": "Shallow answer.",
+                        }
+                    ],
+                    "study_plan": [
+                        {"title": "GIL and threads", "detail": "Rehearse the GIL model."}
+                    ],
+                },
+            )
+        )
         db.commit()
         return session
 
@@ -122,9 +155,15 @@ def env():
     client = TestClient(app)
     try:
         yield {
-            "client": client, "db": db, "factory": factory, "engine": engine,
-            "user": user, "applicant": applicant, "account": account,
-            "session": session, "session2": session2,
+            "client": client,
+            "db": db,
+            "factory": factory,
+            "engine": engine,
+            "user": user,
+            "applicant": applicant,
+            "account": account,
+            "session": session,
+            "session2": session2,
         }
     finally:
         app.dependency_overrides.clear()
@@ -151,18 +190,22 @@ def _offline(monkeypatch):
     """No YouTube key, no LeetCode call, no chat provider unless a test opts in."""
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "")
     monkeypatch.setattr(
-        generator, "diagnose_objectives", lambda **kw: [_one_objective()],
+        generator,
+        "diagnose_objectives",
+        lambda **kw: [_one_objective()],
     )
-    monkeypatch.setattr(
-        generator, "fetch_leetcode_candidates", lambda *a, **k: []
-    )
+    monkeypatch.setattr(generator, "fetch_leetcode_candidates", lambda *a, **k: [])
 
 
 def _candidate_problem(**overrides):
     problem = {
-        "title": "Two Sum", "platform": "LeetCode", "difficulty": "Easy",
+        "title": "Two Sum",
+        "platform": "LeetCode",
+        "difficulty": "Easy",
         "url": "https://leetcode.com/problems/two-sum/",
-        "slug": "two-sum", "tags": ["array", "hash table"], "objective_id": "O1",
+        "slug": "two-sum",
+        "tags": ["array", "hash table"],
+        "objective_id": "O1",
     }
     problem.update(overrides)
     return problem
@@ -171,21 +214,25 @@ def _candidate_problem(**overrides):
 def _valid_payload(**overrides):
     """A grounded-assembly reply: stages pick resources by ref, never raw objects."""
     payload = {
-        "roadmap_stages": [{
-            "week": "Week 1",
-            "objective_ref": "O1",
-            "skill_focus": "Python",
-            "action": "Master the language core.",
-            "why_recommended": "Python is the weakest skill.",
-            "what_it_achieves": "You can read and write idiomatic Python.",
-            "video_ref": None,
-            "problems": [],
-        }],
-        "recommended_projects": [{
-            "title": "Core drills",
-            "description": "Build small core-language drills; done when each passes its checks.",
-            "skills_practiced": ["Python"],
-        }],
+        "roadmap_stages": [
+            {
+                "week": "Week 1",
+                "objective_ref": "O1",
+                "skill_focus": "Python",
+                "action": "Master the language core.",
+                "why_recommended": "Python is the weakest skill.",
+                "what_it_achieves": "You can read and write idiomatic Python.",
+                "video_ref": None,
+                "problems": [],
+            }
+        ],
+        "recommended_projects": [
+            {
+                "title": "Core drills",
+                "description": "Build small core-language drills; done when each passes its checks.",
+                "skills_practiced": ["Python"],
+            }
+        ],
     }
     payload.update(overrides)
     return payload
@@ -205,9 +252,7 @@ def _generate(client, session_id):
 
 
 @pytest.mark.parametrize("bad_payload", [{}, {"roadmap_stages": "oops"}])
-def test_a_structurally_invalid_provider_reply_is_aborted_cleanly(
-    env, monkeypatch, bad_payload
-):
+def test_a_structurally_invalid_provider_reply_is_aborted_cleanly(env, monkeypatch, bad_payload):
     """Malformed-but-parseable JSON must be 4xx with no artefact and no debit."""
     _offline(monkeypatch)
     monkeypatch.setattr(generator, "assemble_curriculum", lambda **kw: bad_payload)
@@ -227,9 +272,7 @@ def test_a_structurally_invalid_provider_reply_is_aborted_cleanly(
 def test_a_valid_provider_reply_is_still_persisted_and_charged_once(env, monkeypatch):
     """The check -> work -> charge_for_success order is unchanged for good payloads."""
     _offline(monkeypatch)
-    monkeypatch.setattr(
-        generator, "assemble_curriculum", lambda **kw: _valid_payload()
-    )
+    monkeypatch.setattr(generator, "assemble_curriculum", lambda **kw: _valid_payload())
     db = env["db"]
 
     response = _generate(env["client"], env["session"].id)
@@ -259,9 +302,11 @@ def test_a_hallucinated_video_ref_aborts_after_one_repair_when_no_key(env, monke
     payload["roadmap_stages"][0]["video_ref"] = "V9"
     _offline(monkeypatch)
     calls = []
+
     def _assemble(**kw):
         calls.append(kw)
         return payload
+
     monkeypatch.setattr(generator, "assemble_curriculum", _assemble)
     db = env["db"]
 
@@ -279,26 +324,36 @@ def test_a_hallucinated_video_ref_aborts_after_one_repair_when_no_key(env, monke
 def test_only_retrieved_refs_hydrate_and_repair_can_fix_a_bad_ref(env, monkeypatch):
     query = f"python full tutorial {uuid.uuid4().hex}"
     monkeypatch.setattr(
-        generator, "diagnose_objectives",
+        generator,
+        "diagnose_objectives",
         lambda **kw: [_one_objective(youtube_queries=[query, f"{query} explained"])],
     )
     monkeypatch.setattr(
-        generator, "fetch_leetcode_candidates", lambda *a, **k: [_candidate_problem()],
+        generator,
+        "fetch_leetcode_candidates",
+        lambda *a, **k: [_candidate_problem()],
     )
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "test-key")
     monkeypatch.setattr(
-        generator, "search_youtube_with_rotation",
-        lambda q, keys=None, max_results=5, timeout=10.0: [{
-            "video_id": "discovered", "title": "Python Full Course",
-            "channel": "freeCodeCamp.org",
-            "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }],
+        generator,
+        "search_youtube_with_rotation",
+        lambda q, keys=None, max_results=5, timeout=10.0: [
+            {
+                "video_id": "discovered",
+                "title": "Python Full Course",
+                "channel": "freeCodeCamp.org",
+                "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        ],
     )
     monkeypatch.setattr(
-        generator, "fetch_video_stats_with_rotation",
+        generator,
+        "fetch_video_stats_with_rotation",
         lambda ids, keys=None: {
             "discovered": {
-                "view_count": 200_000, "like_count": 15_000, "duration_seconds": 2700,
+                "view_count": 200_000,
+                "like_count": 15_000,
+                "duration_seconds": 2700,
             }
         },
     )
@@ -307,24 +362,39 @@ def test_only_retrieved_refs_hydrate_and_repair_can_fix_a_bad_ref(env, monkeypat
     bad["roadmap_stages"][0]["problems"] = [
         {"problem_ref": "P1", "practice_focus": "Narrate before coding."},
     ]
-    bad["roadmap_stages"].append({
-        "week": "Week 2", "objective_ref": "O1", "skill_focus": "Python",
-        "action": "Practise.", "why_recommended": "Because.",
-        "what_it_achieves": "Skill.", "video_ref": "invented", "problems": [],
-    })
+    bad["roadmap_stages"].append(
+        {
+            "week": "Week 2",
+            "objective_ref": "O1",
+            "skill_focus": "Python",
+            "action": "Practise.",
+            "why_recommended": "Because.",
+            "what_it_achieves": "Skill.",
+            "video_ref": "invented",
+            "problems": [],
+        }
+    )
     fixed = _valid_payload()
     fixed["roadmap_stages"][0]["video_ref"] = "V1"
     fixed["roadmap_stages"][0]["problems"] = [
         {"problem_ref": "P1", "practice_focus": "Narrate before coding."},
     ]
-    fixed["roadmap_stages"].append({
-        "week": "Week 2", "objective_ref": "O1", "skill_focus": "Python",
-        "action": "Practise.", "why_recommended": "Because.",
-        "what_it_achieves": "Skill.", "video_ref": None, "problems": [],
-    })
+    fixed["roadmap_stages"].append(
+        {
+            "week": "Week 2",
+            "objective_ref": "O1",
+            "skill_focus": "Python",
+            "action": "Practise.",
+            "why_recommended": "Because.",
+            "what_it_achieves": "Skill.",
+            "video_ref": None,
+            "problems": [],
+        }
+    )
     replies = [bad, fixed]
     monkeypatch.setattr(
-        generator, "assemble_curriculum",
+        generator,
+        "assemble_curriculum",
         lambda **kw: replies.pop(0),
     )
     db = env["db"]
@@ -349,25 +419,32 @@ def test_empty_primary_search_uses_the_backup_query(env, monkeypatch):
     primary_query = f"obscure long tail query {uuid.uuid4().hex}"
     backup_query = f"python threading tutorial {uuid.uuid4().hex}"
     monkeypatch.setattr(
-        generator, "diagnose_objectives",
+        generator,
+        "diagnose_objectives",
         lambda **kw: [_one_objective(youtube_queries=[primary_query, backup_query])],
     )
     monkeypatch.setattr(
-        generator, "fetch_leetcode_candidates", lambda *a, **k: [_candidate_problem()],
+        generator,
+        "fetch_leetcode_candidates",
+        lambda *a, **k: [_candidate_problem()],
     )
 
     def fake_search(q, keys=None, max_results=5, timeout=10.0):
         if q == primary_query:
             return []
-        return [{
-            "video_id": "fallback1", "title": "Python threading tutorial",
-            "channel": "Some Channel",
-            "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }]
+        return [
+            {
+                "video_id": "fallback1",
+                "title": "Python threading tutorial",
+                "channel": "Some Channel",
+                "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        ]
 
     monkeypatch.setattr(generator, "search_youtube_with_rotation", fake_search)
     monkeypatch.setattr(
-        generator, "fetch_video_stats_with_rotation",
+        generator,
+        "fetch_video_stats_with_rotation",
         lambda ids, keys=None: {
             "fallback1": {"view_count": 5_000, "like_count": 100, "duration_seconds": 900}
         },
@@ -397,8 +474,12 @@ def test_hydrate_rejects_duplicates_uncovered_objectives_and_project_urls():
 
     def _stage(**over):
         stage = {
-            "week": "Week 1", "objective_ref": "O1", "skill_focus": "S",
-            "action": "Do.", "why_recommended": "W", "what_it_achieves": "A",
+            "week": "Week 1",
+            "objective_ref": "O1",
+            "skill_focus": "S",
+            "action": "Do.",
+            "why_recommended": "W",
+            "what_it_achieves": "A",
             "video_ref": "V1",
             "problems": [{"problem_ref": "P1", "practice_focus": "Focus."}],
         }
@@ -408,16 +489,22 @@ def test_hydrate_rejects_duplicates_uncovered_objectives_and_project_urls():
     def _payload(stages):
         return {
             "roadmap_stages": stages,
-            "recommended_projects": [{
-                "title": "P", "description": "Build it.",
-                "skills_practiced": ["Python"],
-            }],
+            "recommended_projects": [
+                {
+                    "title": "P",
+                    "description": "Build it.",
+                    "skills_practiced": ["Python"],
+                }
+            ],
         }
 
     def _hydrate(payload):
         return generator._hydrate_and_validate(
-            payload, objectives=objectives, video_by_ref=video_by_ref,
-            problem_by_ref=problem_by_ref, skill_gaps={},
+            payload,
+            objectives=objectives,
+            video_by_ref=video_by_ref,
+            problem_by_ref=problem_by_ref,
+            skill_gaps={},
         )
 
     # Duplicate video across stages.
@@ -428,20 +515,28 @@ def test_hydrate_rejects_duplicates_uncovered_objectives_and_project_urls():
         _hydrate(_payload([_stage()]))
     # Missing practice_focus on a selected problem.
     with pytest.raises(generator._AssemblyValidationError, match="practice_focus is required"):
-        _hydrate(_payload([
-            _stage(problems=[{"problem_ref": "P1", "practice_focus": " "}]),
-            _stage(objective_ref="O2", video_ref=None, problems=[]),
-        ]))
+        _hydrate(
+            _payload(
+                [
+                    _stage(problems=[{"problem_ref": "P1", "practice_focus": " "}]),
+                    _stage(objective_ref="O2", video_ref=None, problems=[]),
+                ]
+            )
+        )
     # URL smuggled into a project description.
     bad_project = _payload([_stage(), _stage(objective_ref="O2", video_ref=None, problems=[])])
     bad_project["recommended_projects"][0]["description"] = "Build it, see https://example.com/x"
     with pytest.raises(generator._AssemblyValidationError, match="contains a URL"):
         _hydrate(bad_project)
     # Honest nulls validate when coverage and grounding hold.
-    ok = _hydrate(_payload([
-        _stage(),
-        _stage(objective_ref="O2", video_ref=None, problems=[]),
-    ]))
+    ok = _hydrate(
+        _payload(
+            [
+                _stage(),
+                _stage(objective_ref="O2", video_ref=None, problems=[]),
+            ]
+        )
+    )
     assert ok["recommended_courses"][0]["video_id"] == "v1"
     assert "video" not in ok["roadmap_stages"][1]
     assert ok["practice_problems"][0]["practice_focus"] == "Focus."
@@ -454,22 +549,34 @@ def test_hydrate_with_empty_pools_demands_null_and_empty_problems_in_its_errors(
 
     def _payload(**stage_over):
         stage = {
-            "week": "Week 1", "objective_ref": "O1", "skill_focus": "S",
-            "action": "Do.", "why_recommended": "W", "what_it_achieves": "A",
-            "video_ref": None, "problems": [],
+            "week": "Week 1",
+            "objective_ref": "O1",
+            "skill_focus": "S",
+            "action": "Do.",
+            "why_recommended": "W",
+            "what_it_achieves": "A",
+            "video_ref": None,
+            "problems": [],
         }
         stage.update(stage_over)
         return {
             "roadmap_stages": [stage],
-            "recommended_projects": [{
-                "title": "P", "description": "Build it.", "skills_practiced": ["Python"],
-            }],
+            "recommended_projects": [
+                {
+                    "title": "P",
+                    "description": "Build it.",
+                    "skills_practiced": ["Python"],
+                }
+            ],
         }
 
     def _hydrate(payload):
         return generator._hydrate_and_validate(
-            payload, objectives=objectives, video_by_ref={},
-            problem_by_ref={}, skill_gaps={},
+            payload,
+            objectives=objectives,
+            video_by_ref={},
+            problem_by_ref={},
+            skill_gaps={},
         )
 
     with pytest.raises(generator._AssemblyValidationError, match="video_ref must be null"):
@@ -496,16 +603,19 @@ def test_assemble_prompt_forbids_refs_when_candidate_pools_are_empty(monkeypatch
     habit_objective = _one_objective(kind="habit_drill", leetcode_tags=[])
 
     prompts.assemble_curriculum(
-        objectives=[habit_objective], video_candidates=[], problem_candidates=[],
-        target_role="Developer", experience_level="junior",
+        objectives=[habit_objective],
+        video_candidates=[],
+        problem_candidates=[],
+        target_role="Developer",
+        experience_level="junior",
     )
     empty_prompt = prompts_seen.pop()
     assert "video candidate list is EMPTY" in empty_prompt
     assert '"video_ref" MUST be null' in empty_prompt
-    assert "never invent one, not even \"V1\"" in empty_prompt
+    assert 'never invent one, not even "V1"' in empty_prompt
     assert "practice problem candidate list is EMPTY" in empty_prompt
     assert '"problems" MUST be []' in empty_prompt
-    assert "never invent one, not even \"P1\"" in empty_prompt
+    assert 'never invent one, not even "P1"' in empty_prompt
     assert "habit-drill objectives too" in empty_prompt
 
     # With candidates present the prohibition must not appear.
@@ -513,14 +623,18 @@ def test_assemble_prompt_forbids_refs_when_candidate_pools_are_empty(monkeypatch
         objectives=[habit_objective],
         video_candidates=[{"ref": "V1", "title": "T"}],
         problem_candidates=[{"ref": "P1", "title": "P"}],
-        target_role="Developer", experience_level="junior",
+        target_role="Developer",
+        experience_level="junior",
     )
     assert "candidate list is EMPTY" not in prompts_seen.pop()
 
     # And a repair pass on empty pools must not tell the model to keep refs.
     prompts.assemble_curriculum(
-        objectives=[habit_objective], video_candidates=[], problem_candidates=[],
-        target_role="Developer", experience_level="junior",
+        objectives=[habit_objective],
+        video_candidates=[],
+        problem_candidates=[],
+        target_role="Developer",
+        experience_level="junior",
         repair_feedback="video_ref 'V1' cannot be used",
     )
     repair_prompt = prompts_seen.pop()
@@ -534,12 +648,15 @@ def test_generation_with_no_key_empty_problem_pool_and_only_habit_drills(env, mo
     (grounding floor 0), charged once — no invented refs, no repair needed."""
     _offline(monkeypatch)
     monkeypatch.setattr(
-        generator, "diagnose_objectives",
+        generator,
+        "diagnose_objectives",
         lambda **kw: [
             _one_objective(title="Narrate trade-offs aloud", kind="habit_drill", leetcode_tags=[]),
             _one_objective(
-                id="O2", title="Explain pasted code before trusting it",
-                kind="habit_drill", leetcode_tags=[],
+                id="O2",
+                title="Explain pasted code before trusting it",
+                kind="habit_drill",
+                leetcode_tags=[],
             ),
         ],
     )
@@ -547,24 +664,30 @@ def test_generation_with_no_key_empty_problem_pool_and_only_habit_drills(env, mo
 
     def _assemble(**kw):
         captured.update(kw)
-        return _valid_payload(roadmap_stages=[
-            {
-                "week": "Week 1", "objective_ref": "O1",
-                "skill_focus": "Narrate trade-offs aloud",
-                "action": "Narrate constraints and complexity before coding.",
-                "why_recommended": "Communication was weak.",
-                "what_it_achieves": "Trade-offs are audible in the interview.",
-                "video_ref": None, "problems": [],
-            },
-            {
-                "week": "Week 2", "objective_ref": "O2",
-                "skill_focus": "Explain pasted code before trusting it",
-                "action": "Explain every pasted line before running it.",
-                "why_recommended": "AI collaboration was weak.",
-                "what_it_achieves": "No unexplained code is submitted.",
-                "video_ref": None, "problems": [],
-            },
-        ])
+        return _valid_payload(
+            roadmap_stages=[
+                {
+                    "week": "Week 1",
+                    "objective_ref": "O1",
+                    "skill_focus": "Narrate trade-offs aloud",
+                    "action": "Narrate constraints and complexity before coding.",
+                    "why_recommended": "Communication was weak.",
+                    "what_it_achieves": "Trade-offs are audible in the interview.",
+                    "video_ref": None,
+                    "problems": [],
+                },
+                {
+                    "week": "Week 2",
+                    "objective_ref": "O2",
+                    "skill_focus": "Explain pasted code before trusting it",
+                    "action": "Explain every pasted line before running it.",
+                    "why_recommended": "AI collaboration was weak.",
+                    "what_it_achieves": "No unexplained code is submitted.",
+                    "video_ref": None,
+                    "problems": [],
+                },
+            ]
+        )
 
     monkeypatch.setattr(generator, "assemble_curriculum", _assemble)
     db = env["db"]
@@ -675,9 +798,7 @@ def test_two_interleaved_generations_with_a_limit_of_one_charge_once(env, monkey
 
 def test_regenerating_after_a_purge_never_delivers_a_free_path(env, monkeypatch):
     _offline(monkeypatch)
-    monkeypatch.setattr(
-        generator, "assemble_curriculum", lambda **kw: _valid_payload()
-    )
+    monkeypatch.setattr(generator, "assemble_curriculum", lambda **kw: _valid_payload())
     db = env["db"]
 
     first = _generate(env["client"], env["session"].id)
@@ -696,9 +817,7 @@ def test_regenerating_after_a_purge_never_delivers_a_free_path(env, monkeypatch)
     assert env["account"].current_credits == 40
 
 
-def test_a_spend_pointing_at_another_sessions_path_fails_fast_without_generating(
-    env, monkeypatch
-):
+def test_a_spend_pointing_at_another_sessions_path_fails_fast_without_generating(env, monkeypatch):
     """Fail-fast purge guard: this session's spend key references a path that
     belongs to a different session (row-id reuse after a replacement). The
     charge-time guard used to discover this only after a full generation;
@@ -715,16 +834,18 @@ def test_a_spend_pointing_at_another_sessions_path_fails_fast_without_generating
     )
     db.add(other_path)
     db.flush()
-    db.add(CreditTransaction(
-        account_id=env["account"].id,
-        transaction_type="spend",
-        amount=-10,
-        balance_after=40,
-        activity_type="learning_path_generation",
-        reference_id=other_path.id,
-        description="prior spend keyed to this session",
-        idempotency_key=f"learning_path:{env['session'].id}",
-    ))
+    db.add(
+        CreditTransaction(
+            account_id=env["account"].id,
+            transaction_type="spend",
+            amount=-10,
+            balance_after=40,
+            activity_type="learning_path_generation",
+            reference_id=other_path.id,
+            description="prior spend keyed to this session",
+            idempotency_key=f"learning_path:{env['session'].id}",
+        )
+    )
     db.commit()
 
     def _must_not_assemble(**_kwargs):
@@ -775,7 +896,9 @@ def test_by_session_probe_resolves_active_path_and_hides_trashed(env):
     assert probe.status_code == 200, probe.text
     assert probe.json() == {"path_id": None}
 
-    unknown = env["client"].get("/api/learning-paths/by-session/00000000-0000-0000-0000-000000000000")
+    unknown = env["client"].get(
+        "/api/learning-paths/by-session/00000000-0000-0000-0000-000000000000"
+    )
     assert unknown.status_code == 404, unknown.text
     assert _spends(db) == []
 
@@ -790,21 +913,28 @@ def test_diagnose_objectives_are_validated_normalised_and_clamped(monkeypatch):
         "not a dict",
         {"title": ""},
         {"title": "Handle empty input before looping", "kind": "coding"},
-        {"title": "Narrate complexity aloud", "kind": "habit_drill",
-         "youtube_queries": "explain big-o aloud", "leetcode_tags": [], "is_coding": False},
+        {
+            "title": "Narrate complexity aloud",
+            "kind": "habit_drill",
+            "youtube_queries": "explain big-o aloud",
+            "leetcode_tags": [],
+            "is_coding": False,
+        },
         {"title": "Handle empty input before looping"},  # duplicate title dropped
         {"title": "A third objective"},
         {"title": "A fourth objective"},
         {"title": "A fifth objective that must be clamped away"},
     ]
     monkeypatch.setattr(
-        prompts.llm_router, "generate_chat_completion",
+        prompts.llm_router,
+        "generate_chat_completion",
         lambda **kw: {"content": json.dumps({"objectives": items})},
     )
 
     result = prompts.diagnose_objectives(
         digest={"rubric": [], "study_plan": [], "key_moments": []},
-        target_role="Developer", experience_level="junior",
+        target_role="Developer",
+        experience_level="junior",
     )
 
     assert [obj["id"] for obj in result] == ["O1", "O2", "O3", "O4"]
@@ -824,17 +954,31 @@ def test_diagnose_falls_back_deterministically_when_the_provider_fails(monkeypat
         "overall_score": 0.3,
         "problem_attempted": None,
         "rubric": [
-            {"key": "problem_solving", "label": "Problem Solving", "score": 1, "max": 5,
-             "fraction": 0.2, "summary": "Misunderstood the GIL."},
-            {"key": "communication", "label": "Communication", "score": 2, "max": 5,
-             "fraction": 0.4, "summary": "Did not narrate trade-offs."},
+            {
+                "key": "problem_solving",
+                "label": "Problem Solving",
+                "score": 1,
+                "max": 5,
+                "fraction": 0.2,
+                "summary": "Misunderstood the GIL.",
+            },
+            {
+                "key": "communication",
+                "label": "Communication",
+                "score": 2,
+                "max": 5,
+                "fraction": 0.4,
+                "summary": "Did not narrate trade-offs.",
+            },
         ],
         "key_moments": [{"headline": "Pasted helper unverified", "note": "", "timestamp": ""}],
         "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
     }
 
     result = prompts.diagnose_objectives(
-        digest=digest, target_role="Developer", experience_level="junior",
+        digest=digest,
+        target_role="Developer",
+        experience_level="junior",
     )
 
     assert [obj["id"] for obj in result] == ["O1", "O2", "O3", "O4"]
@@ -853,7 +997,9 @@ def test_diagnose_falls_back_deterministically_when_the_provider_fails(monkeypat
 def test_unknown_applicant_is_404_and_another_applicant_is_still_403(env):
     db = env["db"]
     other = Applicant(
-        user_id=None, applicant_id="app_" + "b" * 32, display_name="Other",
+        user_id=None,
+        applicant_id="app_" + "b" * 32,
+        display_name="Other",
     )
     db.add(other)
     db.commit()
@@ -876,17 +1022,19 @@ def test_unknown_applicant_is_404_and_another_applicant_is_still_403(env):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("reply", [
-    '{"skill_gaps": {"Python": "weak"}, "roadmap_stages": [',  # truncated JSON
-    "Not JSON at all",
-])
-def test_unparseable_provider_reply_is_a_clean_502_with_no_charge(
-    env, monkeypatch, reply
-):
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"skill_gaps": {"Python": "weak"}, "roadmap_stages": [',  # truncated JSON
+        "Not JSON at all",
+    ],
+)
+def test_unparseable_provider_reply_is_a_clean_502_with_no_charge(env, monkeypatch, reply):
     """No artefact, no ledger row and no balance change on malformed output."""
     _offline(monkeypatch)
     monkeypatch.setattr(
-        prompts.llm_router, "generate_chat_completion",
+        prompts.llm_router,
+        "generate_chat_completion",
         lambda **kw: {"content": reply},
     )
     db = env["db"]
@@ -919,20 +1067,20 @@ def test_provider_exception_is_mapped_without_echoing_its_secret_detail(env, mon
     assert _spends(db) == []
 
 
-def test_assembly_call_uses_json_mode_and_one_bounded_provider_attempt_on_success(
-    env, monkeypatch
-):
+def test_assembly_call_uses_json_mode_and_one_bounded_provider_attempt_on_success(env, monkeypatch):
     """Fenced/prosed JSON is repaired, with json_object mode and one bounded call."""
     _offline(monkeypatch)
     calls = []
 
     def _fenced_reply(**kwargs):
         calls.append(kwargs)
-        return {"content": (
-            "Sure, here is the roadmap:\n```json\n"
-            + json.dumps(_valid_payload())
-            + "\n```\nHope this helps!"
-        )}
+        return {
+            "content": (
+                "Sure, here is the roadmap:\n```json\n"
+                + json.dumps(_valid_payload())
+                + "\n```\nHope this helps!"
+            )
+        }
 
     monkeypatch.setattr(prompts.llm_router, "generate_chat_completion", _fenced_reply)
 
@@ -945,9 +1093,7 @@ def test_assembly_call_uses_json_mode_and_one_bounded_provider_attempt_on_succes
     assert response.json()["generation_source"] == "llm_generated"
 
 
-def test_a_parseable_but_invalid_reply_gets_one_repair_with_the_error_fed_back(
-    env, monkeypatch
-):
+def test_a_parseable_but_invalid_reply_gets_one_repair_with_the_error_fed_back(env, monkeypatch):
     """First reply hallucinates V9: the repair prompt must carry that exact error."""
     _offline(monkeypatch)
     bad = _valid_payload()
@@ -973,12 +1119,8 @@ def test_a_parseable_but_invalid_reply_gets_one_repair_with_the_error_fed_back(
 
 def test_parse_json_payload_recovers_fences_and_surrounding_prose():
     """The shared repair takes the JSON span, not the whole provider message."""
-    assert prompts.parse_json_payload(
-        'Here you go: ```json\n{"a": 1}\n```\nDone.'
-    ) == {"a": 1}
-    assert prompts.parse_json_payload('Intro\n[{"skill": "Python"}]\nBye') == [
-        {"skill": "Python"}
-    ]
+    assert prompts.parse_json_payload('Here you go: ```json\n{"a": 1}\n```\nDone.') == {"a": 1}
+    assert prompts.parse_json_payload('Intro\n[{"skill": "Python"}]\nBye') == [{"skill": "Python"}]
     with pytest.raises(ValueError):
         prompts.parse_json_payload('{"a": 1')
 
@@ -994,9 +1136,7 @@ def test_generation_source_is_llm_generated_and_exposed_by_both_routes(env, monk
     _offline(monkeypatch)
     payload = _valid_payload()
     payload["source"] = "template_fallback"
-    monkeypatch.setattr(
-        generator, "assemble_curriculum", lambda **kw: payload
-    )
+    monkeypatch.setattr(generator, "assemble_curriculum", lambda **kw: payload)
     db = env["db"]
 
     posted = _generate(env["client"], env["session"].id)
@@ -1022,28 +1162,40 @@ def test_discovered_video_hydrates_by_ref_regardless_of_wording(env, monkeypatch
     query = f"python full tutorial {uuid.uuid4().hex}"
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "test-key")
     monkeypatch.setattr(
-        generator, "diagnose_objectives",
-        lambda **kw: [_one_objective(
-            title="Verify snippets instead of trusting generated code",
-            youtube_queries=[query, f"{query} explained"],
-        )],
+        generator,
+        "diagnose_objectives",
+        lambda **kw: [
+            _one_objective(
+                title="Verify snippets instead of trusting generated code",
+                youtube_queries=[query, f"{query} explained"],
+            )
+        ],
     )
     monkeypatch.setattr(
-        generator, "fetch_leetcode_candidates", lambda *a, **k: [_candidate_problem()],
+        generator,
+        "fetch_leetcode_candidates",
+        lambda *a, **k: [_candidate_problem()],
     )
     monkeypatch.setattr(
-        generator, "search_youtube_with_rotation",
-        lambda q, keys=None, max_results=5, timeout=10.0: [{
-            "video_id": "discovered", "title": "Python Full Course",
-            "channel": "freeCodeCamp.org",
-            "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }],
+        generator,
+        "search_youtube_with_rotation",
+        lambda q, keys=None, max_results=5, timeout=10.0: [
+            {
+                "video_id": "discovered",
+                "title": "Python Full Course",
+                "channel": "freeCodeCamp.org",
+                "published_at": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        ],
     )
     monkeypatch.setattr(
-        generator, "fetch_video_stats_with_rotation",
+        generator,
+        "fetch_video_stats_with_rotation",
         lambda ids, keys=None: {
             "discovered": {
-                "view_count": 200_000, "like_count": 15_000, "duration_seconds": 2700,
+                "view_count": 200_000,
+                "like_count": 15_000,
+                "duration_seconds": 2700,
             }
         },
     )

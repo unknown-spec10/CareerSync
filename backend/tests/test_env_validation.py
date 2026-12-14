@@ -6,21 +6,25 @@ Covers validate_env():
 - development tolerates weak secrets (warning only)
 - RENDER presence forces production behaviour regardless of APP_ENV
 """
+
 import ast
 import re
 import sys
-import pytest
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.routers.deps import validate_env
 from app.config import settings
+from app.routers.deps import validate_env
 
 
 @pytest.fixture(autouse=True)
 def _restore_settings():
-    saved = {k: getattr(settings, k) for k in ("SECRET_KEY", "PG_HOST", "PG_USER", "PG_DB", "APP_ENV")}
+    saved = {
+        k: getattr(settings, k) for k in ("SECRET_KEY", "PG_HOST", "PG_USER", "PG_DB", "APP_ENV")
+    }
     yield
     for k, v in saved.items():
         setattr(settings, k, v)
@@ -70,8 +74,11 @@ def test_entrypoint_required_secrets_match_the_cloud_run_deploy():
     tree = ast.parse((backend / "docker-entrypoint.py").read_text(encoding="utf-8"))
     required = None
     for node in tree.body:
-        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
-                and node.target.id == "REQUIRED_SECRETS"):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "REQUIRED_SECRETS"
+        ):
             required = tuple(ast.literal_eval(node.value))
     assert required is not None, "REQUIRED_SECRETS is no longer a literal tuple"
 

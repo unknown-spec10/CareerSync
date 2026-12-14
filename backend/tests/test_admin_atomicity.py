@@ -13,6 +13,7 @@ Run standalone::
 
     cd backend && pytest tests/test_admin_atomicity.py -q
 """
+
 from __future__ import annotations
 
 import sys
@@ -56,20 +57,41 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add_all([
-        User(id=ADMIN_ID, email="admin@example.com", password_hash="x", role="admin",
-             name="Admin", is_active=True, is_verified=True),
-        User(id=STUDENT_ID, email="student@example.com", password_hash="x", role="student",
-             name="Student", is_active=True, is_verified=True),
-    ])
+    db.add_all(
+        [
+            User(
+                id=ADMIN_ID,
+                email="admin@example.com",
+                password_hash="x",
+                role="admin",
+                name="Admin",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=STUDENT_ID,
+                email="student@example.com",
+                password_hash="x",
+                role="student",
+                name="Student",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.flush()
-    applicant = Applicant(user_id=STUDENT_ID, applicant_id="app_atomic",
-                          display_name="Student")
+    applicant = Applicant(user_id=STUDENT_ID, applicant_id="app_atomic", display_name="Student")
     db.add(applicant)
     db.flush()  # applicant.id is the integer FK; the opaque applicant_id is not it
-    db.add(CreditAccount(applicant_id=applicant.id, current_credits=100,
-                         total_earned=100, total_spent=0,
-                         next_refill_at=utcnow() + timedelta(days=7)))
+    db.add(
+        CreditAccount(
+            applicant_id=applicant.id,
+            current_credits=100,
+            total_earned=100,
+            total_spent=0,
+            next_refill_at=utcnow() + timedelta(days=7),
+        )
+    )
     employer = Employer(user_id=None, company_name="Acme")
     db.add(employer)
     db.flush()
@@ -115,15 +137,11 @@ def test_privileged_write_rolls_back_when_audit_insert_fails(env, operation):
     event.listen(AuditLog, "before_insert", _audit_unavailable)
     try:
         if operation == "deactivate":
-            response = client.patch(
-                f"/api/admin/users/{STUDENT_ID}", json={"is_active": False}
-            )
+            response = client.patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": False})
         elif operation == "approve_job":
             response = client.post(f"/api/admin/jobs/{env['job_id']}/approve")
         else:
-            response = client.delete(
-                f"/api/admin/users/{STUDENT_ID}", params={"force": "true"}
-            )
+            response = client.delete(f"/api/admin/users/{STUDENT_ID}", params={"force": "true"})
     finally:
         event.remove(AuditLog, "before_insert", _audit_unavailable)
 
@@ -152,9 +170,7 @@ def test_noop_status_update_never_touches_the_audit_sink(env):
 
     event.listen(AuditLog, "before_insert", _audit_unavailable)
     try:
-        response = env["client"].patch(
-            f"/api/admin/users/{STUDENT_ID}", json={"is_active": True}
-        )
+        response = env["client"].patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": True})
     finally:
         event.remove(AuditLog, "before_insert", _audit_unavailable)
 
@@ -167,9 +183,7 @@ def test_negative_adjustment_is_guarded_in_sql_not_by_a_stale_orm_read(env):
     """A stale in-memory balance must not let an adjustment overdraw the account."""
     db = env["db"]
     account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["applicant_id"])
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["applicant_id"]).one()
     )
     assert account.current_credits == 100  # loaded into this session's identity map
 
@@ -182,21 +196,20 @@ def test_negative_adjustment_is_guarded_in_sql_not_by_a_stale_orm_read(env):
 
     response = env["client"].post(
         "/api/admin/credits/adjust",
-        json={"applicant_id": env["applicant_id"], "amount": -10,
-              "reason": "sql floor regression check"},
+        json={
+            "applicant_id": env["applicant_id"],
+            "amount": -10,
+            "reason": "sql floor regression check",
+        },
     )
     assert response.status_code == 400, response.text
 
     db.expire_all()
     account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["applicant_id"])
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["applicant_id"]).one()
     )
     assert account.current_credits == 100, "the rejected adjustment was rolled back"
-    assert db.query(CreditTransaction).filter(
-        CreditTransaction.account_id == account.id
-    ).count() == 0
-    assert db.query(AuditLog).filter(
-        AuditLog.action == "admin_credit_adjust"
-    ).count() == 0
+    assert (
+        db.query(CreditTransaction).filter(CreditTransaction.account_id == account.id).count() == 0
+    )
+    assert db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").count() == 0

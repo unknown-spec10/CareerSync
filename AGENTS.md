@@ -43,12 +43,17 @@ python scripts/init_db.py                                          # DESTRUCTIVE
 
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run build`, `npm run lint`, `npm test`.
 
-Tests — the release gate. Install `backend/requirements-dev.txt` first; the pins there
-(`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
+Tests & lint — the release gate. Install `backend/requirements-dev.txt` first; the pins there
+(`bcrypt`, `ruff`, `pre-commit`, plus the optional runtime deps) are what make the suite meaningful.
+Enable the git pre-commit hook once per clone with `pre-commit install` from the repository root.
 
 ```powershell
+pre-commit install                     # once per clone, from repo root
+
 cd backend
 pip install -r requirements-dev.txt
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
@@ -111,7 +116,8 @@ Violating one of these is a bug even if the feature appears to work.
 ## Code style
 
 **Python** — relative imports inside `app`; type hints on every signature; 4-space indent,
-~100 columns; no formatter is enforced, match the surrounding file.
+100 columns; linting and formatting are enforced by Ruff (`backend/pyproject.toml`, Python 3.11
+target) via `ruff check .`, `ruff format --check .`, and `.pre-commit-config.yaml`.
 
 ## Code Quality & Maintainability
 

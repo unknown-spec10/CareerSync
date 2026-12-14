@@ -7,6 +7,7 @@ pins the API half of that contract: a negative bonus is served untouched, while
 a positive bonus stays positive. Without it a backend that normalised debits to
 a positive magnitude would silently reintroduce the wrong display.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -42,14 +43,16 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def fixture_env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID,
-        email="m4.student@example.com",
-        password_hash="not-a-real-hash",
-        role="student",
-        is_active=True,
-        is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="m4.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
     applicant = Applicant(
         user_id=STUDENT_ID,
@@ -73,15 +76,17 @@ def fixture_env():
     for index, (kind, amount) in enumerate(
         [("bonus", -1), ("bonus", -100), ("bonus", 10), ("spend", -5)]
     ):
-        db.add(CreditTransaction(
-            account_id=account.id,
-            transaction_type=kind,
-            amount=amount,
-            balance_after=60 + amount,
-            activity_type="admin_adjustment" if amount < 0 else "bonus_credits",
-            description=f"m4 row {index}",
-            created_at=now - dt.timedelta(minutes=index),
-        ))
+        db.add(
+            CreditTransaction(
+                account_id=account.id,
+                transaction_type=kind,
+                amount=amount,
+                balance_after=60 + amount,
+                activity_type="admin_adjustment" if amount < 0 else "bonus_credits",
+                description=f"m4 row {index}",
+                created_at=now - dt.timedelta(minutes=index),
+            )
+        )
     db.commit()
 
     def override_db():

@@ -16,6 +16,7 @@ This module is a leaf (no pipeline imports) so both stage 2
 (``ranking.ensure_applicant_job_recommendation``) and stage 3
 (``reranking.persist_recommendations``) can use it without an import cycle.
 """
+
 from typing import Tuple
 
 # (final_score, display_score) pairs; x strictly increasing, x=1.0 is present.

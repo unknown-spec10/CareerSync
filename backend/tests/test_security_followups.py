@@ -3,9 +3,11 @@ Security follow-up regression tests:
 - JWT revocation: tokens issued before a password change/reset are rejected
 - password change/reset stamp users.password_changed_at
 """
+
 import sys
-import pytest
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -13,14 +15,18 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_db
 from app.auth import (
-    create_access_token, decode_access_token, _token_is_revoked,
-)
-from app.db import (
-    Base, User, Applicant,
+    _token_is_revoked,
+    create_access_token,
+    decode_access_token,
 )
 from app.core.time import utcnow
+from app.db import (
+    Applicant,
+    Base,
+    User,
+)
+from app.main import app, get_db
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -36,12 +42,15 @@ def fixture_env():
     db = TestingSessionLocal()
     try:
         user = User(
-            id=71, email="revoke@example.com", password_hash="x",
-            role="student", name="Revoke", is_active=True, is_verified=True,
+            id=71,
+            email="revoke@example.com",
+            password_hash="x",
+            role="student",
+            name="Revoke",
+            is_active=True,
+            is_verified=True,
         )
-        applicant = Applicant(
-            user_id=71, applicant_id="app_revoketest", display_name="Revoke"
-        )
+        applicant = Applicant(user_id=71, applicant_id="app_revoketest", display_name="Revoke")
         db.add_all([user, applicant])
         db.commit()
         yield {"db": db, "user": user, "applicant": applicant}
@@ -53,6 +62,7 @@ def fixture_env():
 # ---------------------------------------------------------------------------
 # Token revocation unit tests
 # ---------------------------------------------------------------------------
+
 
 def test_token_revoked_after_password_change(env):
     db = env["db"]
@@ -68,6 +78,7 @@ def test_token_revoked_after_password_change(env):
 
 def test_token_valid_when_issued_after_change(env):
     import datetime
+
     db = env["db"]
     user = env["user"]
 
@@ -98,6 +109,7 @@ def test_malformed_iat_fails_closed(env):
 # Change-password stamps the revocation timestamp
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(name="client")
 def fixture_client(env):
     def override_get_db():
@@ -118,8 +130,9 @@ def fixture_client(env):
 
 
 def test_change_password_sets_revocation_timestamp(env, client):
-    from app.auth import pwd_context
     import datetime
+
+    from app.auth import pwd_context
 
     # Seed a properly-formatted hash so verify_password behaves normally.
     user = env["user"]
@@ -129,20 +142,26 @@ def test_change_password_sets_revocation_timestamp(env, client):
 
     # Wrong current password -> 400 (a form credential check, not a session
     # expiry), no revocation stamp.
-    resp = client.patch("/api/auth/change-password", json={
-        "current_password": "wrong-password",
-        "new_password": "newpassword1",
-    })
+    resp = client.patch(
+        "/api/auth/change-password",
+        json={
+            "current_password": "wrong-password",
+            "new_password": "newpassword1",
+        },
+    )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Current password is incorrect"
     db.refresh(user)
     assert user.password_changed_at is None
 
     # Correct current password -> 200 + revocation stamped.
-    resp = client.patch("/api/auth/change-password", json={
-        "current_password": "correct-old",
-        "new_password": "newpassword1",
-    })
+    resp = client.patch(
+        "/api/auth/change-password",
+        json={
+            "current_password": "correct-old",
+            "new_password": "newpassword1",
+        },
+    )
     assert resp.status_code == 200
     db.refresh(user)
     assert isinstance(user.password_changed_at, datetime.datetime)
@@ -151,6 +170,7 @@ def test_change_password_sets_revocation_timestamp(env, client):
 # ---------------------------------------------------------------------------
 # H1: SECRET_KEY handling — ephemeral dev key, production fail-closed
 # ---------------------------------------------------------------------------
+
 
 def test_jwt_uses_ephemeral_key_in_dev_without_secret(monkeypatch):
     import app.auth as auth_module
@@ -185,6 +205,7 @@ def test_jwt_refuses_weak_secret_in_production(monkeypatch):
 # ---------------------------------------------------------------------------
 # H2/H3: Google OAuth — signed state + single-use exchange (no JWT in URL)
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(name="oauth_client")
 def fixture_oauth_client(env, monkeypatch):
@@ -224,7 +245,9 @@ def test_oauth_state_round_trip_and_tamper_rejected():
     import hashlib
     import hmac as hmac_lib
     import time as time_lib
+
     from app.auth import _active_secret_key
+
     old_ts = str(int(time_lib.time()) - 3600)
     body = f"student:{old_ts}:deadbeef01"
     sig = hmac_lib.new(
@@ -277,9 +300,7 @@ def _start_google_login(client, role="student"):
     """Run the login endpoint; return the signed state and cookie nonce."""
     import urllib.parse as urlparse
 
-    resp = client.get(
-        "/api/auth/google/login", params={"role": role}, follow_redirects=False
-    )
+    resp = client.get("/api/auth/google/login", params={"role": role}, follow_redirects=False)
     assert resp.status_code in (302, 303, 307)
     state = urlparse.parse_qs(urlparse.urlparse(resp.headers["location"]).query)["state"][0]
     cookie = client.cookies.get("careersync_oauth_state")
@@ -290,12 +311,14 @@ def _start_google_login(client, role="student"):
 
 def test_oauth_callback_issues_exchange_not_token(oauth_client, env, monkeypatch):
     from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     _mock_google(monkeypatch)
 
     state, _cookie = _start_google_login(oauth_client, "student")
     resp = oauth_client.get(
-        "/api/auth/google/callback", params={"code": "authcode123", "state": state},
+        "/api/auth/google/callback",
+        params={"code": "authcode123", "state": state},
         follow_redirects=False,
     )
     assert resp.status_code in (302, 303, 307)
@@ -383,9 +406,7 @@ def test_oauth_callback_rejects_state_cookie_mismatch(oauth_client, monkeypatch)
     assert oauth_client.cookies.get("careersync_oauth_state") is None
 
 
-def test_oauth_callback_rejects_replayed_state_after_cookie_cleared(
-    oauth_client, monkeypatch
-):
+def test_oauth_callback_rejects_replayed_state_after_cookie_cleared(oauth_client, monkeypatch):
     """The state is single-use: the cookie is gone once the callback consumes it."""
     calls = _mock_google(monkeypatch)
     state, _cookie = _start_google_login(oauth_client)
@@ -422,6 +443,7 @@ def test_oauth_login_issues_signed_state(oauth_client):
 
     state = urlparse.parse_qs(urlparse.urlparse(location).query)["state"][0]
     from app.routers.auth.oauth import verify_oauth_state
+
     assert verify_oauth_state(state) == "employer"
 
     cookie = oauth_client.cookies.get("careersync_oauth_state")
@@ -436,6 +458,7 @@ def test_oauth_login_issues_signed_state(oauth_client):
 # H3: resume preview — session JWTs rejected in ?token=, preview grants work
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(name="preview_client")
 def fixture_preview_client(env, tmp_path):
     from app.db import Upload
@@ -444,10 +467,14 @@ def fixture_preview_client(env, tmp_path):
     pdf.write_bytes(b"%PDF-1.4 fake resume content")
     db = env["db"]
     applicant = db.query(Applicant).filter_by(user_id=71).first()
-    db.add(Upload(
-        applicant_id=applicant.id, file_name="resume.pdf",
-        file_type="resume", storage_path=str(pdf),
-    ))
+    db.add(
+        Upload(
+            applicant_id=applicant.id,
+            file_name="resume.pdf",
+            file_type="resume",
+            storage_path=str(pdf),
+        )
+    )
     db.commit()
 
     def override_get_db():
@@ -457,7 +484,9 @@ def fixture_preview_client(env, tmp_path):
             pass
 
     from app.auth import (
-        get_current_user, get_current_user_optional, get_current_user_allow_preview,
+        get_current_user,
+        get_current_user_allow_preview,
+        get_current_user_optional,
     )
     from app.db import User as UserModel
 
@@ -475,7 +504,7 @@ def fixture_preview_client(env, tmp_path):
 
 
 def test_preview_rejects_session_jwt_in_url(env, preview_client):
-    from app.auth import get_current_user_optional, get_current_user_allow_preview
+    from app.auth import get_current_user_allow_preview, get_current_user_optional
     from app.db import User as UserModel
 
     db = env["db"]
@@ -487,9 +516,7 @@ def test_preview_rejects_session_jwt_in_url(env, preview_client):
     app.dependency_overrides[get_current_user_allow_preview] = anonymous
     try:
         session_token = create_access_token({"sub": "71"})
-        resp = preview_client.get(
-            "/api/student/resume/preview", params={"token": session_token}
-        )
+        resp = preview_client.get("/api/student/resume/preview", params={"token": session_token})
         assert resp.status_code == 401
 
         # Anonymous with no token at all is also rejected.
@@ -500,7 +527,7 @@ def test_preview_rejects_session_jwt_in_url(env, preview_client):
 
 
 def test_preview_token_grant_flow(env, preview_client):
-    from app.auth import get_current_user_optional, get_current_user_allow_preview
+    from app.auth import get_current_user_allow_preview, get_current_user_optional
     from app.db import User as UserModel
 
     # Mint a short-lived preview grant as the logged-in student.
@@ -515,13 +542,10 @@ def test_preview_token_grant_flow(env, preview_client):
     app.dependency_overrides[get_current_user_optional] = anonymous
     app.dependency_overrides[get_current_user_allow_preview] = anonymous
     try:
-        resp = preview_client.get(
-            "/api/student/resume/preview", params={"token": grant}
-        )
+        resp = preview_client.get("/api/student/resume/preview", params={"token": grant})
         assert resp.status_code == 200
     finally:
         db = env["db"]
         logged_in = lambda: db.query(UserModel).filter(UserModel.id == 71).first()  # noqa: E731
         app.dependency_overrides[get_current_user_optional] = logged_in
         app.dependency_overrides[get_current_user_allow_preview] = logged_in
-
