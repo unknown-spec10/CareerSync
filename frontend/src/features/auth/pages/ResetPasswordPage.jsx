@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { Lock, KeyRound, CheckCircle, ArrowLeft, Eye, EyeOff, Mail } from 'lucide-react'
+import { Lock, KeyRound, CheckCircle, ArrowLeft, Mail } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import PasswordInput from '../../../shared/components/PasswordInput'
 import { getApiError } from '../../../shared/utils/apiError'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 
@@ -22,8 +23,6 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [resending, setResending] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
 
   // Each resend click used to send another forgot-password request; the ref is
   // the synchronous guard, `resending` drives the disabled/busy UI.
@@ -219,28 +218,21 @@ export default function ResetPasswordPage() {
                   <label htmlFor="newPassword" className="app-label mb-2 block">
                     New Password
                   </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="newPassword"
-                      type={showPassword ? "text" : "password"}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      minLength={8}
-                      className="app-input pl-10 pr-10"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      aria-pressed={showPassword}
-                      className="absolute right-3 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none"
-                    >
-                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
-                  </div>
+                  <PasswordInput
+                    id="newPassword"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                    minLength={8}
+                    className="pl-10"
+                    leadingIcon={
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
+                        aria-hidden="true"
+                      />
+                    }
+                  />
                   <p className="text-caption text-ink-subtle mt-1">
                     Must be at least 8 characters
                   </p>
@@ -251,30 +243,23 @@ export default function ResetPasswordPage() {
                   <label htmlFor="confirmPassword" className="app-label mb-2 block">
                     Confirm New Password
                   </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="confirmPassword"
-                      type={showConfirmPassword ? "text" : "password"}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      minLength={8}
-                      className="app-input pl-10 pr-10"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      aria-label={
-                        showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'
-                      }
-                      aria-pressed={showConfirmPassword}
-                      className="absolute right-3 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none"
-                    >
-                      {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
-                  </div>
+                  <PasswordInput
+                    id="confirmPassword"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                    minLength={8}
+                    className="pl-10"
+                    showLabel="Show confirmation password"
+                    hideLabel="Hide confirmation password"
+                    leadingIcon={
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
+                        aria-hidden="true"
+                      />
+                    }
+                  />
                 </div>
 
                 {/* Submit Button */}

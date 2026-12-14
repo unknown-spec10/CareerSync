@@ -234,7 +234,21 @@
   }
 
   .app-checkbox {
-    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded border border-hairline bg-surface-raised transition-colors checked:border-primary-600 checked:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:checked:border-primary-500 dark:checked:bg-primary-500;
+    @apply inline-grid min-h-6 min-w-6 h-6 w-6 shrink-0 cursor-pointer appearance-none place-content-center rounded-[6px] border-[1.5px] border-hairline-strong bg-surface-raised transition-colors hover:border-ink-subtle checked:border-primary-600 checked:bg-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas dark:checked:border-primary-500 dark:checked:bg-primary-500;
+  }
+
+  .app-checkbox::before {
+    content: "";
+    width: 0.875rem;
+    height: 0.875rem;
+    transform: scale(0);
+    transition: transform 120ms ease-in-out;
+    background-color: #ffffff;
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  }
+
+  .app-checkbox:checked::before {
+    transform: scale(1);
   }
 
   .app-input {
@@ -686,7 +700,9 @@ dialog:modal {
 
 .pane-divider {
   position: relative;
-  width: 6px;
+  width: 24px;
+  margin-inline: -9px;
+  z-index: 10;
   flex: none;
   cursor: col-resize;
   touch-action: none;
@@ -694,8 +710,13 @@ dialog:modal {
 .pane-divider::after {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 6px;
+  transform: translateX(-50%);
   background: var(--color-hairline);
+  pointer-events: none;
 }
 .pane-divider:hover::after,
 .pane-divider:focus-visible::after { background: var(--color-primary); }
@@ -709,6 +730,7 @@ dialog:modal {
   border-radius: 9999px;
   background: var(--color-ink-subtle);
   z-index: 1;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
