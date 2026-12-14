@@ -12,7 +12,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 - Render two role-gated experiences (student, admin) behind one `react-router-dom` tree.
 - Keep every HTTP call behind a single axios instance so auth headers, 401 handling and retries are
   implemented once.
-- Consume backend SSE streams with `fetch` + one `shared/api/readSseLines.js` reader; abandoning an
+- Consume backend SSE streams with `fetch` + `shared/api/streamNamedSse.js`; abandoning an
   interview is explicit (Quit), never inferred from an unload that may be a reload.
 - Present loading, error and empty states, and report errors through toasts.
 - Run a jsdom Vitest suite that mocks the HTTP boundary instead of component internals.
@@ -27,7 +27,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/app/index.css` | Tailwind entry and component classes used by pages |
 | `frontend/index.html`, `frontend/public/theme-init.js` | Shell HTML: `color-scheme` meta, fonts, and the blocking pre-paint theme script (a file, not inline, because the deployed CSP is `script-src 'self'`) |
 | `frontend/src/shared/api/api.js` | axios instance, base-URL resolution, `apiUrl`, interceptors, retry wiring |
-| `frontend/src/shared/api/readSseLines.js` | The one SSE line reader. `readSseLines(response, { signal, onReader })` owns the `TextDecoder` (each chunk is decoded with `{ stream: true }`), keeps the partial trailing line across reads, yields only complete `\n`-separated lines (`\r\n` normalised), flushes the decoder and yields the tail at end of stream, and cancels the reader when the caller's `signal` aborts. All three SSE call sites use it |
+| `frontend/src/shared/api/streamNamedSse.js` | The SSE transport for live-interview streams (`liveTurn`, `liveCopilot`). Posts through `endpointUrl` and `authHeaders`, decodes the `ReadableStream` with `TextDecoder({ stream: true })`, splits frames on blank lines, parses `event:`/`data:` JSON payloads, ignores heartbeat comments, retries once on 401 via `tryRefreshAccessToken` (or falls back to ending the session), and propagates server error details on non-OK responses |
 | `frontend/src/shared/utils/apiRetry.js` | `retryRequest` / `makeRetryable` exponential backoff |
 | `frontend/src/shared/utils/apiError.js` | `getApiError(err, fallback)` → backend `detail` |
 | `frontend/src/shared/utils/authToken.js` | In-memory JWT holder, sessionStorage as restore mirror |
@@ -142,8 +142,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     lines, `event:`/`data:` JSON frames, heartbeat `: ping` comments ignored. On a 401 the
     helper tries the refresh seam once and retries once; with no refresh endpoint in this
     codebase it falls back to the interceptor behaviour above (preserve the interview URL,
-    end the session). The older line-based `shared/api/readSseLines.js` reader remains for
-    any legacy line streams.
+    end the session).
 15. **SSE call sites** — interviewer turn and copilot in
     `frontend/src/features/interview/hooks/useLiveInterview.js`, each behind its own
     `AbortController` (barge-in aborts the turn stream and stops TTS together; queued replies

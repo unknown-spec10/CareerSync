@@ -271,8 +271,8 @@ workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
 StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
 and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
 guard that keeps `GET /api/student/applications/jobs` to its one owner,
-`src/shared/api/readSseLines.test.js` pins the one SSE reader (a frame or a multi-byte character split
-across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
+`src/shared/api/streamNamedSse.test.js` pins the SSE transport (named-event parsing, heartbeat skipping,
+401 refresh-once/session-end handling, and non-OK error detail propagation), `src/test/a11yControls.test.jsx` is the guard for
 the controls a screen reader could not reach — the auth outcome banners, the password-visibility
 toggle names, the interview controls and the learning-path actions — and
 `src/test/shellChunk.test.js` is the static guard that keeps animation in CSS: it fails if any
