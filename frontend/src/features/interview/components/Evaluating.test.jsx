@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, act } from '@testing-library/react'
+import { render, screen, act, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -60,6 +61,143 @@ describe('Evaluating sequential polling', () => {
       await vi.advanceTimersByTimeAsync(1)
     })
     expect(api.get).toHaveBeenCalledTimes(2)
+    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+  })
+
+  it('includes Back to Interview Prep link during active PENDING polling', async () => {
+    const pending = deferred()
+    api.get.mockImplementationOnce(() => pending.promise)
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-pending" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    const backLink = screen.getByRole('link', { name: /Back to Interview Prep/i })
+    expect(backLink).toHaveAttribute('href', '/dashboard/interview')
+  })
+
+  it('stops polling immediately on NOT_ENDED and shows Resume interview and Back to Interview Prep without Retry Evaluation', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-active' },
+    })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-active" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText(/Interview still in progress/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-active'
+    )
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(onReady).not.toHaveBeenCalled()
+  })
+
+  it('stops polling immediately on ABANDONED, omits Retry Evaluation, and shows Back to Interview Prep', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { status: 'ABANDONED', session_id: 'sess-abandoned' },
+    })
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-abandoned" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText(/Interview abandoned/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Retry Evaluation and Back to Interview Prep on ERROR', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { status: 'ERROR', session_id: 'sess-err', message: 'Grading provider failed.' },
+    })
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-err" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText(/Evaluation failed/i)).toBeInTheDocument()
+    expect(screen.getByText(/Grading provider failed/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry Evaluation/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+  })
+
+  it('stops polling after 180 seconds of PENDING responses and allows Check again recovery', async () => {
+    api.get.mockResolvedValue({ data: { status: 'PENDING', session_id: 'sess-slow' } })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-slow" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000)
+    })
+
+    expect(screen.getByText(/Evaluation is taking longer than expected/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+    const callsAtTimeout = api.get.mock.calls.length
+
+    // Polling stays stopped after timeout.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(callsAtTimeout)
+
+    // Clicking Check again resumes polling and resolves READY.
+    api.get.mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-slow' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Check again/i }))
+      await Promise.resolve()
+    })
+    expect(api.get).toHaveBeenCalledTimes(callsAtTimeout + 1)
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
   })
 })

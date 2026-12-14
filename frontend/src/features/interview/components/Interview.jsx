@@ -1,5 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
+import { getApiError } from '../../../shared/utils/apiError'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import ScratchpadPane from './ScratchpadPane'
@@ -94,6 +96,8 @@ export default function Interview({ iv, onEnded }) {
   const [drawerTab, setDrawerTab] = useState('cases')
   const [drawerOpen, setDrawerOpen] = useState(true)
   const [showEndModal, setShowEndModal] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const [endError, setEndError] = useState('')
   const endDialogRef = useRef(null)
 
   useEffect(() => {
@@ -103,10 +107,30 @@ export default function Interview({ iv, onEnded }) {
   useEffect(() => {
     const el = endDialogRef.current
     if (!el) return
-    const onClose = () => setShowEndModal(false)
+    const onClose = () => {
+      setShowEndModal(false)
+      setEndError('')
+    }
     el.addEventListener('close', onClose)
     return () => el.removeEventListener('close', onClose)
   }, [])
+
+  const onConfirmEnd = async () => {
+    if (ending) return
+    setEnding(true)
+    setEndError('')
+    try {
+      await iv.endInterview()
+      endDialogRef.current?.close()
+      onEnded?.()
+    } catch (err) {
+      setEndError(
+        getApiError(err, 'Could not end the interview. Check your connection and try again.')
+      )
+    } finally {
+      setEnding(false)
+    }
+  }
 
   if (!iv.session) {
     return (
@@ -421,6 +445,9 @@ export default function Interview({ iv, onEnded }) {
       <dialog
         ref={endDialogRef}
         aria-labelledby="end-modal-title"
+        onCancel={(e) => {
+          if (ending) e.preventDefault()
+        }}
         className="rounded-lg border border-hairline bg-surface-raised p-xl shadow-soft-lg w-[min(24rem,calc(100%-2rem))]"
       >
         <div className="flex flex-col gap-lg">
@@ -434,24 +461,23 @@ export default function Interview({ iv, onEnded }) {
                 : 'Your current code and transcript will be evaluated.'}
             </p>
           </div>
+          {endError && <ErrorNotice message={endError} />}
           <div className="flex items-center justify-end gap-sm">
             <button
               type="button"
+              disabled={ending}
               onClick={() => endDialogRef.current?.close()}
-              className="px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors"
+              className="px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={async () => {
-                endDialogRef.current?.close()
-                await iv.endInterview()
-                onEnded?.()
-              }}
-              className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity"
+              disabled={ending}
+              onClick={() => void onConfirmEnd()}
+              className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
             >
-              End &amp; Evaluate
+              {ending ? 'Ending…' : endError ? 'Retry End & Evaluate' : 'End & Evaluate'}
             </button>
           </div>
         </div>

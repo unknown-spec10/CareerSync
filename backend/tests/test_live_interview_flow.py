@@ -585,6 +585,49 @@ def test_debrief_errors_attempt_budget_then_retry(env, monkeypatch):
     assert ready.json()["status"] == "READY"
 
 
+def test_debrief_not_ended_for_created_and_active_without_grading(env, monkeypatch):
+    client = env["client"]
+    calls = {"n": 0}
+
+    def fail_if_called(**_kwargs):
+        calls["n"] += 1
+        raise AssertionError("grading must not run for non-evaluating sessions")
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fail_if_called)
+
+    created = client.post("/api/live-interview/sessions", json={"problem_slug": "lru-cache", "language": "python"})
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+
+    res_created = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res_created.status_code == 200, res_created.text
+    body_created = res_created.json()
+    assert body_created["status"] == "NOT_ENDED"
+    assert body_created["session_status"] == "created"
+    assert calls["n"] == 0
+
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+    res_active = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res_active.status_code == 200, res_active.text
+    body_active = res_active.json()
+    assert body_active["status"] == "NOT_ENDED"
+    assert body_active["session_status"] == "active"
+    assert calls["n"] == 0
+
+
+def test_debrief_abandoned_and_retry_eval_409(env):
+    sid = _started_session(env)
+    client = env["client"]
+    assert client.post(f"/api/live-interview/{sid}/abandon").status_code == 200
+
+    res = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "ABANDONED"
+
+    retry = client.post(f"/api/live-interview/{sid}/retry-eval")
+    assert retry.status_code == 409
+
+
 def test_history_lists_sessions(env):
     sid = _started_session(env, "lru-cache", "cpp")
     rows = env["client"].get("/api/live-interview/history").json()
@@ -777,6 +820,7 @@ def test_debrief_poll_names_the_mode_and_role(env):
     sid = created.json()["session_id"]
 
     body = env["client"].get(f"/api/live-interview/{sid}/debrief").json()
-    assert body["status"] == "PENDING"
+    assert body["status"] == "NOT_ENDED"
+    assert body["session_status"] == "created"
     assert body["mode"] == "discussion"
     assert body["role"]["title"] == "Platform / DevOps Engineer"

@@ -662,8 +662,10 @@ export default function useLiveInterview() {
     if (sid) {
       try {
         await api.post(`${LIVE_BASE}/${sid}/end`, { final_code: codeRef.current })
-      } catch {
-        /* debrief polling surfaces failures */
+      } catch (err) {
+        endedRef.current = false
+        setEnded(false)
+        throw err
       }
     }
     return sid

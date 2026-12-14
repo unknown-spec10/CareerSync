@@ -179,4 +179,46 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reload the page/i)).not.toBeInTheDocument()
   })
+
+  it('routes Recent interviews by status, keeps abandoned rows static, and places history above What to expect', async () => {
+    const state = baseState({
+      history: [
+        { session_id: 's-active', problem_title: 'LRU Cache', role_title: 'Backend Engineer', status: 'active', overall_score: null },
+        { session_id: 's-created', problem_title: 'Merge Intervals', role_title: 'General', status: 'created', overall_score: null },
+        { session_id: 's-ready', problem_title: 'Two Sum', role_title: 'General', status: 'ready', overall_score: 0.84 },
+        { session_id: 's-eval', problem_title: 'Design URL Shortener', role_title: 'Backend Engineer', status: 'evaluating', overall_score: null },
+        { session_id: 's-abandoned', problem_title: 'Rate Limiter', role_title: 'General', status: 'abandoned', overall_score: null },
+      ],
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const historyHeading = await screen.findByRole('heading', { name: 'Recent interviews' })
+    const expectHeading = screen.getByRole('heading', { name: 'What to expect' })
+    expect(
+      Boolean(historyHeading.compareDocumentPosition(expectHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true)
+
+    const historyCard = historyHeading.closest('section')
+    expect(within(historyCard).getByText('5 sessions')).toBeInTheDocument()
+
+    const activeLink = within(historyCard).getByRole('link', { name: /LRU Cache/i })
+    expect(activeLink).toHaveAttribute('href', '/dashboard/interview/s-active')
+    expect(within(activeLink).getByText(/Resume/i)).toBeInTheDocument()
+
+    const createdLink = within(historyCard).getByRole('link', { name: /Merge Intervals/i })
+    expect(createdLink).toHaveAttribute('href', '/dashboard/interview/s-created')
+    expect(within(createdLink).getByText(/Resume/i)).toBeInTheDocument()
+
+    const readyLink = within(historyCard).getByRole('link', { name: /Two Sum/i })
+    expect(readyLink).toHaveAttribute('href', '/dashboard/interview/results/s-ready')
+    expect(within(readyLink).getByText('84%')).toBeInTheDocument()
+
+    const evalLink = within(historyCard).getByRole('link', { name: /Design URL Shortener/i })
+    expect(evalLink).toHaveAttribute('href', '/dashboard/interview/results/s-eval')
+
+    const abandonedTitle = within(historyCard).getByText('Rate Limiter')
+    expect(abandonedTitle.closest('a')).toBeNull()
+    expect(within(historyCard).getByText('Abandoned')).toBeInTheDocument()
+  })
 })

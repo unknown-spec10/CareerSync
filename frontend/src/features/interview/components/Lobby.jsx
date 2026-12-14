@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, Briefcase, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
+  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
   Play, Scale, Square, Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
@@ -555,6 +555,109 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
         </section>
 
         <aside className="flex flex-col gap-6">
+          <section aria-labelledby="history-heading" className="surface-card p-6">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 id="history-heading" className="app-section-title">Recent interviews</h2>
+              {iv.history.length > 0 && (
+                <span className="text-caption tabular-nums text-ink-subtle">
+                  {iv.history.length === 1 ? '1 session' : `${iv.history.length} sessions`}
+                </span>
+              )}
+            </div>
+            {iv.history.length === 0 ? (
+              <EmptyState
+                title="No interviews yet"
+                description="Your first round will appear here with its score and debrief."
+                className="flex flex-col items-start px-0 py-2 text-left"
+              />
+            ) : (
+              <ul className="flex flex-col divide-y divide-hairline">
+                {iv.history.slice(0, 5).map((row) => {
+                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
+                  const isResumable = row.status === 'active' || row.status === 'created'
+                  const isAbandoned = row.status === 'abandoned'
+
+                  if (isAbandoned) {
+                    return (
+                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="min-w-0 text-body text-ink-subtle">
+                            <span className="block truncate">{row.problem_title}</span>
+                            {row.role_title ? (
+                              <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                                {row.role_title}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                          </span>
+                        </div>
+                      </li>
+                    )
+                  }
+
+                  if (isResumable) {
+                    return (
+                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                        <Link
+                          to={`/dashboard/interview/${row.session_id}`}
+                          className="group flex items-center justify-between gap-3"
+                        >
+                          <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                            <span className="block truncate">{row.problem_title}</span>
+                            {row.role_title ? (
+                              <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                                {row.role_title}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2.5">
+                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                            <span className="inline-flex items-center gap-1 text-caption font-semibold text-primary-600 group-hover:underline dark:text-primary-400">
+                              Resume
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            </span>
+                          </span>
+                        </Link>
+                      </li>
+                    )
+                  }
+
+                  return (
+                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                      <Link
+                        to={`/dashboard/interview/results/${row.session_id}`}
+                        className="group flex items-center justify-between gap-3"
+                      >
+                        <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                          <span className="block truncate">{row.problem_title}</span>
+                          {row.role_title ? (
+                            <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                              {row.role_title}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {row.overall_score != null && (
+                            <span className="text-caption font-semibold tabular-nums text-ink">
+                              {Math.round(row.overall_score * 100)}%
+                            </span>
+                          )}
+                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                          <ChevronRight
+                            className="h-4 w-4 shrink-0 text-ink-subtle transition-colors group-hover:text-ink"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
           <section aria-labelledby="expect-heading" className="surface-card p-6">
             <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
             <ul className="flex flex-col gap-4">
@@ -571,46 +674,6 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
                 </li>
               ))}
             </ul>
-          </section>
-
-          <section aria-labelledby="history-heading" className="surface-card p-6">
-            <h2 id="history-heading" className="app-section-title mb-4">Recent interviews</h2>
-            {iv.history.length === 0 ? (
-              <EmptyState
-                title="No interviews yet"
-                description="Your first round will appear here with its score and debrief."
-                className="flex flex-col items-start px-0 py-2 text-left"
-              />
-            ) : (
-              <ul className="flex flex-col divide-y divide-hairline">
-                {iv.history.slice(0, 5).map((row) => {
-                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-                  return (
-                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
-                      <Link
-                        to={`/dashboard/interview/results/${row.session_id}`}
-                        className="group flex items-start justify-between gap-3"
-                      >
-                        <span className="text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
-                          {row.problem_title}
-                          {row.role_title ? (
-                            <span className="mt-0.5 block text-caption text-ink-subtle">{row.role_title}</span>
-                          ) : null}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          {row.overall_score != null && (
-                            <span className="text-caption font-semibold tabular-nums text-ink">
-                              {Math.round(row.overall_score * 100)}%
-                            </span>
-                          )}
-                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
-                        </span>
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
           </section>
         </aside>
       </div>
