@@ -38,7 +38,7 @@ export default function ScratchpadPane({ code, onChange, disabled = false }) {
         disabled={disabled}
         placeholder={PLACEHOLDER}
         spellCheck={false}
-        className="min-h-0 flex-1 resize-none border-0 bg-canvas p-md font-mono text-body leading-relaxed text-ink outline-none placeholder:text-ink-subtle disabled:opacity-60"
+        className="min-h-0 flex-1 resize-none border-0 bg-canvas p-md font-mono text-body leading-relaxed text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary placeholder:text-ink-subtle disabled:opacity-60"
       />
     </div>
   )

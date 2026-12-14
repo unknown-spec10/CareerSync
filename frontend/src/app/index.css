@@ -30,6 +30,8 @@
   --color-surface-overlay: #ffffff;
   --color-hairline: rgba(23, 27, 33, 0.09);
   --color-hairline-strong: rgba(23, 27, 33, 0.16);
+  --color-control-border: #737c89;
+  --color-control-border-hover: #59626f;
   --color-ink: #171b21;
   --color-ink-muted: #59626f;
   --color-ink-subtle: #7d8794;
@@ -97,6 +99,8 @@
   --color-surface-overlay: #16202c;
   --color-hairline: rgba(148, 163, 184, 0.14);
   --color-hairline-strong: rgba(148, 163, 184, 0.26);
+  --color-control-border: #6c7e96;
+  --color-control-border-hover: #8ca0ba;
   --color-ink: #f2f6fb;
   --color-ink-muted: #a6b3c4;
   --color-ink-subtle: #7e8ca0;
@@ -173,10 +177,13 @@
     }
   }
 
-  /* Visible keyboard focus for interactive controls that don't define their
-     own focus ring. Inputs already ship focus rings via .input. */
+  /* Visible keyboard focus for interactive controls across the app. */
   button:focus-visible,
   a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  summary:focus-visible,
   [role='button']:focus-visible,
   [role='tab']:focus-visible {
     outline: 2px solid var(--color-primary);
@@ -251,19 +258,40 @@
   }
 
   .app-checkbox {
-    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded border border-hairline bg-surface-raised transition-colors checked:border-primary-600 checked:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:checked:border-primary-500 dark:checked:bg-primary-500;
+    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded border border-control-border bg-surface-raised transition-colors hover:border-control-border-hover checked:border-primary-600 checked:bg-primary-600 dark:checked:border-primary dark:checked:bg-primary;
+  }
+
+  .app-checkbox:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.5L6.5 11.5L12.5 4.5' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 0.75rem 0.75rem;
+  }
+
+  .dark .app-checkbox:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.5L6.5 11.5L12.5 4.5' stroke='%230a0e14' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
+  @media (forced-colors: active) {
+    .app-checkbox {
+      appearance: auto;
+    }
+
+    .app-checkbox:checked {
+      background-image: none;
+    }
   }
 
   .app-input {
-    @apply h-11 w-full rounded-card border border-hairline bg-surface-raised px-4 font-body text-body text-ink outline-none transition-colors placeholder:text-ink-subtle focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
+    @apply h-11 w-full rounded-card border border-control-border bg-surface-raised px-4 font-body text-body text-ink transition-colors hover:border-control-border-hover placeholder:text-ink-subtle focus-visible:border-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
   }
 
   .app-input-sm {
-    @apply h-9 w-full rounded-card border border-hairline bg-surface-raised px-3 font-body text-caption text-ink outline-none transition-colors placeholder:text-ink-subtle focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
+    @apply h-9 w-full rounded-card border border-control-border bg-surface-raised px-3 font-body text-caption text-ink transition-colors hover:border-control-border-hover placeholder:text-ink-subtle focus-visible:border-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
   }
 
   .app-textarea {
-    @apply min-h-[6rem] w-full rounded-card border border-hairline bg-surface-raised px-4 py-3 font-body text-body text-ink outline-none transition-colors placeholder:text-ink-subtle focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
+    @apply min-h-[6rem] w-full rounded-card border border-control-border bg-surface-raised px-4 py-3 font-body text-body text-ink transition-colors hover:border-control-border-hover placeholder:text-ink-subtle focus-visible:border-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-muted;
   }
 
   .app-btn-primary {
@@ -271,7 +299,16 @@
   }
 
   .app-btn-secondary {
-    @apply inline-flex h-11 items-center justify-center gap-2 rounded-card border border-hairline bg-surface-raised px-5 font-body text-sm font-semibold text-ink shadow-soft-xs transition-colors hover:border-hairline-strong hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-11 items-center justify-center gap-2 rounded-card border border-control-border bg-surface-raised px-5 font-body text-sm font-semibold text-ink shadow-soft-xs transition-colors hover:border-control-border-hover hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .app-input:focus-visible,
+  .app-input-sm:focus-visible,
+  .app-textarea:focus-visible,
+  .app-checkbox:focus-visible,
+  .app-btn-secondary:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   .app-btn-sm {

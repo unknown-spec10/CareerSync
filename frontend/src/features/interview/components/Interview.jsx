@@ -310,7 +310,7 @@ export default function Interview({ iv, onEnded }) {
                   aria-label="Programming language"
                   value={iv.language}
                   onChange={(e) => iv.selectLanguage(e.target.value)}
-                  className="rounded bg-surface-raised border border-hairline px-sm py-0.5 font-mono text-caption text-ink focus:border-primary focus:outline-none"
+                  className="rounded bg-surface-raised border border-control-border px-sm py-0.5 font-mono text-caption text-ink hover:border-control-border-hover focus-visible:border-primary"
                 >
                   {LANGS.map((l) => (
                     <option key={l.value} value={l.value}>{l.label}</option>
