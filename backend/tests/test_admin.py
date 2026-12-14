@@ -542,7 +542,7 @@ def test_job_approve_from_pending(auth_client, db_session):
 def test_job_reject_from_pending(auth_client, db_session):
     login_as(auth_client, ADMIN_ID)
     job_id = db_session["job_reject_id"]
-    resp = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "no budget"})
+    resp = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "  no budget  "})
     assert resp.status_code == 200
     assert resp.json()["status"] == "rejected"
 
@@ -550,6 +550,7 @@ def test_job_reject_from_pending(auth_client, db_session):
     db.expire_all()
     job = db.query(Job).filter(Job.id == job_id).first()
     assert job.status == "rejected"
+    assert job.rejection_reason == "no budget"
 
     audit = (
         db.query(AuditLog)
@@ -557,6 +558,122 @@ def test_job_reject_from_pending(auth_client, db_session):
         .first()
     )
     assert audit is not None
+    assert audit.details["reason"] == "no budget"
+
+
+def test_job_reject_trims_whitespace_and_enforces_max_length(auth_client, db_session):
+    login_as(auth_client, ADMIN_ID)
+    job_id = db_session["job_reject_id"]
+
+    too_long = auth_client.post(
+        f"/api/admin/jobs/{job_id}/reject", json={"reason": "x" * 501}
+    )
+    assert too_long.status_code == 422
+
+    blank = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "   "})
+    assert blank.status_code == 200
+
+    db = db_session["db"]
+    db.expire_all()
+    job = db.query(Job).filter(Job.id == job_id).first()
+    assert job.status == "rejected"
+    assert job.rejection_reason is None
+
+
+def test_job_detail_returns_full_fields_for_all_statuses(auth_client, db_session):
+    import datetime as _dt
+
+    db = db_session["db"]
+    employer = Employer(
+        user_id=None,
+        company_name="Verified Labs",
+        website="https://verifiedlabs.example.com",
+        is_verified=True,
+        location_city="Bangalore",
+        location_state="Karnataka",
+    )
+    db.add(employer)
+    db.flush()
+
+    now = utcnow()
+    statuses = ("pending", "approved", "rejected", "expired")
+    created_jobs = {}
+    for st in statuses:
+        job = Job(
+            employer_id=employer.id,
+            title=f"{st.title()} Backend Engineer",
+            description=f"Full description for {st} role.",
+            location_city="Bangalore",
+            location_state="Karnataka",
+            work_type="hybrid",
+            min_experience_years=3.0,
+            min_cgpa=7.5,
+            required_skills=[{"name": "Python", "level": "advanced"}, "FastAPI"],
+            optional_skills=[{"name": "Redis"}],
+            status=st,
+            rejection_reason="Incomplete description" if st == "rejected" else None,
+            reviewed_by=ADMIN_ID if st in ("approved", "rejected") else None,
+            reviewed_at=now if st in ("approved", "rejected") else None,
+            expires_at=now + _dt.timedelta(days=30),
+        )
+        db.add(job)
+        db.flush()
+        created_jobs[st] = job.id
+    db.commit()
+
+    # Student must receive 403
+    login_as(auth_client, STUDENT_ID)
+    forbidden = auth_client.get(f"/api/admin/jobs/{created_jobs['pending']}")
+    assert forbidden.status_code == 403
+
+    # Admin receives 200 for every status
+    login_as(auth_client, ADMIN_ID)
+    for st, jid in created_jobs.items():
+        resp = auth_client.get(f"/api/admin/jobs/{jid}")
+        assert resp.status_code == 200
+        body = resp.json()
+        job_data = body["job"]
+        employer_data = body["employer"]
+
+        assert job_data["id"] == jid
+        assert job_data["title"] == f"{st.title()} Backend Engineer"
+        assert job_data["description"] == f"Full description for {st} role."
+        assert job_data["location_city"] == "Bangalore"
+        assert job_data["location_state"] == "Karnataka"
+        assert job_data["work_type"] == "hybrid"
+        assert job_data["min_experience_years"] == 3.0
+        assert job_data["min_cgpa"] == 7.5
+        assert job_data["required_skills"] == [{"name": "Python", "level": "advanced"}, "FastAPI"]
+        assert job_data["optional_skills"] == [{"name": "Redis"}]
+        assert job_data["status"] == st
+        assert job_data["created_at"] is not None
+        assert job_data["expires_at"] is not None
+
+        if st == "rejected":
+            assert job_data["rejection_reason"] == "Incomplete description"
+        else:
+            assert job_data["rejection_reason"] is None
+
+        if st in ("approved", "rejected"):
+            assert job_data["reviewed_at"] is not None
+            assert job_data["reviewed_by_email"] == "admin@example.com"
+        else:
+            assert job_data["reviewed_at"] is None
+            assert job_data["reviewed_by_email"] is None
+
+        assert employer_data == {
+            "id": employer.id,
+            "company_name": "Verified Labs",
+            "website": "https://verifiedlabs.example.com",
+            "is_verified": True,
+            "location_city": "Bangalore",
+            "location_state": "Karnataka",
+        }
+
+    # Unknown ID returns 404
+    missing = auth_client.get("/api/admin/jobs/999999")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "Job not found"
 
 
 # ------------------------------------------------------------------

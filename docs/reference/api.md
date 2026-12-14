@@ -55,6 +55,7 @@ silently drift.
 | `POST` | `/api/admin/credits/adjust` | `admin_adjust_credits` | admin |
 | `GET` | `/api/admin/credits/transactions` | `admin_list_credit_transactions` | admin |
 | `GET` | `/api/admin/jobs` | `admin_list_jobs` | admin |
+| `GET` | `/api/admin/jobs/{job_id}` | `admin_get_job_detail` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/approve` | `admin_approve_job` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/reject` | `admin_reject_job` | admin |
 | `GET` | `/api/admin/overview` | `admin_overview` | admin |
@@ -157,4 +158,4 @@ silently drift.
 
 ---
 
-**77 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**78 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

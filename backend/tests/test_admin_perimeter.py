@@ -61,6 +61,7 @@ ADMIN_HANDLER_CODES = {
     ("PATCH", "/api/admin/users/99"): 422,
     ("DELETE", "/api/admin/users/99"): 200,
     ("GET", "/api/admin/jobs"): 200,
+    ("GET", "/api/admin/jobs/99"): 404,
     ("POST", "/api/admin/jobs/99/approve"): 404,
     ("POST", "/api/admin/jobs/99/reject"): 404,
     ("GET", "/api/admin/credits/transactions"): 200,

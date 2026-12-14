@@ -140,14 +140,14 @@ def get_jobs(
 
 @router.get("/api/job/{job_id}")
 def get_job_details(job_id: int, db: Session = Depends(get_db)):
-    """Get detailed job information.
+    """Get detailed job information for public consumers.
 
     Plain ``def`` for the same reason as :func:`get_jobs`: the body is sync SQLAlchemy
     and belongs in the threadpool, not on the event loop.
 
-    Public: returns details for approved jobs.
-    Employers: may view their own jobs (including pending/rejected) via the employer dashboard endpoints.
-    Admins: can view any job.
+    Public-only visibility enforced via :func:`active_job_criteria` (approved and
+    unexpired jobs only). Unapproved or expired listings return HTTP 404.
+    Admins inspect pending, rejected, and expired jobs via ``GET /api/admin/jobs/{job_id}``.
     """
     from ..db import JobMetadata
 
