@@ -89,7 +89,6 @@ collects and passes.
 | `test_proxy_ip.py` | Rightmost untrusted `X-Forwarded-For` hop, spoofed leftmost entries ignored, configurable trusted hops, socket fallback |
 | `test_env_template.py` | `.env.example` boots the SQLite demo profile with no Postgres, signs a token, and never blanks a key that has a non-empty default |
 | `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production; the entrypoint's required secrets match the nine the Cloud Run deploy mounts |
-| `test_file_type_router.py` | Text / columnar / scanned PDF detection, with pdfplumber mocked |
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
 | `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history, job-aware problem hint (override, resume fallback, hidden-job 404), and the resume hint's experience-band filter (junior gets no mislevelled suggestion; senior excludes easy) |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |

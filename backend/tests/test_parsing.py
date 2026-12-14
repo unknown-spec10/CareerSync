@@ -220,7 +220,7 @@ if __name__ == "__main__":
         test_full_resume_parse()
         test_student_details_integration()
         test_truncate_for_llm()
-        test_file_type_router_upgrades()
+        test_classify_resume_type()
         test_rule_parser_golden_bars()
         test_rule_parser_sections_split()
         test_rule_parser_shared_entry_parser()
@@ -278,44 +278,24 @@ def test_truncate_for_llm():
     print("[OK] Truncate for LLM works correctly")
 
 
-def test_file_type_router_upgrades():
-    """Test deterministic re-routing: scanned PDFs and images use local OCR, never Vision/LLM."""
-    print("\n=== Test 8: FileTypeRouter Deterministic OCR Routing ===")
-    from unittest.mock import MagicMock, patch
-    from app.resume.file_type_router import FileTypeRouter, ResumeType
-    from app.resume.ingest import IngestResult, PageIngest
+def test_classify_resume_type():
+    """Test classify_resume_type across all four threshold branches and precedence."""
+    from app.resume.signals import ResumeType, classify_resume_type
 
-    router = FileTypeRouter()
+    # 1. Low chars/page -> SCANNED (takes precedence over images and whitespace)
+    assert classify_resume_type(avg_chars=0, has_images=False, ws_ratio=0.0) == ResumeType.SCANNED
+    assert classify_resume_type(avg_chars=199.9, has_images=True, ws_ratio=0.9) == ResumeType.SCANNED
 
-    # 1. Scanned PDF (thin text) → offline OCR leg, no Vision calls
-    fake = IngestResult(
-        raw_text="", resume_type=ResumeType.SCANNED,
-        pages=[PageIngest(page_no=1, text="", chars=0, scanned=True,
-                          has_images=False, table_count=0)],
-        flags=["all_pages_scanned"],
-    )
-    with patch("app.resume.ingest.ingest_resume", return_value=fake), \
-         patch("app.resume.preprocess_ocr.ocr_scanned_pages") as mock_ocr:
+    # 2. Sufficient chars + embedded images -> VISUAL
+    assert classify_resume_type(avg_chars=200, has_images=True, ws_ratio=0.1) == ResumeType.VISUAL
+    assert classify_resume_type(avg_chars=500, has_images=True, ws_ratio=0.5) == ResumeType.VISUAL
 
-        mock_ocr.return_value = MagicMock(
-            pages={1: MagicMock(text="Extracted via local OCR")})
+    # 3. Sufficient chars, no images, high whitespace ratio (> 0.40) -> VISUAL
+    assert classify_resume_type(avg_chars=200, has_images=False, ws_ratio=0.41) == ResumeType.VISUAL
 
-        text, rtype = router.extract("dummy_resume.pdf")
-
-        assert rtype == ResumeType.SCANNED
-        assert text == "Extracted via local OCR"
-        mock_ocr.assert_called_once_with("dummy_resume.pdf", page_nos=[1])
-
-    # 2. Image file → single-image OCR, no LLM
-    with patch("app.resume.preprocess_ocr.ocr_image_file") as mock_img:
-        mock_img.return_value = ("Extracted via RapidOCR", 0.9, "rapidocr")
-
-        text = router._ocr_image("dummy_image.png")
-
-        assert text == "Extracted via RapidOCR"
-        mock_img.assert_called_once_with("dummy_image.png")
-
-    print("[OK] FileTypeRouter routes scans to local OCR with no LLM calls")
+    # 4. Sufficient chars, no images, acceptable whitespace ratio (<= 0.40) -> TEXT
+    assert classify_resume_type(avg_chars=200, has_images=False, ws_ratio=0.40) == ResumeType.TEXT
+    assert classify_resume_type(avg_chars=600, has_images=False, ws_ratio=0.15) == ResumeType.TEXT
 
 
 def test_gcs_storage_backend():
@@ -619,7 +599,7 @@ def test_rule_parser_writes_summary_into_normalized(tmp_path):
 
 
 def test_ingest_refuses_docx_declarations_before_parsing(tmp_path):
-    """Entity declarations must be rejected in ingest.py as well as in the router."""
+    """Entity declarations must be rejected in ingest.py before XML parsing."""
     import zipfile
 
     from app.resume.ingest import ingest_resume, reject_unsafe_docx_xml
@@ -646,7 +626,7 @@ def test_ingest_refuses_docx_declarations_before_parsing(tmp_path):
 def test_rule_parser_ingest_and_numeric():
     """Ingest detection signals + extended numeric snippets on real files."""
     print("\n=== Test 13: Ingest Signals and Numeric Snippets ===")
-    from app.resume.file_type_router import ResumeType
+    from app.resume.signals import ResumeType
     from app.resume.ingest import ingest_resume
     from app.resume.extractors import extract_numeric_snippets_ext
 

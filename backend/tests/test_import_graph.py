@@ -14,10 +14,9 @@ Three properties are pinned here:
     deliberately import-free, and `app.main` itself must not pull the pipeline
     just to register the recommendation routes.
 
-Edges are read from the AST, so lazy (function-body) imports count too: the
-lazy `file_type_router -> ingest` import is load-bearing for patching and must
-not become a module-scope edge. The parse-dispatch trio is the same shape: each
-edge is a call-time import, so `embedding_tasks` must not grow an eager one.
+Edges are read from the AST, so lazy (function-body) imports count too: in the
+parse-dispatch trio each edge is a call-time import, so `embedding_tasks` must
+not grow an eager one.
 Fresh-subprocess checks cover import-order failures the static graph cannot see.
 """
 import ast
@@ -39,7 +38,6 @@ _MODULE_PATHS: Dict[str, str] = {
     "app.recommendation.persistence": "app/recommendation/persistence.py",
     "app.live_interview": "app/live_interview/__init__.py",
     "app.learning": "app/learning/__init__.py",
-    "app.resume.file_type_router": "app/resume/file_type_router.py",
     "app.resume.ingest": "app/resume/ingest.py",
     "app.resume.signals": "app/resume/signals.py",
     "app.resume.uploads": "app/resume/uploads.py",
@@ -255,18 +253,14 @@ def test_persistence_does_not_import_pipeline_stages():
 
 
 def test_resume_parser_modules_do_not_import_each_other_at_module_scope():
-    """ingest <- signals -> file_type_router; the router's ingest import is lazy."""
+    """ingest imports signals with no reverse edge."""
     edges = _collect_edges()
 
     ingest_targets = {target for target, _ in edges["app.resume.ingest"]}
-    assert "app.resume.file_type_router" not in ingest_targets
     assert "app.resume.signals" in ingest_targets
 
-    router_edges = edges["app.resume.file_type_router"]
-    assert "app.resume.signals" in {target for target, lazy in router_edges if not lazy}
-    ingest_edges = {lazy for target, lazy in router_edges if target == "app.resume.ingest"}
-    # Lazy only: tests patch app.resume.ingest.ingest_resume and rely on it.
-    assert ingest_edges == {True}
+    signals_targets = {target for target, _ in edges["app.resume.signals"]}
+    assert "app.resume.ingest" not in signals_targets
 
 
 def test_resume_package_imports_no_network_or_llm_client():
@@ -395,7 +389,6 @@ def test_monitored_modules_import_cleanly_in_a_fresh_interpreter():
         "import app.recommendation.persistence\n"
         "import app.recommendation.ranking\n"
         "import app.recommendation.reranking\n"
-        "import app.resume.file_type_router\n"
         "import app.resume.ingest\n"
         "import app.resume.signals\n"
         "import app.resume.uploads\n"

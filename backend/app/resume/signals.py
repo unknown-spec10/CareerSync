@@ -1,14 +1,9 @@
 """Shared, dependency-free signals for the deterministic resume parser boundary.
 
-`file_type_router` and `ingest` need the same three pieces: the resume-type
-enum, the three zero-cost `ROUTER_THRESHOLDS` signals, and the unicode-
-preserving whitespace cleanup. They live here so that neither module imports
-the other: `ingest` used to import `ResumeType` from `file_type_router` while
-`file_type_router.extract()` imported `ingest_resume` from `ingest`, which made
-the pair mutually dependent.
+`ingest` uses these three pieces: the resume-type enum, the three zero-cost
+`ROUTER_THRESHOLDS` signals, and the unicode-preserving whitespace cleanup.
 
-Nothing here parses a file: no LLM, no network, no pdfplumber import. Behaviour
-of the helpers is byte-identical to the copies they replace.
+Nothing here parses a file: no LLM, no network, no pdfplumber import.
 """
 import re
 from enum import Enum

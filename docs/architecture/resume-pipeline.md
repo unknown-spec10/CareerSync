@@ -19,9 +19,8 @@
 | `backend/app/resume/review_queue.py` | The curation-queue owner: a savepointed upsert into `unrecognized_skills_queue` (normalize, increment `seen_count`), and the warning when the write fails |
 | `backend/app/resume/profile_view.py` | **The owner of `normalized`'s shape.** Every consumer reads the parsed record through it (skills, experience years, seniority band, target role, work history, project names) — see the contract below |
 | `backend/app/resume/uploads.py` | The one parse-persistence path (`persist_parse_result`): contact-field copy, `llm_parsed_records` upsert, curation-queue write, `human_reviews` row for `pending_review`. Used by both the background task and the synchronous `?sync=true` path, so the two cannot diverge |
-| `backend/app/resume/signals.py` | Shared file-type detection constants, so `file_type_router.py` and `ingest.py` no longer import each other |
+| `backend/app/resume/signals.py` | Shared file-type detection constants and helpers (`ResumeType`, `classify_resume_type`, `clean_resume_text`) used by `ingest.py` |
 | `backend/app/resume/ingest.py` | Text extraction: page-by-page, column-aware, tables, per-page `scanned`/`has_images` flags |
-| `backend/app/resume/file_type_router.py` | `_detect_type()` (three signals) and `FileTypeRouter.extract()`; not called by `rule_parser` |
 | `backend/app/resume/preprocess_ocr.py` | Offline OCR: 300 DPI render (one page at a time, at most 5, two scans at once), grayscale, adaptive threshold, deskew, RapidOCR → Tesseract |
 | `backend/app/resume/segmenter.py` | `split_sections()` into seven sections via header synonyms |
 | `backend/app/resume/extractors.py` | Section extractors, taxonomy loading, skill matching, numeric snippets |
@@ -90,7 +89,7 @@ An explicit re-parse of a stored `.txt` that predates the character cap answers 
 
 ### What enforces "offline"
 
-Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks, `backend/tests/test_parsing.py` (`test_file_type_router_upgrades`) asserts the OCR route makes no Vision/LLM call, and `backend/tests/test_import_graph.py::test_resume_package_imports_no_network_or_llm_client` scans every `.py` under `backend/app/resume/` and fails on `requests`, `httpx`, LLM SDKs or `app.core.llm_router` — lazy imports included.
+Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks, and `backend/tests/test_import_graph.py::test_resume_package_imports_no_network_or_llm_client` scans every `.py` under `backend/app/resume/` and fails on `requests`, `httpx`, LLM SDKs or `app.core.llm_router` — lazy imports included.
 
 ### Skill matching
 
