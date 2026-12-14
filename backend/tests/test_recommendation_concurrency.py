@@ -70,9 +70,9 @@ def test_the_lock_serializes_overlapping_work():
 @pytest.fixture()
 def scratch_db():
     """Schema without the shims, so a test can create duplicates first."""
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     try:
         yield engine, session
     finally:

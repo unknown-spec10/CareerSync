@@ -148,9 +148,9 @@ def job_db():
     """A private in-memory database, so these rows never leak into other suites."""
     from app.db import Base, Employer, Job  # imported late: needs the configured engine
 
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     employer = Employer(company_name="Acme")
     session.add(employer)
     session.commit()
@@ -207,9 +207,9 @@ def test_market_baseline_empty_database_returns_nothing():
     """No visible jobs -> empty baseline, and the caller falls back to its static list."""
     from app.db import Base, SessionLocal  # noqa: F401
 
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     _MARKET_SKILL_CACHE.clear()
     try:
         assert _market_top_skills(session) == []

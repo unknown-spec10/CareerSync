@@ -70,12 +70,11 @@ def client():
     """A minimal app hosting only the jobs router, over one private in-memory database."""
     engine = create_engine(
         "sqlite:///:memory:",
-        future=True,
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     _seed(session, 120)
     app = FastAPI()
     app.include_router(router)
@@ -110,14 +109,13 @@ def test_twenty_concurrent_requests_all_succeed_with_the_historical_pool(tmp_pat
     """
     engine = create_engine(
         f"sqlite:///{tmp_path / 'jobs.db'}",
-        future=True,
         connect_args={"check_same_thread": False},
         pool_size=5,
         max_overflow=10,
         pool_timeout=2,
     )
     Base.metadata.create_all(bind=engine)
-    seed_session = sessionmaker(bind=engine, future=True)()
+    seed_session = sessionmaker(bind=engine)()
     _seed(seed_session, 200)
     seed_session.close()
 
@@ -125,7 +123,7 @@ def test_twenty_concurrent_requests_all_succeed_with_the_historical_pool(tmp_pat
     app.include_router(router)
 
     def _override_db():
-        db = sessionmaker(bind=engine, future=True)()
+        db = sessionmaker(bind=engine)()
         try:
             yield db
         finally:
@@ -184,7 +182,7 @@ def test_out_of_range_pagination_is_a_validation_error(client, query):
 
 
 def test_status_created_at_index_exists_after_create_all_and_the_shim():
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     try:
         Base.metadata.create_all(bind=engine)
         assert "ix_jobs_status_created_at" in _index_names(engine)
@@ -201,9 +199,9 @@ def test_status_created_at_index_exists_after_create_all_and_the_shim():
 
 
 def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'count.db'}", future=True)
+    engine = create_engine(f"sqlite:///{tmp_path / 'count.db'}")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     _seed(session, 500)
 
     statements: list[str] = []
