@@ -154,7 +154,7 @@ export default function ProfileHeader({
                 <button
                   type="button"
                   onClick={() => setAvatarDeleteDialogOpen(true)}
-                  className="p-1.5 bg-error text-white rounded-pill hover:bg-error/90 transition"
+                  className="app-btn-danger h-auto p-1.5 rounded-pill"
                   title="Remove Photo"
                 >
                   <Trash2 className="w-4 h-4" />

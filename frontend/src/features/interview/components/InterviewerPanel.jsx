@@ -18,9 +18,9 @@ export default function InterviewerPanel({ iv }) {
   const micButton = iv.listening
     ? { label: 'Listening… tap to stop', Icon: Activity, cls: 'border-interactive-purple/60 text-interactive-purple' }
     : iv.presence === 'thinking'
-      ? { label: 'Click to Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning' }
+      ? { label: 'Click to Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
       : iv.presence === 'speaking'
-        ? { label: 'Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning' }
+        ? { label: 'Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
         : iv.micOn
           ? { label: 'Tap to Talk', Icon: Mic, cls: 'border-interactive-purple/60 text-interactive-purple' }
           : { label: 'Enable Mic — or type below', Icon: Mic, cls: '' }

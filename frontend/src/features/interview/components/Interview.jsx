@@ -213,7 +213,7 @@ export default function Interview({ iv, onEnded }) {
           </span>
         </div>
         <div className="flex items-center gap-xs">
-          <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
+          <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning-ink' : 'text-ink'}`}>
             {mmss(iv.remainingSec)}
           </span>
         </div>
@@ -239,7 +239,7 @@ export default function Interview({ iv, onEnded }) {
           <button
             type="button"
             onClick={() => setShowEndModal(true)}
-            className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-error/10 border border-error/25 text-error font-body text-body hover:bg-error/20 transition-colors"
+            className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-error/10 border border-error/25 text-error-ink font-body text-body hover:bg-error/20 transition-colors"
           >
             <span>End Interview</span>
           </button>
@@ -436,8 +436,8 @@ export default function Interview({ iv, onEnded }) {
                             key={c.name}
                             className={`inline-flex items-center gap-xs px-sm py-xs rounded font-mono text-caption border ${
                               c.passed
-                                ? 'bg-success/10 border-success/30 text-success'
-                                : 'bg-error/10 border-error/30 text-error'
+                                ? 'bg-success/10 border-success/30 text-success-ink'
+                                : 'bg-error/10 border-error/30 text-error-ink'
                             }`}
                           >
                             {c.name}: {c.passed ? 'Passed' : 'Failed'}
@@ -559,7 +559,7 @@ export default function Interview({ iv, onEnded }) {
                 await iv.endInterview()
                 onEnded?.()
               }}
-              className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity"
+              className="app-btn-danger h-auto px-md py-sm rounded font-body text-body"
             >
               End &amp; Evaluate
             </button>

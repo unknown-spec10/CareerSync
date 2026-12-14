@@ -250,7 +250,7 @@ const MyLearningPathsPage = () => {
                                                 aria-label="Mark learning path as completed"
                                                 disabled={pendingPathIds.has(path.id)}
                                                 aria-busy={pendingPathIds.has(path.id)}
-                                                className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success hover:text-success transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                                                className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success-ink hover:text-success-ink transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                                             >
                                                 <Check className="w-4 h-4" />
                                             </button>
@@ -259,7 +259,7 @@ const MyLearningPathsPage = () => {
                                             onClick={(e) => handleDeletePath(e, path.id)}
                                             title="Delete learning path"
                                             aria-label="Delete learning path"
- className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error hover:text-error transition-colors"
+ className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error-ink hover:text-error-ink transition-colors"
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -336,7 +336,7 @@ const MyLearningPathsPage = () => {
                     <>
                         It will be permanently deleted in 30 days. You can restore it from the Trash section at any time before then.
                         {deleteError && (
-                            <span role="alert" className="mt-3 block font-semibold text-error">
+                            <span role="alert" className="mt-3 block font-semibold text-error-ink">
                                 {deleteError}
                             </span>
                         )}

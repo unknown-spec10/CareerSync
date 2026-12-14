@@ -239,7 +239,7 @@ export default function StudentDashboard() {
   const scoreTotal = typeof scorecard?.total === 'number' ? Math.round(scorecard.total) : null
   const formattedScore = scoreTotal ?? 0
   const matchColor =
-    scoreTotal == null ? 'text-ink-subtle' : scoreTotal >= 80 ? 'text-success' : scoreTotal >= 50 ? 'text-warning' : 'text-error'
+    scoreTotal == null ? 'text-ink-subtle' : scoreTotal >= 80 ? 'text-success-ink' : scoreTotal >= 50 ? 'text-warning-ink' : 'text-error-ink'
   const weakestSection = (() => {
     const breakdown = scorecard?.breakdown
     if (!breakdown || typeof breakdown !== 'object') return null
@@ -293,7 +293,7 @@ export default function StudentDashboard() {
     const matchScore = typeof rawMatchScore === 'number' ? Math.round(rawMatchScore) : null
     const scoreColor = matchScore == null
       ? 'text-ink-subtle'
-      : matchScore >= 90 ? 'text-success' : matchScore >= 75 ? 'text-primary' : 'text-warning'
+      : matchScore >= 90 ? 'text-success-ink' : matchScore >= 75 ? 'text-primary' : 'text-warning-ink'
 
     return (
       <Link
@@ -498,7 +498,7 @@ export default function StudentDashboard() {
                       No ATS scorecard yet
                     </div>
                   ) : (
-                    <div className="inline-flex items-center gap-1.5 bg-success/10 text-success px-2.5 py-0.5 rounded-pill font-body text-caption font-semibold mb-sm">
+                    <div className="inline-flex items-center gap-1.5 bg-success/10 text-success-ink px-2.5 py-0.5 rounded-pill font-body text-caption font-semibold mb-sm">
                       <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
                       ATS scorecard ready
                     </div>

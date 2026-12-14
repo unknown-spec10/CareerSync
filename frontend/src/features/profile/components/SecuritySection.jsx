@@ -211,11 +211,11 @@ export default function SecuritySection({ accountActive, toast }) {
             <button type="button"
               onClick={() => setDeactivateDialogOpen(true)}
               disabled={!accountActive}
-              className={`w-full px-6 py-3 text-white rounded-card transition font-semibold ${
+              className={
                 accountActive
-                  ? 'bg-error hover:bg-error/90 shadow-soft-xs'
-                  : 'bg-surface-sunken text-ink-subtle cursor-not-allowed'
-              }`}
+                  ? 'app-btn-danger w-full h-auto px-6 py-3'
+                  : 'w-full px-6 py-3 rounded-card transition font-semibold bg-surface-sunken text-ink-subtle cursor-not-allowed'
+              }
             >
               Deactivate Account
             </button>

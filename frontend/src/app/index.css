@@ -34,7 +34,7 @@
   --color-control-border-hover: #59626f;
   --color-ink: #171b21;
   --color-ink-muted: #59626f;
-  --color-ink-subtle: #7d8794;
+  --color-ink-subtle: #636c79;
   --color-nav: rgba(250, 247, 242, 0.82);
 
   /* ---- Status ink -------------------------------------------------------
@@ -42,7 +42,7 @@
      wash and border colours. Text needs its own ink: these are the readable
      light-theme values for a label sitting on a 10% wash of the same hue. */
   --color-success-ink: #047857;
-  --color-warning-ink: #b45309;
+  --color-warning-ink: #9a4408;
   --color-error-ink: #be123c;
 
   /* Soft, layered elevation. Light mode keeps a hint of warm ink in the
@@ -295,7 +295,11 @@
   }
 
   .app-btn-primary {
-    @apply inline-flex h-11 items-center justify-center gap-2 rounded-card border border-transparent bg-primary-600 px-5 font-body text-sm font-semibold text-white shadow-soft-xs transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary-500 dark:hover:bg-primary-400;
+    @apply inline-flex h-11 items-center justify-center gap-2 rounded-card border border-transparent bg-primary-600 px-5 font-body text-sm font-semibold text-white shadow-soft-xs transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary-500 dark:hover:bg-primary-600;
+  }
+
+  .app-btn-danger {
+    @apply inline-flex h-11 items-center justify-center gap-2 rounded-card border border-transparent bg-[#be123c] px-5 font-body text-sm font-semibold text-white shadow-soft-xs transition-colors hover:bg-[#9f1239] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .app-btn-secondary {

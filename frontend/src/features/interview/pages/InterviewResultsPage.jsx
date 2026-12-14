@@ -89,7 +89,7 @@ export default function InterviewResultsPage() {
         </button>
       )}
       {learningError && (
-        <p role="alert" className="w-full text-caption text-error">
+        <p role="alert" className="w-full text-caption text-error-ink">
           {learningError}
         </p>
       )}
