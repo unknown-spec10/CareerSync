@@ -93,7 +93,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     })
     renderLayout()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
@@ -109,7 +109,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     mockServer({ credits: null })
     renderLayout()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await waitFor(() => expect(wallet).toHaveTextContent('No credits yet'))
     await act(async () => wallet.click())
 
@@ -126,7 +126,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     })
     renderLayout()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await waitFor(() => expect(wallet).toHaveTextContent('Unavailable'))
     await act(async () => wallet.click())
 
@@ -144,7 +144,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 90, weekly_limit: 60, next_refill_days: 2, next_refill_hours: 4 } })
     renderLayout()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
@@ -280,5 +280,69 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     await waitFor(() => expect(meCalls()).toBe(1))
     expect(creditsCalls()).toBe(0)
     expect(screen.queryByText('AI Credits')).not.toBeInTheDocument()
+  })
+
+  it('aligns expanded and collapsed sidebar accessible names with visible labels without duplication', async () => {
+    mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+    renderLayout()
+
+    await screen.findByText('available · 60/week')
+
+    // Expanded state: profile link starts with visible name and role, wallet preserves AI Credits text
+    const profileLink = screen.getByRole('link', { name: /sam scholar/i })
+    expect(profileLink).toHaveAccessibleName('Sam Scholar student , Profile settings')
+    expect(profileLink).not.toHaveAttribute('aria-label')
+
+    const walletButton = screen.getByRole('button', { name: /ai credits/i })
+    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available · 60\/week$/)
+    expect(walletButton).not.toHaveAttribute('aria-label')
+
+    expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
+    expect(screen.getByRole('link', { name: /^recommended jobs$/i })).toHaveAccessibleName('Recommended Jobs')
+    expect(screen.getByRole('button', { name: /^dark theme$/i })).toHaveAccessibleName('Dark Theme')
+    expect(screen.getByRole('button', { name: /^logout$/i })).toHaveAccessibleName('Logout')
+
+    // Collapse the sidebar and verify non-duplicated accessible names
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    expect(screen.getByRole('button', { name: /^expand sidebar$/i })).toHaveAccessibleName('Expand sidebar')
+    expect(screen.getByRole('link', { name: /^profile settings$/i })).toHaveAccessibleName('Profile settings')
+    expect(screen.getByRole('button', { name: /ai credits/i })).toHaveAccessibleName('AI Credits 42')
+    expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
+    expect(screen.getByRole('link', { name: /^recommended jobs$/i })).toHaveAccessibleName('Recommended Jobs')
+    expect(screen.getByRole('button', { name: /^dark theme$/i })).toHaveAccessibleName('Dark Theme')
+    expect(screen.getByRole('button', { name: /^logout$/i })).toHaveAccessibleName('Logout')
+  })
+
+  it('uses fallback user name in expanded profile link accessible name when user.name is missing', async () => {
+    const namelessStudent = { id: 5, email: 'sam@example.com', role: 'student' }
+    seedSession(namelessStudent)
+    mockServer({ credits: { current_credits: 42, weekly_limit: 60 }, me: namelessStudent })
+    renderLayout()
+
+    const profileLink = await screen.findByRole('link', { name: /alex chen/i })
+    expect(profileLink).toHaveAccessibleName('Alex Chen student , Profile settings')
+  })
+
+  it('exposes unread notification count on the header bell and clears it on open', async () => {
+    mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+    renderLayout()
+
+    // Student with loaded credits gets Welcome + Quota Available = 2 unread notifications
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+
+    await act(async () => bell.click())
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+  })
+
+  it('labels the header bell as Notifications when there are no unread items', async () => {
+    mockServer({ credits: { current_credits: 60, weekly_limit: 100 }, me: { id: 9, role: 'admin' } })
+    seedSession({ id: 9, email: 'admin@example.com', role: 'admin' })
+    renderLayout()
+
+    await waitFor(() => expect(meCalls()).toBe(1))
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
   })
 })
