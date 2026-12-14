@@ -100,9 +100,9 @@ function mockProfileApi() {
   })
 }
 
-const renderPage = () =>
+const renderPage = (initialEntries = ['/student/profile']) =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <StudentProfile />
     </MemoryRouter>
   )
@@ -537,5 +537,63 @@ describe('StudentProfile', () => {
     expect(screen.getByLabelText('Full Name').value).toBe(malicious)
     expect(screen.getByLabelText('Full Name').value).not.toContain('&lt;')
     expect(container.querySelector('img[onerror]')).toBeNull()
+  })
+
+  it('scrolls to #resume, focuses ATS Resume Grader, and shows Back to Dashboard when opened with #resume', async () => {
+    const scrollIntoViewMock = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false })
+
+    try {
+      renderPage([{ pathname: '/student/profile', hash: '#resume', state: { from: '/student/dashboard' } }])
+
+      const graderHeading = await screen.findByRole('heading', { name: /ats resume grader/i })
+      await waitFor(() => {
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      })
+      await waitFor(() => {
+        expect(graderHeading).toHaveFocus()
+      })
+
+      const backLink = screen.getByRole('link', { name: /back to dashboard/i })
+      expect(backLink).toHaveAttribute('href', '/student/dashboard')
+
+      const resumeNavLink = screen.getByRole('link', { name: /^resume$/i })
+      expect(resumeNavLink).toHaveAttribute('aria-current', 'location')
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('respects prefers-reduced-motion when scrolling to #resume', async () => {
+    const scrollIntoViewMock = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true })
+
+    try {
+      renderPage(['/student/profile#resume'])
+
+      await screen.findByRole('heading', { name: /ats resume grader/i })
+      await waitFor(() => {
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' })
+      })
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('omits Back to Dashboard inside #resume when visited without #resume or dashboard state', async () => {
+    renderPage(['/student/profile'])
+
+    await screen.findByRole('heading', { name: /ats resume grader/i })
+    expect(screen.queryByRole('link', { name: /back to dashboard/i })).not.toBeInTheDocument()
   })
 })

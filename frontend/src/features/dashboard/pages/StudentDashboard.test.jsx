@@ -139,6 +139,13 @@ describe('StudentDashboard — recommendation display', () => {
     expect(link).toHaveAttribute('href', '/jobs')
   })
 
+  it('links Review Scorecard directly to the profile ATS Resume Grader anchor', async () => {
+    renderDashboard()
+
+    const link = await screen.findByRole('link', { name: /review scorecard/i })
+    expect(link).toHaveAttribute('href', '/student/profile#resume')
+  })
+
   it('keeps the right rail (interview readiness + recent applications) sticky on desktop only', async () => {
     renderDashboard()
 

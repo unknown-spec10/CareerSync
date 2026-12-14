@@ -23,6 +23,7 @@ export default function ScorecardSection({
   onSelectJob,
   recommendations,
   onRetry,
+  headingRef,
 }) {
   return (
     <>
@@ -46,8 +47,12 @@ export default function ScorecardSection({
         <div className="mb-8 p-6 rounded-panel border border-hairline">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline min-w-0">
             <div>
-              <h4 className="text-title text-ink flex items-center gap-2">
-                <Award className="w-5 h-5 text-warning" />
+              <h4
+                ref={headingRef}
+                tabIndex={-1}
+                className="text-title text-ink flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              >
+                <Award className="w-5 h-5 text-warning" aria-hidden="true" />
                 ATS Resume Grader
               </h4>
               <p className="text-caption text-ink-muted mt-1">Rule-based deterministic keyword & format optimizer</p>

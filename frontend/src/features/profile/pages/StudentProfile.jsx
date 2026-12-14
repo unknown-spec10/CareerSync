@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -28,12 +28,17 @@ import SecuritySection from '../components/SecuritySection'
  * interaction state that only it reads.
  */
 export default function StudentProfile() {
+  const location = useLocation()
   const navigate = useNavigate()
   const toast = useToast()
 
   const [editing, setEditing] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState('')
+
+  const scorecardHeadingRef = useRef(null)
+  const scrolledForHashRef = useRef(false)
+  const focusedHeadingRef = useRef(false)
 
   // The personal draft is mutated on every keystroke, so Cancel must put back
   // the three fields the form owns — otherwise the disabled inputs keep showing
@@ -82,6 +87,48 @@ export default function StudentProfile() {
     jobId: selectedJobId,
     resumeToken: resumeData,
   })
+
+  const isResumeHash = location.hash === '#resume'
+  const showBackToDashboard = isResumeHash || location.state?.from === '/student/dashboard'
+
+  useEffect(() => {
+    scrolledForHashRef.current = false
+    focusedHeadingRef.current = false
+  }, [location.hash, location.key])
+
+  useEffect(() => {
+    if (!isResumeHash || loading || loadingResumeData || scrolledForHashRef.current) return
+    const resumeSection = document.getElementById('resume')
+    if (!resumeSection) return
+    scrolledForHashRef.current = true
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (typeof resumeSection.scrollIntoView === 'function') {
+      resumeSection.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      })
+    }
+  }, [isResumeHash, loading, loadingResumeData])
+
+  useEffect(() => {
+    if (
+      !isResumeHash ||
+      loading ||
+      loadingResumeData ||
+      scorecard.loading ||
+      !scorecard.data ||
+      focusedHeadingRef.current
+    ) {
+      return
+    }
+    if (scorecardHeadingRef.current) {
+      focusedHeadingRef.current = true
+      scorecardHeadingRef.current.focus({ preventScroll: true })
+    }
+  }, [isResumeHash, loading, loadingResumeData, scorecard.loading, scorecard.data])
 
   const preview = usePreviewToken({
     enabled: hasParsedResume,
@@ -283,6 +330,8 @@ export default function StudentProfile() {
               recommendations={recommendations}
               onScorecardRetry={() => scorecard.refresh(selectedJobId || null)}
               preview={previewSurface}
+              showBackToDashboard={showBackToDashboard}
+              scorecardHeadingRef={scorecardHeadingRef}
             />
 
             <SkillsSection skills={mergedSkills} />

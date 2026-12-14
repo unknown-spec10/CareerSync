@@ -1,5 +1,6 @@
 import { useRef } from 'react'
-import { AlertTriangle, Download, Eye, FileText, Upload } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, Download, Eye, FileText, Upload } from 'lucide-react'
 import ScorecardSection from './ScorecardSection'
 
 /**
@@ -25,6 +26,8 @@ export default function ResumeSection({
   recommendations,
   onScorecardRetry,
   preview,
+  showBackToDashboard = false,
+  scorecardHeadingRef,
 }) {
   // The file input is hidden for the visual button, so the label is the
   // keyboard-facing control: it takes focus and forwards Enter/Space to the
@@ -38,7 +41,18 @@ export default function ResumeSection({
   }
 
   return (
-    <section id="resume" className="surface-card p-8">
+    <section id="resume" className="surface-card p-8 scroll-mt-24">
+      {showBackToDashboard && (
+        <div className="mb-4">
+          <Link
+            to="/student/dashboard"
+            className="inline-flex items-center gap-1.5 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Back to Dashboard</span>
+          </Link>
+        </div>
+      )}
       <div className="flex items-center gap-3 mb-6">
         <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
           <Upload className="w-5 h-5 text-primary-600 dark:text-primary-400" />
@@ -71,6 +85,7 @@ export default function ResumeSection({
             onSelectJob={onSelectJob}
             recommendations={recommendations}
             onRetry={onScorecardRetry}
+            headingRef={scorecardHeadingRef}
           />
 
           {resumeData.summary && (
