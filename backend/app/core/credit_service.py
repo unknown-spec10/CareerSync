@@ -301,13 +301,7 @@ class CreditService:
         
         # Check daily usage limit
         credits_today = getattr(stats, 'credits_used_today', 0)
-        max_daily_credits = int(
-            _premium_limit(
-                account,
-                CREDIT_CONFIG.get('PRO_MAX_DAILY_CREDITS_USAGE', 60),
-                'MAX_DAILY_CREDITS_USAGE',
-            ) or 0
-        )
+        max_daily_credits = int(CREDIT_CONFIG.get('MAX_DAILY_CREDITS_USAGE', 0) or 0)
         if max_daily_credits > 0 and credits_today + cost > max_daily_credits:
             remaining_today = max(0, max_daily_credits - credits_today)
             return False, (
@@ -347,13 +341,7 @@ class CreditService:
         winner commits. Stages only; ``spend_credits`` owns the savepoint.
         """
         now = utcnow()
-        max_daily = int(
-            _premium_limit(
-                account,
-                CREDIT_CONFIG.get('PRO_MAX_DAILY_CREDITS_USAGE', 60),
-                'MAX_DAILY_CREDITS_USAGE',
-            ) or 0
-        )
+        max_daily = int(CREDIT_CONFIG.get('MAX_DAILY_CREDITS_USAGE', 0) or 0)
         counters = {
             "credits_used_today": func.coalesce(
                 CreditUsageStats.credits_used_today, 0
@@ -814,11 +802,7 @@ class CreditService:
                 'full_interviews': getattr(stats, 'full_interviews_this_week', 0) if stats else 0,
             },
             'limits': {
-                'max_daily_credits': _premium_limit(
-                    account,
-                    CREDIT_CONFIG.get('PRO_MAX_DAILY_CREDITS_USAGE', 60),
-                    'MAX_DAILY_CREDITS_USAGE',
-                ),
+                'max_daily_credits': CREDIT_CONFIG['MAX_DAILY_CREDITS_USAGE'],
                 'max_full_interviews_weekly': _premium_limit(account, 20, 'MAX_FULL_INTERVIEWS_PER_WEEK'),
             },
             'costs': {

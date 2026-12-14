@@ -397,10 +397,9 @@ CREDIT_CONFIG = {
     'RECOMMENDATION_REFRESH_COST': 5,  # Refreshing recommendations within cooldown = 5 credits
     'RECOMMENDATION_REFRESH_COOLDOWN_HOURS': 24,  # Cooldown between free refreshes
 
-    # Credit limits (free tier vs Practice Pro)
+    # Credit limits
     'DEFAULT_WEEKLY_CREDITS': 60,  # 60 credits per week
-    'MAX_DAILY_CREDITS_USAGE': 20,  # Free daily cap that bounds per-account LLM spend; <= 0 disables it
-    'PRO_MAX_DAILY_CREDITS_USAGE': 60,  # Pro daily cap (allows spending 300/week in 5 days); <= 0 disables it
+    'MAX_DAILY_CREDITS_USAGE': 20,  # Daily cap for every account; <= 0 disables it
     'CREDITS_REFILL_DAYS': 7,  # Refill every 7 days from last refill
 
     # Session limits

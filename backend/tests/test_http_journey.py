@@ -402,6 +402,33 @@ def test_credit_balance_reports_the_account(env):
     assert "T" in body["next_refill_at"]
 
 
+def test_credit_balance_reports_tiered_daily_cap_across_upgrade_and_downgrade(env):
+    client = env["client"]
+
+    free_before = client.get("/api/credits/balance")
+    assert free_before.status_code == 200
+    assert free_before.json()["limits"]["max_daily_credits"] == 20
+
+    upgraded = client.post("/api/credits/upgrade")
+    assert upgraded.status_code == 200
+    assert upgraded.json()["is_premium"] is True
+    assert upgraded.json()["limits"]["max_daily_credits"] == 60
+
+    pro_balance = client.get("/api/credits/balance")
+    assert pro_balance.status_code == 200
+    assert pro_balance.json()["limits"]["max_daily_credits"] == 60
+
+    downgraded = client.post("/api/credits/downgrade")
+    assert downgraded.status_code == 200
+    assert downgraded.json()["is_premium"] is False
+    assert downgraded.json()["current_credits"] == 60
+    assert downgraded.json()["limits"]["max_daily_credits"] == 20
+
+    free_after = client.get("/api/credits/balance")
+    assert free_after.status_code == 200
+    assert free_after.json()["limits"]["max_daily_credits"] == 20
+
+
 def test_credit_transactions_report_the_ledger(env):
     response = env["client"].get("/api/credits/transactions")
     assert response.status_code == 200, response.text

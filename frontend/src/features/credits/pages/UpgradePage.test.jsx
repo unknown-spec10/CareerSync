@@ -19,7 +19,7 @@ function renderUpgrade() {
   )
 }
 
-describe('UpgradePage — honest plan surface', () => {
+describe('UpgradePage â€” honest plan surface', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -117,8 +117,8 @@ describe('UpgradePage — honest plan surface', () => {
       await Promise.resolve()
     })
 
-    // The 402 detail is the only channel for this failure — one toast, no
-    // duplicate inline copy — and the button comes back from processing.
+    // The 402 detail is the only channel for this failure â€” one toast, no
+    // duplicate inline copy â€” and the button comes back from processing.
     const notice = await screen.findByText('Upgrade unavailable in this demo')
     expect(screen.getAllByText('Upgrade unavailable in this demo')).toHaveLength(1)
     expect(notice.closest('.toast-item')).not.toBeNull()
@@ -126,11 +126,11 @@ describe('UpgradePage — honest plan surface', () => {
     expect(activate).toHaveAttribute('aria-busy', 'false')
   })
 
-  it('discloses both the Free 20-credit and Pro 60-credit daily usage caps', async () => {
+  it('discloses the 20-credit daily usage cap for both plans', async () => {
     renderUpgrade()
 
     expect(await screen.findByText(/20-credit daily usage cap/i)).toBeInTheDocument()
-    expect(screen.getByText(/60-credit daily usage cap/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/20-credit daily usage cap/i)).toHaveLength(2)
   })
 
   it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading', async () => {
@@ -150,12 +150,12 @@ describe('UpgradePage — honest plan surface', () => {
     expect(api.post).not.toHaveBeenCalled()
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Switch to Free Tier?')
-    expect(dialog).toHaveTextContent(/weekly allowance to 60 credits and your daily cap to 20 credits/i)
-    expect(dialog).toHaveTextContent(/180 credits above 60 will be removed immediately/i)
+    expect(dialog).toHaveTextContent('Switch to Free Student?')
+    expect(dialog).toHaveTextContent(/caps your balance at 60 credits/i)
+    expect(dialog).toHaveTextContent(/you will immediately lose 180 credits \(from 240 to 60\)/i)
 
     // Cancelling leaves the plan unchanged and never posts.
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await user.click(screen.getByRole('button', { name: /keep practice pro/i }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
 
@@ -166,5 +166,14 @@ describe('UpgradePage — honest plan surface', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/credits/downgrade'))
     expect(await screen.findByText(/switched back to the free tier \(demo\)/i)).toBeInTheDocument()
+  })
+
+  it('renders a 2-column loading skeleton inside max-w-4xl while loading', () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}))
+    renderUpgrade()
+
+    const skeleton = screen.getByTestId('upgrade-loading-skeleton')
+    expect(skeleton).toHaveClass('lg:grid-cols-2', 'max-w-4xl')
+    expect(skeleton.children).toHaveLength(2)
   })
 })
