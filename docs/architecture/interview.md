@@ -240,7 +240,7 @@ the debrief via the adapters) is unchanged in shape.
 
 Tunables live in `backend/app/config.py` (code constants) and the Settings
 class (env). `LIVE_INTERVIEW_CONFIG`: duration 2700s, turn/copilot pacing
-2s, max 200 turns/session, debrief 4000 tokens / 120s, SSE 120s with 15s
+2s, max 200 turns/session, max 50 copilot calls/session, debrief 4000 tokens / 120s, SSE 120s with 15s
 heartbeat. Start caps reuse `INTERVIEW_LIMITS` (`SESSION_START_*`) counted
 over live sessions. `CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10` (flat,
 activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`

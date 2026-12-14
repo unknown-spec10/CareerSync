@@ -246,7 +246,7 @@ The remaining `ANSWER_SUBMIT_*` keys are retired written-flow leftovers with no 
 `YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES`, read by `app/learning/discovery.py`) in active use;
 its reserve-pool/adaptive/eval-backoff keys likewise have no readers.
 `LIVE_INTERVIEW_CONFIG` carries the live engine's tuning: 2700 s default duration, 2 s
-turn/copilot pacing, 200 turns per session, debrief 4000 tokens / 120 s, SSE 120 s with a
+turn/copilot pacing, 200 turns per session, 50 copilot calls per session, debrief 4000 tokens / 120 s, SSE 120 s with a
 15 s heartbeat (see [interview.md](../architecture/interview.md)). None of these blocks are
 environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
 micro-session length) was deleted along with the other configuration for flows this build

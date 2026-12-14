@@ -371,6 +371,7 @@ LIVE_INTERVIEW_CONFIG = {
     'TURN_MIN_INTERVAL_SECONDS': 2,     # min gap between interviewer turns (barge-in safe)
     'COPILOT_MIN_INTERVAL_SECONDS': 2,  # min gap between copilot calls
     'MAX_TURNS_PER_SESSION': 200,       # hard cap on transcript turns per session
+    'MAX_COPILOT_CALLS_PER_SESSION': 50,  # hard cap on copilot calls per session
     'DEBRIEF_MAX_TOKENS': 4000,         # reasoning headroom + full rubric JSON
     'DEBRIEF_TIMEOUT_SECONDS': 120,     # one grading call inside a GET /debrief poll
     'SSE_STREAM_TIMEOUT_SECONDS': 120,  # max lifetime of one turn/copilot stream

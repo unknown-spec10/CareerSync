@@ -114,6 +114,9 @@ class _LockRegistry:
 
 
 # One turn per session at a time (async lock held across the whole SSE stream);
-# one debrief grading attempt per session at a time (sync non-blocking acquire).
+# one copilot stream per session at a time (async non-blocking acquire, separate
+# from turn_locks so copilot can run mid-turn); one debrief grading attempt per
+# session at a time (sync non-blocking acquire).
 turn_locks = _LockRegistry(asyncio.Lock)
+copilot_locks = _LockRegistry(asyncio.Lock)
 eval_locks = _LockRegistry(threading.Lock)

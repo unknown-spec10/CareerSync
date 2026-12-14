@@ -11,6 +11,7 @@ import datetime
 import json
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.api_deps import get_db as live_get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
-from app.config import settings  # noqa: E402
+from app.config import LIVE_INTERVIEW_CONFIG, settings  # noqa: E402
 from app.core.credit_service import CreditService  # noqa: E402
 from app.core.llm_router import llm_router  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
@@ -479,6 +480,158 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     follow = client.post(f"/api/live-interview/{sid}/turn", json={"text": "continue"})
     assert follow.status_code == 200, follow.text
     assert "event: turn_complete" in follow.text
+
+
+def test_copilot_concurrent_requests_serialize_and_reject_with_429(env, monkeypatch):
+    sid = _started_session(env)
+    db = env["db"]
+
+    release_stream = threading.Event()
+    calls = {"n": 0}
+    calls_lock = threading.Lock()
+    rejected = {"n": 0}
+    rejected_lock = threading.Lock()
+    barrier = threading.Barrier(4)
+    statuses: list[int] = []
+    statuses_lock = threading.Lock()
+
+    def slow_copilot_stream(**_kwargs):
+        with calls_lock:
+            calls["n"] += 1
+        release_stream.wait(timeout=5.0)
+        yield "Try a deque."
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", slow_copilot_stream)
+
+    def send_copilot(idx: int) -> None:
+        c = TestClient(app)
+        barrier.wait()
+        resp = c.post(f"/api/live-interview/{sid}/copilot", json={"prompt": f"hint {idx}"})
+        with statuses_lock:
+            statuses.append(resp.status_code)
+        if resp.status_code == 429:
+            with rejected_lock:
+                rejected["n"] += 1
+                if rejected["n"] >= 3:
+                    release_stream.set()
+
+    threads = [threading.Thread(target=send_copilot, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+        assert not t.is_alive()
+
+    assert sorted(statuses) == [200, 429, 429, 429]
+    assert calls["n"] == 1
+
+    db.expire_all()
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+    assert events[0].payload == {"chars": len("Try a deque.")}
+    stored = db.get(LiveSession, sid)
+    assert len(stored.notepad["copilot_log"]) == 1
+
+    # Backdate pacing and confirm the lock was released cleanly.
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Next hint."]))
+    follow = env["client"].post(f"/api/live-interview/{sid}/copilot", json={"prompt": "next"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_aborted_stream_releases_lock_and_enforces_pacing(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    def slow_stream(**_kwargs):
+        yield "First chunk. "
+        yield "Second chunk."
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", slow_stream)
+    with client.stream("POST", f"/api/live-interview/{sid}/copilot", json={"prompt": "hint"}) as resp:
+        assert resp.status_code == 200
+        saw_token = False
+        for line in resp.iter_lines():
+            if "event: token" in line:
+                saw_token = True
+                break
+    assert saw_token
+
+    # Aborted stream recorded its pacing event before streaming started and
+    # released the lock in finally: immediate retry hits 2s pacing, not lock.
+    immediate = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "retry"})
+    assert immediate.status_code == 429
+    assert "wait" in immediate.json()["detail"].lower()
+
+    db.expire_all()
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["copilot_log"] == []
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+
+    # After the 2s pacing window, a follow-up request succeeds.
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Recovered."]))
+    follow = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "after abort"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_provider_error_releases_lock_and_enforces_pacing(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    def failing_stream(**_kwargs):
+        raise RuntimeError("provider unavailable")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", failing_stream)
+    resp = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "help"})
+    assert resp.status_code == 200
+    assert "event: error" in resp.text
+
+    # Lock released in finally; pacing row still blocks an immediate retry.
+    immediate = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "retry"})
+    assert immediate.status_code == 429
+    assert "wait" in immediate.json()["detail"].lower()
+
+    db.expire_all()
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["copilot_log"] == []
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Back online."]))
+    follow = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "try again"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_per_session_call_cap_returns_429(env, monkeypatch):
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_COPILOT_CALLS_PER_SESSION", 2)
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Hint."]))
+    for i in range(2):
+        resp = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": f"hint {i}"})
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+            ev.created_at = utcnow() - datetime.timedelta(seconds=10)
+        db.commit()
+
+    capped = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "over cap"})
+    assert capped.status_code == 429
+    assert "limit" in capped.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------

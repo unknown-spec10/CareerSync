@@ -22,7 +22,7 @@ from ..core.llm_router import llm_router
 from ..core.time import utcnow
 from ..db import LiveProblem, LiveSessionEvent, LiveTurn, SessionLocal
 from . import machine, prompts
-from .common import get_owned_live_session, turn_locks
+from .common import copilot_locks, get_owned_live_session, turn_locks
 from .limiter import check_live_copilot_limits, check_live_turn_limits
 from .schemas import BargeIn, CopilotRequest, TurnRequest
 from .sse import ClosingStreamingResponse, sse_event, wrap_named_sse
@@ -173,20 +173,26 @@ def _prepare_copilot_request(
     # Prefer the code the client just sent; fall back to the last snapshot.
     current_code = body.current_code or notepad_snapshot.code_state.current_code
     messages = prompts.copilot_messages(problem, current_code, body.prompt)
-    return sid, messages
+
+    # Record the pacing/cap event before streaming starts so aborted or failed
+    # streams still enforce the 2s interval and per-session cap.
+    pacing_event = LiveSessionEvent(
+        session_id=sid,
+        type="COPILOT",
+        payload={"status": "started"},
+    )
+    db.add(pacing_event)
+    db.commit()
+    return sid, messages, pacing_event.id
 
 
-def _commit_copilot_usage(sid: str, prompt: str, chars: int) -> None:
-    """Persist copilot log entry and pacing event off the event loop."""
+def _commit_copilot_usage(sid: str, prompt: str, chars: int, event_id: int) -> None:
+    """Persist the copilot log entry and finalise its pacing event off-loop."""
     with SessionLocal() as db2, edit_notepad(db2, sid) as (_row, current):
         current.copilot_log.append(CopilotEntry(prompt=prompt))
-        db2.add(
-            LiveSessionEvent(
-                session_id=sid,
-                type="COPILOT",
-                payload={"chars": chars},
-            )
-        )
+        event_row = db2.get(LiveSessionEvent, event_id)
+        if event_row is not None:
+            event_row.payload = {"chars": chars}
 
 
 @router.post("/turn")
@@ -274,15 +280,30 @@ async def copilot(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
-    sid, messages = await asyncio.to_thread(
-        _prepare_copilot_request, db, current_user, session_id, body
-    )
+    # Keep the handle alive in this frame (and in stream's closure below) so
+    # the weak registry retains the lock for the whole stream.
+    handle, lock = copilot_locks.acquire_handle(session_id)
+    if lock.locked():
+        raise HTTPException(
+            status_code=429,
+            detail="A copilot request is already in progress for this session.",
+        )
+    await lock.acquire()
+    try:
+        sid, messages, pacing_event_id = await asyncio.to_thread(
+            _prepare_copilot_request, db, current_user, session_id, body
+        )
+    except BaseException:
+        lock.release()
+        raise
 
     async def stream():
-        chunks: list[str] = []
+        _keepalive = handle  # closure cell keeps the lock handle alive
         try:
-            async with aclosing(
-                llm_router.agenerate_chat_completion_stream(
+            chunks: list[str] = []
+            try:
+                async with aclosing(
+                    llm_router.agenerate_chat_completion_stream(
                     messages=messages,
                     provider=None,
                     capability="chat",
@@ -291,20 +312,22 @@ async def copilot(
                     extra_headers={"x-opencode-session": sid},
                     reasoning_effort=None,
                 )
-            ) as astream:
-                async for delta in astream:
-                    chunks.append(delta)
-                    yield sse_event("token", {"delta": delta})
-        except Exception as exc:
-            logger.warning("live copilot stream failed for %s: %s", sid, exc)
-            yield sse_event("error", {"message": "The assistant is unreachable right now."})
-            return
+                    ) as astream:
+                        async for delta in astream:
+                            chunks.append(delta)
+                            yield sse_event("token", {"delta": delta})
+            except Exception as exc:
+                logger.warning("live copilot stream failed for %s: %s", sid, exc)
+                yield sse_event("error", {"message": "The assistant is unreachable right now."})
+                return
 
-        text = "".join(chunks)
-        # Auto-log usage (and the pacing event) only on a completed stream,
-        # outside the turn lock so copilot can finish mid-turn, offloaded from
-        # the event loop.
-        await asyncio.to_thread(_commit_copilot_usage, sid, body.prompt, len(text))
-        yield sse_event("complete", {"chars": len(text)})
+            text = "".join(chunks)
+            # Auto-log usage and finalise the pre-stream pacing event off-loop.
+            await asyncio.to_thread(
+                _commit_copilot_usage, sid, body.prompt, len(text), pacing_event_id
+            )
+            yield sse_event("complete", {"chars": len(text)})
+        finally:
+            lock.release()
 
     return ClosingStreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)
