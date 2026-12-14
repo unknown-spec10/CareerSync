@@ -60,13 +60,18 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    regenerated on every run) from a fixed key list read out of `.env`, plus the demo overrides
    below. Secret *values* are
    never read by the script.
-3. **API image** — `docker buildx build --platform linux/amd64 --provenance=false
-   --sbom=false --output …,oci-mediatypes=false`. The provenance flags are load-bearing: a
-   default BuildKit push adds an attestation to the image index and Cloud Run then reports
-   "Image not found".
-4. **API deploy** — `gcloud run deploy --no-traffic --tag api<stamp>` with `--cpu 1
-   --memory 2Gi --concurrency 8 --timeout 900 --min-instances 0 --max-instances 1`, the env
-   file, and nine secrets from Secret Manager.
+3. **API image** — a single `docker buildx build --platform linux/amd64 --provenance=false
+   --sbom=false -t ...:<tag> -t ...:latest --output type=image,push=true,oci-mediatypes=false
+   --metadata-file ...` pushes both tags remotely (never invoking local `docker tag` or
+   `docker push`, so clean hosts work without pre-existing local images). The provenance and
+   `oci-mediatypes=false` flags are load-bearing: a default BuildKit push adds an attestation
+   to the image index and Cloud Run then reports "Image not found". The script extracts
+   `containerimage.digest` from the metadata file and aborts if the `sha256:...` digest is
+   missing or malformed.
+4. **API deploy** — `gcloud run deploy --no-traffic --tag api<stamp>` using the immutable
+   `@sha256:...` image reference (not the mutable tag), with `--cpu 1 --memory 2Gi
+   --concurrency 8 --timeout 900 --min-instances 0 --max-instances 1`, the env file, and nine
+   secrets from Secret Manager.
 5. **Gate** — the container entrypoint restores the replica, runs `alembic_bootstrap`,
    re-seeds the live-interview problem bank (idempotent upsert, so a replica restored
    from before the bank shipped still serves a full picker), and
@@ -82,10 +87,20 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    → 200, plus `/health/deep` → 200 on the API (up to 2 minutes for the deep probe). A
    non-200 on either probe shifts traffic back to the previous revision explicitly; the
    script exits non-zero rather than leaving a broken revision live.
-7. **Web image** — builds with `--build-arg VITE_API_URL=<api url>`, pushes to Artifact
-   Registry, and deploys through the same gate.
+7. **Web image** — builds and pushes both `:<tag>` and `:latest` in one `docker buildx build
+   --platform linux/amd64 --build-arg VITE_API_URL=<api url> --push --metadata-file ...`
+   step to Artifact Registry, validates the extracted `sha256:...` digest, and deploys the
+   immutable `@sha256:...` reference through the same gate.
 8. **Follow-up revision** — if either service URL changed, the API is updated once more so
    `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin.
+9. **Release manifest** — writes `release-<tag>.json` and its `release-<tag>.json.sha256`
+   checksum under `deploy/cloudrun/.generated/` (gitignored) recording the release tag, UTC
+   timestamp, git commit, deployed `@sha256` image digests, and Cloud Run revision names. No
+   secrets or `.env` values are written to the manifest. Verify a manifest locally with:
+
+   ```bash
+   (cd deploy/cloudrun/.generated && sha256sum -c release-<tag>.json.sha256)
+   ```
 
 Traffic is gated because Cloud Run keeps the previous revision alive during the rollout. With
 SQLite behind Litestream, two live revisions mean two restores and two replication
@@ -163,6 +178,36 @@ next image build.
 | `VITE_API_URL` must match the API origin | It is baked into the bundle *and* substituted into the nginx CSP `connect-src` as `__API_ORIGIN__`. |
 | Google OAuth redirect URI | Must be `<api url>/api/auth/google/callback`. |
 | No `.env` in the image | Secrets come from Secret Manager only. |
+
+## Rotating pinned digests and checksums
+
+Both Dockerfiles pin all base images to immutable `@sha256` multi-arch index digests, and
+`backend/Dockerfile` verifies the Litestream release tarball against `ARG LITESTREAM_SHA256`
+with `sha256sum -c -` before extraction (a mismatch aborts the build immediately).
+
+To rotate a base image digest (`python:3.11-slim` in `backend/Dockerfile`, or
+`node:22-alpine` / `nginx:1.27-alpine` in `frontend/Dockerfile`):
+
+```bash
+docker buildx imagetools inspect python:3.11-slim
+docker buildx imagetools inspect node:22-alpine
+docker buildx imagetools inspect nginx:1.27-alpine
+```
+
+Copy the top-level `Digest: sha256:...` (the multi-arch index digest, so both `linux/amd64`
+Cloud Run builds and local dev hosts resolve) into every matching `FROM` line in
+`backend/Dockerfile` or `frontend/Dockerfile`, then rebuild locally to verify.
+
+To update Litestream in `backend/Dockerfile`:
+
+```bash
+LITESTREAM_VERSION=0.3.13
+curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-amd64.tar.gz" \
+  | sha256sum
+```
+
+Update both `ARG LITESTREAM_VERSION` and `ARG LITESTREAM_SHA256` in `backend/Dockerfile` with
+the new version and 64-character hex digest.
 
 ## Rolling back
 

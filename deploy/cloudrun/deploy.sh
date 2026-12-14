@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy the CareerSync demo to Cloud Run: one API service + one web service.
 #
-#   ./deploy/cloudrun/deploy.sh    # build both images locally, push to Docker Hub,
-#                                 # deploy Cloud Run from docker.io
+#   ./deploy/cloudrun/deploy.sh    # build and push both images with buildx,
+#                                 # deploy Cloud Run by immutable @sha256 digest
 #
 # Demo profile facts (see docs/operations/deployment.md):
 #   * SQLite database baked into the image, copied to /tmp at boot
@@ -40,6 +40,76 @@ OUT_DIR="deploy/cloudrun/.generated"
 mkdir -p "$OUT_DIR"
 
 log() { printf '\n==> %s\n' "$*"; }
+
+# Extract and validate the immutable sha256 digest from a buildx --metadata-file.
+extract_image_digest() {
+  local meta_file="$1" label="$2" digest=""
+  if [ ! -s "$meta_file" ]; then
+    log "FAILED: missing or empty buildx metadata file for ${label}: ${meta_file}"
+    return 1
+  fi
+  if command -v jq >/dev/null 2>&1; then
+    digest="$(jq -r '.["containerimage.digest"] // empty' "$meta_file" 2>/dev/null || true)"
+  elif command -v python3 >/dev/null 2>&1; then
+    digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("containerimage.digest", ""))' "$meta_file" 2>/dev/null || true)"
+  elif command -v python >/dev/null 2>&1; then
+    digest="$(python -c 'import json, sys; print(json.load(open(sys.argv[1])).get("containerimage.digest", ""))' "$meta_file" 2>/dev/null || true)"
+  else
+    digest="$(sed -n 's/.*"containerimage\.digest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta_file" | head -1)"
+  fi
+  if [[ ! "$digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+    log "FAILED: invalid or missing ${label} image digest '${digest}' in ${meta_file}"
+    return 1
+  fi
+  printf '%s\n' "$digest"
+}
+
+write_release_manifest() {
+  local manifest_file="${OUT_DIR}/release-${TAG}.json"
+  local checksum_file="${manifest_file}.sha256"
+  local git_commit deployed_at
+  git_commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  deployed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  cat > "$manifest_file" <<EOF
+{
+  "release_tag": "${TAG}",
+  "deployed_at_utc": "${deployed_at}",
+  "git_commit": "${git_commit}",
+  "project": "${PROJECT}",
+  "region": "${REGION}",
+  "services": {
+    "api": {
+      "service": "${API_SERVICE}",
+      "image_tag": "${DH}/${API_IMAGE}:${TAG}",
+      "image_digest": "${API_DIGEST}",
+      "image_ref": "${DH}/${API_IMAGE}@${API_DIGEST}",
+      "revision": "${API_REVISION}",
+      "url": "${API_URL}"
+    },
+    "web": {
+      "service": "${WEB_SERVICE}",
+      "image_tag": "${AR_WEB}/web:${TAG}",
+      "image_digest": "${WEB_DIGEST}",
+      "image_ref": "${AR_WEB}/web@${WEB_DIGEST}",
+      "revision": "${WEB_REVISION}",
+      "url": "${WEB_URL}"
+    }
+  }
+}
+EOF
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$OUT_DIR" && sha256sum "$(basename "$manifest_file")" > "$(basename "$checksum_file")")
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "$OUT_DIR" && shasum -a 256 "$(basename "$manifest_file")" > "$(basename "$checksum_file")")
+  else
+    log "FAILED: neither sha256sum nor shasum is available to checksum ${manifest_file}"
+    return 1
+  fi
+  RELEASE_MANIFEST_FILE="$manifest_file"
+  RELEASE_CHECKSUM_FILE="$checksum_file"
+}
 
 log "project ${PROJECT} / region ${REGION}"
 gcloud config set project "$PROJECT" --quiet
@@ -128,12 +198,19 @@ SECRETS="$(build_secrets_arg "$SECRETS_FILE")"
 # API image + service
 # ---------------------------------------------------------------------------
 log "building api image ${TAG}"
-# buildx with --provenance=false --oci-mediatypes=false is REQUIRED: a default
-# BuildKit push adds an attestation entry to an OCI image index, and Cloud Run's
-# mirror then reports "Image not found" even though Docker Hub serves it.
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false   --output type=image,name="${DH}/${API_IMAGE}:latest",push=true,oci-mediatypes=false   -f backend/Dockerfile backend
-docker tag "${DH}/${API_IMAGE}:latest" "${DH}/${API_IMAGE}:${TAG}"
-docker push "${DH}/${API_IMAGE}:${TAG}"
+# buildx with --provenance=false --sbom=false and oci-mediatypes=false is REQUIRED:
+# a default BuildKit push adds an attestation entry to an OCI image index, and Cloud
+# Run's mirror then reports "Image not found" even though Docker Hub serves it.
+API_META_FILE="${OUT_DIR}/api.metadata.json"
+rm -f "$API_META_FILE"
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  -t "${DH}/${API_IMAGE}:${TAG}" \
+  -t "${DH}/${API_IMAGE}:latest" \
+  --output type=image,push=true,oci-mediatypes=false \
+  --metadata-file "$API_META_FILE" \
+  -f backend/Dockerfile backend
+API_DIGEST="$(extract_image_digest "$API_META_FILE" "api")"
+log "api digest ${API_DIGEST}"
 
 # Reuse the URLs the services already publish. Re-running `gcloud run services
 # update` after the web deploy used to create a second API revision, which meant
@@ -256,16 +333,18 @@ deploy_traffic_gated() {
   done
   log "${revision} live"
   gcloud run services update-traffic "$service" --region "$REGION" --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
+  LAST_DEPLOYED_REVISION="$revision"
 }
 
 log "deploying ${API_SERVICE}"
-deploy_traffic_gated "$API_SERVICE" "${DH}/${API_IMAGE}:${TAG}" "api${TAG//[-.]/}" \
+deploy_traffic_gated "$API_SERVICE" "${DH}/${API_IMAGE}@${API_DIGEST}" "api${TAG//[-.]/}" \
   --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
   --allow-unauthenticated --port 8080 \
   --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
   --min-instances 0 --max-instances 1 \
   --env-vars-file "$OUT_DIR/env.api.yaml" \
   --set-secrets "$SECRETS"
+API_REVISION="$LAST_DEPLOYED_REVISION"
 API_URL="$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.url)')"
 log "api url ${API_URL}"
 
@@ -278,14 +357,23 @@ gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" >/dev/nul
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
 log "building web image ${TAG}"
-docker build --build-arg VITE_API_URL="$API_URL"   -t "${AR_WEB}/web:${TAG}" -t "${AR_WEB}/web:latest" frontend
-docker push "${AR_WEB}/web:${TAG}"
-docker push "${AR_WEB}/web:latest"
+WEB_META_FILE="${OUT_DIR}/web.metadata.json"
+rm -f "$WEB_META_FILE"
+docker buildx build --platform linux/amd64 \
+  --build-arg VITE_API_URL="$API_URL" \
+  -t "${AR_WEB}/web:${TAG}" \
+  -t "${AR_WEB}/web:latest" \
+  --push \
+  --metadata-file "$WEB_META_FILE" \
+  frontend
+WEB_DIGEST="$(extract_image_digest "$WEB_META_FILE" "web")"
+log "web digest ${WEB_DIGEST}"
 
 log "deploying ${WEB_SERVICE}"
-deploy_traffic_gated "$WEB_SERVICE" "${AR_WEB}/web:${TAG}" "web${TAG//[-.]/}" \
+deploy_traffic_gated "$WEB_SERVICE" "${AR_WEB}/web@${WEB_DIGEST}" "web${TAG//[-.]/}" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
   --min-instances 0 --max-instances 3
+WEB_REVISION="$LAST_DEPLOYED_REVISION"
 
 WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION" --format='value(status.url)')"
 log "web url ${WEB_URL}"
@@ -296,15 +384,21 @@ if [ -z "$EXISTING_API_URL" ] || [ -z "$EXISTING_WEB_URL" ] ||
   write_env_file "$API_URL" "$WEB_URL"
   gcloud run services update "$API_SERVICE" --region "$REGION" \
     --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
+  API_REVISION="$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.latestCreatedRevisionName)')"
 else
   log "service URLs unchanged - no extra API revision needed"
 fi
 
+write_release_manifest
+log "wrote release manifest ${RELEASE_MANIFEST_FILE} and checksum ${RELEASE_CHECKSUM_FILE}"
+
 cat <<EOF
 
 Done.
-  api : ${API_URL}
-  web : ${WEB_URL}
+  api      : ${API_URL} (${API_REVISION}, ${API_DIGEST})
+  web      : ${WEB_URL} (${WEB_REVISION}, ${WEB_DIGEST})
+  manifest : ${RELEASE_MANIFEST_FILE}
+  checksum : ${RELEASE_CHECKSUM_FILE}
 
 Manual follow-ups:
   1. Google OAuth authorized redirect URI: ${API_URL}/api/auth/google/callback
