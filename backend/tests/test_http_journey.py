@@ -222,6 +222,9 @@ def env():
     app.dependency_overrides[api_deps.get_db] = override_db
 
     client = TestClient(app)
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
     try:
         yield {
             "client": client,
@@ -237,6 +240,7 @@ def env():
             "account": account,
         }
     finally:
+        rate_limiting_storage.clear()
         app.dependency_overrides.clear()
         db.close()
         Base.metadata.drop_all(bind=engine)
