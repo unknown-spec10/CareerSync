@@ -10,8 +10,8 @@ check; if they were not run, nothing was verified.
 ## Prerequisites
 
 - **Backend.** A venv built from `backend/requirements-dev.txt` — the runtime set plus
-  `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
-  locally, 3.11 in the image.
+  `pytest`, `pytest-asyncio`, `pre-commit`, and (for the seeding script) `psycopg2-binary`.
+  Python 3.12 locally, 3.11 in the image.
 - **Frontend.** `npm install` in `frontend/`.
 - **`backend/pytest.ini` is the single test configuration.** It sets `testpaths = tests`,
   `addopts = -ra --strict-markers`, the asyncio mode and loop scope, and `filterwarnings` (see
@@ -368,5 +368,9 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Nothing runs these for you.** No CI and no hook: run pytest and Vitest before claiming a
-  change works.
+- **Commit-time hooks vs. full suites.** `.pre-commit-config.yaml` runs fast hygiene checks
+  (YAML/JSON syntax, merge conflict markers, private keys), `backend/scripts/docs_guard.py --check`,
+  and frontend ESLint (`--max-warnings 0`) on commit once installed with `pre-commit install`
+  (or manually via `pre-commit run --all-files`). There is still no CI and the full pytest and
+  Vitest suites are excluded from pre-commit to keep commits fast — run pytest and Vitest before
+  claiming a change works.

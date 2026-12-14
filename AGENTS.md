@@ -66,6 +66,13 @@ python scripts/docs_guard.py --write   # regenerate docs/reference/api.md after 
 pytest tests/test_docs.py -q           # broken paths, dead links, API drift, retired terms
 ```
 
+Pre-commit hooks (configured in `.pre-commit-config.yaml`, installed via `backend/requirements-dev.txt`), from the repo root:
+
+```powershell
+pre-commit install                     # install Git pre-commit hooks once per clone
+pre-commit run --all-files             # run all hooks manually (hygiene, docs_guard.py --check, frontend ESLint)
+```
+
 ## Non-negotiables
 
 Violating one of these is a bug even if the feature appears to work.

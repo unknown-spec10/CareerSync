@@ -208,3 +208,20 @@ def test_anchor_only_links_are_deliberately_not_resolved(tmp_path: Path) -> None
     assert errors[0].where == page
     assert "no_such_page.md" in errors[0].message
     assert "#this-section" not in errors[0].message
+
+
+def test_dotenv_reference_resolves_against_example_on_fresh_clone(tmp_path: Path) -> None:
+    """`.env` is gitignored; fresh clones have `.env.example`, while unknown `.env.*` still fails."""
+    docs, _ = _fake_repo(tmp_path)
+    _write(tmp_path / ".env.example", "SECRET_KEY=example\n")
+    _write(docs / "README.md", "# Wiki index\n\n- [Config](config.md)\n")
+    page = _write(
+        docs / "config.md",
+        "# Config\n\nCopy `.env.example` to `.env`, never `.env.missing`.\n",
+    )
+
+    errors = _errors(guard.check(docs_root=docs, repo_root=tmp_path, check_api=False))
+    assert len(errors) == 1
+    assert errors[0].where == page
+    assert "`.env.missing`" in errors[0].message
+

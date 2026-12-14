@@ -279,6 +279,8 @@ def _candidate_paths(token: str, repo_root: Optional[Path] = None) -> Optional[L
                 if cand not in out:
                     out.append(cand)
         return out
+    if token == ".env":
+        return [root / ".env", root / ".env.example"]
     if token.startswith(".env"):
         return [root / token]
     if suffix in ROOT_EXTS:
