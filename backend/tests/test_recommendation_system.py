@@ -204,6 +204,64 @@ def test_temporal_scorer():
     assert 0.5 <= mult_fresh <= 1.0
 
 
+def test_temporal_scorer_explicit_application_count():
+    """Explicit application_count uses exact thresholds without touching job.applications."""
+    scorer = TemporalScorer()
+    old_time = utcnow() - datetime.timedelta(days=50)
+    fresh_time = utcnow() - datetime.timedelta(days=10)
+
+    class GuardedJob(MockJob):
+        @property
+        def applications(self):
+            raise AssertionError("job.applications must not be accessed when application_count is provided")
+
+        @applications.setter
+        def applications(self, value):
+            pass
+
+    old_job = GuardedJob(10, "Old Role", "", [], created_at=old_time)
+    fresh_job = GuardedJob(11, "Fresh Role", "", [], created_at=fresh_time)
+
+    # Exact thresholds: 0 (old -> -0.10, fresh -> 0.0), 20 (boundary -> 0.0), 21 (>20 -> +0.05)
+    assert scorer.demand_modifier(old_job, application_count=0) == -0.10
+    assert scorer.demand_modifier(fresh_job, application_count=0) == 0.0
+    assert scorer.demand_modifier(old_job, application_count=20) == 0.0
+    assert scorer.demand_modifier(fresh_job, application_count=20) == 0.0
+    assert scorer.demand_modifier(old_job, application_count=21) == 0.05
+    assert scorer.demand_modifier(fresh_job, application_count=21) == 0.05
+
+    # Opportunity multiplier forwards application_count without reading job.applications
+    old_freshness = scorer.freshness_score(old_time)
+    fresh_freshness = scorer.freshness_score(fresh_time)
+    assert scorer.opportunity_multiplier(old_job, application_count=0) == pytest.approx(
+        0.5 + 0.5 * max(0.0, min(1.0, old_freshness - 0.10))
+    )
+    assert scorer.opportunity_multiplier(fresh_job, application_count=20) == pytest.approx(
+        0.5 + 0.5 * max(0.0, min(1.0, fresh_freshness))
+    )
+    assert scorer.opportunity_multiplier(fresh_job, application_count=21) == pytest.approx(
+        0.5 + 0.5 * max(0.0, min(1.0, fresh_freshness + 0.05))
+    )
+
+    # None fallback reads job.applications and produces identical results
+    fallback_zero_old = MockJob(12, "Old Fallback", "", [], created_at=old_time, applications=[])
+    fallback_twenty = MockJob(13, "Boundary Fallback", "", [], created_at=fresh_time, applications=[1] * 20)
+    fallback_twenty_one = MockJob(14, "High Fallback", "", [], created_at=fresh_time, applications=[1] * 21)
+
+    assert scorer.demand_modifier(fallback_zero_old, application_count=None) == -0.10
+    assert scorer.demand_modifier(fallback_twenty, application_count=None) == 0.0
+    assert scorer.demand_modifier(fallback_twenty_one, application_count=None) == 0.05
+    assert scorer.opportunity_multiplier(fallback_zero_old, application_count=None) == pytest.approx(
+        scorer.opportunity_multiplier(old_job, application_count=0)
+    )
+    assert scorer.opportunity_multiplier(fallback_twenty, application_count=None) == pytest.approx(
+        scorer.opportunity_multiplier(fresh_job, application_count=20)
+    )
+    assert scorer.opportunity_multiplier(fallback_twenty_one, application_count=None) == pytest.approx(
+        scorer.opportunity_multiplier(fresh_job, application_count=21)
+    )
+
+
 def test_aggregator_details():
     """Test location, experience, academic match heuristics and final aggregator math."""
     # Location

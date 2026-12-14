@@ -10,12 +10,12 @@ The scorers/ directory is untouched behind this uniform entry point:
 score_pair() -> rank_candidates().
 """
 import logging
-from typing import List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import null
+from sqlalchemy import func, null
 from sqlalchemy.orm import Session, joinedload
 
-from ..db import Applicant, Job, JobRecommendation, active_job_criteria
+from ..db import Applicant, Job, JobApplication, JobRecommendation, active_job_criteria
 from ..resume import profile_view
 from .aggregator import (
     aggregate_scores,
@@ -59,6 +59,23 @@ class RankingContext:
         self.personalization_scorer.preload_preferences(applicant_id)
         self.temporal_scorer = TemporalScorer()
         self.document_scorer = DocumentScorer(self.embedder)
+        self.application_counts: Optional[Dict[int, int]] = None
+
+
+def fetch_application_counts(
+    db: Session, job_ids: Iterable[int]
+) -> Dict[int, int]:
+    """Batch-fetch application counts for the given job IDs."""
+    unique_ids = list(dict.fromkeys(jid for jid in job_ids if jid is not None))
+    if not unique_ids:
+        return {}
+    rows = (
+        db.query(JobApplication.job_id, func.count(JobApplication.id))
+        .filter(JobApplication.job_id.in_(unique_ids))
+        .group_by(JobApplication.job_id)
+        .all()
+    )
+    return {job_id: int(count) for job_id, count in rows}
 
 
 def score_pair(
@@ -105,7 +122,13 @@ def score_pair(
         embedding_fallback_reason = f"Unexpected: {str(e)}"
 
     personalization_multiplier = ctx.personalization_scorer.get_multiplier(applicant.id, job)
-    opportunity_multiplier = ctx.temporal_scorer.opportunity_multiplier(job)
+    app_counts = getattr(ctx, "application_counts", None)
+    if app_counts is not None:
+        opportunity_multiplier = ctx.temporal_scorer.opportunity_multiplier(
+            job, application_count=app_counts.get(job.id, 0)
+        )
+    else:
+        opportunity_multiplier = ctx.temporal_scorer.opportunity_multiplier(job)
 
     location_score = compute_location_match(profile["location"], job)
     experience_fit = compute_experience_fit(profile["effective_experience_years"], job)
@@ -174,6 +197,10 @@ def rank_candidates(
         return []
     if ctx is None:
         ctx = RankingContext(db, applicant.id)
+    if getattr(ctx, "application_counts", None) is None:
+        ctx.application_counts = fetch_application_counts(
+            db, [job.id for job, _ in candidates]
+        )
     if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
 
@@ -207,7 +234,7 @@ def load_active_jobs(db: Session) -> List[Job]:
     now = utcnow()
     return (
         db.query(Job)
-        .options(joinedload(Job.meta), joinedload(Job.applications))
+        .options(joinedload(Job.meta))
         .filter(*active_job_criteria(now))
         .all()
     )
@@ -285,6 +312,7 @@ def ensure_applicant_job_recommendation(
     ctx.embedder = embedder
     ctx.semantic_scorer = SemanticScorer(embedder)
     ctx.document_scorer = DocumentScorer(embedder)
+    ctx.application_counts = fetch_application_counts(db, [job.id])
 
     try:
         user_skills = profile_view.skills(applicant)
