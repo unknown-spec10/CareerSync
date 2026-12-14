@@ -5,6 +5,18 @@ from ...resume import profile_view
 logger = logging.getLogger(__name__)
 
 
+def build_job_document_payload(job) -> str:
+    """Build the canonical full job posting text used as the job-document embedding payload."""
+    from ...utils import truncate_for_llm
+
+    skills_str = ", ".join(profile_view.skill_names(job.required_skills))
+    desc_safe = truncate_for_llm(job.description or "", "recommendation_max_chars")
+    payload = f"Title: {job.title or ''}. Description: {desc_safe}."
+    if skills_str:
+        payload += f" Required Skills: {skills_str}."
+    return payload
+
+
 class DocumentScorer:
     """Tier 5: Full Semantic Understanding via Document Embeddings.
     
@@ -96,19 +108,8 @@ class DocumentScorer:
             instruction=instruction_candidate,
         )
 
-        # Helper payload builder for caching job document text
-        def _build_job_doc_payload(j) -> str:
-            from ...utils import truncate_for_llm
-            skills_str = ", ".join(profile_view.skill_names(j.required_skills))
-
-            desc_safe = truncate_for_llm(j.description or "", "recommendation_max_chars")
-            payload = f"Title: {j.title or ''}. Description: {desc_safe}."
-            if skills_str:
-                payload += f" Required Skills: {skills_str}."
-            return payload
-
         # Retrieve or compute job document embedding vector
-        job_vector = self.embedder.get_job_embedding(job.id, _build_job_doc_payload, job)
+        job_vector = self.embedder.get_job_embedding(job.id, build_job_document_payload, job)
 
         # Cosine similarity matching
         similarity = self.embedder.cosine_similarity(user_vector, job_vector)

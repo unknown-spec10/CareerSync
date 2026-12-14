@@ -33,9 +33,9 @@ from .explainer import generate_explanation, generate_employer_match_analysis
 from .persistence import fetch_interview_score
 from .retrieval import get_tfidf_scorer, retrieve_candidate_jobs
 from .scoring import display_score
-from .scorers.document_scorer import DocumentScorer
+from .scorers.document_scorer import DocumentScorer, build_job_document_payload
 from .scorers.personalization_scorer import PersonalizationScorer
-from .scorers.semantic_scorer import SemanticScorer
+from .scorers.semantic_scorer import SemanticScorer, build_job_skills_payload
 from .scorers.temporal_scorer import TemporalScorer
 from .scorers.tfidf_scorer import TfidfScorer
 from ..core.time import utcnow
@@ -203,6 +203,13 @@ def rank_candidates(
         )
     if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
+
+    preload = getattr(ctx.embedder, "preload_job_embeddings", None)
+    if callable(preload):
+        preload(
+            [job for job, _ in candidates],
+            (build_job_skills_payload, build_job_document_payload),
+        )
 
     scored: List[Tuple[Job, dict, float]] = []
     for job, tfidf_score in candidates:

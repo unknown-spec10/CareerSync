@@ -3,7 +3,7 @@ import json
 import logging
 import math
 import threading
-from typing import Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -49,6 +49,8 @@ def applicant_embedding_variant(suffix: str = "") -> str:
 # encoder: the hash changes and the row is a miss. Rows written before the tag
 # existed are one-time misses and are re-embedded (and, for applicants, replaced).
 _CACHE_MODEL_TAG = f"{EMBEDDING_MODEL_NAME}:{EMBEDDING_DIM}"
+_JOB_EMBEDDING_INSTRUCTION = "Represent this job posting for candidate matching:"
+_EMBED_BATCH_SIZE = 32
 
 
 # ---------------------------------------------------------------------------
@@ -182,9 +184,155 @@ class Embedder:
             )
         return values
 
+    def embed_batch(
+        self,
+        texts: Sequence[str],
+        instruction: str | None = None,
+        batch_size: int = _EMBED_BATCH_SIZE,
+    ) -> list[list[float]]:
+        """Generate 384-dim embedding vectors in bounded batches locally."""
+        if not texts:
+            return []
+
+        if "embed" in self.__dict__ or type(self).embed is not _DEFAULT_EMBED:
+            return [self.embed(text, instruction=instruction) for text in texts]
+
+        prompts: list[str] = []
+        for text in texts:
+            clean = (text or "").strip()
+            if not clean:
+                raise GeminiEmbeddingUnavailable("Cannot embed empty text")
+            prompts.append(f"{instruction.strip()} {clean}" if instruction else clean)
+
+        model = _get_model()
+        step = max(1, int(batch_size))
+        results: list[list[float]] = []
+
+        for start in range(0, len(prompts), step):
+            chunk = prompts[start : start + step]
+            try:
+                raw_vectors = model.encode_batch(chunk)
+            except Exception as e:
+                logger.error(f"Local batch embedding encode failed: {e}", exc_info=True)
+                raise GeminiEmbeddingUnavailable(f"Local embedding failure: {str(e)}") from e
+
+            arr = np.asarray(raw_vectors, dtype=float)
+            if arr.ndim == 1 and len(chunk) == 1:
+                arr = arr.reshape(1, -1)
+            if arr.ndim != 2 or arr.shape != (len(chunk), EMBEDDING_DIM):
+                raise GeminiEmbeddingUnavailable(
+                    f"Unexpected batch embedding shape: got {arr.shape}, "
+                    f"expected ({len(chunk)}, {EMBEDDING_DIM})"
+                )
+            for row in arr:
+                results.append([float(x) for x in row])
+
+        return results
+
     # ------------------------------------------------------------------
     # Job embedding cache (existing, unchanged interface)
     # ------------------------------------------------------------------
+
+    def preload_job_embeddings(
+        self,
+        jobs: Sequence,
+        payload_builders: Sequence[Callable],
+    ) -> None:
+        """Bulk-load and batch-compute job embeddings into the in-memory cache.
+
+        Fetches all requested ``(job_id, source_hash)`` rows in one ``SELECT``,
+        batch-encodes all misses via ``embed_batch``, persists them in one
+        ``commit()``, and populates ``self._job_cache`` so subsequent
+        ``get_job_embedding`` calls return immediately from memory.
+
+        Empty/whitespace-only payloads are skipped so single-job fallback
+        semantics inside ``score_pair`` remain unchanged.
+        """
+        pending: dict[tuple[int, str], str] = {}
+        for job in jobs:
+            job_id = getattr(job, "id", None)
+            if job_id is None:
+                continue
+            for builder in payload_builders:
+                payload = builder(job)
+                if not (payload or "").strip():
+                    continue
+                source_hash = self._source_hash(payload)
+                cache_key = (job_id, source_hash)
+                if cache_key in self._job_cache or cache_key in pending:
+                    continue
+                pending[cache_key] = payload
+
+        if not pending:
+            return
+
+        job_ids = list({job_id for job_id, _ in pending})
+        source_hashes = list({source_hash for _, source_hash in pending})
+        rows = (
+            self.db.query(JobEmbeddingsCache)
+            .filter(
+                JobEmbeddingsCache.job_id.in_(job_ids),
+                JobEmbeddingsCache.source_hash.in_(source_hashes),
+            )
+            .all()
+        )
+
+        existing_rows: dict[tuple[int, str], JobEmbeddingsCache] = {}
+        for row in rows:
+            cache_key = (row.job_id, row.source_hash)
+            if cache_key not in pending:
+                continue
+            existing_rows[cache_key] = row
+            if row.embedding is not None:
+                vector = coerce_embedding_vector(row.embedding)
+                if vector is not None and _is_fresh(vector):
+                    self._job_cache[cache_key] = vector
+                    pending.pop(cache_key)
+                    continue
+                logger.info(
+                    f"Ignoring stale job embedding (dim={len(vector) if vector else 'unreadable'}, want {EMBEDDING_DIM}) "
+                    f"for job_id={row.job_id} — re-embedding locally"
+                )
+
+        if not pending:
+            return
+
+        miss_items = list(pending.items())
+        unique_payloads = list(dict.fromkeys(payload for _, payload in miss_items))
+        try:
+            encoded_unique = self.embed_batch(
+                unique_payloads, instruction=_JOB_EMBEDDING_INSTRUCTION
+            )
+        except Exception as e:
+            logger.warning(
+                f"Batch job embedding preload failed for {len(miss_items)} item(s); "
+                f"falling back per job: {e}"
+            )
+            return
+
+        payload_to_vector = dict(zip(unique_payloads, encoded_unique))
+        for cache_key, payload in miss_items:
+            self._job_cache[cache_key] = payload_to_vector[payload]
+
+        try:
+            for (job_id, source_hash), payload in miss_items:
+                vector = payload_to_vector[payload]
+                existing = existing_rows.get((job_id, source_hash))
+                if existing is not None:
+                    existing.embedding = vector
+                else:
+                    self.db.add(
+                        JobEmbeddingsCache(
+                            job_id=job_id,
+                            source_hash=source_hash,
+                            embedding=vector,
+                        )
+                    )
+            self.db.commit()
+            logger.info(f"Cached {len(miss_items)} job embedding(s) in DB")
+        except Exception as e:
+            logger.error(f"Failed to cache {len(miss_items)} job embedding(s) in DB: {e}")
+            self.db.rollback()
 
     def get_job_embedding(self, job_id: int, payload_builder_fn, job) -> list[float]:
         """Fetch job embedding from DB cache, or compute and cache if missing."""
@@ -216,8 +364,7 @@ class Embedder:
             )
 
         # 3. Compute and cache embedding
-        instruction = "Represent this job posting for candidate matching:"
-        vector = self.embed(payload, instruction=instruction)
+        vector = self.embed(payload, instruction=_JOB_EMBEDDING_INSTRUCTION)
 
         try:
             cache_entry = JobEmbeddingsCache(job_id=job_id, source_hash=source_hash, embedding=vector)
@@ -382,3 +529,6 @@ class Embedder:
             return float(dot / (norm1 * norm2))
         except Exception:
             return 0.0
+
+
+_DEFAULT_EMBED = Embedder.embed
