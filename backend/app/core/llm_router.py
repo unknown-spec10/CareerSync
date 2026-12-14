@@ -1,9 +1,12 @@
+import asyncio
+from contextlib import aclosing, contextmanager
 import json
 import logging
 import time
 import uuid
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional, Tuple
 
+import httpx
 import requests
 
 try:
@@ -43,6 +46,63 @@ _USER_AGENT = "career-guidance-backend/1.0"
 
 class AdapterClientError(Exception):
     """Single-attempt client error (4xx): do NOT trip the circuit breaker."""
+
+
+_SSE_DONE = object()
+
+
+@contextmanager
+def _closing_response(response: Any) -> Iterator[Any]:
+    """Ensure a streaming HTTP response is closed on exit, exit-safe for mocks."""
+    enter = getattr(response, "__enter__", None)
+    exit_ = getattr(response, "__exit__", None)
+    if callable(enter) and callable(exit_):
+        with response as managed:
+            yield managed
+        return
+    try:
+        yield response
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+
+
+def _parse_sse_line(
+    line: Any,
+) -> Any:
+    """Parse one OpenAI-compatible SSE line.
+
+    Returns ``_SSE_DONE`` on ``data: [DONE]``, ``None`` for non-data/malformed
+    lines, or ``(delta, finish_reason, usage)``.
+    """
+    if not line:
+        return None
+    text = line.decode("utf-8") if isinstance(line, bytes) else line
+    text = text.strip()
+    if not text.startswith("data:"):
+        return None
+    payload = text[5:].strip()
+    if payload == "[DONE]":
+        return _SSE_DONE
+    try:
+        chunk = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(chunk, dict):
+        return None
+    choices = chunk.get("choices") or []
+    finish_reason: Optional[str] = None
+    if choices and isinstance(choices[0], dict):
+        finish_reason = choices[0].get("finish_reason")
+    usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else None
+    delta: Optional[str] = None
+    if choices:
+        try:
+            delta = choices[0]["delta"].get("content")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            delta = None
+    return delta, finish_reason, usage
 
 
 def _empty_content_guard(
@@ -263,47 +323,34 @@ class OpenCodeAdapter:
         )
         body["stream"] = True
         try:
-            r = requests.post(
+            raw_response = requests.post(
                 self._url(), headers=self._headers(extra_headers), json=body,
                 timeout=(5, timeout), stream=True,
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
-        if r.status_code in (400, 401, 403):
-            raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
-        if r.status_code != 200:
-            raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
-        saw_content = False
-        finish_reason: Optional[str] = None
-        usage: Optional[Dict[str, Any]] = None
-        for line in r.iter_lines():
-            if not line:
-                continue
-            text = line.decode("utf-8") if isinstance(line, bytes) else line
-            text = text.strip()
-            if not text.startswith("data:"):
-                continue
-            payload = text[5:].strip()
-            if payload == "[DONE]":
-                break
-            try:
-                chunk = json.loads(payload)
-            except ValueError:
-                continue
-            if not isinstance(chunk, dict):
-                continue
-            choices = chunk.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                finish_reason = choices[0].get("finish_reason") or finish_reason
-            if isinstance(chunk.get("usage"), dict):
-                usage = chunk["usage"]
-            try:
-                delta = choices[0]["delta"].get("content") if choices else None
-            except (KeyError, IndexError, TypeError, AttributeError):
-                continue
-            if delta:
-                saw_content = True
-                yield delta
+        with _closing_response(raw_response) as r:
+            if r.status_code in (400, 401, 403):
+                raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
+            if r.status_code != 200:
+                raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
+            saw_content = False
+            finish_reason: Optional[str] = None
+            usage: Optional[Dict[str, Any]] = None
+            for line in r.iter_lines():
+                parsed = _parse_sse_line(line)
+                if parsed is _SSE_DONE:
+                    break
+                if parsed is None:
+                    continue
+                delta, line_finish, line_usage = parsed
+                if line_finish:
+                    finish_reason = line_finish
+                if line_usage is not None:
+                    usage = line_usage
+                if delta:
+                    saw_content = True
+                    yield delta
 
         # A stream that ends on the length cap without emitting a single delta
         # is the same failure as an empty non-streaming body: the reasoning
@@ -314,6 +361,71 @@ class OpenCodeAdapter:
             # A reasoning model can also end an empty stream with "stop" (or no
             # finish_reason at all). Never hand an empty 200 stream to an SSE
             # consumer — chat already raises on an empty body, streams must too.
+            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
+
+    async def astream(
+        self,
+        messages: List[Dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout: int,
+        response_format: Optional[Dict[str, Any]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
+    ) -> AsyncIterator[str]:
+        if not self.has_credentials():
+            raise ValueError("OpenCode API key is not configured.")
+        body = self._body(
+            messages, model, temperature, max_tokens, response_format,
+            reasoning_effort,
+        )
+        body["stream"] = True
+        client_timeout = httpx.Timeout(
+            connect=5.0, read=float(timeout), write=float(timeout), pool=5.0
+        )
+        saw_content = False
+        finish_reason: Optional[str] = None
+        usage: Optional[Dict[str, Any]] = None
+        try:
+            async with httpx.AsyncClient(timeout=client_timeout) as client:
+                async with client.stream(
+                    "POST",
+                    self._url(),
+                    headers=self._headers(extra_headers),
+                    json=body,
+                ) as r:
+                    if r.status_code in (400, 401, 403):
+                        err_text = (await r.aread()).decode("utf-8", errors="replace")
+                        raise AdapterClientError(
+                            f"OpenCode API status {r.status_code}: {err_text}"
+                        )
+                    if r.status_code != 200:
+                        err_text = (await r.aread()).decode("utf-8", errors="replace")
+                        raise RuntimeError(
+                            f"OpenCode API status {r.status_code}: {err_text}"
+                        )
+                    async for line in r.aiter_lines():
+                        parsed = _parse_sse_line(line)
+                        if parsed is _SSE_DONE:
+                            break
+                        if parsed is None:
+                            continue
+                        delta, line_finish, line_usage = parsed
+                        if line_finish:
+                            finish_reason = line_finish
+                        if line_usage is not None:
+                            usage = line_usage
+                        if delta:
+                            saw_content = True
+                            yield delta
+        except (AdapterClientError, RuntimeError, ValueError):
+            raise
+        except Exception as e:
+            raise RuntimeError(f"OpenCode request failed: {e}") from e
+
+        if not saw_content:
+            _empty_content_guard(model, finish_reason, usage, max_tokens)
             raise RuntimeError("Empty response candidates returned from OpenCode stream.")
 
 
@@ -458,6 +570,17 @@ class LLMRouter:
         _consume_call_budget()
         return limiter
 
+    async def _abegin_outbound_call(self, pname: str):
+        """Async pre-flight: breaker check → async pacing → offloaded budget."""
+        limiter = self._limiter_for(pname)
+        allowed = await asyncio.to_thread(limiter.allow_call)
+        if not allowed:
+            logger.warning(f"LLMRouter: {pname} circuit breaker is OPEN.")
+            raise RuntimeError(f"{pname} circuit breaker is OPEN.")
+        await limiter.acquire()
+        await asyncio.to_thread(_consume_call_budget)
+        return limiter
+
     def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> Tuple[Any, float]:
         """The single shared outbound seam for chat, explanations and STT.
 
@@ -587,6 +710,57 @@ class LLMRouter:
         except Exception as e:
             logger.warning(f"LLMRouter: {pname} stream failed: {e}.")
             limiter.report_failure()
+            raise
+
+    async def agenerate_chat_completion_stream(
+        self,
+        messages: List[Dict[str, str]],
+        provider: Optional[str] = None,
+        model_name: Optional[str] = None,
+        temperature: float = 0.5,
+        max_tokens: int = 1024,
+        timeout: int = 60,
+        capability: str = "chat",
+        response_format: Optional[Dict[str, Any]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        reasoning_effort: Optional[str] = None,
+    ) -> AsyncIterator[str]:
+        """Async stream chat completion via the single configured adapter.
+
+        Uses native async ``httpx`` transport without pinning executor threads.
+        Enforces the same breaker, pacing, daily budget, empty-content guard,
+        and ``AdapterClientError`` semantics as ``generate_chat_completion_stream``.
+        """
+        names, slot_cap = self._resolve_order(provider, capability)
+        pname = names[0]
+        adapter = self._adapters[pname]
+        model = model_name or self.model_for(pname, slot_cap)
+        logger.info(f"LLMRouter: Starting async stream from {pname} (model={model})")
+        limiter = await self._abegin_outbound_call(pname)
+        try:
+            async with aclosing(
+                adapter.astream(
+                    messages=messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    response_format=response_format,
+                    extra_headers=extra_headers,
+                    reasoning_effort=reasoning_effort,
+                )
+            ) as astream:
+                async for chunk in astream:
+                    if chunk:
+                        yield chunk
+            await asyncio.to_thread(limiter.report_success)
+            return
+        except AdapterClientError as e:
+            logger.warning(f"LLMRouter: {pname} async stream client error: {e}.")
+            raise
+        except Exception as e:
+            logger.warning(f"LLMRouter: {pname} async stream failed: {e}.")
+            await asyncio.to_thread(limiter.report_failure)
             raise
 
 

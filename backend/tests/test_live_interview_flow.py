@@ -152,8 +152,9 @@ def _started_session(env, slug="rate-limiter", language="python"):
 
 
 def _fake_stream(chunks):
-    def fake(**_kwargs):
-        yield from chunks
+    async def fake(**_kwargs):
+        for chunk in chunks:
+            yield chunk
     return fake
 
 
@@ -400,7 +401,7 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     ]})
     assert events.status_code == 200, events.text
 
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Hello. ", "Walk me through the eviction."]))
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _fake_stream(["Hello. ", "Walk me through the eviction."]))
 
     turn = client.post(f"/api/live-interview/{sid}/turn", json={"trigger": "USER_MESSAGE", "text": "I would use a deque."})
     assert turn.status_code == 200, turn.text
@@ -438,7 +439,7 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     assert first_reply.text == "Hello. [INTERRUPTED BY CANDIDATE]"
 
     # Copilot: completes, logs usage; immediate repeat is paced.
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Check the empty case."]))
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _fake_stream(["Check the empty case."]))
     copilot = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "how do I bound memory?"})
     assert copilot.status_code == 200, copilot.text
     assert "event: complete" in copilot.text
@@ -455,11 +456,11 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     client = env["client"]
     db = env["db"]
 
-    def slow_stream(**_kwargs):
+    async def slow_stream(**_kwargs):
         yield "Opening. "
         yield "Second sentence here."
 
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", slow_stream)
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", slow_stream)
     with client.stream("POST", f"/api/live-interview/{sid}/turn", json={"text": "hi"}) as resp:
         first_lines = []
         for line in resp.iter_lines():
@@ -474,7 +475,7 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     for turn in db.query(LiveTurn).filter_by(session_id=sid).all():
         turn.ts = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Follow-up."]))
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _fake_stream(["Follow-up."]))
     follow = client.post(f"/api/live-interview/{sid}/turn", json={"text": "continue"})
     assert follow.status_code == 200, follow.text
     assert "event: turn_complete" in follow.text

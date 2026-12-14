@@ -5,9 +5,10 @@ Mirrors the old interview package's helper contracts (404 before ownership,
 correct for the demo's single instance, swapped for Postgres row locks on
 the production port.
 """
+import asyncio
 import threading
 import weakref
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -75,18 +76,19 @@ def start_lock(applicant_id: int) -> threading.Lock:
 
 
 class _LockHandle:
-    """Weak-referenceable holder for a threading.Lock (locks are not)."""
+    """Weak-referenceable holder for a lock (locks themselves are not)."""
 
     __slots__ = ("lock", "__weakref__")
 
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
+    def __init__(self, lock_factory: Callable[[], Any] = threading.Lock) -> None:
+        self.lock = lock_factory()
 
 
 class _LockRegistry:
     """Weak-value registry of per-key locks (idle keys retain nothing)."""
 
-    def __init__(self) -> None:
+    def __init__(self, lock_factory: Callable[[], Any] = threading.Lock) -> None:
+        self._lock_factory = lock_factory
         self._handles: weakref.WeakValueDictionary[str, _LockHandle] = weakref.WeakValueDictionary()
         self._guard = threading.Lock()
 
@@ -94,14 +96,14 @@ class _LockRegistry:
         with self._guard:
             handle = self._handles.get(key)
             if handle is None:
-                handle = _LockHandle()
+                handle = _LockHandle(self._lock_factory)
                 self._handles[key] = handle
             return handle
 
-    def lock(self, key: str) -> threading.Lock:
+    def lock(self, key: str) -> Any:
         return self.handle(key).lock
 
-    def acquire_handle(self, key: str) -> tuple[_LockHandle, threading.Lock]:
+    def acquire_handle(self, key: str) -> tuple[_LockHandle, Any]:
         """Return (handle, lock); the CALLER must keep the handle alive for
         as long as it holds/wait on the lock. Returning the bare lock loses
         the handle to refcounting (the weak registry alone cannot keep it),
@@ -111,7 +113,7 @@ class _LockRegistry:
         return handle, handle.lock
 
 
-# One turn per session at a time (held across the whole SSE stream); one
-# debrief grading attempt per session at a time (non-blocking acquire).
-turn_locks = _LockRegistry()
-eval_locks = _LockRegistry()
+# One turn per session at a time (async lock held across the whole SSE stream);
+# one debrief grading attempt per session at a time (sync non-blocking acquire).
+turn_locks = _LockRegistry(asyncio.Lock)
+eval_locks = _LockRegistry(threading.Lock)
