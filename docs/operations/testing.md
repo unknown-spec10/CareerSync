@@ -211,10 +211,9 @@ collects and passes.
   of being silently ignored (that is how `@pytest.mark.integration` used to pass unnoticed).
 - `asyncio_mode = strict` with a function-scoped default loop, so an `async def` test without the
   marker is an error rather than a skip.
-- `filterwarnings` **errors** on the two deprecations that are a one-file fix (pydantic class
-  `Config`, FastAPI `on_event`), so they cannot come back; it ignores the Python 3.12 `utcnow`
-  deprecation for the single remaining `utcfromtimestamp()` call in `app/auth.py`, and ignores
-  SQLAlchemy's third-party bulk-DELETE `SAWarning`.
+- `filterwarnings` **errors** on our own deprecated APIs (pydantic class `Config`, FastAPI
+  `on_event`, and Python 3.12's `datetime.utcfromtimestamp()`), so they cannot come back; it
+  ignores SQLAlchemy's third-party bulk-DELETE `SAWarning`.
 - A full run reports **0 warnings** (it reported ~3,810 before this file existed).
 
 ## End-to-end smoke

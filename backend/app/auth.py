@@ -3,7 +3,7 @@ import inspect
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -235,7 +235,7 @@ def _token_is_revoked(payload: dict, user) -> bool:
         # Truncating changed_at to whole seconds + `<=` closes the sub-second
         # window (a token issued in the same wall-second as the change is
         # revoked; the client simply logs in again).
-        issued = datetime.utcfromtimestamp(int(iat))
+        issued = datetime.fromtimestamp(int(iat), tz=timezone.utc).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return True  # malformed iat on a password-changed account → fail closed
     return issued <= changed_at.replace(microsecond=0)

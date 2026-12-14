@@ -94,6 +94,19 @@ def test_malformed_iat_fails_closed(env):
     assert _token_is_revoked({"sub": str(user.id), "iat": "not-a-number"}, user) is True
 
 
+def test_token_revoked_when_iat_equals_password_changed_at(env):
+    """A token issued in the same wall-second as password_changed_at is revoked."""
+    import datetime
+
+    user = env["user"]
+    changed_at = datetime.datetime(2026, 1, 15, 12, 0, 30, 500000)
+    user.password_changed_at = changed_at
+    same_second_iat = int(changed_at.replace(microsecond=0, tzinfo=datetime.timezone.utc).timestamp())
+
+    assert _token_is_revoked({"sub": str(user.id), "iat": same_second_iat}, user) is True
+    assert _token_is_revoked({"sub": str(user.id), "iat": same_second_iat + 1}, user) is False
+
+
 # ---------------------------------------------------------------------------
 # Change-password stamps the revocation timestamp
 # ---------------------------------------------------------------------------
