@@ -1,6 +1,7 @@
-import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Download, Eye, FileText, Upload } from 'lucide-react'
+import FileUploadButton from '../../../shared/components/FileUploadButton'
+import StatusBanner from '../../../shared/components/StatusBanner'
 import ScorecardSection from './ScorecardSection'
 
 /**
@@ -29,17 +30,6 @@ export default function ResumeSection({
   showBackToDashboard = false,
   scorecardHeadingRef,
 }) {
-  // The file input is hidden for the visual button, so the label is the
-  // keyboard-facing control: it takes focus and forwards Enter/Space to the
-  // input instead of leaving upload unreachable without a pointer.
-  const uploadInputRef = useRef(null)
-  const activateFileInput = (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      uploadInputRef.current?.click()
-    }
-  }
-
   return (
     <section id="resume" className="surface-card p-8 scroll-mt-24">
       {showBackToDashboard && (
@@ -61,17 +51,9 @@ export default function ResumeSection({
       </div>
 
       {statusMessage && (
-        <div
-          className={`mb-6 rounded-card border px-4 py-3 text-caption font-medium ${
-            statusType === 'success'
-              ? 'border-success/25 bg-success/10 text-success-ink'
-              : statusType === 'error'
-                ? 'border-error/25 bg-error/10 text-error-ink'
-                : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
-          }`}
-        >
+        <StatusBanner tone={statusType || 'info'} className="mb-6">
           {statusMessage}
-        </div>
+        </StatusBanner>
       )}
 
       {hasParsedResume ? (
@@ -181,24 +163,16 @@ export default function ResumeSection({
               ? 'Parsing can take a moment. Upload again if it never finishes, or refresh this page.'
               : 'Upload your resume (PDF, DOCX or TXT) to extract your skills, education and ATS scorecard.'}
           </p>
-          <label
-            role="button"
-            tabIndex={0}
+          <FileUploadButton
+            accept=".pdf,.docx,.txt"
+            onChange={onUpload}
+            disabled={uploading || parsing}
             aria-label="Upload Resume"
-            onKeyDown={activateFileInput}
-            className="app-btn-primary inline-flex items-center gap-2 cursor-pointer"
+            className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
             Upload Resume
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept=".pdf,.docx,.txt"
-              onChange={onUpload}
-              disabled={uploading || parsing}
-              hidden
-            />
-          </label>
+          </FileUploadButton>
         </div>
       )}
     </section>

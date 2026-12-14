@@ -8,6 +8,7 @@ import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import ProgressBar from '../../../shared/components/ProgressBar'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 
@@ -214,12 +215,12 @@ export default function AiGuruPage() {
                           <span className="text-caption text-ink-muted">{label}</span>
                           <span className="text-caption font-semibold tabular-nums text-ink">{value}%</span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
-                          <div
-                            className="h-full rounded-pill bg-primary-600 transition-[width] duration-700 dark:bg-primary-500"
-                            style={{ width: `${value}%` }}
-                          />
-                        </div>
+                        <ProgressBar
+                          value={value}
+                          label={label}
+                          className="h-2 w-full overflow-hidden rounded-pill bg-surface-sunken"
+                          barClassName="h-full rounded-pill bg-primary-600 transition-[width] duration-700 dark:bg-primary-500"
+                        />
                       </div>
                     ))}
                   </div>

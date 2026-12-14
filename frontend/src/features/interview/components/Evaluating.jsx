@@ -75,7 +75,7 @@ export default function Evaluating({ sid, onReady }) {
   if (failed) {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div className="flex flex-col items-center gap-lg text-center max-w-md">
+        <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
           <AlertTriangle size={32} className="text-warning" aria-hidden="true" />
           <p className="font-display text-title text-ink">Evaluation failed</p>
           <p className="font-body text-body text-ink-muted text-pretty">
@@ -96,7 +96,7 @@ export default function Evaluating({ sid, onReady }) {
 
   return (
     <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-      <div className="flex flex-col items-center gap-lg text-center max-w-sm">
+      <div role="status" className="flex flex-col items-center gap-lg text-center max-w-sm">
         <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
         <p className="font-body text-body text-ink-muted text-pretty">
           Evaluating session, code diffs, and AI collaboration...

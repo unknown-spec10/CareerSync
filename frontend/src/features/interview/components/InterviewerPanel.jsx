@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -45,7 +46,7 @@ export default function InterviewerPanel({ iv }) {
                   : 'bg-ink-subtle'
           }`}
         />
-        <span className="font-body text-caption text-ink-muted">{STATUS_LABEL[iv.presence]}</span>
+        <span role="status" className="font-body text-caption text-ink-muted">{STATUS_LABEL[iv.presence]}</span>
         {iv.presence === 'thinking' && (
           <span className="ml-auto inline-flex items-center gap-[3px]" aria-hidden="true">
             <span className="w-1 h-1 rounded-full bg-primary typing-dot" />
@@ -74,9 +75,13 @@ export default function InterviewerPanel({ iv }) {
         className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md"
       >
         {iv.notice && (
-          <div className="border border-warning/40 bg-warning/10 rounded p-md font-body text-body text-ink text-pretty">
+          <StatusBanner
+            tone="warning"
+            unstyled
+            className="border border-warning/40 bg-warning/10 rounded p-md font-body text-body text-ink text-pretty"
+          >
             {iv.notice}
-          </div>
+          </StatusBanner>
         )}
         {iv.transcript.map((turn) =>
           turn.role === 'interviewer' ? (
@@ -107,12 +112,12 @@ export default function InterviewerPanel({ iv }) {
           queued and flushed by the hook as soon as the turn completes. */}
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md flex flex-col gap-sm">
         {iv.queuedCount > 0 && (
-          <p className="font-body text-caption text-interactive-purple px-xs">
+          <p role="status" className="font-body text-caption text-interactive-purple px-xs">
             {iv.queuedCount} queued — sends next
           </p>
         )}
         {iv.interim && (
-          <p className="font-body text-body text-ink-muted italic truncate px-xs">
+          <p role="status" className="font-body text-body text-ink-muted italic truncate px-xs">
             “{iv.interim}”
           </p>
         )}

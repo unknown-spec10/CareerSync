@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
+import ErrorNotice from './ErrorNotice'
 import Modal from './Modal'
 import api from '../api/api'
 import { getApiError } from '../utils/apiError'
@@ -174,17 +175,16 @@ export default function CreditsDrawer({
           </div>
 
           {historyError ? (
-            <div className="flex items-start gap-2 rounded-card border border-error/25 bg-error/10 p-3 text-caption text-error-ink">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1">{historyError}</span>
-              <button type="button" onClick={retryHistory} className="shrink-0 font-semibold underline">
-                Retry
-              </button>
-            </div>
+            <ErrorNotice
+              message={historyError}
+              onRetry={retryHistory}
+              className="p-3"
+            />
           ) : transactions === null ? (
-            <div className="flex flex-col gap-3" aria-hidden="true">
+            <div role="status" className="flex flex-col gap-3">
+              <span className="sr-only">Loading recent credit activity...</span>
               {[0, 1, 2].map((row) => (
-                <div key={row} className="h-9 animate-pulse rounded-card bg-surface-sunken" />
+                <div key={row} aria-hidden="true" className="h-9 animate-pulse rounded-card bg-surface-sunken" />
               ))}
             </div>
           ) : transactions.length === 0 ? (

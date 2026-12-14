@@ -131,7 +131,7 @@ export default function AdminJobsPage() {
             )
           })}
         </div>
-        <p className="text-caption text-ink-muted">
+        <p role="status" className="text-caption text-ink-muted">
           {total} {statusFilter} listing{total === 1 ? '' : 's'}
         </p>
       </div>

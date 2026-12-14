@@ -109,7 +109,7 @@ export default function Navbar() {
   }
 
   return (
-    <nav className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out ${
+    <nav aria-label="Main navigation" className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out ${
       navbarVisible ? 'translate-y-0' : '-translate-y-full'
     }`}>
       <div className={`nav-glass border-b transition-[border-color,box-shadow] duration-300 ${

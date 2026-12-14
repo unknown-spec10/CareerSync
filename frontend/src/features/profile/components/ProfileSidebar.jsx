@@ -23,12 +23,15 @@ export default function ProfileSidebar() {
   const activeId = hash ? hash.slice(1) : ''
 
   return (
-    <aside className="lg:col-span-1">
+    <aside aria-label="Profile sections" className="lg:col-span-1">
       <div className="surface-card sticky top-24 p-4">
-        <h3 className="mb-3 border-b border-hairline pb-3 text-overline uppercase tracking-[0.14em] text-ink-subtle">
+        <h3
+          id="profile-sections-heading"
+          className="mb-3 border-b border-hairline pb-3 text-overline uppercase tracking-[0.14em] text-ink-subtle"
+        >
           Sections
         </h3>
-        <nav className="flex flex-col gap-1" aria-label="Profile Sections">
+        <nav aria-labelledby="profile-sections-heading" className="flex flex-col gap-1">
           {SECTIONS.map(({ id, label, Icon }) => {
             const isActive = activeId === id
             return (

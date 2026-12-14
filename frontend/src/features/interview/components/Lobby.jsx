@@ -106,7 +106,19 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
         <span className="w-12 shrink-0 text-right font-mono text-caption tabular-nums text-ink-muted">{db}</span>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-caption text-ink-muted">{message}</p>
+        <p
+          role={
+            state === 'denied' || state === 'unsupported'
+              ? 'alert'
+              : state === 'live'
+                ? 'status'
+                : undefined
+          }
+          aria-live={state === 'denied' || state === 'unsupported' ? undefined : 'polite'}
+          className="text-caption text-ink-muted"
+        >
+          {message}
+        </p>
         <div className="flex items-center gap-2">
           <button
             type="button"
