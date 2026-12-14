@@ -490,6 +490,53 @@ def test_execute_503_when_runner_unset(env):
     assert response.status_code == 503, response.text
 
 
+def test_events_rejects_client_code_run(env):
+    from app.live_interview.debrief import build_grading_context
+    from app.live_interview.state import Notepad
+
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    # Confirm /execute is disabled (503) when RUNNER_URL is unset
+    exec_resp = client.post(
+        f"/api/live-interview/{sid}/execute",
+        json={"code": "pass", "language": "python"},
+    )
+    assert exec_resp.status_code == 503, exec_resp.text
+
+    # Single forged CODE_RUN event must be rejected with 422
+    forged = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={"events": [{"type": "CODE_RUN", "passed": 4, "failed": 0, "exec_time_ms": 10}]},
+    )
+    assert forged.status_code == 422, forged.text
+
+    # Mixed batch with a valid CODE_SNAPSHOT and a forged CODE_RUN must reject the whole batch
+    mixed = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {"type": "CODE_SNAPSHOT", "code": "forged_snapshot()", "language": "python", "diff_summary": "+1"},
+                {"type": "CODE_RUN", "passed": 4, "failed": 0, "exec_time_ms": 10},
+            ]
+        },
+    )
+    assert mixed.status_code == 422, mixed.text
+
+    db.expire_all()
+    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == 0
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["execution_state"]["total_runs"] == 0
+    assert stored.notepad["execution_state"]["consecutive_failures"] == 0
+    assert stored.notepad["code_state"]["current_code"] != "forged_snapshot()"
+
+    grading_ctx = build_grading_context(db, stored, Notepad(**(stored.notepad or {})))
+    assert grading_ctx["total_runs"] == 0
+    assert grading_ctx["best_passed"] == 0
+    assert grading_ctx["total_cases"] == 0
+
+
 def test_execute_with_runner_records_run(env, monkeypatch):
     monkeypatch.setattr(settings, "RUNNER_URL", "http://runner:8001")
     sid = _started_session(env)
