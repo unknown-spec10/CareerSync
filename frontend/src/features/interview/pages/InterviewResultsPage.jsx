@@ -10,6 +10,7 @@ export default function InterviewResultsPage() {
   const navigate = useNavigate()
   const [debrief, setDebrief] = useState(null)
   const [title, setTitle] = useState('Live interview')
+  const [historyProblemId, setHistoryProblemId] = useState('')
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
   const [learningPathId, setLearningPathId] = useState(null)
@@ -22,6 +23,7 @@ export default function InterviewResultsPage() {
         if (!alive || !Array.isArray(data)) return
         const row = data.find((r) => r.session_id === sessionId)
         if (row?.problem_title) setTitle(row.problem_title)
+        if (row?.problem_id) setHistoryProblemId(row.problem_id)
       })
       .catch(() => {})
     return () => {
@@ -96,12 +98,37 @@ export default function InterviewResultsPage() {
     </>
   )
 
+  const resolvedTitle = debrief.problem?.title || title
+  const resolvedMode = debrief.mode || debrief.problem?.mode || 'coding'
+  const problemId = debrief.problem?.id || historyProblemId
+
+  const handleRetry = problemId
+    ? () => {
+        const params = new URLSearchParams()
+        params.set('problem', problemId)
+        params.set('mode', resolvedMode)
+        if (
+          resolvedMode !== 'discussion' &&
+          ['python', 'javascript', 'cpp'].includes(debrief.language)
+        ) {
+          params.set('lang', debrief.language)
+        }
+        if (debrief.role?.job_id) {
+          params.set('job', String(debrief.role.job_id))
+        } else if (debrief.role?.title) {
+          params.set('role', debrief.role.title)
+        }
+        navigate(`/dashboard/interview?${params.toString()}`)
+      }
+    : undefined
+
   return (
     <Debrief
-      title={title}
+      title={resolvedTitle}
       debrief={debrief}
-      mode={debrief.mode || 'coding'}
+      mode={resolvedMode}
       role={debrief.role || null}
+      onRetry={handleRetry}
       onNewMock={() => navigate('/dashboard/interview')}
       topActions={topActions}
     />

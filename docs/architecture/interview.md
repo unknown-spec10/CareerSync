@@ -167,8 +167,11 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    Success stores the payload, sets
    `overall_score = mean(rubric of that mode)/5`, status READY,
    `completed_at`, and regenerates the AI Guru profile (best-effort). The
-   response carries `mode` and `role` so the results page renders its header
-   and rubric without a second read. Failure stores a retryable
+   response carries `mode`, `role`, `problem` (`id`, `title`, `difficulty`,
+   `mode`), `language`, `final_code` (from the session Notepad), and
+   chronological `transcript` turns (`MM:SS` elapsed timestamps) so the results
+   page renders its header, rubric, transcript, and code/notes tabs without a
+   second read or schema migration. Failure stores a retryable
    `{error, _eval_attempts}` row; `POST /{id}/retry-eval` resets it (409
    unless an error row exists). Poll sequentially client-side: the frontend
    schedules each 1.5s tick after the prior response settles, with a 130s

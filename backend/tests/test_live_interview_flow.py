@@ -780,3 +780,122 @@ def test_debrief_poll_names_the_mode_and_role(env):
     assert body["status"] == "PENDING"
     assert body["mode"] == "discussion"
     assert body["role"]["title"] == "Platform / DevOps Engineer"
+
+
+def test_debrief_ready_returns_problem_code_and_transcript_without_mutating_stored_payload(
+    env, monkeypatch
+):
+    sid = _started_session(env, "rate-limiter", "javascript")
+    client = env["client"]
+    db = env["db"]
+
+    stored = db.get(LiveSession, sid)
+    base_ts = stored.started_at
+    db.add_all([
+        LiveTurn(
+            session_id=sid,
+            role="interviewer",
+            text="Walk me through your rate limiter design.",
+            ts=base_ts + datetime.timedelta(seconds=72),
+        ),
+        LiveTurn(
+            session_id=sid,
+            role="candidate",
+            text="I will use a sliding window counter.",
+            ts=base_ts + datetime.timedelta(seconds=125),
+        ),
+    ])
+    db.commit()
+
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(_debrief_payload())},
+    )
+
+    final_js = "function allowRequest(userId) {\n  return true;\n}\n"
+    assert client.post(f"/api/live-interview/{sid}/end", json={"final_code": final_js}).status_code == 200
+
+    # First GET grades inline and returns review data alongside rubric.
+    first = client.get(f"/api/live-interview/{sid}/debrief")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "READY"
+    assert body["problem"] == {
+        "id": "rate-limiter",
+        "title": "Design a Sliding-Window Rate Limiter",
+        "difficulty": "medium",
+        "mode": "coding",
+    }
+    assert body["language"] == "javascript"
+    assert body["final_code"] == final_js
+    assert body["transcript"] == [
+        {"role": "interviewer", "text": "Walk me through your rate limiter design.", "ts": "01:12"},
+        {"role": "candidate", "text": "I will use a sliding window counter.", "ts": "02:05"},
+    ]
+
+    # Stored LiveDebrief.payload stays strictly DebriefPayload (no migration needed).
+    db.expire_all()
+    debrief_row = db.get(LiveDebrief, sid)
+    assert "transcript" not in debrief_row.payload
+    assert "final_code" not in debrief_row.payload
+
+    # Subsequent GET (cached / legacy READY row path) returns the same review data.
+    cached = client.get(f"/api/live-interview/{sid}/debrief")
+    assert cached.status_code == 200
+    cached_body = cached.json()
+    assert cached_body["problem"]["id"] == "rate-limiter"
+    assert cached_body["language"] == "javascript"
+    assert cached_body["final_code"] == final_js
+    assert cached_body["transcript"] == body["transcript"]
+
+
+def test_debrief_ready_returns_discussion_notes_and_enforces_ownership(env, monkeypatch):
+    client = env["client"]
+    db = env["db"]
+
+    created = client.post(
+        "/api/live-interview/sessions",
+        json={"problem_slug": "rag-pipeline-architecture", "role_title": "ML / AI Engineer"},
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+
+    notes = "Requirements:\n- Hybrid BM25 + vector search\n- Offline eval set\n"
+    assert client.post(f"/api/live-interview/{sid}/end", json={"final_code": notes}).status_code == 200
+
+    discussion_payload = {
+        "executive_summary": "Clear system framing.",
+        "rubric": {
+            "problem_framing": {"score": 4, "max": 5, "summary": "Good scope."},
+            "architecture_depth": {"score": 4, "max": 5, "summary": "Solid retrieval."},
+            "tradeoffs_edge_cases": {"score": 3, "max": 5, "summary": "Mentioned latency."},
+            "communication": {"score": 5, "max": 5, "summary": "Clear."},
+        },
+        "key_moments": [],
+        "study_plan": [{"title": "Eval harness", "detail": "Measure recall@k."}],
+    }
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(discussion_payload)},
+    )
+
+    resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "READY"
+    assert body["mode"] == "discussion"
+    assert body["language"] == "notes"
+    assert body["final_code"] == notes
+    assert body["problem"]["id"] == "rag-pipeline-architecture"
+    assert body["problem"]["mode"] == "discussion"
+
+    # Unknown session ID -> 404 before ownership.
+    assert client.get(f"/api/live-interview/{uuid.uuid4()}/debrief").status_code == 404
+
+    # Another student's session -> 403.
+    env["holder"]["user"] = db.query(User).filter(User.id == OTHER_ID).first()
+    assert client.get(f"/api/live-interview/{sid}/debrief").status_code == 403
+

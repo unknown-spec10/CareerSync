@@ -534,6 +534,42 @@ def start_session(
     }
 
 
+def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
+    def turn_ts(ts) -> str:
+        e = 0
+        if session.started_at is not None and ts is not None:
+            e = max(0, int((ts - session.started_at).total_seconds()))
+        return f"{e // 60:02d}:{e % 60:02d}"
+
+    return [
+        {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
+        for t in db.query(LiveTurn)
+        .filter(LiveTurn.session_id == session.id)
+        .order_by(LiveTurn.id)
+        .all()
+    ]
+
+
+def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
+    problem = db.get(LiveProblem, session.problem_id)
+    notepad = Notepad(**(session.notepad or {}))
+    return {
+        "problem": (
+            {
+                "id": problem.id,
+                "title": problem.title,
+                "difficulty": problem.difficulty,
+                "mode": problem.mode or "coding",
+            }
+            if problem
+            else None
+        ),
+        "language": notepad.code_state.language,
+        "final_code": notepad.code_state.current_code,
+        "transcript": _session_transcript(db, session),
+    }
+
+
 @router.get("/active")
 def get_active_session(
     db: DBSession = Depends(get_db),
@@ -560,19 +596,7 @@ def get_active_session(
     if session.started_at is not None:
         elapsed = max(0, int((utcnow() - session.started_at).total_seconds()))
 
-    def turn_ts(ts) -> str:
-        e = 0
-        if session.started_at is not None:
-            e = max(0, int((ts - session.started_at).total_seconds()))
-        return f"{e // 60:02d}:{e % 60:02d}"
-
-    transcript = [
-        {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
-        for t in db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
-        .order_by(LiveTurn.id)
-        .all()
-    ]
+    transcript = _session_transcript(db, session)
     role_out = _session_role(session)
     return {
         "status": session.status,
@@ -807,7 +831,13 @@ def get_debrief(
 
     row = db.get(LiveDebrief, session.id)
     if row is not None and "error" not in (row.payload or {}):
-        return {"session_id": session.id, "status": "READY", **_session_context(session), **(row.payload or {})}
+        return {
+            "session_id": session.id,
+            "status": "READY",
+            **_session_context(session),
+            **_debrief_review_data(db, session),
+            **(row.payload or {}),
+        }
     if session.status != "evaluating":
         return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
 
@@ -852,7 +882,13 @@ def get_debrief(
         generate_live_ai_guru_profile(applicant.id, db, latest_session_id=session.id)
     except Exception:
         logger.exception("live AI Guru refresh failed for applicant %s", applicant.id)
-    return {"session_id": session.id, "status": "READY", **_session_context(session), **payload}
+    return {
+        "session_id": session.id,
+        "status": "READY",
+        **_session_context(session),
+        **_debrief_review_data(db, session),
+        **payload,
+    }
 
 
 @router.post("/{session_id}/retry-eval")

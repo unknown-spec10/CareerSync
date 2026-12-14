@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -126,5 +126,49 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(screen.getByText('Problem Framing')).toBeInTheDocument()
     expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create path for Backend Engineer' })).toBeInTheDocument()
+  })
+
+  it('navigates to the lobby with pre-filled retry query params when Retry this problem is clicked', async () => {
+    const user = userEvent.setup()
+    stub.payload = {
+      session_id: 'sess-9',
+      status: 'READY',
+      mode: 'coding',
+      language: 'javascript',
+      problem: { id: 'rate-limiter', title: 'Rate Limiter', difficulty: 'medium', mode: 'coding' },
+      role: { source: 'job', title: 'Senior Backend Engineer', company: 'Stripe', job_id: 77, skills: [] },
+      executive_summary: 'Good work.',
+      rubric: {
+        problem_solving: { score: 4, max: 5, summary: 'Solid.' },
+      },
+      key_moments: [],
+      study_plan: [],
+    }
+
+    let capturedSearch = ''
+    function LobbySpy() {
+      const location = useLocation()
+      capturedSearch = location.search
+      return <div>LOBBY_MARKER</div>
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+          <Route path="/dashboard/interview" element={<LobbySpy />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
+    expect(await screen.findByText('Rate Limiter')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry this problem' }))
+    expect(await screen.findByText('LOBBY_MARKER')).toBeInTheDocument()
+    const params = new URLSearchParams(capturedSearch)
+    expect(params.get('problem')).toBe('rate-limiter')
+    expect(params.get('mode')).toBe('coding')
+    expect(params.get('lang')).toBe('javascript')
+    expect(params.get('job')).toBe('77')
   })
 })
