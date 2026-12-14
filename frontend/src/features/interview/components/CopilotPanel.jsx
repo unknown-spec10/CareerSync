@@ -1,8 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
+
+const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
+  const handleCopy = useCallback(
+    (code) => copySnippet(msg.prompt ?? '', code),
+    [copySnippet, msg.prompt]
+  )
+
+  if (msg.role === 'user') {
+    return (
+      <div className="bg-surface-raised border border-hairline rounded p-md">
+        <span className="font-body text-caption text-ink-muted block mb-xs">You</span>
+        <p className="font-body text-body text-ink text-pretty">{msg.text}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
+      <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
+      <Markdown text={msg.text} onCopy={handleCopy} />
+    </div>
+  )
+})
 
 export default function CopilotPanel({ iv }) {
   const [prompt, setPrompt] = useState('')
@@ -42,19 +65,9 @@ export default function CopilotPanel({ iv }) {
             visible to the interviewer.
           </p>
         )}
-        {iv.copilot.map((msg) =>
-          msg.role === 'user' ? (
-            <div key={msg.id} className="bg-surface-raised border border-hairline rounded p-md">
-              <span className="font-body text-caption text-ink-muted block mb-xs">You</span>
-              <p className="font-body text-body text-ink text-pretty">{msg.text}</p>
-            </div>
-          ) : (
-            <div key={msg.id} className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
-              <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
-              <Markdown text={msg.text} onCopy={(code) => iv.copySnippet(msg.prompt ?? '', code)} />
-            </div>
-          ),
-        )}
+        {iv.copilot.map((msg) => (
+          <CopilotMessage key={msg.id} msg={msg} copySnippet={iv.copySnippet} />
+        ))}
         {typing && (
           <div
             aria-hidden="true"

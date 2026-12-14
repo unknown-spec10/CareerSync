@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -6,6 +6,34 @@ import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
+
+const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
+  if (turn.role === 'interviewer') {
+    return (
+      <div className="flex flex-col gap-xs">
+        <div className="flex items-center justify-between gap-sm">
+          <span className="font-body text-caption text-ink-muted">Interviewer</span>
+          <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+        </div>
+        <div className="bg-surface-raised border border-hairline rounded p-md">
+          <Markdown text={turn.text} />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-xs items-end">
+      <div className="flex items-center justify-between gap-sm w-full">
+        <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+        <span className="font-body text-caption text-ink-muted">You</span>
+      </div>
+      <div className="bg-surface-raised border border-hairline rounded p-md max-w-[90%]">
+        <Markdown text={turn.text} />
+      </div>
+    </div>
+  )
+})
 
 export default function InterviewerPanel({ iv }) {
   const feedRef = useRef(null)
@@ -83,29 +111,9 @@ export default function InterviewerPanel({ iv }) {
             {iv.notice}
           </StatusBanner>
         )}
-        {iv.transcript.map((turn) =>
-          turn.role === 'interviewer' ? (
-            <div key={turn.id} className="flex flex-col gap-xs">
-              <div className="flex items-center justify-between gap-sm">
-                <span className="font-body text-caption text-ink-muted">Interviewer</span>
-                <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
-              </div>
-              <div className="bg-surface-raised border border-hairline rounded p-md">
-                <Markdown text={turn.text} />
-              </div>
-            </div>
-          ) : (
-            <div key={turn.id} className="flex flex-col gap-xs items-end">
-              <div className="flex items-center justify-between gap-sm w-full">
-                <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
-                <span className="font-body text-caption text-ink-muted">You</span>
-              </div>
-              <div className="bg-surface-raised border border-hairline rounded p-md max-w-[90%]">
-                <Markdown text={turn.text} />
-              </div>
-            </div>
-          ),
-        )}
+        {iv.transcript.map((turn) => (
+          <TranscriptTurn key={turn.id} turn={turn} />
+        ))}
       </ScrollableRegion>
 
       {/* Input footer — typing is never lost: replies sent mid-stream are

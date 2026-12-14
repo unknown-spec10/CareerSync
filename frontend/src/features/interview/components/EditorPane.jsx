@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
@@ -34,6 +34,26 @@ function hasOpenEditorWidget(editor) {
   return Boolean(domNode.querySelector(OPEN_WIDGET_SELECTOR))
 }
 
+const EDITOR_OPTIONS = {
+  fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontSize: 13,
+  lineHeight: 20,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  automaticLayout: true,
+  padding: { top: 14, bottom: 14 },
+  renderLineHighlight: 'line',
+  overviewRulerLanes: 0,
+  hideCursorInOverviewRuler: true,
+  scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+}
+
+const LOADING_NODE = (
+  <div className="flex items-center justify-center h-full text-ink-muted font-mono text-caption">
+    loading editor…
+  </div>
+)
+
 export function defineTheme(monacoInstance) {
   monacoInstance.editor.defineTheme('live-dark', {
     base: 'vs-dark',
@@ -61,7 +81,7 @@ export function defineTheme(monacoInstance) {
   })
 }
 
-export default function EditorPane({ language, code, onChange, onStatusChange }) {
+const EditorPane = memo(function EditorPane({ language, code, onChange, onStatusChange }) {
   const editorRef = useRef(null)
   const tabToggleRef = useRef(null)
   const disposablesRef = useRef([])
@@ -185,27 +205,12 @@ export default function EditorPane({ language, code, onChange, onStatusChange })
           onChange={(v) => onChange(v ?? '')}
           beforeMount={defineTheme}
           onMount={handleEditorMount}
-          options={{
-            ariaLabel: EDITOR_ARIA_LABEL,
-            fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontSize: 13,
-            lineHeight: 20,
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            automaticLayout: true,
-            padding: { top: 14, bottom: 14 },
-            renderLineHighlight: 'line',
-            overviewRulerLanes: 0,
-            hideCursorInOverviewRuler: true,
-            scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-          }}
-          loading={
-            <div className="flex items-center justify-center h-full text-ink-muted font-mono text-caption">
-              loading editor…
-            </div>
-          }
+          options={EDITOR_OPTIONS}
+          loading={LOADING_NODE}
         />
       </div>
     </div>
   )
-}
+})
+
+export default EditorPane
