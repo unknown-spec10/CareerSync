@@ -35,6 +35,7 @@ function hasOpenEditorWidget(editor) {
 }
 
 const EDITOR_OPTIONS = {
+  ariaLabel: EDITOR_ARIA_LABEL,
   fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
   fontSize: 13,
   lineHeight: 20,

@@ -1,7 +1,6 @@
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
-
 
 # --- Session lifecycle -----------------------------------------------------
 
@@ -67,7 +66,7 @@ class AiAssistUsedEvent(BaseModel):
 
 
 SessionEventPayload = Annotated[
-    Union[CodeSnapshotEvent, AiAssistUsedEvent],
+    CodeSnapshotEvent | AiAssistUsedEvent,
     Field(discriminator="type"),
 ]
 

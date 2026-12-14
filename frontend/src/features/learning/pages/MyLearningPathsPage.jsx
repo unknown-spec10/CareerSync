@@ -373,7 +373,7 @@ const MyLearningPathsPage = () => {
                                         </div>
                                         <ProgressBar
                                             value={roundedProgress}
-                                            label={`Learning path ${path.id} progress`}
+                                            label={`Learning Path #${path.id} progress`}
                                             className="bg-surface-sunken h-1.5 w-full"
                                             barClassName={`h-1.5 transition-all duration-500 ${path.status === 'completed' ? 'bg-success' : 'bg-primary-500'}`}
                                         />

@@ -15,6 +15,7 @@ Each test asserts the behaviour the route code actually implements today; where 
 differs from prose documentation, the assertion follows the code and the difference is
 called out in the docstring.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -37,8 +38,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import app.api_deps as api_deps  # noqa: E402
 import app.main as main_module  # noqa: E402
 from app.auth import (
-    OAUTH_PASSWORD_SENTINEL, decode_access_token, get_current_user, get_password_hash,
+    OAUTH_PASSWORD_SENTINEL,
+    decode_access_token,
+    get_current_user,
+    get_password_hash,
 )  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -52,7 +57,6 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
-from app.core.time import utcnow
 
 STUDENT_ID = 101
 EMPLOYER_USER_ID = 102
@@ -73,8 +77,7 @@ engine = create_engine(
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-def _job(db, employer_id: int, title: str, *, status: str = "approved",
-         expires_at=None) -> Job:
+def _job(db, employer_id: int, title: str, *, status: str = "approved", expires_at=None) -> Job:
     job = Job(
         employer_id=employer_id,
         title=title,
@@ -96,31 +99,58 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add_all([
-        User(
-            id=STUDENT_ID, email=STUDENT_EMAIL, password_hash=PASSWORD_HASH,
-            role="student", name="Ada Student", phone="9999999999",
-            is_active=True, is_verified=True,
-        ),
-        User(
-            id=EMPLOYER_USER_ID, email="employer@example.com", password_hash=PASSWORD_HASH,
-            role="employer", name="Employer", is_active=True, is_verified=True,
-        ),
-        User(
-            id=UNVERIFIED_ID, email="unverified@example.com", password_hash=PASSWORD_HASH,
-            role="student", name="Unverified", is_active=True, is_verified=False,
-        ),
-        User(
-            id=INACTIVE_ID, email="inactive@example.com", password_hash=PASSWORD_HASH,
-            role="student", name="Inactive", is_active=False, is_verified=True,
-        ),
-        # Provider-created account: no password, so the password flow must refuse
-        # it as a method mismatch (400) rather than as bad credentials.
-        User(
-            id=105, email=OAUTH_ONLY_EMAIL, password_hash=OAUTH_PASSWORD_SENTINEL,
-            role="student", name="OAuth Only", is_active=True, is_verified=True,
-        ),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email=STUDENT_EMAIL,
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Ada Student",
+                phone="9999999999",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=EMPLOYER_USER_ID,
+                email="employer@example.com",
+                password_hash=PASSWORD_HASH,
+                role="employer",
+                name="Employer",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=UNVERIFIED_ID,
+                email="unverified@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Unverified",
+                is_active=True,
+                is_verified=False,
+            ),
+            User(
+                id=INACTIVE_ID,
+                email="inactive@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Inactive",
+                is_active=False,
+                is_verified=True,
+            ),
+            # Provider-created account: no password, so the password flow must refuse
+            # it as a method mismatch (400) rather than as bad credentials.
+            User(
+                id=105,
+                email=OAUTH_ONLY_EMAIL,
+                password_hash=OAUTH_PASSWORD_SENTINEL,
+                role="student",
+                name="OAuth Only",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.commit()
 
     employer = Employer(user_id=EMPLOYER_USER_ID, company_name="Acme Corp")
@@ -140,65 +170,75 @@ def env():
     db.commit()
     db.refresh(applicant)
 
-    db.add_all([
-        LLMParsedRecord(
-            applicant_id=applicant.id,
-            raw_llm_output={"canned": True},
-            normalized={
-                "skills": [{"name": "Python", "level": "advanced"}, {"name": "SQL"}],
-                "education": [{"degree": "B.Tech", "field": "Computer Science"}],
-                "experience": [],
-                "projects": [],
-                "certifications": [],
-                "jee_rank": 1234,
-            },
-            parse_status="accepted",
-            needs_review=False,
-        ),
-        Upload(
-            applicant_id=applicant.id,
-            file_name="ada_resume.pdf",
-            file_type="resume",
-            storage_path="/tmp/ada_resume.pdf",
-            file_hash="f" * 64,
-        ),
-        CreditAccount(
-            applicant_id=applicant.id,
-            current_credits=42,
-            total_earned=52,
-            total_spent=10,
-            last_refill_at=utcnow(),
-            next_refill_at=utcnow() + dt.timedelta(days=5),
-            weekly_credit_limit=60,
-            is_premium=False,
-        ),
-    ])
+    db.add_all(
+        [
+            LLMParsedRecord(
+                applicant_id=applicant.id,
+                raw_llm_output={"canned": True},
+                normalized={
+                    "skills": [{"name": "Python", "level": "advanced"}, {"name": "SQL"}],
+                    "education": [{"degree": "B.Tech", "field": "Computer Science"}],
+                    "experience": [],
+                    "projects": [],
+                    "certifications": [],
+                    "jee_rank": 1234,
+                },
+                parse_status="accepted",
+                needs_review=False,
+            ),
+            Upload(
+                applicant_id=applicant.id,
+                file_name="ada_resume.pdf",
+                file_type="resume",
+                storage_path="/tmp/ada_resume.pdf",
+                file_hash="f" * 64,
+            ),
+            CreditAccount(
+                applicant_id=applicant.id,
+                current_credits=42,
+                total_earned=52,
+                total_spent=10,
+                last_refill_at=utcnow(),
+                next_refill_at=utcnow() + dt.timedelta(days=5),
+                weekly_credit_limit=60,
+                is_premium=False,
+            ),
+        ]
+    )
     db.commit()
 
     account = db.query(CreditAccount).filter_by(applicant_id=applicant.id).one()
-    db.add(CreditTransaction(
-        account_id=account.id,
-        transaction_type="bonus",
-        amount=10,
-        balance_after=52,
-        activity_type="admin_adjustment",
-        description="seed bonus",
-    ))
+    db.add(
+        CreditTransaction(
+            account_id=account.id,
+            transaction_type="bonus",
+            amount=10,
+            balance_after=52,
+            activity_type="admin_adjustment",
+            description="seed bonus",
+        )
+    )
     db.commit()
 
     active = _job(
-        db, employer.id, "Active role",
+        db,
+        employer.id,
+        "Active role",
         expires_at=utcnow() + dt.timedelta(days=30),
     )
     no_expiry = _job(db, employer.id, "No expiry role", expires_at=None)
     expired = _job(
-        db, employer.id, "Expired role",
+        db,
+        employer.id,
+        "Expired role",
         expires_at=utcnow() - dt.timedelta(days=1),
     )
     pending = _job(db, employer.id, "Pending role", status="pending")
 
     application = JobApplication(
-        applicant_id=applicant.id, job_id=active.id, status="applied",
+        applicant_id=applicant.id,
+        job_id=active.id,
+        status="applied",
         cover_letter="Hire me",
     )
     db.add(application)
@@ -326,25 +366,30 @@ def test_login_refuses_an_unverified_account(env):
 @pytest.mark.parametrize(
     "email,password,expected_status,expected_code,expected_detail_prefix",
     [
-        ("student@example.com", "not-the-password", 401, "invalid_credentials",
-         "Incorrect email or password"),
-        ("nobody@example.com", PASSWORD, 401, "invalid_credentials",
-         "Incorrect email or password"),
-        ("inactive@example.com", PASSWORD, 403, "account_deactivated",
-         "Account is deactivated"),
-        ("unverified@example.com", PASSWORD, 403, "email_not_verified",
-         "Email not verified"),
-        (OAUTH_ONLY_EMAIL, PASSWORD, 400, "login_method_mismatch",
-         "This email is already registered"),
+        (
+            "student@example.com",
+            "not-the-password",
+            401,
+            "invalid_credentials",
+            "Incorrect email or password",
+        ),
+        ("nobody@example.com", PASSWORD, 401, "invalid_credentials", "Incorrect email or password"),
+        ("inactive@example.com", PASSWORD, 403, "account_deactivated", "Account is deactivated"),
+        ("unverified@example.com", PASSWORD, 403, "email_not_verified", "Email not verified"),
+        (
+            OAUTH_ONLY_EMAIL,
+            PASSWORD,
+            400,
+            "login_method_mismatch",
+            "This email is already registered",
+        ),
     ],
 )
 def test_login_refusal_status_and_code_pairs(
     env, email, password, expected_status, expected_code, expected_detail_prefix
 ):
     """The machine-readable code is pinned to its status; prose is unchanged."""
-    response = env["client"].post(
-        "/api/auth/login", data={"username": email, "password": password}
-    )
+    response = env["client"].post("/api/auth/login", data={"username": email, "password": password})
     assert response.status_code == expected_status
     body = response.json()
     assert body["code"] == expected_code
@@ -402,7 +447,7 @@ def test_credit_balance_reports_the_account(env):
     assert "T" in body["next_refill_at"]
 
 
-def test_credit_balance_reports_tiered_daily_cap_across_upgrade_and_downgrade(env):
+def test_credit_balance_reports_daily_cap_across_upgrade_and_downgrade(env):
     client = env["client"]
 
     free_before = client.get("/api/credits/balance")
@@ -412,11 +457,11 @@ def test_credit_balance_reports_tiered_daily_cap_across_upgrade_and_downgrade(en
     upgraded = client.post("/api/credits/upgrade")
     assert upgraded.status_code == 200
     assert upgraded.json()["is_premium"] is True
-    assert upgraded.json()["limits"]["max_daily_credits"] == 60
+    assert upgraded.json()["limits"]["max_daily_credits"] == 20
 
     pro_balance = client.get("/api/credits/balance")
     assert pro_balance.status_code == 200
-    assert pro_balance.json()["limits"]["max_daily_credits"] == 60
+    assert pro_balance.json()["limits"]["max_daily_credits"] == 20
 
     downgraded = client.post("/api/credits/downgrade")
     assert downgraded.status_code == 200
@@ -549,6 +594,7 @@ def test_deep_health_is_503_when_the_storage_probe_fails(monkeypatch):
 
 def test_deep_health_redacts_storage_paths_and_exceptions(monkeypatch, tmp_path, caplog):
     import logging
+
     import app.core.storage as storage_module
 
     client = TestClient(app)
@@ -571,27 +617,40 @@ def test_deep_health_redacts_storage_paths_and_exceptions(monkeypatch, tmp_path,
             "sqlite": {"ok": True, "detail": "ok"},
         },
     }
-    for forbidden in (str(healthy_dir), "mountpoint", "plain directory", "MiB", "CI_SKIP_DB_VALIDATION"):
+    for forbidden in (
+        str(healthy_dir),
+        "mountpoint",
+        "plain directory",
+        "MiB",
+        "CI_SKIP_DB_VALIDATION",
+    ):
         assert forbidden not in healthy_resp.text
 
-    # Read-only storage directory must produce 503 without leaking path or PermissionError.
+    # Unwritable storage directory must produce 503 without leaking path or error details.
     ro_dir = tmp_path / "readonly_storage"
     ro_dir.mkdir()
+    # A directory where healthcheck writes its probe file makes the write fail
+    # reliably on every OS (chmod 0o500 is a no-op for Windows administrators).
+    (ro_dir / ".health-probe").mkdir()
     ro_storage = storage_module.LocalFileStorage(base_path=str(ro_dir))
-    ro_dir.chmod(0o500)
     monkeypatch.setattr(storage_module, "get_storage_client", lambda: ro_storage)
     _clear_deep_health_cache()
     try:
         with caplog.at_level(logging.WARNING, logger="app.core.storage"):
             degraded_resp = client.get("/health/deep")
     finally:
-        ro_dir.chmod(0o700)
         _clear_deep_health_cache()
 
     assert degraded_resp.status_code == 503
     assert degraded_resp.json()["status"] == "degraded"
     assert degraded_resp.json()["checks"]["storage"] == {"ok": False, "detail": "unavailable"}
-    for forbidden in (str(ro_dir), "Permission denied", "Errno", "PermissionError"):
+    for forbidden in (
+        str(ro_dir),
+        "Permission denied",
+        "Errno",
+        "PermissionError",
+        "Is a directory",
+    ):
         assert forbidden not in degraded_resp.text
     assert str(ro_dir) in caplog.text
 
@@ -610,6 +669,7 @@ def test_deep_health_redacts_storage_paths_and_exceptions(monkeypatch, tmp_path,
 
 def test_gcs_healthcheck_redacts_bucket_name_and_exception(caplog):
     import logging
+
     from app.core.storage import GCSFileStorage
 
     class _HealthyBucket:
@@ -668,9 +728,7 @@ def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch
         release.wait(timeout=5.0)
         return None
 
-    monkeypatch.setattr(
-        ranking_module, "ensure_applicant_job_recommendation", slow_precompute
-    )
+    monkeypatch.setattr(ranking_module, "ensure_applicant_job_recommendation", slow_precompute)
     job_id = env["no_expiry"].id
 
     async def scenario():
@@ -682,9 +740,9 @@ def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch
             try:
                 deadline = asyncio.get_running_loop().time() + 5.0
                 while not entered.is_set():
-                    assert (
-                        asyncio.get_running_loop().time() < deadline
-                    ), "the apply route never called the recommendation pre-compute"
+                    assert asyncio.get_running_loop().time() < deadline, (
+                        "the apply route never called the recommendation pre-compute"
+                    )
                     await asyncio.sleep(0.01)
                 health = await asyncio.wait_for(client.get("/health"), timeout=5.0)
                 assert health.status_code == 200
@@ -710,9 +768,7 @@ def test_apply_write_is_committed_before_the_response(env, monkeypatch):
     """
     import app.recommendation.ranking as ranking_module
 
-    monkeypatch.setattr(
-        ranking_module, "ensure_applicant_job_recommendation", lambda *a, **k: None
-    )
+    monkeypatch.setattr(ranking_module, "ensure_applicant_job_recommendation", lambda *a, **k: None)
     job_id = env["no_expiry"].id
     response = env["client"].post(
         f"/api/jobs/{job_id}/apply",
@@ -723,9 +779,11 @@ def test_apply_write_is_committed_before_the_response(env, monkeypatch):
     env["db"].rollback()  # simulate the production request session closing
     fresh = TestingSessionLocal()
     try:
-        row = fresh.query(JobApplication).filter_by(
-            applicant_id=env["applicant"].id, job_id=job_id
-        ).one()
+        row = (
+            fresh.query(JobApplication)
+            .filter_by(applicant_id=env["applicant"].id, job_id=job_id)
+            .one()
+        )
         assert row.status == "applied"
         assert row.cover_letter == "committed before response"
     finally:

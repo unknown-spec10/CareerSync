@@ -1,5 +1,4 @@
 import os
-from typing import List, Optional
 
 from sqlalchemy import JSON
 from sqlalchemy.orm import DeclarativeBase, MappedColumn, mapped_column
@@ -13,6 +12,7 @@ try:
     if _SQLITE_BACKEND:
         raise ImportError("sqlite backend uses JSON embeddings")
     from pgvector.sqlalchemy import Vector as _PGVector  # type: ignore
+
     _PGVECTOR_AVAILABLE = True
 except ImportError:
     _PGVECTOR_AVAILABLE = False
@@ -63,7 +63,7 @@ class _TolerantVector(_PGVector if _PGVector is not None else object):  # type: 
         return process
 
 
-def _vector_column(dim: int = LOCAL_EMBEDDING_DIM) -> MappedColumn[Optional[List[float]]]:
+def _vector_column(dim: int = LOCAL_EMBEDDING_DIM) -> MappedColumn[list[float] | None]:
     if _PGVECTOR_AVAILABLE and _PGVector is not None:
         return mapped_column(_TolerantVector(dim), nullable=True)
     return mapped_column(JSON, nullable=True)  # fallback — no ANN index support

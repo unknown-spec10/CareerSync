@@ -21,6 +21,7 @@ Secret names are the environment variable names themselves, so the mapping is
 one-to-one and documented in ``deploy/gcp/BRINGUP.md`` §6. The image never
 contains a secret file; the VM never keeps a local ``.env``.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -29,7 +30,7 @@ import os
 import shlex
 import subprocess
 import sys
-from typing import List, Optional, Sequence
+from collections.abc import Sequence
 
 # Exactly the nine secrets that deploy/cloudrun/deploy.sh mounts with
 # --set-secrets. GCP_PROJECT mode must never require PG_PASSWORD or ADMIN_EMAIL:
@@ -55,14 +56,16 @@ OPTIONAL_SECRETS: tuple[str, ...] = ()
 def _log(message: str, severity: str = "INFO") -> None:
     """One JSON line, so ``docker logs`` stays machine-readable before uvicorn."""
     print(
-        json.dumps({
-            "timestamp": datetime.datetime.now(
-                datetime.timezone.utc
-            ).isoformat().replace("+00:00", "Z"),
-            "severity": severity,
-            "logger": "entrypoint",
-            "message": message,
-        }),
+        json.dumps(
+            {
+                "timestamp": datetime.datetime.now(datetime.timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "severity": severity,
+                "logger": "entrypoint",
+                "message": message,
+            }
+        ),
         flush=True,
     )
 
@@ -76,16 +79,14 @@ def _secret_path(project: str, name: str) -> str:
     return f"projects/{project}/secrets/{name}/versions/latest"
 
 
-def _access_secret(project: str, name: str) -> Optional[str]:
+def _access_secret(project: str, name: str) -> str | None:
     """Return the latest secret payload (str) or None when unavailable."""
     from google.api_core import exceptions as gcp_exceptions
     from google.cloud import secretmanager
 
     client = secretmanager.SecretManagerServiceClient()
     try:
-        response = client.access_secret_version(
-            request={"name": _secret_path(project, name)}
-        )
+        response = client.access_secret_version(request={"name": _secret_path(project, name)})
     except gcp_exceptions.NotFound:
         return None
     except gcp_exceptions.PermissionDenied:
@@ -107,7 +108,7 @@ def _load_secrets(project: str) -> None:
             "in this image — rebuild from app/requirements.txt"
         )
 
-    missing: List[str] = []
+    missing: list[str] = []
     for name in REQUIRED_SECRETS:
         value = _access_secret(project, name)
         if not value:
@@ -207,9 +208,13 @@ def _restore_from_replica() -> bool:
 
     target = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
     command = [
-        "litestream", "restore",
-        "-if-db-not-exists", "-if-replica-exists",
-        "-o", target, replica,
+        "litestream",
+        "restore",
+        "-if-db-not-exists",
+        "-if-replica-exists",
+        "-o",
+        target,
+        replica,
     ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=180)
@@ -231,7 +236,7 @@ def _restore_from_replica() -> bool:
 LITESTREAM_CONFIG = "/etc/litestream.yml"
 
 
-def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
+def _wrap_with_litestream(command: Sequence[str]) -> list[str]:
     """Run the app under ``litestream replicate -exec`` so WAL changes stream out.
 
     The config file is preferred over positional arguments because retention and
@@ -242,8 +247,14 @@ def _wrap_with_litestream(command: Sequence[str]) -> List[str]:
     if not replica or not _sqlite_profile():
         return list(command)
     if os.path.exists(LITESTREAM_CONFIG):
-        return ["litestream", "replicate", "-config", LITESTREAM_CONFIG,
-                "-exec", shlex.join(command)]
+        return [
+            "litestream",
+            "replicate",
+            "-config",
+            LITESTREAM_CONFIG,
+            "-exec",
+            shlex.join(command),
+        ]
     db_path = os.environ.get("SQLITE_PATH", "/tmp/careersync.db")
     return ["litestream", "replicate", "-exec", shlex.join(command), db_path, replica]
 

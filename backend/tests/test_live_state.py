@@ -1,4 +1,5 @@
 """Sync Notepad doorway (state.py): persist, rollback, 404, no lost updates."""
+
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine

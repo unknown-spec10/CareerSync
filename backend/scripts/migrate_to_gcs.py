@@ -4,10 +4,11 @@ Script to migrate existing local uploaded files (resumes, marksheets, avatars) t
 Usage:
     python scripts/migrate_to_gcs.py [--bucket BUCKET_NAME] [--local-dir LOCAL_DIR] [--force]
 """
-import os
-import sys
+
 import argparse
 import logging
+import os
+import sys
 from pathlib import Path
 
 # Add package root to sys.path
@@ -23,19 +24,23 @@ def migrate_files(bucket_name: str, local_dir: str, force: bool = False):
     try:
         from google.cloud import storage as gcs
     except ImportError:
-        logger.error("google-cloud-storage library is required. Run: pip install google-cloud-storage")
+        logger.error(
+            "google-cloud-storage library is required. Run: pip install google-cloud-storage"
+        )
         sys.exit(1)
 
     local_path = Path(local_dir).resolve()
     if not local_path.exists():
-        logger.warning(f"Local storage directory '{local_path}' does not exist. Nothing to migrate.")
+        logger.warning(
+            f"Local storage directory '{local_path}' does not exist. Nothing to migrate."
+        )
         return
 
     logger.info(f"Connecting to GCS bucket '{bucket_name}'...")
     client_kwargs = {}
     if settings.GCS_PROJECT_ID:
         client_kwargs["project"] = settings.GCS_PROJECT_ID
-        
+
     client = gcs.Client(**client_kwargs)
     bucket = client.bucket(bucket_name)
 
@@ -52,7 +57,7 @@ def migrate_files(bucket_name: str, local_dir: str, force: bool = False):
         for file in files:
             full_path = Path(root) / file
             rel_path = full_path.relative_to(local_path)
-            
+
             # Construct standard remote key
             # e.g., resumes/app_123/resume.pdf or avatars/user_1/avatar.jpg
             remote_key = str(rel_path).replace("\\", "/")
@@ -65,6 +70,7 @@ def migrate_files(bucket_name: str, local_dir: str, force: bool = False):
 
             try:
                 import mimetypes
+
                 content_type, _ = mimetypes.guess_type(str(full_path))
                 if content_type:
                     blob.content_type = content_type
@@ -77,15 +83,23 @@ def migrate_files(bucket_name: str, local_dir: str, force: bool = False):
                 failed_count += 1
 
     logger.info("==================================================")
-    logger.info(f"Migration finished. Uploaded: {uploaded_count}, Skipped: {skipped_count}, Failed: {failed_count}")
+    logger.info(
+        f"Migration finished. Uploaded: {uploaded_count}, Skipped: {skipped_count}, Failed: {failed_count}"
+    )
     logger.info("==================================================")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Migrate local upload files to GCS.")
     parser.add_argument("--bucket", default=settings.GCS_BUCKET_NAME, help="GCS Bucket name")
-    parser.add_argument("--local-dir", default=settings.FILE_STORAGE_PATH, help="Path to local file storage directory")
-    parser.add_argument("--force", action="store_true", help="Overwrite existing remote files in GCS")
+    parser.add_argument(
+        "--local-dir",
+        default=settings.FILE_STORAGE_PATH,
+        help="Path to local file storage directory",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Overwrite existing remote files in GCS"
+    )
 
     args = parser.parse_args()
     migrate_files(bucket_name=args.bucket, local_dir=args.local_dir, force=args.force)

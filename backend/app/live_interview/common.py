@@ -5,10 +5,12 @@ Mirrors the old interview package's helper contracts (404 before ownership,
 correct for the demo's single instance, swapped for Postgres row locks on
 the production port.
 """
+
 import asyncio
 import threading
 import weakref
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -22,7 +24,7 @@ def get_owned_live_session(
     db: DBSession,
     *,
     required: bool = True,
-) -> Optional[LiveSession]:
+) -> LiveSession | None:
     """Fetch a live session the applicant owns (404 missing, 403 not theirs).
 
     Same ordering contract as the old ``get_owned_session``: a missing

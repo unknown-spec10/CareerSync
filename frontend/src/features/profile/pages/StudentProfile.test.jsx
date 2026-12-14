@@ -613,6 +613,7 @@ describe('StudentProfile', () => {
 
     await screen.findByRole('heading', { name: /ats resume grader/i })
     expect(screen.queryByRole('link', { name: /back to dashboard/i })).not.toBeInTheDocument()
+  })
 
   it('opens directly in edit mode for ?setup=manual and ?edit=true', async () => {
     const first = renderPage(['/student/profile?setup=manual'])

@@ -8,6 +8,7 @@ Covers:
   - Preservation of HTTPException status codes (400, 413, 429, 503) and normal 200
     transcription responses.
 """
+
 from __future__ import annotations
 
 import logging
@@ -27,9 +28,7 @@ from app.core.llm_router import llm_router  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated"
-)
+pytestmark = pytest.mark.filterwarnings("ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated")
 
 STUDENT_ONE = SimpleNamespace(id=101, role="student", is_active=True, is_verified=True)
 STUDENT_TWO = SimpleNamespace(id=102, role="student", is_active=True, is_verified=True)
@@ -123,10 +122,12 @@ def test_rapid_burst_from_same_student_returns_429_and_is_per_user(env, monkeypa
     monkeypatch.setattr(llm_router, "transcribe_audio", lambda audio_bytes, filename: "ok")
 
     burst_statuses = [
-        env["client"].post(
+        env["client"]
+        .post(
             "/api/interview/transcribe",
             files={"audio": (f"chunk_{i}.webm", b"\x00" * 1024, "audio/webm")},
-        ).status_code
+        )
+        .status_code
         for i in range(10)
     ]
 

@@ -5,20 +5,20 @@
 
 Nothing here parses a file: no LLM, no network, no pdfplumber import.
 """
+
 import re
 from enum import Enum
-from typing import Tuple
 
 from ..config import ROUTER_THRESHOLDS
 
 
 class ResumeType(str, Enum):
-    TEXT    = "text"    # Type A — clean ATS-friendly PDF
-    VISUAL  = "visual"  # Type B — designed/multi-column PDF
-    SCANNED = "scanned" # Type C — image-only / scanned PDF
+    TEXT = "text"  # Type A — clean ATS-friendly PDF
+    VISUAL = "visual"  # Type B — designed/multi-column PDF
+    SCANNED = "scanned"  # Type C — image-only / scanned PDF
 
 
-def router_thresholds() -> Tuple[int, float]:
+def router_thresholds() -> tuple[int, float]:
     """The two configurable detection thresholds: (min_chars_per_page, ws_limit)."""
     return (
         ROUTER_THRESHOLDS.get("min_chars_per_page", 200),

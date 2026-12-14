@@ -12,6 +12,7 @@ The default stays at 50 rather than the jobs/admin 20: ``TransactionHistoryPage`
 with no parameters and sums the rows it receives for its totals card, so a smaller default
 would silently shrink those totals. Only the ceiling changes.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -60,14 +61,22 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add(User(
-        id=STUDENT_ID, email="c12.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="c12.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "d" * 32, display_name="C12 Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "d" * 32,
+        display_name="C12 Student",
     )
     db.add(applicant)
     db.commit()
@@ -175,20 +184,22 @@ def test_the_page_is_ordered_by_the_account_created_index(env):
     Before ``ix_credit_transactions_account_created``, SQLite sorted the account's
     history into a temp B-tree (0.66 ms -> 0.12 ms at these 5,000 rows).
     """
-    plan = env["db"].execute(
-        text(
-            "EXPLAIN QUERY PLAN "
-            "SELECT id, transaction_type, amount, balance_after, activity_type, "
-            "description, created_at FROM credit_transactions "
-            "WHERE account_id = :account_id "
-            "ORDER BY created_at DESC LIMIT 50 OFFSET 0"
-        ),
-        {"account_id": env["account"].id},
-    ).all()
+    plan = (
+        env["db"]
+        .execute(
+            text(
+                "EXPLAIN QUERY PLAN "
+                "SELECT id, transaction_type, amount, balance_after, activity_type, "
+                "description, created_at FROM credit_transactions "
+                "WHERE account_id = :account_id "
+                "ORDER BY created_at DESC LIMIT 50 OFFSET 0"
+            ),
+            {"account_id": env["account"].id},
+        )
+        .all()
+    )
     details = [row[-1] for row in plan]
-    assert any(
-        "ix_credit_transactions_account_created" in detail for detail in details
-    ), details
+    assert any("ix_credit_transactions_account_created" in detail for detail in details), details
     assert not any("TEMP B-TREE" in detail for detail in details), details
 
 
@@ -236,14 +247,20 @@ def test_rows_from_another_applicants_account_are_never_served(env):
     db = env["db"]
     marker = "FOREIGN-ACCOUNT-MARKER"
     other = User(
-        id=STUDENT_ID + 1, email="c12.other@example.com", password_hash="x",
-        role="student", is_active=True, is_verified=True,
+        id=STUDENT_ID + 1,
+        email="c12.other@example.com",
+        password_hash="x",
+        role="student",
+        is_active=True,
+        is_verified=True,
     )
     db.add(other)
     db.commit()
     db.refresh(other)
     foreign_applicant = Applicant(
-        user_id=other.id, applicant_id="app_" + "f" * 32, display_name="C12 Other",
+        user_id=other.id,
+        applicant_id="app_" + "f" * 32,
+        display_name="C12 Other",
     )
     db.add(foreign_applicant)
     db.commit()
@@ -258,8 +275,12 @@ def test_rows_from_another_applicants_account_are_never_served(env):
     db.commit()
     db.refresh(foreign_account)
     foreign_tx = CreditTransaction(
-        account_id=foreign_account.id, transaction_type="bonus", amount=999,
-        balance_after=999, activity_type="bonus_credits", description=marker,
+        account_id=foreign_account.id,
+        transaction_type="bonus",
+        amount=999,
+        balance_after=999,
+        activity_type="bonus_credits",
+        description=marker,
         created_at=utcnow(),
     )
     db.add(foreign_tx)
@@ -274,9 +295,9 @@ def test_rows_from_another_applicants_account_are_never_served(env):
 
         own_ids = {
             row.id: row.balance_after
-            for row in db.query(CreditTransaction).filter(
-                CreditTransaction.account_id == env["account"].id
-            ).all()
+            for row in db.query(CreditTransaction)
+            .filter(CreditTransaction.account_id == env["account"].id)
+            .all()
         }
         assert body, "the caller's own history must still be served"
         assert all(row["id"] in own_ids for row in body), "a foreign row was served"

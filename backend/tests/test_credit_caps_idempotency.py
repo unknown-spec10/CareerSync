@@ -5,6 +5,7 @@ because it is the transaction that must hold under concurrency. A spend runs in 
 savepoint, so a daily/weekly-cap refusal must leave both the balance and the
 counters exactly as they were.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -73,9 +74,11 @@ def _balance(Session, account_id: int) -> tuple[int, int, int]:
     try:
         account = db.query(CreditAccount).filter_by(id=account_id).one()
         stats = db.query(CreditUsageStats).filter_by(account_id=account_id).one()
-        spends = db.query(CreditTransaction).filter_by(
-            account_id=account_id, transaction_type="spend"
-        ).count()
+        spends = (
+            db.query(CreditTransaction)
+            .filter_by(account_id=account_id, transaction_type="spend")
+            .count()
+        )
         return account.current_credits, stats.credits_used_today or 0, spends
     finally:
         db.close()
@@ -102,7 +105,9 @@ def test_concurrent_spends_cannot_exceed_the_daily_cap(ledger, monkeypatch):
         db = ledger["Session"]()
         try:
             CreditService(db).spend_credits(
-                ledger["applicant_id"], "micro_session", 15,
+                ledger["applicant_id"],
+                "micro_session",
+                15,
                 idempotency_key=None,
             )
             db.commit()
@@ -130,7 +135,9 @@ def test_same_idempotency_key_spends_once(ledger):
     db = ledger["Session"]()
     try:
         first = CreditService(db).spend_credits(
-            ledger["applicant_id"], "micro_session", 5,
+            ledger["applicant_id"],
+            "micro_session",
+            5,
             idempotency_key="client-request-1",
         )
         db.commit()
@@ -141,7 +148,9 @@ def test_same_idempotency_key_spends_once(ledger):
     db = ledger["Session"]()
     try:
         second = CreditService(db).spend_credits(
-            ledger["applicant_id"], "micro_session", 5,
+            ledger["applicant_id"],
+            "micro_session",
+            5,
             idempotency_key="client-request-1",
         )
         db.commit()
@@ -174,7 +183,9 @@ def test_concurrent_same_key_spends_once(ledger):
         db = ledger["Session"]()
         try:
             tx = CreditService(db).spend_credits(
-                ledger["applicant_id"], "micro_session", 5,
+                ledger["applicant_id"],
+                "micro_session",
+                5,
                 idempotency_key="race-key",
             )
             db.commit()
@@ -203,7 +214,9 @@ def test_weekly_full_interview_limit_is_enforced_by_the_spend(ledger, monkeypatc
     db = ledger["Session"]()
     try:
         CreditService(db).spend_credits(
-            ledger["applicant_id"], "full_interview", 10,
+            ledger["applicant_id"],
+            "full_interview",
+            10,
         )
         db.commit()
     finally:
@@ -213,7 +226,9 @@ def test_weekly_full_interview_limit_is_enforced_by_the_spend(ledger, monkeypatc
     try:
         with pytest.raises(InsufficientCreditsError, match="Weekly limit"):
             CreditService(db).spend_credits(
-                ledger["applicant_id"], "full_interview", 10,
+                ledger["applicant_id"],
+                "full_interview",
+                10,
             )
         db.rollback()
     finally:
@@ -232,7 +247,11 @@ def test_pro_account_shares_the_same_20_credit_daily_cap(ledger):
         account = db.query(CreditAccount).filter_by(id=ledger["account_id"]).one()
 
         summary_free = service.get_account_summary(ledger["applicant_id"])
-        assert summary_free["limits"]["max_daily_credits"] == CREDIT_CONFIG["MAX_DAILY_CREDITS_USAGE"] == 20
+        assert (
+            summary_free["limits"]["max_daily_credits"]
+            == CREDIT_CONFIG["MAX_DAILY_CREDITS_USAGE"]
+            == 20
+        )
 
         service.spend_credits(ledger["applicant_id"], "learning_path_generation", 20)
         db.commit()

@@ -84,13 +84,18 @@ export default function AdminDashboardPage() {
       getAdminAuditLogs({ skip: 0, limit: AUDIT_PAGE_SIZE }),
     ])
 
+    let overviewFailure = ''
     if (overviewResult.status === 'fulfilled') {
       setOverview(overviewResult.value)
     } else {
       // Clear the previous payload: stale/zero stat cards under a failure
       // banner would read as current numbers.
       setOverview(null)
-      setLoadError(getApiError(overviewResult.reason, 'Unable to load the admin overview'))
+      overviewFailure = getApiError(
+        overviewResult.reason,
+        'Unable to load the admin overview'
+      )
+      setLoadError(overviewFailure)
     }
 
     if (auditResult.status === 'fulfilled') {
@@ -101,7 +106,14 @@ export default function AdminDashboardPage() {
       setAuditPage(0)
     } else {
       setAudit({ logs: [], total: 0 })
-      setAuditError(getApiError(auditResult.reason, 'Unable to load audit logs'))
+      const auditFailure = getApiError(auditResult.reason, 'Unable to load audit logs')
+      // Both sections failing with the same upstream detail must not repeat
+      // that message twice on one screen.
+      setAuditError(
+        overviewFailure && auditFailure === overviewFailure
+          ? 'The audit log could not be loaded. Refresh to try again.'
+          : auditFailure
+      )
     }
 
     if (configRequestedRef.current) await loadConfig()

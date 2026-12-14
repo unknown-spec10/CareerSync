@@ -46,6 +46,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.lock
 
+      - name: Lint and format check (Ruff)
+        working-directory: backend
+        run: |
+          ruff check .
+          ruff format --check .
+
       - name: Run backend test suite
         working-directory: backend
         env:

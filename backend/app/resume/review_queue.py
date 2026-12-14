@@ -9,10 +9,11 @@ file-backed queue silently lost rows on Cloud Run.
 A failed queue write must never fail a parse: the upsert runs in a savepoint, so
 the parsed record still commits while the failure is logged at warning level.
 """
+
 from __future__ import annotations
 
 import logging
-from typing import Dict, Iterable
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -44,7 +45,7 @@ def record_unrecognized(
     empty or the write fails). The caller owns the outer transaction; the savepoint
     protects only the queue rows.
     """
-    raw_by_key: Dict[str, str] = {}
+    raw_by_key: dict[str, str] = {}
     for skill in skills or ():
         key = normalize_skill(skill)
         if key:
@@ -91,9 +92,11 @@ def record_unrecognized(
             # Portable fallback for a dialect without ON CONFLICT (the two
             # supported profiles are covered above).
             for row in rows:
-                existing = db.query(UnrecognizedSkillQueue).filter_by(
-                    skill_normalized=row["skill_normalized"]
-                ).first()
+                existing = (
+                    db.query(UnrecognizedSkillQueue)
+                    .filter_by(skill_normalized=row["skill_normalized"])
+                    .first()
+                )
                 if existing is None:
                     db.add(UnrecognizedSkillQueue(**row))
                 else:
@@ -111,6 +114,8 @@ def record_unrecognized(
                 logger.warning("review_queue: savepoint rollback failed", exc_info=True)
         logger.warning(
             "review_queue: write failed for applicant %s (%d skill(s)): %s",
-            applicant_id, len(rows), exc,
+            applicant_id,
+            len(rows),
+            exc,
         )
         return 0

@@ -85,7 +85,7 @@ const renderJobs = () =>
     </MemoryRouter>
   )
 
-describe('JobsPage â€” job listing & application contract', () => {
+describe('JobsPage — job listing & application contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     __resetAuthTokenForTests()
@@ -365,9 +365,9 @@ describe('JobsPage â€” job listing & application contract', () => {
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
 
-    // The rejection is still reported honestlyâ€¦
+    // The rejection is still reported honestly…
     expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
-    // â€¦and the shared list was re-read, so the badge flips.
+    // …and the shared list was re-read, so the badge flips.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
     expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
@@ -596,7 +596,7 @@ describe('JobsPage â€” job listing & application contract', () => {
       await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
 
       const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
-      // Hold past the 74â€“364 ms window in which the stale close event arrived.
+      // Hold past the 74–364 ms window in which the stale close event arrived.
       await new Promise((resolve) => setTimeout(resolve, 500))
 
       expect(screen.getByRole('dialog', { name: 'React Developer' })).toBe(dialog)
@@ -686,7 +686,7 @@ describe('JobsPage â€” job listing & application contract', () => {
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /refresh now/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /refresh matches/i }))
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Insufficient Credits')).toBeInTheDocument()
@@ -730,7 +730,7 @@ describe('JobsPage â€” job listing & application contract', () => {
     // C16: Retry used to refetch the shared applications read unconditionally.
     // With no stored user that read is disabled, but refetch() ignored the
     // flag, so a failing /api/jobs sent an unauthenticated GET to a
-    // student-only endpoint â€” whose 401 ended the session and hard-redirected
+    // student-only endpoint — whose 401 ended the session and hard-redirected
     // the visitor to /login.
     sessionStorage.clear()
     api.get.mockImplementation((url) => {
@@ -747,12 +747,12 @@ describe('JobsPage â€” job listing & application contract', () => {
     expect(await screen.findByText(/unable to fetch jobs right now/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
 
-    // Retry re-issues the public listingâ€¦
+    // Retry re-issues the public listing…
     await waitFor(() => {
       const publicReads = api.get.mock.calls.filter(([url]) => url.startsWith('/api/jobs'))
       expect(publicReads.length).toBeGreaterThanOrEqual(2)
     })
-    // â€¦and never the student-only applications read.
+    // …and never the student-only applications read.
     expect(api.get.mock.calls.map(([url]) => url)).not.toContain(
       '/api/student/applications/jobs'
     )
@@ -765,7 +765,7 @@ describe('JobsPage â€” job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     // Curtain structure: outer wrapper sticks, inner card is plain rounded
-    // styling only (locate via testid; no layout engine needed â€”
+    // styling only (locate via testid; no layout engine needed —
     // asserts the Tailwind sticky contract, not computed position).
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
     expect(toolbar.className).toMatch(/(^|\s)sticky(\s|$)/)
@@ -792,7 +792,7 @@ describe('JobsPage â€” job listing & application contract', () => {
     expect(toolbar.className).toMatch(/pt-margin-mobile/)
     expect(toolbar.className).toMatch(/md:pt-margin-desktop/)
     expect(toolbar.className).toMatch(/pb-lg/)
-    // Inner card keeps rounded styling but must NOT stick on its own â€” only
+    // Inner card keeps rounded styling but must NOT stick on its own — only
     // the outer curtain wrapper sticks.
     const innerCard = toolbar.querySelector('[class*="surface-card"]')
     expect(innerCard).not.toBeNull()
@@ -813,7 +813,7 @@ describe('JobsPage â€” job listing & application contract', () => {
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
 
     // Removed: card title, subtitle, auto-update hint, skills field, and the
-    // old second button row (exactly one button â€” the reset icon â€” remains
+    // old second button row (exactly one button — the reset icon — remains
     // inside the sticky bar).
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
     expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
@@ -903,7 +903,7 @@ describe('JobsPage â€” job listing & application contract', () => {
     expect(await screen.findByTestId('filter-count-badge')).toHaveTextContent('1')
 
     // Ex-`skills` behavior: a keyword present ONLY in required_skills still
-    // matches (union) â€” the old split Skills field would have matched it.
+    // matches (union) — the old split Skills field would have matched it.
     await userEvent.clear(keyword)
     await userEvent.type(keyword, 'kubernetes')
     expect(await screen.findByText('Backend Engineer', {}, { timeout: 3000 })).toBeInTheDocument()
@@ -997,6 +997,7 @@ describe('JobsPage â€” job listing & application contract', () => {
       expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
     }, { timeout: 3000 })
     expect(screen.getByText('React Developer')).toBeInTheDocument()
+  })
 
   it('renders plain-language match factor progress bars in the Job Details modal and highlights JobCard fit chips', async () => {
     const detailedJob = {
@@ -1042,14 +1043,14 @@ describe('JobsPage â€” job listing & application contract', () => {
     const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
 
     expect(within(dialog).getByText('Skills Match')).toBeInTheDocument()
-    expect(within(dialog).getByText('82% Â· Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('82% · Strong')).toBeInTheDocument()
     expect(within(dialog).getByText('Matches React on your profile.')).toBeInTheDocument()
     expect(within(dialog).getByText('Location Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('100% Â· Exact')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% · Exact')).toBeInTheDocument()
     expect(within(dialog).getByText('Experience Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('90% Â· Strong')).toBeInTheDocument()
+    expect(within(dialog).getByText('90% · Strong')).toBeInTheDocument()
     expect(within(dialog).getByText('Academic Fit')).toBeInTheDocument()
-    expect(within(dialog).getByText('100% Â· Met')).toBeInTheDocument()
+    expect(within(dialog).getByText('100% · Met')).toBeInTheDocument()
     expect(within(dialog).getAllByRole('progressbar')).toHaveLength(4)
 
     // No raw ML debug keys or 0-1 decimals appear in the modal.
@@ -1097,8 +1098,7 @@ describe('JobsPage â€” job listing & application contract', () => {
       // Header switches to public student copy with Learning Paths only.
       expect(screen.getByRole('heading', { name: 'Browse Open Roles' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: /learning paths/i })).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /re-run ai/i })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /refresh now/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /refresh matches/i })).not.toBeInTheDocument()
 
       // Inline onboarding banner renders with Upload Resume button.
       const banner = screen.getByRole('region', { name: /resume upload prompt/i })
@@ -1241,7 +1241,7 @@ describe('JobsPage â€” job listing & application contract', () => {
       })
       expect(screen.queryByRole('region', { name: /resume upload prompt/i })).not.toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Recommended Match Roles' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /re-run ai/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /refresh matches/i })).toBeInTheDocument()
     })
 
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {

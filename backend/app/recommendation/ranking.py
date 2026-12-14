@@ -9,12 +9,14 @@ through to the aggregator (no recompute, no second corpus build).
 The scorers/ directory is untouched behind this uniform entry point:
 score_pair() -> rank_candidates().
 """
+
 import logging
-from typing import Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
 
 from sqlalchemy import func, null
 from sqlalchemy.orm import Session, joinedload
 
+from ..core.time import utcnow
 from ..db import Applicant, Job, JobApplication, JobRecommendation, active_job_criteria
 from ..resume import profile_view
 from .aggregator import (
@@ -24,7 +26,7 @@ from .aggregator import (
     compute_location_match,
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
-from .explainer import generate_explanation, generate_employer_match_analysis
+from .explainer import generate_employer_match_analysis, generate_explanation
 
 # Persistence-side helper: the interview-domain read used by the scoring stage.
 # The bounded explanation-retry write lives in .persistence too, but its owner is
@@ -32,13 +34,12 @@ from .explainer import generate_explanation, generate_employer_match_analysis
 # ranking does not re-export it.
 from .persistence import fetch_interview_score
 from .retrieval import get_tfidf_scorer, retrieve_candidate_jobs
-from .scoring import display_score
 from .scorers.document_scorer import DocumentScorer, build_job_document_payload
 from .scorers.personalization_scorer import PersonalizationScorer
 from .scorers.semantic_scorer import SemanticScorer, build_job_skills_payload
 from .scorers.temporal_scorer import TemporalScorer
 from .scorers.tfidf_scorer import TfidfScorer
-from ..core.time import utcnow
+from .scoring import display_score
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +60,10 @@ class RankingContext:
         self.personalization_scorer.preload_preferences(applicant_id)
         self.temporal_scorer = TemporalScorer()
         self.document_scorer = DocumentScorer(self.embedder)
-        self.application_counts: Optional[Dict[int, int]] = None
+        self.application_counts: dict[int, int] | None = None
 
 
-def fetch_application_counts(
-    db: Session, job_ids: Iterable[int]
-) -> Dict[int, int]:
+def fetch_application_counts(db: Session, job_ids: Iterable[int]) -> dict[int, int]:
     """Batch-fetch application counts for the given job IDs."""
     unique_ids = list(dict.fromkeys(jid for jid in job_ids if jid is not None))
     if not unique_ids:
@@ -182,11 +181,11 @@ def run_pipeline_for_applicant_job(
 
 def rank_candidates(
     applicant: Applicant,
-    candidates: List[Tuple[Job, float]],
+    candidates: list[tuple[Job, float]],
     db: Session,
-    ctx: Optional[RankingContext] = None,
+    ctx: RankingContext | None = None,
     interview_score=_UNSET,
-) -> List[Tuple[Job, dict, float]]:
+) -> list[tuple[Job, dict, float]]:
     """Run heavy scorers + aggregator over retrieved candidates only.
 
     Returns (job, breakdown, score_percent) tuples sorted by score descending.
@@ -198,9 +197,7 @@ def rank_candidates(
     if ctx is None:
         ctx = RankingContext(db, applicant.id)
     if getattr(ctx, "application_counts", None) is None:
-        ctx.application_counts = fetch_application_counts(
-            db, [job.id for job, _ in candidates]
-        )
+        ctx.application_counts = fetch_application_counts(db, [job.id for job, _ in candidates])
     if interview_score is _UNSET:
         interview_score = fetch_interview_score(db, applicant.id)
 
@@ -211,22 +208,21 @@ def rank_candidates(
             (build_job_skills_payload, build_job_document_payload),
         )
 
-    scored: List[Tuple[Job, dict, float]] = []
+    scored: list[tuple[Job, dict, float]] = []
     for job, tfidf_score in candidates:
         try:
             breakdown = score_pair(applicant, job, db, ctx, tfidf_score, interview_score)
             scored.append((job, breakdown, breakdown["final_score"] * 100))
         except Exception as e:
             logger.error(
-                f"Failed to calculate score for applicant_id={applicant.id}, "
-                f"job_id={job.id}: {e}",
+                f"Failed to calculate score for applicant_id={applicant.id}, job_id={job.id}: {e}",
                 exc_info=True,
             )
     scored.sort(key=lambda x: x[2], reverse=True)
     return scored
 
 
-def load_applicant_with_profile(db: Session, applicant_id: int) -> Optional[Applicant]:
+def load_applicant_with_profile(db: Session, applicant_id: int) -> Applicant | None:
     """Fetch applicant with parsed record eagerly loaded."""
     return (
         db.query(Applicant)
@@ -236,22 +232,17 @@ def load_applicant_with_profile(db: Session, applicant_id: int) -> Optional[Appl
     )
 
 
-def load_active_jobs(db: Session) -> List[Job]:
+def load_active_jobs(db: Session) -> list[Job]:
     """All publicly visible jobs (existing active_job_criteria, unchanged)."""
     now = utcnow()
-    return (
-        db.query(Job)
-        .options(joinedload(Job.meta))
-        .filter(*active_job_criteria(now))
-        .all()
-    )
+    return db.query(Job).options(joinedload(Job.meta)).filter(*active_job_criteria(now)).all()
 
 
 def compute_ranked_for_applicant(
     applicant_id: int,
     db: Session,
     interview_score=_UNSET,
-) -> Tuple[Optional[Applicant], List[Tuple[Job, dict, float]]]:
+) -> tuple[Applicant | None, list[tuple[Job, dict, float]]]:
     """Retrieval -> ranking for one applicant. No business rules, no writes.
 
     ``interview_score`` lets a caller that already read the interview domain
@@ -279,7 +270,7 @@ def compute_ranked_for_applicant(
 
 def ensure_applicant_job_recommendation(
     applicant_id: int, job_id: int, db: Session
-) -> Optional[JobRecommendation]:
+) -> JobRecommendation | None:
     """Ensure a JobRecommendation exists and contains employer match reasons and gaps."""
     rec = (
         db.query(JobRecommendation)
@@ -323,9 +314,7 @@ def ensure_applicant_job_recommendation(
 
     try:
         user_skills = profile_view.skills(applicant)
-        breakdown = score_pair(
-            applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id)
-        )
+        breakdown = score_pair(applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id))
 
         explanation, explanation_source = generate_explanation(applicant, job, breakdown, db=db)
         breakdown["explanation_source"] = explanation_source
@@ -336,7 +325,9 @@ def ensure_applicant_job_recommendation(
         employer_gaps = analysis.get("gaps")
         analysis_source = analysis.get("source", "offline_fallback")
 
-        is_fallback = explanation_source == "offline_fallback" or analysis_source == "offline_fallback"
+        is_fallback = (
+            explanation_source == "offline_fallback" or analysis_source == "offline_fallback"
+        )
         fallback_sources = []
         if explanation_source == "offline_fallback":
             fallback_sources.append("explainer")

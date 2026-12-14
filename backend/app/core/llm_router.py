@@ -1,10 +1,11 @@
 import asyncio
-from contextlib import aclosing, contextmanager
 import json
 import logging
 import time
 import uuid
-from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional, Tuple
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import aclosing, contextmanager
+from typing import Any
 
 import httpx
 import requests
@@ -16,7 +17,7 @@ except ImportError:  # groq is an optional dependency (STT only)
 
 from ..config import settings
 from . import llm_json
-from .llm_budget import LLMCallBudgetExceeded, consume_llm_call
+from .llm_budget import consume_llm_call
 from .rate_limiter import groq_limiter, opencode_limiter
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ def _consume_call_budget() -> None:
     used = consume_llm_call(limit)
     if used % 50 == 0:
         logger.info("LLMRouter: %s/%s daily LLM calls used.", used, limit)
+
 
 # Stable per-process session identifier for the OpenCode Go gateway, which
 # requires ``x-opencode-session`` on every request (used for routing/caching).
@@ -92,11 +94,11 @@ def _parse_sse_line(
     if not isinstance(chunk, dict):
         return None
     choices = chunk.get("choices") or []
-    finish_reason: Optional[str] = None
+    finish_reason: str | None = None
     if choices and isinstance(choices[0], dict):
         finish_reason = choices[0].get("finish_reason")
     usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else None
-    delta: Optional[str] = None
+    delta: str | None = None
     if choices:
         try:
             delta = choices[0]["delta"].get("content")
@@ -107,8 +109,8 @@ def _parse_sse_line(
 
 def _empty_content_guard(
     model: str,
-    finish_reason: Optional[str],
-    usage: Optional[Dict[str, Any]],
+    finish_reason: str | None,
+    usage: dict[str, Any] | None,
     max_tokens: int,
 ) -> None:
     """Fail loudly when a 200 response was truncated before any content.
@@ -134,41 +136,49 @@ def _empty_content_guard(
     raise RuntimeError(message)
 
 
-def _mock_completion(messages: List[Dict[str, str]]) -> str:
+def _mock_completion(messages: list[dict[str, str]]) -> str:
     """Generate a basic mock response for development/test mode."""
     prompt_text = "".join([m.get("content", "") for m in messages]).lower()
     if "question" in prompt_text and "mcq" in prompt_text:
-        return json.dumps({
-            "questions": [{
-                "question_type": "mcq",
-                "question_text": "What is the time complexity of binary search?",
-                "difficulty": "medium",
-                "category": "DSA",
-                "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-                "correct_answer": "O(log n)",
-                "skills_tested": ["Algorithms"],
-                "max_score": 10.0,
-            }]
-        })
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "question_type": "mcq",
+                        "question_text": "What is the time complexity of binary search?",
+                        "difficulty": "medium",
+                        "category": "DSA",
+                        "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
+                        "correct_answer": "O(log n)",
+                        "skills_tested": ["Algorithms"],
+                        "max_score": 10.0,
+                    }
+                ]
+            }
+        )
     if "evaluate" in prompt_text:
-        return json.dumps({
-            "score": 10.0,
-            "is_correct": True,
-            "strengths": ["Clear answer"],
-            "weaknesses": [],
-            "improvement_suggestions": "None",
-            "points_covered": ["Everything"],
-            "points_missed": [],
-        })
+        return json.dumps(
+            {
+                "score": 10.0,
+                "is_correct": True,
+                "strengths": ["Clear answer"],
+                "weaknesses": [],
+                "improvement_suggestions": "None",
+                "points_covered": ["Everything"],
+                "points_missed": [],
+            }
+        )
     if "gap" in prompt_text:
-        return json.dumps({
-            "skill_gaps": {"Python": "strong"},
-            "overall_assessment": "Good performance",
-            "priority_skills": ["Algorithms"],
-            "recommended_courses": [],
-            "recommended_projects": [],
-            "practice_problems": [],
-        })
+        return json.dumps(
+            {
+                "skill_gaps": {"Python": "strong"},
+                "overall_assessment": "Good performance",
+                "priority_skills": ["Algorithms"],
+                "recommended_courses": [],
+                "recommended_projects": [],
+                "practice_problems": [],
+            }
+        )
     return "Mock response from LLMRouter (Mock Mode active)."
 
 
@@ -178,6 +188,7 @@ def _mock_completion(messages: List[Dict[str, str]]) -> str:
 # single configured primary provider for that capability. No model names or
 # URLs live here.
 # ---------------------------------------------------------------------------
+
 
 class GroqAdapter:
     """STT-only transport for Groq Whisper. Chat was removed (Oct 2026 demock):
@@ -213,9 +224,7 @@ class OpenCodeAdapter:
     def _url(self) -> str:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
 
-    def _headers(
-        self, extra_headers: Optional[Dict[str, str]] = None
-    ) -> Dict[str, str]:
+    def _headers(self, extra_headers: dict[str, str] | None = None) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {settings.OPENCODE_API_KEY}",
             "Content-Type": "application/json",
@@ -231,14 +240,14 @@ class OpenCodeAdapter:
 
     def _body(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        body: Dict[str, Any] = {
+        response_format: dict[str, Any] | None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
@@ -263,14 +272,14 @@ class OpenCodeAdapter:
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
+        response_format: dict[str, Any] | None,
         timeout: int,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
@@ -279,7 +288,11 @@ class OpenCodeAdapter:
                 self._url(),
                 headers=self._headers(extra_headers),
                 json=self._body(
-                    messages, model, temperature, max_tokens, response_format,
+                    messages,
+                    model,
+                    temperature,
+                    max_tokens,
+                    response_format,
                     reasoning_effort,
                 ),
                 timeout=(5, timeout),
@@ -306,26 +319,33 @@ class OpenCodeAdapter:
 
     def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
         timeout: int,
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> Iterator[str]:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         body = self._body(
-            messages, model, temperature, max_tokens, response_format,
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
             reasoning_effort,
         )
         body["stream"] = True
         try:
             raw_response = requests.post(
-                self._url(), headers=self._headers(extra_headers), json=body,
-                timeout=(5, timeout), stream=True,
+                self._url(),
+                headers=self._headers(extra_headers),
+                json=body,
+                timeout=(5, timeout),
+                stream=True,
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
@@ -335,8 +355,8 @@ class OpenCodeAdapter:
             if r.status_code != 200:
                 raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
             saw_content = False
-            finish_reason: Optional[str] = None
-            usage: Optional[Dict[str, Any]] = None
+            finish_reason: str | None = None
+            usage: dict[str, Any] | None = None
             for line in r.iter_lines():
                 parsed = _parse_sse_line(line)
                 if parsed is _SSE_DONE:
@@ -365,19 +385,23 @@ class OpenCodeAdapter:
 
     async def astream(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
         timeout: int,
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         body = self._body(
-            messages, model, temperature, max_tokens, response_format,
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
             reasoning_effort,
         )
         body["stream"] = True
@@ -385,8 +409,8 @@ class OpenCodeAdapter:
             connect=5.0, read=float(timeout), write=float(timeout), pool=5.0
         )
         saw_content = False
-        finish_reason: Optional[str] = None
-        usage: Optional[Dict[str, Any]] = None
+        finish_reason: str | None = None
+        usage: dict[str, Any] | None = None
         try:
             async with httpx.AsyncClient(timeout=client_timeout) as client:
                 async with client.stream(
@@ -397,14 +421,10 @@ class OpenCodeAdapter:
                 ) as r:
                     if r.status_code in (400, 401, 403):
                         err_text = (await r.aread()).decode("utf-8", errors="replace")
-                        raise AdapterClientError(
-                            f"OpenCode API status {r.status_code}: {err_text}"
-                        )
+                        raise AdapterClientError(f"OpenCode API status {r.status_code}: {err_text}")
                     if r.status_code != 200:
                         err_text = (await r.aread()).decode("utf-8", errors="replace")
-                        raise RuntimeError(
-                            f"OpenCode API status {r.status_code}: {err_text}"
-                        )
+                        raise RuntimeError(f"OpenCode API status {r.status_code}: {err_text}")
                     async for line in r.aiter_lines():
                         parsed = _parse_sse_line(line)
                         if parsed is _SSE_DONE:
@@ -442,7 +462,7 @@ class LLMRouter:
     """
 
     def __init__(self) -> None:
-        self._adapters: Dict[str, Any] = {
+        self._adapters: dict[str, Any] = {
             "groq": GroqAdapter(),
             "opencode": OpenCodeAdapter(),
         }
@@ -457,7 +477,7 @@ class LLMRouter:
             raise ValueError(f"Unknown provider: {name}")
         return self._adapters[key]
 
-    def _slot(self, capability: str) -> Tuple[str, str]:
+    def _slot(self, capability: str) -> tuple[str, str]:
         if capability == "explanation":
             return (
                 settings.MODEL_EXPLAIN_PRIMARY_PROVIDER,
@@ -468,7 +488,7 @@ class LLMRouter:
             settings.MODEL_CHAT_PRIMARY_NAME,
         )
 
-    def _order_for_capability(self, capability: str) -> List[str]:
+    def _order_for_capability(self, capability: str) -> list[str]:
         cap = capability if capability in ("chat", "explanation") else "chat"
         primary, _ = self._slot(cap)
         name = (primary or "").lower()
@@ -487,10 +507,12 @@ class LLMRouter:
             return settings.OPENCODE_CHAT_MODEL
         raise ValueError(f"Unknown provider: {provider}")
 
-    def ordered_adapters(self, capability: str = "chat") -> List[Tuple[Any, str]]:
+    def ordered_adapters(self, capability: str = "chat") -> list[tuple[Any, str]]:
         """Adapter + resolved model for a capability (single provider)."""
         cap = capability if capability in ("chat", "explanation") else "chat"
-        return [(self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)]
+        return [
+            (self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)
+        ]
 
     def is_chat_available(self) -> bool:
         """True when the configured chat primary adapter has credentials."""
@@ -533,9 +555,7 @@ class LLMRouter:
     # Primary completion routing
     # -------------------------------------------------------------------------
 
-    def _resolve_order(
-        self, provider: Optional[str], capability: str
-    ) -> Tuple[List[str], str]:
+    def _resolve_order(self, provider: str | None, capability: str) -> tuple[list[str], str]:
         """Return (single adapter name to try, capability slot for model resolution)."""
         if provider is None:
             cap = capability if capability in ("chat", "explanation") else "chat"
@@ -581,7 +601,7 @@ class LLMRouter:
         await asyncio.to_thread(_consume_call_budget)
         return limiter
 
-    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> Tuple[Any, float]:
+    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> tuple[Any, float]:
         """The single shared outbound seam for chat, explanations and STT.
 
         ``operation`` performs exactly one adapter transport call. Returns the
@@ -602,17 +622,17 @@ class LLMRouter:
 
     def generate_chat_completion(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.1,
         max_tokens: int = 4096,
-        response_format: Optional[Dict[str, Any]] = None,
+        response_format: dict[str, Any] | None = None,
         timeout: int = 60,
         capability: str = "chat",
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
         """
         Generate chat completion via the single configured adapter.
 
@@ -642,7 +662,7 @@ class LLMRouter:
                 reasoning_effort=reasoning_effort,
             ),
         )
-        provenance: Dict[str, Any] = {
+        provenance: dict[str, Any] = {
             "provider": pname,
             "model": model,
             "fallback": False,
@@ -661,16 +681,16 @@ class LLMRouter:
 
     def generate_chat_completion_stream(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.5,
         max_tokens: int = 1024,
         timeout: int = 60,
         capability: str = "chat",
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ):
         """
         Stream chat completion via the single configured adapter.
@@ -714,16 +734,16 @@ class LLMRouter:
 
     async def agenerate_chat_completion_stream(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.5,
         max_tokens: int = 1024,
         timeout: int = 60,
         capability: str = "chat",
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         """Async stream chat completion via the single configured adapter.
 

@@ -5,9 +5,9 @@
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
-on every pull request targeting `master` and every push to `master`: the backend pytest suite on
-Python 3.11 and 3.12, both container builds with `/health` probes, and frontend lint/Vitest/build.
-Run them locally before pushing to catch regressions early.
+on every pull request targeting `master` and every push to `master`: back-end Ruff checks and the
+pytest suite on Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
+lint/Vitest/build. Run them locally before pushing to catch regressions early.
 
 ## Prerequisites
 
@@ -39,6 +39,8 @@ Run them locally before pushing to catch regressions early.
 ```powershell
 cd backend
 pip install -r requirements-dev.lock
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 ```
@@ -50,6 +52,8 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
   -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
   python:3.11-slim bash -euo pipefail -c "
     pip install --no-cache-dir -r requirements-dev.lock &&
+    ruff check . &&
+    ruff format --check . &&
     pytest tests/ -q --ignore=tests/test_api.py
   "
 

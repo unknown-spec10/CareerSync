@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'lucide-react'
 import api from '../../../shared/api/api'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
+import { getApiError } from '../../../shared/utils/apiError'
 
 const LIVE_BASE = '/api/live-interview'
 // Inline grading inside GET /debrief can take up to ~2 provider calls
@@ -46,6 +48,7 @@ export default function Evaluating({ sid, onReady }) {
   const [phase, setPhase] = useState('pending')
   const [sessionStatus, setSessionStatus] = useState(null)
   const [message, setMessage] = useState('')
+  const [pollError, setPollError] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
   const timerRef = useRef(null)
@@ -54,6 +57,7 @@ export default function Evaluating({ sid, onReady }) {
     setPhase('pending')
     setSessionStatus(null)
     setMessage('')
+    setPollError('')
   }, [sid])
 
   useEffect(() => {
@@ -88,6 +92,7 @@ export default function Evaluating({ sid, onReady }) {
           signal: undefined,
         })
         if (!alive) return
+        setPollError('')
         if (data.status === 'READY') {
           onReady(data)
           return
@@ -107,8 +112,13 @@ export default function Evaluating({ sid, onReady }) {
           return
         }
         scheduleNext(1500)
-      } catch {
-        if (alive) scheduleNext(2500)
+      } catch (err) {
+        if (alive) {
+          setPollError(
+            getApiError(err, 'Connection problem while checking the evaluation. Retrying...')
+          )
+          scheduleNext(2500)
+        }
       }
     }
     void poll()
@@ -234,12 +244,15 @@ export default function Evaluating({ sid, onReady }) {
 
   return (
     <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-      <div role="status" className="flex flex-col items-center gap-lg text-center max-w-sm">
-        <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
-        <p className="font-body text-body text-ink-muted text-pretty">
-          Evaluating session, code diffs, and AI collaboration...
-        </p>
-        <BackToLobbyLink />
+      <div className="flex flex-col items-center gap-lg max-w-md w-full">
+        <div role="status" className="flex flex-col items-center gap-lg text-center">
+          <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
+          <p className="font-body text-body text-ink-muted text-pretty">
+            Evaluating session, code diffs, and AI collaboration...
+          </p>
+          <BackToLobbyLink />
+        </div>
+        {pollError && <ErrorNotice className="w-full" message={pollError} />}
       </div>
     </main>
   )

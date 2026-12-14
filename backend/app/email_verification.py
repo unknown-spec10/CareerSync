@@ -1,14 +1,15 @@
 """
 Email verification utilities
 """
+
 import html as _html
-import smtplib
-import secrets
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
-from datetime import datetime, timedelta
-from typing import Optional
 import logging
+import secrets
+import smtplib
+from datetime import datetime, timedelta
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
 from .config import settings
 from .core.time import utcnow
 
@@ -20,10 +21,10 @@ def generate_verification_code(length: int = 6, digits_only: bool = True) -> str
     if digits_only:
         # Ensure first digit isn't zero for UX
         first = secrets.choice("123456789")
-        rest = ''.join(secrets.choice("0123456789") for _ in range(max(0, length - 1)))
+        rest = "".join(secrets.choice("0123456789") for _ in range(max(0, length - 1)))
         return first + rest
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # exclude ambiguous chars
-    return ''.join(secrets.choice(alphabet) for _ in range(length))
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def _smtp_send(msg, gmail_user: str, gmail_password: str) -> None:
@@ -33,7 +34,7 @@ def _smtp_send(msg, gmail_user: str, gmail_password: str) -> None:
     until timeout — while 587 is reachable. STARTTLS on 587 is also what Gmail
     recommends for new integrations, so it is the only path used here.
     """
-    with smtplib.SMTP('smtp.gmail.com', 587, timeout=20) as server:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
         server.ehlo()
         server.starttls()
         server.ehlo()
@@ -63,13 +64,13 @@ def _send(
             logger.error("Gmail credentials not configured in environment")
             return False
 
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = subject
-        msg['From'] = f"Career Guidance <{gmail_user}>"
-        msg['To'] = to_email
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = f"Career Guidance <{gmail_user}>"
+        msg["To"] = to_email
 
-        msg.attach(MIMEText(text, 'plain'))
-        msg.attach(MIMEText(html, 'html'))
+        msg.attach(MIMEText(text, "plain"))
+        msg.attach(MIMEText(html, "html"))
 
         _smtp_send(msg, gmail_user, gmail_password)
         return True
@@ -112,7 +113,7 @@ def send_verification_code_email(to_email: str, code: str, user_name: str) -> bo
     """
 
     if not _send(
-        'Your Career Guidance Verification Code',
+        "Your Career Guidance Verification Code",
         html,
         to_email=to_email,
         text=text,
@@ -125,7 +126,7 @@ def send_verification_code_email(to_email: str, code: str, user_name: str) -> bo
 
 
 def send_password_reset_code_email(
-    to_email: str, code: str, user_name: str, ttl_minutes: Optional[int] = None
+    to_email: str, code: str, user_name: str, ttl_minutes: int | None = None
 ) -> bool:
     """Send a password reset CODE email via Gmail SMTP.
 
@@ -171,7 +172,7 @@ def send_password_reset_code_email(
     """
 
     if not _send(
-        'Your Career Guidance Password Reset Code',
+        "Your Career Guidance Password Reset Code",
         html,
         to_email=to_email,
         text=text,

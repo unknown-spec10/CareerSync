@@ -6,44 +6,55 @@ creates the FastAPI application, wires middleware/CORS, runs startup/shutdown
 events and registers routers. Shared helpers are re-exported from
 :mod:`app.routers.deps` for backward compatibility.
 """
+
+import logging
+import os
+import time
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-import logging
-import os
-import time
-import uuid
 
-from .api_deps import get_db
+from .api_deps import get_db as get_db
+from .auth import (
+    get_current_user as get_current_user,
+)
+from .auth import (
+    get_current_user_optional as get_current_user_optional,
+)
 from .config import settings
 from .core.logging_config import (
     configure_logging,
     request_id_ctx,
     user_id_ctx,
 )
-from .auth import (
-    get_current_user, get_current_user_optional,
+from .learning.router import interview_learning_router
+from .learning.router import router as learning_path_router
+from .live_interview.router import router as live_interview_router
+from .routers.admin import router as admin_router
+from .routers.applications import router as applications_router
+from .routers.auth import router as auth_router
+from .routers.credits import router as credits_router
+from .routers.deps import (
+    _clear_code_attempts as _clear_code_attempts,
 )
 from .routers.deps import (
-    _mask,
-    validate_env,
-    _record_failed_code_attempt,
-    _clear_code_attempts,
+    _mask as _mask,
 )
-from .live_interview.router import router as live_interview_router
-from .learning.router import interview_learning_router, router as learning_path_router
-from .routers.auth import router as auth_router
-from .routers.profile import router as profile_router
-from .routers.resume import router as resume_router
+from .routers.deps import (
+    _record_failed_code_attempt as _record_failed_code_attempt,
+)
+from .routers.deps import (
+    validate_env,
+)
 from .routers.jobs import router as jobs_router
-from .routers.applications import router as applications_router
-from .routers.recommendations import router as recommendations_router
-from .routers.credits import router as credits_router
-from .routers.misc import router as misc_router
 from .routers.media import router as media_router
-from .routers.admin import router as admin_router
+from .routers.misc import router as misc_router
+from .routers.profile import router as profile_router
+from .routers.recommendations import router as recommendations_router
+from .routers.resume import router as resume_router
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -77,6 +88,7 @@ async def lifespan(_app: FastAPI):
         # Admin seeding from env (idempotent; no-op unless both set; never logs values).
         try:
             from .admin_seed import seed_admin_from_env
+
             seed_admin_from_env()
         except Exception as e:
             logger.warning(f"Admin seeding skipped: {e}")
@@ -86,6 +98,7 @@ async def lifespan(_app: FastAPI):
         # so this is a consistency measure, not a correctness dependency).
         try:
             from .background_tasks import cleanup_expired_jobs_async
+
             expired_count = cleanup_expired_jobs_async()
             if expired_count:
                 logger.info(f"✓ Startup job-expiry sweep marked {expired_count} job(s) as expired")
@@ -102,6 +115,7 @@ async def lifespan(_app: FastAPI):
                 normalize_learning_path_bookkeeping,
                 purge_expired_learning_paths_async,
             )
+
             normalized_count = normalize_learning_path_bookkeeping()
             if normalized_count:
                 logger.info(
@@ -118,6 +132,7 @@ async def lifespan(_app: FastAPI):
         # current day is the only one the limiter reads.
         try:
             from .core.llm_budget import prune_llm_budget
+
             pruned_budget_rows = prune_llm_budget()
             if pruned_budget_rows:
                 logger.info(
@@ -207,9 +222,7 @@ async def add_cache_control_header(request: Request, call_next):
             # /api/media/ serves images: it sets its own Cache-Control, and blanket
             # no-store would force a refetch of every avatar on every render.
             if not path.startswith("/api/media/") and (
-                path.startswith("/api/")
-                or path.startswith("/parse/")
-                or path.startswith("/upload")
+                path.startswith("/api/") or path.startswith("/parse/") or path.startswith("/upload")
             ):
                 response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
                 response.headers["Pragma"] = "no-cache"
@@ -217,6 +230,7 @@ async def add_cache_control_header(request: Request, call_next):
         request_id_ctx.reset(request_token)
         user_id_ctx.reset(user_token)
     return response
+
 
 # Live (Cadence-engine) interview: /api/live-interview/* plus the legacy
 # /api/interview/{ai-guru,transcribe} aliases. The written-flow router was
@@ -239,17 +253,14 @@ app.include_router(admin_router)
 
 @app.get("/")
 def root_endpoint():
-    return {
-        "status": "online",
-        "message": "Welcome to the Career Guidance AI API",
-        "docs": "/docs"
-    }
+    return {"status": "online", "message": "Welcome to the Career Guidance AI API", "docs": "/docs"}
 
 
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
+
 
 # ---------------------------------------------------------------------------
 # Deep health probe
@@ -364,6 +375,7 @@ def _probe_schema() -> tuple[bool, str]:
 @app.get("/api/health/deep")
 def health_deep():
     import time
+
     from fastapi.responses import JSONResponse
 
     now = time.monotonic()
@@ -393,6 +405,7 @@ def health_deep():
 # ============================================================
 if __name__ == "__main__":
     import uvicorn
+
     # Cloud Run: bind to 0.0.0.0, read PORT from env; no reload for production
     port = int(os.getenv("PORT", 8000))
     uvicorn.run(

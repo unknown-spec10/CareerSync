@@ -246,8 +246,6 @@ export default function ResetPasswordPage() {
                   hint="Must be at least 8 characters"
                   error={fieldErrors.newPassword}
                   className="pl-10"
-                  showLabel="Show new password"
-                  hideLabel="Hide new password"
                 />
 
                 {/* Confirm Password Input */}

@@ -6,10 +6,11 @@ cache reuse, dim-mismatch cosine guard, precompute wiring, end-to-end
 ranking without the TF-IDF fallback flag, and the applicant cache's variant
 key (``applicant_embeddings.embedding_model``).
 """
+
 import datetime
 import hashlib
-import sys
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -23,8 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.config import settings  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
-from app.db import Applicant, Base, JobEmbedding  # noqa: E402
-from app.db import ApplicantEmbedding, LLMParsedRecord  # noqa: E402
+from app.db import Applicant, ApplicantEmbedding, Base, LLMParsedRecord  # noqa: E402  # noqa: E402
 from app.recommendation.embedder import (  # noqa: E402
     EMBEDDING_DIM,
     Embedder,
@@ -106,9 +106,7 @@ def test_legacy_1536_dim_cache_treated_as_miss():
     q.first.side_effect = [legacy_row, None]
 
     embedder = Embedder(mock_db)
-    vector = embedder.get_applicant_embedding(
-        applicant=applicant, text=text, suffix="_skills"
-    )
+    vector = embedder.get_applicant_embedding(applicant=applicant, text=text, suffix="_skills")
     assert len(vector) == 384
     persisted = mock_db.add.call_args[0][0]
     assert isinstance(persisted, ApplicantEmbedding)
@@ -244,9 +242,10 @@ def test_ranking_uses_local_model_without_fallback():
     ctx.temporal_scorer = TemporalScorer()
     ctx.document_scorer = DocumentScorer(ctx.embedder)
 
-    with patch.object(
-        PersonalizationScorer, "get_multiplier", return_value=1.0
-    ), patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0):
+    with (
+        patch.object(PersonalizationScorer, "get_multiplier", return_value=1.0),
+        patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0),
+    ):
         breakdown = score_pair(applicant, FakeJob(), mock_db, ctx, 0.8, None)
 
     assert breakdown["embedding_fallback"] is False
@@ -638,7 +637,11 @@ def test_rank_candidates_batch_preload_query_and_commit_counts(ranking_sqlite):
 
     db = ranking_sqlite.session
     job_specs = [
-        (f"Backend Engineer {i}", f"Build Python APIs service #{i}", ("Python", "Django", f"Skill{i}"))
+        (
+            f"Backend Engineer {i}",
+            f"Build Python APIs service #{i}",
+            ("Python", "Django", f"Skill{i}"),
+        )
         for i in range(10)
     ]
     applicant, jobs = _seed_ranking_db(db, job_specs)
@@ -658,9 +661,11 @@ def test_rank_candidates_batch_preload_query_and_commit_counts(ranking_sqlite):
         commit_count += 1
         return real_commit()
 
-    with patch.object(db, "commit", side_effect=_counting_commit), patch.object(
-        encoder, "encode_batch", wraps=encoder.encode_batch
-    ) as batch_spy, patch.object(encoder, "encode", wraps=encoder.encode) as single_spy:
+    with (
+        patch.object(db, "commit", side_effect=_counting_commit),
+        patch.object(encoder, "encode_batch", wraps=encoder.encode_batch) as batch_spy,
+        patch.object(encoder, "encode", wraps=encoder.encode) as single_spy,
+    ):
         cold_ranked = rank_candidates(applicant, candidates, db, interview_score=None)
 
     job_cache_selects = [
@@ -681,12 +686,12 @@ def test_rank_candidates_batch_preload_query_and_commit_counts(ranking_sqlite):
     commit_count = 0
     warm_ctx = RankingContext(db, applicant.id)
 
-    with patch.object(db, "commit", side_effect=_counting_commit), patch.object(
-        encoder, "encode_batch", wraps=encoder.encode_batch
-    ) as batch_spy, patch.object(encoder, "encode", wraps=encoder.encode) as single_spy:
-        warm_ranked = rank_candidates(
-            applicant, candidates, db, ctx=warm_ctx, interview_score=None
-        )
+    with (
+        patch.object(db, "commit", side_effect=_counting_commit),
+        patch.object(encoder, "encode_batch", wraps=encoder.encode_batch) as batch_spy,
+        patch.object(encoder, "encode", wraps=encoder.encode) as single_spy,
+    ):
+        warm_ranked = rank_candidates(applicant, candidates, db, ctx=warm_ctx, interview_score=None)
 
     warm_selects = [
         s
@@ -710,10 +715,26 @@ def test_rank_candidates_score_parity_with_unbatched_scoring(ranking_sqlite):
 
     db = ranking_sqlite.session
     job_specs = [
-        ("Python Backend Developer", "Build REST APIs with Python Django PostgreSQL", ("Python", "Django", "PostgreSQL")),
-        ("Frontend React Engineer", "Build React SPA interfaces with TypeScript", ("React", "TypeScript")),
-        ("Data Platform Engineer", "Design SQL ETL pipelines and Python services", ("Python", "SQL", "PostgreSQL")),
-        ("DevOps Engineer", "Manage Kubernetes clusters and CI pipelines", ("Docker", "Kubernetes")),
+        (
+            "Python Backend Developer",
+            "Build REST APIs with Python Django PostgreSQL",
+            ("Python", "Django", "PostgreSQL"),
+        ),
+        (
+            "Frontend React Engineer",
+            "Build React SPA interfaces with TypeScript",
+            ("React", "TypeScript"),
+        ),
+        (
+            "Data Platform Engineer",
+            "Design SQL ETL pipelines and Python services",
+            ("Python", "SQL", "PostgreSQL"),
+        ),
+        (
+            "DevOps Engineer",
+            "Manage Kubernetes clusters and CI pipelines",
+            ("Docker", "Kubernetes"),
+        ),
     ]
     applicant, jobs = _seed_ranking_db(db, job_specs)
     candidates = [(job, 0.4 + 0.1 * idx) for idx, job in enumerate(jobs)]
@@ -738,9 +759,7 @@ def test_rank_candidates_score_parity_with_unbatched_scoring(ranking_sqlite):
         assert b_break["semantic_skill_score"] == pytest.approx(
             u_break["semantic_skill_score"], abs=1e-4
         )
-        assert b_break["doc_similarity"] == pytest.approx(
-            u_break["doc_similarity"], abs=1e-4
-        )
+        assert b_break["doc_similarity"] == pytest.approx(u_break["doc_similarity"], abs=1e-4)
         assert b_break["final_score"] == pytest.approx(u_break["final_score"], abs=1e-4)
         assert b_pct == pytest.approx(u_pct, abs=1e-2)
 
@@ -824,9 +843,10 @@ def test_preload_job_embeddings_commit_failure_rolls_back_and_keeps_cache(rankin
 
     ctx = RankingContext(db, applicant.id)
 
-    with patch.object(db, "commit", side_effect=RuntimeError("disk full")), patch.object(
-        db, "rollback", wraps=db.rollback
-    ) as rollback_spy:
+    with (
+        patch.object(db, "commit", side_effect=RuntimeError("disk full")),
+        patch.object(db, "rollback", wraps=db.rollback) as rollback_spy,
+    ):
         ctx.embedder.preload_job_embeddings(
             jobs, (build_job_skills_payload, build_job_document_payload)
         )
@@ -836,9 +856,7 @@ def test_preload_job_embeddings_commit_failure_rolls_back_and_keeps_cache(rankin
 
     # Subsequent rank_candidates reuses _job_cache with zero job_embeddings_cache SELECTs.
     ranking_sqlite.statements.clear()
-    ranked = rank_candidates(
-        applicant, [(j, 0.5) for j in jobs], db, ctx=ctx, interview_score=None
-    )
+    ranked = rank_candidates(applicant, [(j, 0.5) for j in jobs], db, ctx=ctx, interview_score=None)
     job_cache_selects = [
         s
         for s in ranking_sqlite.statements
@@ -860,13 +878,13 @@ def test_rank_candidates_preload_model_failure_falls_back_per_job(ranking_sqlite
     applicant, jobs = _seed_ranking_db(db, job_specs)
     candidates = [(job, 0.5) for job in jobs]
 
-    with patch.object(
-        Embedder, "embed_batch", side_effect=GeminiEmbeddingUnavailable("onnx failure")
-    ), patch.object(
-        Embedder, "embed", side_effect=GeminiEmbeddingUnavailable("onnx failure")
+    with (
+        patch.object(
+            Embedder, "embed_batch", side_effect=GeminiEmbeddingUnavailable("onnx failure")
+        ),
+        patch.object(Embedder, "embed", side_effect=GeminiEmbeddingUnavailable("onnx failure")),
     ):
         ranked = rank_candidates(applicant, candidates, db, interview_score=None)
 
     assert len(ranked) == 2
     assert all(breakdown["embedding_fallback"] is True for _, breakdown, _ in ranked)
-

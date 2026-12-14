@@ -5,6 +5,7 @@ worded: a role's stack is part of the cacheable static block and actively
 frames the probing directives, discussion mode swaps code material for the
 scratchpad, and the debrief schema names the mode's rubric keys.
 """
+
 from __future__ import annotations
 
 import sys
@@ -111,9 +112,9 @@ def test_interviewer_messages_keep_the_static_prefix_order():
 
 
 def test_discussion_notepad_summary_shows_scratchpad_not_code():
-    notepad = Notepad.model_validate({
-        "code_state": {"language": "notes", "current_code": "requirements: idempotent retries"}
-    })
+    notepad = Notepad.model_validate(
+        {"code_state": {"language": "notes", "current_code": "requirements: idempotent retries"}}
+    )
     summary = notepad_summary(notepad, 1200, mode="discussion")
     assert "CANDIDATE SCRATCHPAD NOTES" in summary
     assert "requirements: idempotent retries" in summary
@@ -148,9 +149,9 @@ def test_debrief_schema_names_the_mode_rubric(mode, required, forbidden):
 
 
 def test_discussion_debrief_reads_notes_instead_of_code():
-    notepad = Notepad.model_validate({
-        "code_state": {"language": "notes", "current_code": "queue: retries with backoff"}
-    })
+    notepad = Notepad.model_validate(
+        {"code_state": {"language": "notes", "current_code": "queue: retries with backoff"}}
+    )
     prompt = debrief_messages(
         _problem("discussion"), [], notepad, execution_enabled=False, mode="discussion"
     )[-1]["content"]

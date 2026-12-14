@@ -1,9 +1,26 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends, Body, Query, Request
-from fastapi.responses import RedirectResponse, FileResponse
+
+import datetime as dt
+import logging
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
+
 from ..api_deps import get_db
+from ..auth import (
+    decode_access_token,
+    get_current_user,
+    get_current_user_allow_preview,
+    require_role,
+)
+from ..config import PARSE_STATUS_ACCEPTED, settings
+from ..core.credit_service import CreditService
+from ..core.time import utcnow
 from ..db import (
     Applicant,
     AuditLog,
@@ -16,38 +33,24 @@ from ..db import (
 )
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
-from typing import Any, Dict, List, Optional
-from uuid import uuid4
-from ..config import PARSE_STATUS_ACCEPTED, settings
-from ..auth import (
-    get_current_user,
-    get_current_user_allow_preview,
-    require_role,
-    decode_access_token,
-)
-from ..core.credit_service import CreditService
-from ..core.time import utcnow
 from ..schemas import StudentProfileResponse, StudentProfileUpdateRequest
 from .auth.session import clean_profile_text
 from .deps import authorize_applicant_access
-from pathlib import Path
-import logging
-import datetime as dt
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-def _split_location(location: str) -> tuple[str, Optional[str]]:
+def _split_location(location: str) -> tuple[str, str | None]:
     parts = [part.strip() for part in location.split(",")]
     city = parts[0] if parts else ""
     state = parts[1] if len(parts) > 1 and parts[1] else None
     return city, state
 
 
-def _clean_nested_dict(entry: Dict[str, Any], max_length: int = 2000) -> Dict[str, Any]:
-    cleaned: Dict[str, Any] = {}
+def _clean_nested_dict(entry: dict[str, Any], max_length: int = 2000) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
     for key, value in entry.items():
         if isinstance(value, str):
             cleaned[key] = clean_profile_text(value, max_length=max_length)
@@ -63,13 +66,13 @@ def _clean_nested_dict(entry: Dict[str, Any], max_length: int = 2000) -> Dict[st
 
 def _build_student_profile_response(
     applicant: Applicant,
-    parsed: Optional[LLMParsedRecord],
+    parsed: LLMParsedRecord | None,
     current_user: User,
     db: Session,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     upload = (
         db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == 'resume')
+        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
         .first()
     )
     resume_filename = upload.file_name if upload else None
@@ -92,25 +95,26 @@ def _build_student_profile_response(
 
     normalized = parsed.normalized or {}
 
-    def get_list(key: str) -> List[Any]:
+    def get_list(key: str) -> list[Any]:
         val = normalized.get(key)
         return val if isinstance(val, list) else []
 
     skills = profile_view.skill_entries(parsed)
     parsed_personal = profile_view.personal(parsed)
 
-    auth_name = (getattr(current_user, 'name', None) or '').strip()
-    auth_phone = (getattr(current_user, 'phone', None) or '').strip()
-    auth_location = ''
-    if getattr(applicant, 'location_city', None):
-        auth_location = str(getattr(applicant, 'location_city')).strip()
-    if getattr(applicant, 'location_state', None):
-        state = str(getattr(applicant, 'location_state')).strip()
+    auth_name = (getattr(current_user, "name", None) or "").strip()
+    auth_phone = (getattr(current_user, "phone", None) or "").strip()
+    auth_location = ""
+    if getattr(applicant, "location_city", None):
+        auth_location = str(getattr(applicant, "location_city")).strip()
+    if getattr(applicant, "location_state", None):
+        state = str(getattr(applicant, "location_state")).strip()
         auth_location = f"{auth_location}, {state}" if auth_location else state
 
     personal_info = {
         "name": auth_name or (parsed_personal.get("name") or ""),
-        "email": (getattr(current_user, 'email', None) or '').strip() or (parsed_personal.get("email") or ""),
+        "email": (getattr(current_user, "email", None) or "").strip()
+        or (parsed_personal.get("email") or ""),
         "phone": auth_phone or (parsed_personal.get("phone") or ""),
         "location": auth_location or (parsed_personal.get("location") or ""),
     }
@@ -149,17 +153,16 @@ def _build_student_profile_response(
         "personal_info": personal_info,
         "resume_filename": resume_filename,
         "profile_picture_url": profile_pic,
-        "llm_provenance": parsed.llm_provenance if isinstance(parsed.llm_provenance, dict) else None,
+        "llm_provenance": parsed.llm_provenance
+        if isinstance(parsed.llm_provenance, dict)
+        else None,
         "parse_status": parsed.parse_status,
         "needs_review": bool(parsed.needs_review),
     }
 
 
 @router.get("/api/student/profile")
-def get_student_profile(
-    current_user = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
+def get_student_profile(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     """Get student resume profile with parsed data.
 
     Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
@@ -191,7 +194,7 @@ def get_student_profile(
 
 
 @router.patch("/api/student/profile", response_model=StudentProfileResponse)
-async def update_student_profile(
+def update_student_profile(
     payload: StudentProfileUpdateRequest,
     current_user: User = Depends(require_role("student")),
     db: Session = Depends(get_db),
@@ -234,8 +237,8 @@ async def update_student_profile(
         )
         db.add(parsed)
 
-    normalized: Dict[str, Any] = dict(parsed.normalized or {})
-    edited_fields: List[str] = []
+    normalized: dict[str, Any] = dict(parsed.normalized or {})
+    edited_fields: list[str] = []
 
     if payload.personal is not None:
         edited_fields.append("personal")
@@ -264,7 +267,7 @@ async def update_student_profile(
 
     if payload.skills is not None:
         edited_fields.append("skills")
-        cleaned_skills: List[str] = []
+        cleaned_skills: list[str] = []
         seen_skills = set()
         for entry in payload.skills:
             raw_name = entry.get("name", "") if isinstance(entry, dict) else entry
@@ -276,7 +279,7 @@ async def update_student_profile(
 
     if payload.education is not None:
         edited_fields.append("education")
-        cleaned_education: List[Dict[str, Any]] = []
+        cleaned_education: list[dict[str, Any]] = []
         for item in payload.education:
             entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=1000)
             if not entry_dict.get("institution"):
@@ -289,7 +292,7 @@ async def update_student_profile(
 
     if payload.experience is not None:
         edited_fields.append("experience")
-        cleaned_experience: List[Dict[str, Any]] = []
+        cleaned_experience: list[dict[str, Any]] = []
         for item in payload.experience:
             entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=2000)
             if not entry_dict.get("title") or not entry_dict.get("company"):
@@ -302,11 +305,13 @@ async def update_student_profile(
 
     if payload.projects is not None:
         edited_fields.append("projects")
-        normalized["projects"] = [_clean_nested_dict(item, max_length=2000) for item in payload.projects]
+        normalized["projects"] = [
+            _clean_nested_dict(item, max_length=2000) for item in payload.projects
+        ]
 
     if payload.certifications is not None:
         edited_fields.append("certifications")
-        cleaned_certs: List[Any] = []
+        cleaned_certs: list[Any] = []
         for item in payload.certifications:
             if isinstance(item, dict):
                 cleaned_certs.append(_clean_nested_dict(item, max_length=500))
@@ -321,10 +326,13 @@ async def update_student_profile(
         normalized["summary"] = clean_profile_text(payload.summary, max_length=3000)
 
     now = utcnow()
-    existing_provenance = dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
+    existing_provenance = (
+        dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
+    )
     existing_provenance.update(
         {
-            "source": existing_provenance.get("source") or ("manual" if created_parsed else "resume"),
+            "source": existing_provenance.get("source")
+            or ("manual" if created_parsed else "resume"),
             "manual_edit": True,
             "manual_edited_at": now.isoformat(),
             "edited_fields": sorted(edited_fields),
@@ -362,24 +370,28 @@ async def update_student_profile(
 
 @router.get("/api/student/resume/scorecard")
 def get_student_resume_scorecard(
-    job_id: Optional[int] = None,
-    current_user = Depends(require_role("student")),
-    db: Session = Depends(get_db)
+    job_id: int | None = None,
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
 ):
     """Calculate and return the student's ATS Resume Score Card"""
     from ..resume.ats_scorer import score_resume
-    
+
     # Fetch current student's applicant record
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
-        raise HTTPException(status_code=404, detail="Applicant profile not found. Please upload a resume first.")
+        raise HTTPException(
+            status_code=404, detail="Applicant profile not found. Please upload a resume first."
+        )
 
     parsed = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
     if not parsed:
-        raise HTTPException(status_code=404, detail="No parsed resume data found. Please parse your resume first.")
+        raise HTTPException(
+            status_code=404, detail="No parsed resume data found. Please parse your resume first."
+        )
 
     normalized = parsed.normalized or {}
-    
+
     job_skills = None
     target_job_title = "General Market Demand"
     if job_id:
@@ -387,9 +399,7 @@ def get_student_resume_scorecard(
         # sanctioned visibility predicate (approved **and** unexpired) rather
         # than a bare id lookup: a pending or expired job answers 404 exactly
         # like the job detail and apply routes do.
-        job = db.query(Job).filter(
-            Job.id == job_id, *active_job_criteria(utcnow())
-        ).first()
+        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found or not available")
         job_skills = job.required_skills or []
@@ -398,13 +408,13 @@ def get_student_resume_scorecard(
     result = score_resume(parsed_data=normalized, job_skills=job_skills, db=db)
     result["target_job_title"] = target_job_title
     result["job_id"] = job_id
-    
+
     return result
 
 
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
 
@@ -414,6 +424,7 @@ def mint_resume_preview_token(
     JWTs are NOT accepted in the URL.
     """
     from ..auth import create_access_token as _create_token
+
     preview_token = _create_token(
         data={"sub": str(current_user.id), "purpose": "resume_preview"},
         expires_delta=dt.timedelta(minutes=5),
@@ -424,10 +435,10 @@ def mint_resume_preview_token(
 @router.get("/api/student/resume/preview")
 def preview_resume(
     request: Request,
-    token: Optional[str] = Query(None),
+    token: str | None = Query(None),
     download: bool = Query(False),
-    current_user = Depends(get_current_user_allow_preview),
-    db: Session = Depends(get_db)
+    current_user=Depends(get_current_user_allow_preview),
+    db: Session = Depends(get_db),
 ):
     """Get a preview of the student's uploaded resume (GCS redirect or local file response)
 
@@ -448,20 +459,24 @@ def preview_resume(
     if not user and token:
         try:
             from ..auth import _token_is_revoked
+
             payload = decode_access_token(token)
             if payload.get("purpose") != "resume_preview":
                 raise HTTPException(
                     status_code=401,
                     detail="Session tokens are not accepted in the URL. "
-                           "Use the Authorization header, or mint a preview token "
-                           "via POST /api/student/resume/preview-token.",
+                    "Use the Authorization header, or mint a preview token "
+                    "via POST /api/student/resume/preview-token.",
                 )
             user_id_raw = payload.get("sub")
             if user_id_raw:
                 user_id = int(user_id_raw)
                 candidate = db.query(User).filter(User.id == user_id).first()
-                if candidate is not None and getattr(candidate, "is_active", True) \
-                        and not _token_is_revoked(payload, candidate):
+                if (
+                    candidate is not None
+                    and getattr(candidate, "is_active", True)
+                    and not _token_is_revoked(payload, candidate)
+                ):
                     user = candidate
         except HTTPException:
             raise
@@ -471,29 +486,31 @@ def preview_resume(
             # through to the 401 below. The path comes from the injected
             # Request — the old bare `request` name raised NameError here and
             # turned a bad token into a 500.
-            logger.debug(
-                "Preview token rejected on %s: %s", request.url.path, exc
-            )
-            
+            logger.debug("Preview token rejected on %s: %s", request.url.path, exc)
+
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
-        
+
     applicant = latest_applicant_for_user(db, user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
-        
-    upload = db.query(Upload).filter(Upload.applicant_id == applicant.id, Upload.file_type == 'resume').first()
+
+    upload = (
+        db.query(Upload)
+        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+        .first()
+    )
     if not upload:
         raise HTTPException(status_code=404, detail="No resume uploaded yet")
-        
+
     # Check if the storage path is a local file path (from legacy database entries)
     is_local_path = (
-        upload.storage_path.startswith("/") or 
-        "data/raw_files" in upload.storage_path or 
-        "data\\raw_files" in upload.storage_path or
-        ":" in upload.storage_path
+        upload.storage_path.startswith("/")
+        or "data/raw_files" in upload.storage_path
+        or "data\\raw_files" in upload.storage_path
+        or ":" in upload.storage_path
     )
-    
+
     if settings.STORAGE_BACKEND == "gcs" and not is_local_path:
         storage_client = get_storage_client()
         signed_url = storage_client.get_file_url(upload.storage_path, expires_in=900)
@@ -504,7 +521,7 @@ def preview_resume(
         if not local_path.exists():
             # Fallback to check if it's relative to base path
             local_path = Path(settings.FILE_STORAGE_PATH) / upload.storage_path
-            
+
         if not local_path.exists():
             if settings.STORAGE_BACKEND == "gcs":
                 try:
@@ -514,11 +531,9 @@ def preview_resume(
                 except Exception as exc:
                     # The object may be missing in GCS; the local path already missed, so this
                     # is the last lookup. Log the reason rather than reporting a bare 404.
-                    logger.warning(
-                        "GCS signed URL failed for upload %s: %s", upload.id, exc
-                    )
+                    logger.warning("GCS signed URL failed for upload %s: %s", upload.id, exc)
             raise HTTPException(status_code=404, detail="Resume file not found on server")
-            
+
         # Determine media type/content type (PDF, docx, etc.)
         suffix = local_path.suffix.lower()
         media_type = "application/pdf"
@@ -530,63 +545,77 @@ def preview_resume(
             media_type = f"image/{suffix[1:]}"
         elif suffix == ".txt":
             media_type = "text/plain"
-            
+
         disposition = "attachment" if download else "inline"
         filename = Path(upload.storage_path).name or "resume"
         header = f'{disposition}; filename="{filename}"' if download else disposition
-        return FileResponse(path=str(local_path), media_type=media_type, headers={"Content-Disposition": header})
+        return FileResponse(
+            path=str(local_path), media_type=media_type, headers={"Content-Disposition": header}
+        )
 
 
 # ============================================================
 # STUDENT PROFILE ENDPOINT
 # ============================================================
 
+
 @router.get("/api/student/applicant")
-def get_current_student_applicant(current_user = Depends(require_role("student")), db: Session = Depends(get_db)):
+def get_current_student_applicant(
+    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
+):
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
     # recommendations use the most recent parsed resume/profile data.
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
-        raise HTTPException(status_code=404, detail="Applicant profile not found. Please upload your resume.")
+        raise HTTPException(
+            status_code=404, detail="Applicant profile not found. Please upload your resume."
+        )
     return {
-        "id": getattr(applicant, 'id'),
-        "applicant_id": getattr(applicant, 'applicant_id'),
-        "display_name": getattr(applicant, 'display_name'),
-        "location_city": getattr(applicant, 'location_city'),
-        "location_state": getattr(applicant, 'location_state'),
-        "country": getattr(applicant, 'country'),
-        "created_at": (getattr(applicant, 'created_at').isoformat() if getattr(applicant, 'created_at', None) is not None else None)
+        "id": getattr(applicant, "id"),
+        "applicant_id": getattr(applicant, "applicant_id"),
+        "display_name": getattr(applicant, "display_name"),
+        "location_city": getattr(applicant, "location_city"),
+        "location_state": getattr(applicant, "location_state"),
+        "country": getattr(applicant, "country"),
+        "created_at": (
+            getattr(applicant, "created_at").isoformat()
+            if getattr(applicant, "created_at", None) is not None
+            else None
+        ),
     }
 
 
 @router.get("/api/student/applications/jobs")
 def get_student_job_applications(
-    current_user = Depends(require_role("student")),
-    db: Session = Depends(get_db)
+    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
 ):
     """Get all job applications by current student"""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return {"applications": [], "total": 0}
-    
-    applications = db.query(JobApplication, Job, Employer).join(
-        Job, JobApplication.job_id == Job.id
-    ).join(
-        Employer, Job.employer_id == Employer.id
-    ).filter(JobApplication.applicant_id == applicant.id).all()
-    
+
+    applications = (
+        db.query(JobApplication, Job, Employer)
+        .join(Job, JobApplication.job_id == Job.id)
+        .join(Employer, Job.employer_id == Employer.id)
+        .filter(JobApplication.applicant_id == applicant.id)
+        .all()
+    )
+
     result = []
     for app, job, employer in applications:
-        result.append({
-            "application_id": app.id,
-            "job_id": job.id,
-            "job_title": job.title,
-            "company": employer.company_name,
-            "status": app.status,
-            "applied_at": app.applied_at.isoformat() if app.applied_at else None
-        })
-    
+        result.append(
+            {
+                "application_id": app.id,
+                "job_id": job.id,
+                "job_title": job.title,
+                "company": employer.company_name,
+                "status": app.status,
+                "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+            }
+        )
+
     return {"applications": result, "total": len(result)}
 
 
@@ -595,45 +624,51 @@ def update_student_job_application_status(
     application_id: int,
     status: str = Body(...),
     db: Session = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    current_user=Depends(require_role("student")),
 ):
     """Allows students to accept/decline offers or withdraw their applications"""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
-        
-    application = db.query(JobApplication).filter(
-        JobApplication.id == application_id,
-        JobApplication.applicant_id == applicant.id
-    ).first()
+
+    application = (
+        db.query(JobApplication)
+        .filter(JobApplication.id == application_id, JobApplication.applicant_id == applicant.id)
+        .first()
+    )
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
-        
-    valid_statuses = ['accepted', 'rejected', 'withdrawn']
+
+    valid_statuses = ["accepted", "rejected", "withdrawn"]
     if status not in valid_statuses:
-        raise HTTPException(status_code=400, detail="Invalid status. Students can only update status to: accepted, rejected, or withdrawn")
-        
-    old_status = getattr(application, 'status', 'applied')
-    
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status. Students can only update status to: accepted, rejected, or withdrawn",
+        )
+
+    old_status = getattr(application, "status", "applied")
+
     # Simple validation: can only accept/decline if status was 'offered'
     # or withdraw at any non-terminal state
-    if status in ['accepted', 'rejected'] and old_status != 'offered':
-         # The request is well-formed but conflicts with the row's current state.
-         raise HTTPException(status_code=409, detail="Can only accept or decline when an offer is active")
+    if status in ["accepted", "rejected"] and old_status != "offered":
+        # The request is well-formed but conflicts with the row's current state.
+        raise HTTPException(
+            status_code=409, detail="Can only accept or decline when an offer is active"
+        )
 
     # An accepted/rejected offer is terminal: it cannot be withdrawn. Without
     # this guard a student could undo a decision the employer has already
     # acted on. The conflict is about the row's state, so it is a 409.
-    if status == 'withdrawn' and old_status in ('accepted', 'rejected'):
-         raise HTTPException(
-             status_code=409,
-             detail="Cannot withdraw an application that is already accepted or rejected",
-         )
+    if status == "withdrawn" and old_status in ("accepted", "rejected"):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot withdraw an application that is already accepted or rejected",
+        )
 
     application.status = status  # type: ignore
     application.updated_at = utcnow()  # type: ignore
     db.commit()
-    
+
     # Audit log
     try:
         audit = AuditLog(
@@ -641,15 +676,11 @@ def update_student_job_application_status(
             target_type="JobApplication",
             target_id=application_id,
             user_id=current_user.id,
-            details={
-                "old_status": old_status,
-                "new_status": status,
-                "applicant_id": applicant.id
-            }
+            details={"old_status": old_status, "new_status": status, "applicant_id": applicant.id},
         )
         db.add(audit)
         db.commit()
     except Exception as e:
         logger.warning(f"Failed to create audit log: {e}")
-        
+
     return {"status": "success", "message": f"Application status updated to {status}"}

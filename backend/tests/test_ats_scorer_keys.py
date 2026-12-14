@@ -11,6 +11,7 @@ Two silent defects motivated these:
 The tests pin both ends of the contract so a future rename in ``extractors.py`` cannot make
 the scorecard quietly wrong again.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -19,6 +20,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.time import utcnow
 from app.resume.ats_scorer import (
     _MARKET_SKILL_CACHE,
     _as_text,
@@ -31,14 +33,12 @@ from app.resume.ats_scorer import (
     _project_link,
     score_resume,
 )
-from app.core.time import utcnow
 
 CAREER_KEYS = ("company", "title", "start_date", "end_date")
 
 
 def _experience(**overrides):
-    entry = {"company": "Acme", "title": "Engineer",
-             "start_date": "2021", "end_date": "2023"}
+    entry = {"company": "Acme", "title": "Engineer", "start_date": "2021", "end_date": "2023"}
     entry.update(overrides)
     return entry
 
@@ -104,9 +104,13 @@ def test_as_text_handles_every_shape_the_parser_writes():
 
 def test_list_valued_responsibilities_are_scored_as_text():
     """``extractors.extract_experience`` writes ``responsibilities`` as a list of bullets."""
-    parsed = _resume(experience=[_experience(
-        responsibilities=["Built the API serving 20000 users", "cut latency 40%"],
-    )])
+    parsed = _resume(
+        experience=[
+            _experience(
+                responsibilities=["Built the API serving 20000 users", "cut latency 40%"],
+            )
+        ]
+    )
     assert score_resume(parsed)["breakdown"]["experience_depth"] == 100
 
 
@@ -118,10 +122,12 @@ def test_list_valued_description_scores_identically_to_the_same_string():
 
 
 def test_mixed_list_and_string_entries_both_contribute():
-    parsed = _resume(experience=[
-        _experience(responsibilities=["Shipped 3 services"]),
-        _experience(description="Managed 12 engineers"),
-    ])
+    parsed = _resume(
+        experience=[
+            _experience(responsibilities=["Shipped 3 services"]),
+            _experience(description="Managed 12 engineers"),
+        ]
+    )
     assert score_resume(parsed)["breakdown"]["experience_depth"] == 100
 
 
@@ -129,15 +135,19 @@ def test_project_url_is_not_penalised_as_a_missing_link():
     """A project with ``url`` (what the parser writes) must not lose the formatting points."""
     with_url = _resume(projects=[{"name": "Tool", "url": "https://github.com/x/y"}])
     with_link = _resume(projects=[{"name": "Tool", "link": "https://github.com/x/y"}])
-    assert (score_resume(with_url)["breakdown"]["formatting"]
-            == score_resume(with_link)["breakdown"]["formatting"])
+    assert (
+        score_resume(with_url)["breakdown"]["formatting"]
+        == score_resume(with_link)["breakdown"]["formatting"]
+    )
 
 
 def test_project_without_any_link_is_penalised():
     plain = _resume(projects=[{"name": "Tool"}])
     linked = _resume(projects=[{"name": "Tool", "url": "https://github.com/x/y"}])
-    assert (score_resume(plain)["breakdown"]["formatting"]
-            < score_resume(linked)["breakdown"]["formatting"])
+    assert (
+        score_resume(plain)["breakdown"]["formatting"]
+        < score_resume(linked)["breakdown"]["formatting"]
+    )
 
 
 # --------------------------------------------------------------- market baseline
@@ -157,11 +167,16 @@ def job_db():
     session.refresh(employer)
 
     def add_job(skills, status="approved", days=30):
-        session.add(Job(
-            employer_id=employer.id, title="Role", description="d",
-            required_skills=skills, status=status,
-            expires_at=utcnow() + datetime.timedelta(days=days),
-        ))
+        session.add(
+            Job(
+                employer_id=employer.id,
+                title="Role",
+                description="d",
+                required_skills=skills,
+                status=status,
+                expires_at=utcnow() + datetime.timedelta(days=days),
+            )
+        )
         session.commit()
 
     add_job([{"name": "Python"}, {"name": "SQL"}, {"name": "React"}])
@@ -259,8 +274,7 @@ def test_market_baseline_failure_is_logged_then_falls_back(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger=scorer.__name__):
         result = score_resume(_resume(skills=[{"name": "Python"}]), db=object())
     assert any(
-        "Market baseline query failed" in record.getMessage()
-        for record in caplog.records
+        "Market baseline query failed" in record.getMessage() for record in caplog.records
     ), "a failed baseline query must be logged before the static fallback"
     assert result["breakdown"]["keyword_match"] > 0
 
@@ -275,8 +289,7 @@ def test_completeness_credits_a_summary_key():
 
 
 def test_contact_info_does_not_treat_digital_as_a_social_link():
-    personal = {"name": "Digital Native", "email": "a@b.co",
-                "phone": "1", "location": "Pune"}
+    personal = {"name": "Digital Native", "email": "a@b.co", "phone": "1", "location": "Pune"}
     parsed = {"personal": personal, "skills": [], "experience": [], "education": []}
     assert _calculate_contact_info(parsed)[0] == 80  # email + phone + location only
 
@@ -296,9 +309,7 @@ def test_contact_info_does_not_treat_digital_as_a_social_link():
 
 def test_hyphenated_prose_is_not_a_bullet_and_keeps_the_long_block_penalty():
     """A hyphen inside prose must not turn a dense paragraph into a clean list."""
-    prose = " ".join(
-        ["We ran a post-mortem after each release and shared notes"] * 12
-    )
+    prose = " ".join(["We ran a post-mortem after each release and shared notes"] * 12)
     assert len(prose.split()) > 100
     parsed = _resume(experience=[_experience(responsibilities=prose)])
 

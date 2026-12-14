@@ -6,8 +6,8 @@ Promoted out of ``interview/`` into this top-level module. Owns the
 keeps its original interview-prefixed path so the frontend API contract
 (``SkillGapModal``) is unchanged.
 """
+
 import logging
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session as DBSession
@@ -28,10 +28,10 @@ from .generator import (
     CreditChargeFailed,
     InvalidGeneratedPath,
     PathPurgedError,
-    ProviderOutputUnavailable,
     generate_learning_path,
 )
 from .paths import collect_item_keys, compute_progress, is_deleted, restore, soft_delete
+from .prompts import ProviderOutputUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +70,10 @@ def _value_error_status(message: str) -> int:
 # POST /api/interview/generate-learning-path/{session_id}
 # ---------------------------------------------------------------------------
 
+
 @interview_learning_router.post("/generate-learning-path/{session_id}")
 def trigger_generate_learning_path(
-    session_id: str,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    session_id: str, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """
     Generate a personalized learning path based on the completed mock interview session.
@@ -117,14 +116,14 @@ def trigger_generate_learning_path(
         raise HTTPException(status_code=_value_error_status(message), detail=message) from e
     except Exception as e:
         logger.error("Error generating learning path: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error generating learning path.")
+        raise HTTPException(
+            status_code=500, detail="Internal server error generating learning path."
+        )
 
 
 @router.get("/{path_id}", response_model=LearningPathResponse)
 def get_learning_path_by_id(
-    path_id: int,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    path_id: int, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """
     Retrieve a learning path by ID. Verified against logged-in user.
@@ -138,11 +137,10 @@ def get_learning_path_by_id(
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
 
+
 @router.get("/by-session/{session_id}")
 def get_learning_path_by_session(
-    session_id: str,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    session_id: str, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """Resolve the active path already generated for a session, if any.
 
@@ -154,23 +152,27 @@ def get_learning_path_by_session(
     """
     applicant = _get_applicant(current_user, db)
     get_owned_live_session(session_id, applicant, db)
-    path = db.query(LearningPath).filter_by(
-        applicant_id=applicant.id,
-        generated_from="interview",
-        source_session_id=str(session_id),
-    ).first()
+    path = (
+        db.query(LearningPath)
+        .filter_by(
+            applicant_id=applicant.id,
+            generated_from="interview",
+            source_session_id=str(session_id),
+        )
+        .first()
+    )
     if path is None or is_deleted(path):
         return {"path_id": None}
     return {"path_id": path.id}
 
 
-@router.get("/applicant/{applicant_id}", response_model=List[LearningPathSummary])
+@router.get("/applicant/{applicant_id}", response_model=list[LearningPathSummary])
 def get_learning_paths_by_applicant(
     applicant_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100),
     db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    current_user=Depends(require_role("student")),
 ):
     """
     Retrieve a page of learning paths for a given applicant, newest first.
@@ -191,24 +193,28 @@ def get_learning_paths_by_applicant(
     if target is None:
         raise HTTPException(status_code=404, detail="Applicant not found.")
     if applicant.id != applicant_id:
-        raise HTTPException(status_code=403, detail="Unauthorized access to applicant learning paths.")
+        raise HTTPException(
+            status_code=403, detail="Unauthorized access to applicant learning paths."
+        )
 
     return (
         db.query(LearningPath)
         # Deferred columns are never serialised by LearningPathSummary, so stop
         # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
         # tiebreaker, hence the second sort key.
-        .options(load_only(
-            LearningPath.id,
-            LearningPath.title,
-            LearningPath.skill_gaps,
-            LearningPath.priority_skills,
-            LearningPath.status,
-            LearningPath.progress_percentage,
-            LearningPath.created_at,
-            LearningPath.is_deleted,
-            LearningPath.deleted_at,
-        ))
+        .options(
+            load_only(
+                LearningPath.id,
+                LearningPath.title,
+                LearningPath.skill_gaps,
+                LearningPath.priority_skills,
+                LearningPath.status,
+                LearningPath.progress_percentage,
+                LearningPath.created_at,
+                LearningPath.is_deleted,
+                LearningPath.deleted_at,
+            )
+        )
         .filter_by(applicant_id=applicant_id)
         .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
         .offset(skip)
@@ -222,7 +228,7 @@ def update_learning_path_progress(
     path_id: int,
     payload: LearningPathProgressUpdate,
     db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student")),
+    current_user=Depends(require_role("student")),
 ):
     """Toggle or set completion for a single item in a learning path."""
     applicant = _get_applicant(current_user, db)
@@ -266,7 +272,7 @@ def rename_learning_path(
     path_id: int,
     payload: LearningPathTitleUpdate,
     db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student")),
+    current_user=Depends(require_role("student")),
 ):
     """Rename a learning path title."""
     applicant = _get_applicant(current_user, db)
@@ -287,9 +293,7 @@ def rename_learning_path(
 
 @router.post("/{path_id}/complete", response_model=LearningPathResponse)
 def mark_learning_path_completed(
-    path_id: int,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    path_id: int, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """Mark a learning path as completed."""
     applicant = _get_applicant(current_user, db)
@@ -313,9 +317,7 @@ def mark_learning_path_completed(
 
 @router.post("/{path_id}/delete", response_model=LearningPathResponse)
 def soft_delete_learning_path(
-    path_id: int,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    path_id: int, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """Soft delete a learning path (deletes permanently after 30 days)."""
     applicant = _get_applicant(current_user, db)
@@ -337,9 +339,7 @@ def soft_delete_learning_path(
 
 @router.post("/{path_id}/restore", response_model=LearningPathResponse)
 def restore_learning_path(
-    path_id: int,
-    db: DBSession = Depends(get_db),
-    current_user = Depends(require_role("student"))
+    path_id: int, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
 ):
     """Restore a soft-deleted learning path."""
     applicant = _get_applicant(current_user, db)

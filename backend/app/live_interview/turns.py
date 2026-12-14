@@ -8,10 +8,11 @@ the in-flight async read and closing the inner generator. A follow-up turn
 after a barge-in therefore wakes immediately with the upstream ``httpx``
 socket already closed.
 """
+
 import asyncio
-from contextlib import aclosing
 import logging
 import re
+from contextlib import aclosing
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -148,9 +149,7 @@ def _commit_interviewer_turn(sid: str, text: str, notepad: Notepad) -> str:
         return str(interviewer_turn_row.id)
 
 
-def _prepare_copilot_request(
-    db: DBSession, current_user, session_id: str, body: CopilotRequest
-):
+def _prepare_copilot_request(db: DBSession, current_user, session_id: str, body: CopilotRequest):
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
@@ -202,9 +201,7 @@ async def interviewer_turn(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
-    session, problem = await asyncio.to_thread(
-        _validate_turn_request, db, current_user, session_id
-    )
+    session, problem = await asyncio.to_thread(_validate_turn_request, db, current_user, session_id)
 
     # Plain values only past this point: the request-scoped ORM object must
     # not be touched from the stream (expired PET commit, other thread).
@@ -227,7 +224,11 @@ async def interviewer_turn(
         try:
             yield sse_event(
                 "state_sync",
-                {"phase": str(notepad.phase), "remaining_sec": remaining, "interviewer_state": "thinking"},
+                {
+                    "phase": str(notepad.phase),
+                    "remaining_sec": remaining,
+                    "interviewer_state": "thinking",
+                },
             )
             chunks: list[str] = []
             pending = ""
@@ -247,9 +248,9 @@ async def interviewer_turn(
                         chunks.append(delta)
                         yield sse_event("token", {"delta": delta})
                         pending += delta
-                        while (m := re.search(r"[.!?]+(?:\s|$)", pending)):
+                        while m := re.search(r"[.!?]+(?:\s|$)", pending):
                             sentence = pending[: m.end()].strip()
-                            pending = pending[m.end():]
+                            pending = pending[m.end() :]
                             if sentence:
                                 yield sse_event("sentence", {"text": sentence})
             except Exception as exc:
@@ -258,7 +259,7 @@ async def interviewer_turn(
                 yield sse_event("error", {"message": "Connection hiccup — try saying that again."})
                 return
 
-            if (pending_tail := pending.strip()):
+            if pending_tail := pending.strip():
                 yield sse_event("sentence", {"text": pending_tail})
 
             text = "".join(chunks)
@@ -270,7 +271,9 @@ async def interviewer_turn(
         finally:
             lock.release()
 
-    return ClosingStreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)
+    return ClosingStreamingResponse(
+        wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS
+    )
 
 
 @router.post("/copilot")
@@ -304,18 +307,18 @@ async def copilot(
             try:
                 async with aclosing(
                     llm_router.agenerate_chat_completion_stream(
-                    messages=messages,
-                    provider=None,
-                    capability="chat",
-                    temperature=0.7,
-                    max_tokens=1000,
-                    extra_headers={"x-opencode-session": sid},
-                    reasoning_effort=None,
-                )
-                    ) as astream:
-                        async for delta in astream:
-                            chunks.append(delta)
-                            yield sse_event("token", {"delta": delta})
+                        messages=messages,
+                        provider=None,
+                        capability="chat",
+                        temperature=0.7,
+                        max_tokens=1000,
+                        extra_headers={"x-opencode-session": sid},
+                        reasoning_effort=None,
+                    )
+                ) as astream:
+                    async for delta in astream:
+                        chunks.append(delta)
+                        yield sse_event("token", {"delta": delta})
             except Exception as exc:
                 logger.warning("live copilot stream failed for %s: %s", sid, exc)
                 yield sse_event("error", {"message": "The assistant is unreachable right now."})
@@ -330,4 +333,6 @@ async def copilot(
         finally:
             lock.release()
 
-    return ClosingStreamingResponse(wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS)
+    return ClosingStreamingResponse(
+        wrap_named_sse(stream()), media_type="text/event-stream", headers=SSE_HEADERS
+    )

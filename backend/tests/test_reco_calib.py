@@ -9,6 +9,7 @@ Fix 2 — display calibration: persisted scores come from the fixed curve in
 monotonic (ranking order is unchanged), cross-run comparable, and a weak top
 match no longer reads as 100.
 """
+
 import datetime
 import json
 import os
@@ -21,6 +22,7 @@ from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from app.core.time import utcnow
 from app.db import Applicant, Base, Employer, Job, JobRecommendation, LiveProblem, LiveSession
 from app.recommendation.persistence import fetch_interview_score
 from app.recommendation.reranking import (
@@ -28,14 +30,11 @@ from app.recommendation.reranking import (
     persist_recommendations,
 )
 from app.recommendation.scoring import display_score
-from app.core.time import utcnow
 
 
 @pytest.fixture(name="db")
 def fixture_db():
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}
-    )
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=engine)
     session = sessionmaker(bind=engine)()
     try:
@@ -53,8 +52,12 @@ def _make_applicant(db, tag):
 
 
 def _make_job(db, employer, title):
-    job = Job(employer_id=employer.id, title=title, status="approved",
-              expires_at=utcnow() + datetime.timedelta(days=30))
+    job = Job(
+        employer_id=employer.id,
+        title=title,
+        status="approved",
+        expires_at=utcnow() + datetime.timedelta(days=30),
+    )
     db.add(job)
     db.flush()
     return job
@@ -96,20 +99,28 @@ def test_recompute_replaces_stale_rows(db):
     db.commit()
 
     # First generation: jobs 0-2.
-    persist_recommendations(applicant, [_entry(j, s) for j, s in
-                                       zip(jobs[:3], (88.0, 77.0, 66.0))], db)
+    persist_recommendations(
+        applicant, [_entry(j, s) for j, s in zip(jobs[:3], (88.0, 77.0, 66.0))], db
+    )
     assert len(_scores_for(db, applicant.id)) == 3
 
     # Simulate a stale high row from an older run (job outside the fresh set).
-    db.add(JobRecommendation(applicant_id=applicant.id, job_id=jobs[3].id,
-                             score=99.9, computed_at=utcnow(),
-                             engine_version="v2"))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=jobs[3].id,
+            score=99.9,
+            computed_at=utcnow(),
+            engine_version="v2",
+        )
+    )
     db.commit()
     assert len(_scores_for(db, applicant.id)) == 4
 
     # Second generation: jobs 1-3 only. Stale rows must not survive.
-    persist_recommendations(applicant, [_entry(j, s) for j, s in
-                                       zip(jobs[1:], (70.0, 65.0, 60.0))], db)
+    persist_recommendations(
+        applicant, [_entry(j, s) for j, s in zip(jobs[1:], (70.0, 65.0, 60.0))], db
+    )
     rows = _scores_for(db, applicant.id)
     assert [job_id for job_id, _ in rows] == [jobs[1].id, jobs[2].id, jobs[3].id]
     assert len(rows) == 3
@@ -125,13 +136,17 @@ def test_recompute_does_not_touch_other_applicants(db):
     db.commit()
 
     persist_recommendations(applicant_a, [_entry(jobs[0], 80.0)], db)
-    persist_recommendations(applicant_b, [_entry(j, s) for j, s in
-                                         zip(jobs, (90.0, 80.0, 70.0))], db)
+    persist_recommendations(
+        applicant_b, [_entry(j, s) for j, s in zip(jobs, (90.0, 80.0, 70.0))], db
+    )
     # Recompute A with a smaller set; B's rows must be untouched.
     persist_recommendations(applicant_a, [_entry(jobs[2], 75.0)], db)
     assert [job_id for job_id, _ in _scores_for(db, applicant_a.id)] == [jobs[2].id]
     assert [job_id for job_id, _ in _scores_for(db, applicant_b.id)] == [
-        jobs[0].id, jobs[1].id, jobs[2].id]
+        jobs[0].id,
+        jobs[1].id,
+        jobs[2].id,
+    ]
 
 
 def test_single_persist_leaves_one_generation(db):
@@ -145,8 +160,7 @@ def test_single_persist_leaves_one_generation(db):
 
     # Mimic attach_explanations output: top-N carry explanations, the rest are
     # null and get backfilled by the retry inside persist_recommendations.
-    entries = [_entry(j, s) for j, s in
-               zip(jobs, (90.0, 88.0, 86.0, 84.0, 82.0, 80.0, 78.0, 76.0))]
+    entries = [_entry(j, s) for j, s in zip(jobs, (90.0, 88.0, 86.0, 84.0, 82.0, 80.0, 78.0, 76.0))]
     for e in entries[5:]:
         e["explanation"] = None
         e["explanation_source"] = None
@@ -161,15 +175,16 @@ def test_single_persist_leaves_one_generation(db):
     assert len(timestamps) == 1
 
 
-@pytest.mark.parametrize("raw_scores, expected_display", [
-    # TF-IDF-only scale (high cluster) -> fixed-curve anchors.
-    ((95.0, 92.5, 88.0, 84.2), [98.0, 97.0, 95.2, 93.68]),
-    # Semantic-mix scale (low cluster) -> the same absolute curve.
-    ((66.1, 63.4, 61.0, 58.8), [80.88, 78.4, 76.0, 73.8]),
-])
-def test_persisted_scores_are_calibrated_and_keep_their_order(
-    db, raw_scores, expected_display
-):
+@pytest.mark.parametrize(
+    "raw_scores, expected_display",
+    [
+        # TF-IDF-only scale (high cluster) -> fixed-curve anchors.
+        ((95.0, 92.5, 88.0, 84.2), [98.0, 97.0, 95.2, 93.68]),
+        # Semantic-mix scale (low cluster) -> the same absolute curve.
+        ((66.1, 63.4, 61.0, 58.8), [80.88, 78.4, 76.0, 73.8]),
+    ],
+)
+def test_persisted_scores_are_calibrated_and_keep_their_order(db, raw_scores, expected_display):
     """Persisted scores use the fixed curve; order is unchanged and not pinned to 100."""
     employer = Employer(company_name="Calib Co")
     db.add(employer)
@@ -252,18 +267,24 @@ def test_interview_signal_uses_the_0_to_1_scale_and_skips_unscored(db):
     applicant = _make_applicant(db, "interview")
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.flush()
-    db.add_all([
-        LiveSession(
-            applicant_id=applicant.id, problem_id="rate-limiter",
-            status="ready", overall_score=0.9,
-            completed_at=utcnow() - datetime.timedelta(days=1),
-        ),
-        LiveSession(
-            applicant_id=applicant.id, problem_id="rate-limiter",
-            status="ready", overall_score=None,
-            completed_at=utcnow(),
-        ),
-    ])
+    db.add_all(
+        [
+            LiveSession(
+                applicant_id=applicant.id,
+                problem_id="rate-limiter",
+                status="ready",
+                overall_score=0.9,
+                completed_at=utcnow() - datetime.timedelta(days=1),
+            ),
+            LiveSession(
+                applicant_id=applicant.id,
+                problem_id="rate-limiter",
+                status="ready",
+                overall_score=None,
+                completed_at=utcnow(),
+            ),
+        ]
+    )
     db.commit()
 
     assert fetch_interview_score(db, applicant.id) == pytest.approx(0.9)
@@ -274,18 +295,24 @@ def test_newer_scored_session_wins_over_an_older_scored_one(db):
     applicant = _make_applicant(db, "interview-two-scored")
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.flush()
-    db.add_all([
-        LiveSession(
-            applicant_id=applicant.id, problem_id="rate-limiter",
-            status="ready", overall_score=0.2,
-            completed_at=utcnow() - datetime.timedelta(days=2),
-        ),
-        LiveSession(
-            applicant_id=applicant.id, problem_id="rate-limiter",
-            status="ready", overall_score=0.9,
-            completed_at=utcnow() - datetime.timedelta(days=1),
-        ),
-    ])
+    db.add_all(
+        [
+            LiveSession(
+                applicant_id=applicant.id,
+                problem_id="rate-limiter",
+                status="ready",
+                overall_score=0.2,
+                completed_at=utcnow() - datetime.timedelta(days=2),
+            ),
+            LiveSession(
+                applicant_id=applicant.id,
+                problem_id="rate-limiter",
+                status="ready",
+                overall_score=0.9,
+                completed_at=utcnow() - datetime.timedelta(days=1),
+            ),
+        ]
+    )
     db.commit()
 
     assert fetch_interview_score(db, applicant.id) == pytest.approx(0.9)
@@ -296,12 +323,18 @@ def test_interview_boost_contributes_about_a_tenth_of_the_score():
     from app.recommendation.aggregator import aggregate_scores
 
     common = dict(
-        tfidf_score=0.8, semantic_skill_score=0.8, doc_similarity=0.8,
-        location_score=0.6, experience_fit=0.5, academic_score=0.4,
-        opportunity_multiplier=1.0, personalization_multiplier=1.0,
+        tfidf_score=0.8,
+        semantic_skill_score=0.8,
+        doc_similarity=0.8,
+        location_score=0.6,
+        experience_fit=0.5,
+        academic_score=0.4,
+        opportunity_multiplier=1.0,
+        personalization_multiplier=1.0,
     )
     with_interview, breakdown = aggregate_scores(
-        **common, interview_score=0.9,
+        **common,
+        interview_score=0.9,
     )
     without_interview, _ = aggregate_scores(**common, interview_score=None)
 

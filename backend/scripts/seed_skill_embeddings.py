@@ -8,9 +8,9 @@ as a no-op stub so old runbooks fail loudly instead of calling a dead API.
 Do NOT use: embeddings are no longer seeded via any API.
 """
 
-import sys
 import argparse
 import logging
+import sys
 from pathlib import Path
 
 # Ensure package is importable when run as a script
@@ -42,9 +42,7 @@ def run_seed(batch_size: int = 50, force: bool = False, dry_run: bool = False) -
     if force:
         cur.execute("SELECT id, name FROM canonical_skills ORDER BY id")
     else:
-        cur.execute(
-            "SELECT id, name FROM canonical_skills WHERE embedding IS NULL ORDER BY id"
-        )
+        cur.execute("SELECT id, name FROM canonical_skills WHERE embedding IS NULL ORDER BY id")
 
     skills = cur.fetchall()
     logger.info(f"Found {len(skills)} skill(s) to embed (force={force})")
@@ -70,7 +68,9 @@ def run_seed(batch_size: int = 50, force: bool = False, dry_run: bool = False) -
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="RETIRED: canonical skill embedding seeder (offline cutover)")
+    parser = argparse.ArgumentParser(
+        description="RETIRED: canonical skill embedding seeder (offline cutover)"
+    )
     parser.add_argument("--batch-size", type=int, default=50, help="Skills per API batch call")
     parser.add_argument("--force", action="store_true", help="Re-embed all, even if already set")
     parser.add_argument("--dry-run", action="store_true", help="Print skills without API calls")

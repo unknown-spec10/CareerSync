@@ -4,6 +4,7 @@ Migrated verbatim (behaviour unchanged) from the legacy interview package
 at Phase 5 cutover so browsers without SpeechRecognition keep a working
 voice path. Mounted on the legacy ``/api/interview`` prefix by router.py.
 """
+
 import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile

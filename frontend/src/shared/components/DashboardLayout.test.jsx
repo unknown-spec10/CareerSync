@@ -67,7 +67,7 @@ const creditsCalls = () =>
   api.get.mock.calls.filter(([url]) => url === '/api/credits/balance').length
 const meCalls = () => api.get.mock.calls.filter(([url]) => url === '/api/auth/me').length
 
-describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
+describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -97,7 +97,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('10 credits per live mock Â· 10 credits per learning path')
+    expect(dialog).toHaveTextContent('10 credits per live mock · 10 credits per learning path')
     // Retired per-question pricing must not reappear anywhere.
     expect(dialog).not.toHaveTextContent(/deep career analyses/i)
     expect(dialog).not.toHaveTextContent(/question count/i)
@@ -154,7 +154,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     expect(dialog).toHaveTextContent(/carried over/i)
     expect(await screen.findByText('Full Interview')).toBeInTheDocument()
     expect(screen.getByText('Weekly Refill')).toBeInTheDocument()
-    expect(screen.getByText('âˆ’10')).toBeInTheDocument()
+    expect(screen.getByText('−10')).toBeInTheDocument()
     expect(screen.getByText('+45')).toBeInTheDocument()
   })
 
@@ -172,7 +172,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 300, weekly_limit: 300, is_premium: true } })
     renderLayout()
 
-    await screen.findByText('available Â· 300/week')
+    await screen.findByText('available · 300/week')
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
     )
@@ -190,7 +190,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     })
     renderLayout()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
@@ -203,16 +203,16 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     renderLayout()
 
     await screen.findByText('AI Credits')
-    expect(screen.getByText('available Â· 100/week')).toBeInTheDocument()
+    expect(screen.getByText('available · 100/week')).toBeInTheDocument()
 
     // UpgradePage completed a plan change elsewhere; the server now reports
     // the refilled allowance.
     mockServer({ credits: { current_credits: 300, weekly_limit: 300 } })
     act(() => invalidate('credits'))
 
-    await waitFor(() => expect(screen.getByText('available Â· 300/week')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
     // The stale value never disappears while the revalidation is in flight.
-    expect(screen.queryByText('available Â· 100/week')).not.toBeInTheDocument()
+    expect(screen.queryByText('available · 100/week')).not.toBeInTheDocument()
   })
 
   it('reuses the cached session and wallet on a remount inside the ttl', async () => {
@@ -249,7 +249,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
 
     await waitFor(() => expect(screen.getByText('Nine Rivers')).toBeInTheDocument())
     expect(screen.queryByText('Sam Scholar')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('available Â· 300/week')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
     // Exactly one read of each resource for the new session: the layout no
     // longer detects a mismatch and re-reads /api/auth/me (F7).
     expect(meCalls()).toBe(2)
@@ -306,7 +306,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
     renderLayout()
 
-    await screen.findByText('available Â· 60/week')
+    await screen.findByText('available · 60/week')
 
     // Expanded state: profile link starts with visible name and role, wallet preserves AI Credits text
     const profileLink = screen.getByRole('link', { name: /sam scholar/i })
@@ -314,7 +314,7 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     expect(profileLink).not.toHaveAttribute('aria-label')
 
     const walletButton = screen.getByRole('button', { name: /ai credits/i })
-    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available Â· 60\/week$/)
+    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available · 60\/week$/)
     expect(walletButton).not.toHaveAttribute('aria-label')
 
     expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
@@ -341,16 +341,16 @@ describe('DashboardLayout â€” shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 42, weekly_limit: 60 }, me: namelessStudent })
     renderLayout()
 
-    const profileLink = await screen.findByRole('link', { name: /alex chen/i })
-    expect(profileLink).toHaveAccessibleName('Alex Chen student , Profile settings')
+    const profileLink = await screen.findByRole('link', { name: /sam@example.com/i })
+    expect(profileLink).toHaveAccessibleName('sam@example.com student , Profile settings')
   })
 
   it('exposes unread notification count on the header bell and clears it on open', async () => {
     mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
     renderLayout()
 
-    // Student with loaded credits gets Welcome + Quota Available = 2 unread notifications
-    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    // Student with loaded credits gets the Quota Available notice only = 1 unread
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     expect(bell).toHaveAttribute('aria-expanded', 'false')
 
     await act(async () => bell.click())
@@ -407,7 +407,7 @@ function mockStudentServer({
   })
 }
 
-describe('DashboardLayout â€” notifications and fallbacks', () => {
+describe('DashboardLayout — notifications and fallbacks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -534,12 +534,12 @@ describe('DashboardLayout â€” notifications and fallbacks', () => {
     expect(within(panel).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
     first.unmount()
 
-    // Credits read fails with 500 â€” must NOT show onboarding welcome prompt
+    // Credits read fails with 500 — must NOT show onboarding welcome prompt
     clearQueryCache()
     mockStudentServer({ creditsStatus: 500, applications: [] })
     renderLayoutWithPath()
 
-    const wallet = await screen.findByRole('button', { name: /view ai credits/i })
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await waitFor(() => expect(wallet).toHaveTextContent('Unavailable'))
 
     const bellAfterError = screen.getByRole('button', { name: /notifications/i })

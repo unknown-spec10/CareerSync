@@ -123,7 +123,7 @@ describe('InterviewResultsPage (live debrief)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
 
-    expect(await screen.findByText(/Backend Engineer Â· Acme â€” System design & discussion/)).toBeInTheDocument()
+    expect(await screen.findByText(/Backend Engineer · Acme — System design & discussion/)).toBeInTheDocument()
     expect(screen.getByText('Problem Framing')).toBeInTheDocument()
     expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create path for Backend Engineer' })).toBeInTheDocument()

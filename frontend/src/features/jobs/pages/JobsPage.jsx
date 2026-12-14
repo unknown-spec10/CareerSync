@@ -47,7 +47,6 @@ export default function JobsPage() {
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const isStudent = currentUser?.role === 'student'
-  const showApplicantFeatures = isStudent
 
   const [selectedJob, setSelectedJob] = useState(null)
   const [showUploadModal, setShowUploadModal] = useState(false)
@@ -212,20 +211,22 @@ export default function JobsPage() {
   })
   const { statusMessage: uploadStatusMessage, statusType: uploadStatusType } = resumeUpload.data
   const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
+  const resumeUploadRef = useRef(resumeUpload)
+  resumeUploadRef.current = resumeUpload
 
   const openUploadModal = useCallback(() => {
     setSelectedResume(null)
     setUploadError(null)
-    resumeUpload.reset()
+    resumeUploadRef.current.reset()
     setShowUploadModal(true)
-  }, [resumeUpload])
+  }, [])
 
   const closeUploadModal = useCallback(() => {
     setSelectedResume(null)
     setUploadError(null)
-    resumeUpload.reset()
+    resumeUploadRef.current.reset()
     setShowUploadModal(false)
-  }, [resumeUpload])
+  }, [])
 
   const handleResumeUploadSubmit = async (e) => {
     e.preventDefault()

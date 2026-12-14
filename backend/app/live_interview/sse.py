@@ -10,10 +10,12 @@ cancels and settles the in-flight ``__anext__`` task, then closes the inner
 async generator so the upstream ``httpx`` stream closes immediately and the
 per-session async turn lock is released before the response ends.
 """
+
 import asyncio
 import json
 import logging
-from typing import Any, AsyncGenerator, Dict
+from collections.abc import AsyncGenerator
+from typing import Any
 
 import anyio
 from fastapi.responses import StreamingResponse
@@ -23,7 +25,7 @@ from ..config import LIVE_INTERVIEW_CONFIG
 logger = logging.getLogger(__name__)
 
 
-def sse_event(name: str, data: Dict[str, Any]) -> str:
+def sse_event(name: str, data: dict[str, Any]) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
 

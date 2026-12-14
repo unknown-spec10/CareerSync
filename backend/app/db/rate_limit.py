@@ -1,6 +1,6 @@
 import datetime
 
-from sqlalchemy import String, Float, Integer, DateTime
+from sqlalchemy import DateTime, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.time import utcnow
@@ -9,6 +9,7 @@ from .base import Base
 
 class RateLimitState(Base):
     """Shared AI rate limiting and circuit breaker state across instances."""
+
     __tablename__ = "rate_limit_state"
 
     name: Mapped[str] = mapped_column(String, primary_key=True)
@@ -20,6 +21,7 @@ class RateLimitState(Base):
 
 class LlmCallBudget(Base):
     """Durable daily LLM-call ceiling, shared across restarts and instances."""
+
     __tablename__ = "llm_call_budget"
 
     # UTC YYYY-MM-DD. A string key sorts correctly and is identical on SQLite

@@ -1,4 +1,5 @@
 """Tests for PATCH /api/student/profile (manual onboarding and inline editing)."""
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -72,7 +73,9 @@ def fixture_make_client(db_session):
     app.dependency_overrides.clear()
 
 
-def test_manual_profile_creation_upserts_applicant_credits_and_parsed_record(make_client, db_session):
+def test_manual_profile_creation_upserts_applicant_credits_and_parsed_record(
+    make_client, db_session
+):
     client = make_client(2001)
     mock_embed = MagicMock()
     mock_recs = MagicMock()
@@ -140,16 +143,12 @@ def test_manual_profile_creation_upserts_applicant_credits_and_parsed_record(mak
         assert applicant.candidate_profile is None
 
         credit_account = (
-            fresh.query(CreditAccount)
-            .filter(CreditAccount.applicant_id == applicant.id)
-            .one()
+            fresh.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
         )
         assert credit_account is not None
 
         parsed = (
-            fresh.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == applicant.id)
-            .one()
+            fresh.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
         )
         assert parsed.raw_llm_output == {"source": "manual"}
         assert parsed.parse_status == "accepted"

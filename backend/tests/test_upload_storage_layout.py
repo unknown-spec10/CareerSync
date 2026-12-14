@@ -12,6 +12,7 @@ the column the parse pipeline writes — instead of the never-written
 Private in-memory engine; the route coroutine is awaited directly (no app startup, no
 ``SessionLocal``).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -49,10 +50,17 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def env(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID, email="layout@example.com", password_hash="x", role="student",
-        name="Layout Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="layout@example.com",
+            password_hash="x",
+            role="student",
+            name="Layout Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     applicant = Applicant(
         user_id=STUDENT_ID, applicant_id=APPLICANT_KEY, display_name="Layout Student"
     )
@@ -64,8 +72,12 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", False)
     monkeypatch.setattr(resume_router, "DATA_ROOT", tmp_path)
     try:
-        yield {"db": db, "applicant": applicant, "root": tmp_path,
-               "user": db.query(User).filter(User.id == STUDENT_ID).one()}
+        yield {
+            "db": db,
+            "applicant": applicant,
+            "root": tmp_path,
+            "user": db.query(User).filter(User.id == STUDENT_ID).one(),
+        }
     finally:
         db.close()
         Base.metadata.drop_all(bind=engine)
@@ -73,19 +85,21 @@ def env(monkeypatch, tmp_path):
 
 def _parse_request(applicant_id: str) -> Request:
     path = f"/parse/{applicant_id}"
-    return Request({
-        "type": "http",
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": b"",
-        "root_path": "",
-        "headers": [],
-        "client": ("127.0.0.1", 12345),
-        "server": ("testserver", 80),
-    })
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+    )
 
 
 def test_canonical_directory_wins_over_the_legacy_one(env):
@@ -179,17 +193,17 @@ def test_parse_route_hands_the_resolved_legacy_layout_to_the_pipeline(env, monke
 
 def test_profile_serves_the_column_the_pipeline_writes(env):
     db = env["db"]
-    db.add(LLMParsedRecord(
-        applicant_id=env["applicant"].id,
-        raw_llm_output={"canned": True},
-        normalized={"skills": []},
-        per_section_confidence=SECTION_SCORES,
-    ))
+    db.add(
+        LLMParsedRecord(
+            applicant_id=env["applicant"].id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            per_section_confidence=SECTION_SCORES,
+        )
+    )
     db.commit()
 
-    body = resume_router.get_applicant_details(
-        APPLICANT_KEY, db=db, current_user=env["user"]
-    )
+    body = resume_router.get_applicant_details(APPLICANT_KEY, db=db, current_user=env["user"])
 
     assert body["per_section_confidence"] == SECTION_SCORES
     assert "field_confidences" not in body

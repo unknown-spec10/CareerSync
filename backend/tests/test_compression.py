@@ -11,6 +11,7 @@ Verifies that:
   and already-compressed binary avatar images (``GET /api/media/avatar/{id}``)
   are excluded from gzip compression.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -165,9 +166,7 @@ def test_cors_appends_origin_to_vary_and_handles_preflight_without_gzip(jobs_cli
     assert resp.headers.get("content-encoding") == "gzip"
     assert resp.headers.get("access-control-allow-origin") == origin
     vary_tokens = {
-        token.strip().lower()
-        for token in resp.headers.get("vary", "").split(",")
-        if token.strip()
+        token.strip().lower() for token in resp.headers.get("vary", "").split(",") if token.strip()
     }
     assert {"accept-encoding", "origin"}.issubset(vary_tokens)
 
@@ -343,7 +342,10 @@ def test_live_interview_sse_stream_is_not_gzip_compressed(monkeypatch):
         with client.stream(
             "POST",
             f"/api/live-interview/{session_id}/turn",
-            json={"text": "I would use a hash map and doubly linked list.", "trigger": "USER_MESSAGE"},
+            json={
+                "text": "I would use a hash map and doubly linked list.",
+                "trigger": "USER_MESSAGE",
+            },
             headers={"Accept-Encoding": "gzip"},
         ) as resp:
             assert resp.status_code == 200

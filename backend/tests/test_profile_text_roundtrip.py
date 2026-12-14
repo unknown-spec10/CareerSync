@@ -6,6 +6,7 @@ read, so ``<img src=x onerror=...>`` reached the input as
 ``PATCH /api/auth/profile`` and ``GET /api/auth/me``: literal special characters
 survive, and a literal script tag is rejected before anything is written.
 """
+
 from __future__ import annotations
 
 import sys
@@ -25,7 +26,7 @@ from app.main import app, get_db  # noqa: E402
 
 STUDENT_ID = 705
 SPECIAL_NAME = '<img src=x onerror="window.__xss=1">'
-SPECIAL_LOCATION = 'Chennai & <Co>'
+SPECIAL_LOCATION = "Chennai & <Co>"
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -39,20 +40,24 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def fixture_env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID,
-        email="m7.student@example.com",
-        password_hash="not-a-real-hash",
-        role="student",
-        name="Old Name",
-        is_active=True,
-        is_verified=True,
-    ))
-    db.add(Applicant(
-        user_id=STUDENT_ID,
-        applicant_id="app_" + "7" * 32,
-        display_name="Old Name",
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="m7.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            name="Old Name",
+            is_active=True,
+            is_verified=True,
+        )
+    )
+    db.add(
+        Applicant(
+            user_id=STUDENT_ID,
+            applicant_id="app_" + "7" * 32,
+            display_name="Old Name",
+        )
+    )
     db.commit()
 
     def override_db():
@@ -82,11 +87,14 @@ def _persisted(db):
 def test_special_characters_round_trip_unescaped(env):
     client, db = env["client"], env["db"]
 
-    response = client.patch("/api/auth/profile", json={
-        "name": SPECIAL_NAME,
-        "phone": "+91<x>",
-        "location": SPECIAL_LOCATION,
-    })
+    response = client.patch(
+        "/api/auth/profile",
+        json={
+            "name": SPECIAL_NAME,
+            "phone": "+91<x>",
+            "location": SPECIAL_LOCATION,
+        },
+    )
     assert response.status_code == 200, response.text
     assert _persisted(db) == (SPECIAL_NAME, "+91<x>", SPECIAL_LOCATION)
 
@@ -103,10 +111,13 @@ def test_special_characters_round_trip_unescaped(env):
 def test_a_literal_script_tag_is_rejected_without_writing(env):
     client, db = env["client"], env["db"]
 
-    response = client.patch("/api/auth/profile", json={
-        "name": "<script>alert(1)</script>",
-        "location": "Chennai",
-    })
+    response = client.patch(
+        "/api/auth/profile",
+        json={
+            "name": "<script>alert(1)</script>",
+            "location": "Chennai",
+        },
+    )
     assert response.status_code == 400, response.text
     assert "Script tags are not allowed" in response.json()["detail"]
     # Validation happens before the write, so the location in the same body is
@@ -117,10 +128,13 @@ def test_a_literal_script_tag_is_rejected_without_writing(env):
 def test_length_and_control_characters_are_still_normalised(env):
     client, db = env["client"], env["db"]
 
-    response = client.patch("/api/auth/profile", json={
-        "name": "  A\x00B\x01C  ",
-        "location": "X" * 120,
-    })
+    response = client.patch(
+        "/api/auth/profile",
+        json={
+            "name": "  A\x00B\x01C  ",
+            "location": "X" * 120,
+        },
+    )
     assert response.status_code == 200, response.text
     name, _phone, location = _persisted(db)
     assert name == "ABC"

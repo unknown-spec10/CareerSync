@@ -283,6 +283,8 @@ export default function Lobby({
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
   const discussion = mode === 'discussion'
+  // Problem and history reads can fail together; show the shared failure once.
+  const loadError = iv.problemsError || iv.historyError
 
   const stopMeter = useCallback(() => {
     cancelAnimationFrame(rafRef.current)
@@ -428,6 +430,18 @@ export default function Lobby({
         </p>
       </header>
 
+      {loadError && (
+        <ErrorNotice
+          className="mb-6"
+          title="Interview setup unavailable"
+          message={loadError}
+          onRetry={() => {
+            void applyRole(roleChoice)
+            void iv.refreshHistory()
+          }}
+        />
+      )}
+
       {resumable && (
         <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
           <p className="text-body font-semibold text-ink">
@@ -534,6 +548,10 @@ export default function Lobby({
               </div>
             ) : loadingProblems ? (
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
+            ) : iv.problemsError ? (
+              <p className="mt-2 text-caption text-ink-muted">
+                The {discussion ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
+              </p>
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -663,7 +681,11 @@ export default function Lobby({
                 )}
               </div>
             </div>
-            {iv.history.length === 0 ? (
+            {iv.historyError ? (
+              <p className="text-caption text-ink-muted">
+                Recent interviews could not be loaded. Use Retry above.
+              </p>
+            ) : iv.history.length === 0 ? (
               <EmptyState
                 title="No interviews yet"
                 description="Your first round will appear here with its score and debrief."

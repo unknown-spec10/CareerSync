@@ -3,59 +3,23 @@
 
 """Shared FastAPI dependencies and helpers (split out of the former monolithic app module)."""
 
-
-from fastapi import UploadFile, HTTPException, Request, status
-
-
-from sqlalchemy.orm import Session
-
-
-
-
-from typing import Optional
-
-
-from collections import defaultdict
-
-
-from time import time
-
-
 import asyncio
+import datetime as dt
+import logging
 import os
 import threading
+from collections import defaultdict
+from time import time
+from typing import Optional
 
+from fastapi import HTTPException, Request, UploadFile, status
+from sqlalchemy.orm import Session
 
-
-
-
-
-
-
-from ..config import settings, IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path
-
-
-from ..db import Applicant
+from ..config import IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path, settings
 from ..core.time import utcnow
-
-
-import logging
-
-
-
-
-import datetime as dt
-
-
-
-
-
-
+from ..db import Applicant
 
 logger = logging.getLogger(__name__)
-
-
-
 
 
 # Background tasks are run natively using FastAPI BackgroundTasks.
@@ -68,7 +32,7 @@ _rate_limit_lock = threading.Lock()
 # BACKED BY THE security_attempts TABLE (migration 0007) so lockouts hold
 # across multiple workers/processes — unlike rate_limiting_storage above,
 # which remains per-process and is only a soft DoS guard.
-MAX_CODE_ATTEMPTS = 5            # failed tries before the code is invalidated
+MAX_CODE_ATTEMPTS = 5  # failed tries before the code is invalidated
 CODE_ATTEMPT_WINDOW_SECONDS = 900  # 15 minutes
 EMAIL_THROTTLE_WINDOW_SECONDS = 3600  # the per-address email cap is hourly
 
@@ -78,6 +42,7 @@ def _prune_attempts(
 ) -> None:
     """Delete expired attempt rows for this key."""
     from ..db import SecurityAttempt
+
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
     db.query(SecurityAttempt).filter(
         SecurityAttempt.attempt_key == key,
@@ -89,11 +54,16 @@ def _count_attempts(
     db: Session, key: str, window_seconds: int = CODE_ATTEMPT_WINDOW_SECONDS
 ) -> int:
     from ..db import SecurityAttempt
+
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
-    return db.query(SecurityAttempt).filter(
-        SecurityAttempt.attempt_key == key,
-        SecurityAttempt.created_at >= cutoff,
-    ).count()
+    return (
+        db.query(SecurityAttempt)
+        .filter(
+            SecurityAttempt.attempt_key == key,
+            SecurityAttempt.created_at >= cutoff,
+        )
+        .count()
+    )
 
 
 def _record_failed_code_attempt(
@@ -101,6 +71,7 @@ def _record_failed_code_attempt(
 ) -> int:
     """Record a failed code attempt; returns the number of recent failures."""
     from ..db import SecurityAttempt
+
     _prune_attempts(db, key, window_seconds)
     db.add(SecurityAttempt(attempt_key=key))
     db.commit()
@@ -109,9 +80,10 @@ def _record_failed_code_attempt(
 
 def _clear_code_attempts(db: Session, key: str) -> None:
     from ..db import SecurityAttempt
-    db.query(SecurityAttempt).filter(
-        SecurityAttempt.attempt_key == key
-    ).delete(synchronize_session=False)
+
+    db.query(SecurityAttempt).filter(SecurityAttempt.attempt_key == key).delete(
+        synchronize_session=False
+    )
     db.commit()
 
 
@@ -130,7 +102,7 @@ def _email_throttle_count(
     return _count_attempts(db, key, window_seconds)
 
 
-def _mask(val: Optional[str], keep: int = 4) -> str:
+def _mask(val: str | None, keep: int = 4) -> str:
     if not val:
         return "<unset>"
     try:
@@ -191,9 +163,7 @@ def validate_env():
     # local upload directory or post-response work when running on Cloud Run.
     if is_production:
         cors = [
-            origin.strip()
-            for origin in (settings.CORS_ORIGINS or "").split(",")
-            if origin.strip()
+            origin.strip() for origin in (settings.CORS_ORIGINS or "").split(",") if origin.strip()
         ]
         if "*" in cors:
             errors.append("CORS_ORIGINS must not contain '*' in production")
@@ -287,7 +257,7 @@ def rate_limit(
     max_requests: int = 5,
     window: int = 60,
     *,
-    key: Optional[str] = None,
+    key: str | None = None,
 ) -> bool:
     """Per-identity, per-path soft throttle.
 
@@ -303,7 +273,8 @@ def rate_limit(
     with _rate_limit_lock:
         # Clean old requests outside the window
         recent = [
-            req_time for req_time in rate_limiting_storage[storage_key]
+            req_time
+            for req_time in rate_limiting_storage[storage_key]
             if current_time - req_time < window
         ]
         rate_limiting_storage[storage_key] = recent
@@ -312,7 +283,7 @@ def rate_limit(
         if len(recent) >= max_requests:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds."
+                detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds.",
             )
 
         # Add current request
@@ -348,11 +319,12 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
         if getattr(applicant, "user_id", None) != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied. You do not own this profile."
+                detail="Access denied. You do not own this profile.",
             )
         return
     if employer_scoped and role == "employer":
-        from ..db import Employer, JobApplication, Job
+        from ..db import Employer, Job, JobApplication
+
         employer = db.query(Employer).filter(Employer.user_id == current_user.id).first()
         if employer:
             linked = (
@@ -368,12 +340,13 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
                 return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Access denied. You do not have permission to view this applicant."
+        detail="Access denied. You do not have permission to view this applicant.",
     )
 
 
 async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_MB):
     """Validate uploaded file size"""
+
     def _measure_size() -> int:
         file.file.seek(0, 2)  # Seek to end
         size = file.file.tell()  # Get size in bytes
@@ -381,12 +354,12 @@ async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_
         return size
 
     file_size = await asyncio.to_thread(_measure_size)
-    
+
     max_size_bytes = max_size_mb * 1024 * 1024
     if file_size > max_size_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File size exceeds maximum allowed size of {max_size_mb}MB"
+            detail=f"File size exceeds maximum allowed size of {max_size_mb}MB",
         )
     return True
 
@@ -401,6 +374,7 @@ def get_user_or_404(db: Session, user_id: int):
     previously repeated across ``routers/auth.py``.
     """
     from ..db import User
+
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")

@@ -91,7 +91,7 @@ describe('Accessible primitives adoption across feature modules', () => {
   })
 
   it('ProfileSidebar exposes uniquely named complementary and navigation landmarks', () => {
-    render(<ProfileSidebar />)
+    render(<MemoryRouter><ProfileSidebar /></MemoryRouter>)
     expect(screen.getByRole('complementary', { name: 'Profile sections' })).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'Sections' })).toBeInTheDocument()
   })

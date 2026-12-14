@@ -15,17 +15,18 @@ Covers:
 5. Regression guard: interviewer_turn and copilot never run edit_notepad on
    the event-loop thread.
 """
+
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import logging
-from pathlib import Path
 import tempfile
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import httpx
 import pytest
@@ -35,7 +36,8 @@ from sqlalchemy.orm import sessionmaker
 from app.api_deps import get_db as live_get_db
 from app.auth import get_current_user
 from app.config import settings
-from app.core import llm_budget, llm_router as router_module, rate_limiter
+from app.core import llm_budget, rate_limiter
+from app.core import llm_router as router_module
 from app.core.llm_router import AdapterClientError, OpenCodeAdapter, llm_router
 from app.core.time import utcnow
 from app.db import Applicant, Base, CreditAccount, LiveSession, LiveTurn, User
@@ -218,6 +220,7 @@ async def test_eight_concurrent_streams_complete_without_pinning_executor(
     transport = httpx.ASGITransport(app=app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
             async def run_stream(idx: int, sid: str):
                 if idx % 2 == 0:
                     resp = await asyncio.wait_for(
@@ -371,11 +374,7 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         stored = db.get(LiveSession, sid)
         assert stored.notepad["code_state"]["current_code"] == ""
         assert stored.notepad["turns_in_phase"] == 0
-        interviewer_rows = (
-            db.query(LiveTurn)
-            .filter_by(session_id=sid, role="interviewer")
-            .all()
-        )
+        interviewer_rows = db.query(LiveTurn).filter_by(session_id=sid, role="interviewer").all()
         assert interviewer_rows == []
 
         # Backdate candidate turn for pacing, then follow-up turn succeeds.
@@ -386,9 +385,7 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         async def follow_astream(**_kwargs):
             yield "Follow-up reply."
 
-        monkeypatch.setattr(
-            llm_router, "agenerate_chat_completion_stream", follow_astream
-        )
+        monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", follow_astream)
         transport = httpx.ASGITransport(app=app)
         async with RealAsyncClient(transport=transport, base_url="http://test") as client:
             follow = await client.post(
@@ -466,9 +463,11 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
 
         def budget_used() -> int:
             with BudgetSession() as s:
-                row = s.query(LlmCallBudget).filter(
-                    LlmCallBudget.day == utcnow().date().isoformat()
-                ).first()
+                row = (
+                    s.query(LlmCallBudget)
+                    .filter(LlmCallBudget.day == utcnow().date().isoformat())
+                    .first()
+                )
                 return int(row.calls) if row else 0
 
         acquire_calls = 0
@@ -496,7 +495,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
                     return body_bytes
 
                 async def aiter_lines(self):
-                    for line in (lines or []):
+                    for line in lines or []:
                         yield line
 
             class _Client:
@@ -521,7 +520,8 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
             _make_client_class(200, [_sse_line("hello "), _sse_line("async"), "data: [DONE]"]),
         )
         chunks = [
-            c async for c in llm_router.agenerate_chat_completion_stream(
+            c
+            async for c in llm_router.agenerate_chat_completion_stream(
                 [{"role": "user", "content": "hi"}], provider="opencode"
             )
         ]
@@ -539,7 +539,8 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         )
         with pytest.raises(AdapterClientError, match="OpenCode API status 401"):
             [
-                c async for c in llm_router.agenerate_chat_completion_stream(
+                c
+                async for c in llm_router.agenerate_chat_completion_stream(
                     [{"role": "user", "content": "hi"}], provider="opencode"
                 )
             ]
@@ -564,7 +565,8 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         )
         with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
             [
-                c async for c in llm_router.agenerate_chat_completion_stream(
+                c
+                async for c in llm_router.agenerate_chat_completion_stream(
                     [{"role": "user", "content": "hi"}], provider="opencode", max_tokens=600
                 )
             ]
@@ -575,7 +577,8 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         prev_acquire = acquire_calls
         with pytest.raises(RuntimeError, match="circuit breaker is OPEN"):
             [
-                c async for c in llm_router.agenerate_chat_completion_stream(
+                c
+                async for c in llm_router.agenerate_chat_completion_stream(
                     [{"role": "user", "content": "hi"}], provider="opencode"
                 )
             ]
@@ -592,7 +595,8 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         )
         with pytest.raises(RuntimeError, match="OpenCode API status 500"):
             [
-                c async for c in llm_router.agenerate_chat_completion_stream(
+                c
+                async for c in llm_router.agenerate_chat_completion_stream(
                     [{"role": "user", "content": "hi"}], provider="opencode"
                 )
             ]

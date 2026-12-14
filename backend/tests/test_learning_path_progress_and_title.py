@@ -1,4 +1,5 @@
 """Tests for incremental learning-path item progress tracking and path titles."""
+
 from __future__ import annotations
 
 import sys
@@ -35,23 +36,37 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add_all([
-        User(
-            id=STUDENT_ID, email="lp.progress@example.com", password_hash="x",
-            role="student", is_active=True, is_verified=True,
-        ),
-        User(
-            id=OTHER_ID, email="lp.other@example.com", password_hash="x",
-            role="student", is_active=True, is_verified=True,
-        ),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email="lp.progress@example.com",
+                password_hash="x",
+                role="student",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=OTHER_ID,
+                email="lp.other@example.com",
+                password_hash="x",
+                role="student",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.commit()
 
     student = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "a" * 32, display_name="Student A",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "a" * 32,
+        display_name="Student A",
     )
     other = Applicant(
-        user_id=OTHER_ID, applicant_id="app_" + "b" * 32, display_name="Student B",
+        user_id=OTHER_ID,
+        applicant_id="app_" + "b" * 32,
+        display_name="Student B",
     )
     db.add_all([student, other])
     db.commit()
@@ -263,22 +278,32 @@ def test_rename_learning_path_and_guards(env):
     assert summary.json()[0]["title"] == "System Design & SQL Interview Prep"
 
     # Empty / whitespace-only / too long -> 422
-    assert env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": ""}).status_code == 422
-    assert env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": "   "}).status_code == 422
-    assert env["client"].patch(
-        f"/api/learning-paths/{path.id}", json={"title": "a" * 161}
-    ).status_code == 422
+    assert (
+        env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": ""}).status_code == 422
+    )
+    assert (
+        env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": "   "}).status_code
+        == 422
+    )
+    assert (
+        env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": "a" * 161}).status_code
+        == 422
+    )
 
     # Ownership & unknown id -> 404
-    assert env["client"].patch(
-        "/api/learning-paths/999999", json={"title": "New"}
-    ).status_code == 404
-    assert env["client"].patch(
-        f"/api/learning-paths/{other_path.id}", json={"title": "New"}
-    ).status_code == 404
+    assert (
+        env["client"].patch("/api/learning-paths/999999", json={"title": "New"}).status_code == 404
+    )
+    assert (
+        env["client"]
+        .patch(f"/api/learning-paths/{other_path.id}", json={"title": "New"})
+        .status_code
+        == 404
+    )
 
     # Soft-deleted -> 409
     env["client"].post(f"/api/learning-paths/{path.id}/delete")
-    assert env["client"].patch(
-        f"/api/learning-paths/{path.id}", json={"title": "New"}
-    ).status_code == 409
+    assert (
+        env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": "New"}).status_code
+        == 409
+    )

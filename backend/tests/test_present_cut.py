@@ -4,6 +4,7 @@ Ranking is untouched — these tests pin the present-layer contract: split sizes
 per purpose, `more_matches` pagination, one copy of the list in the payload, and
 the persisted-row cap that bounds it.
 """
+
 import datetime
 import json
 import os
@@ -62,10 +63,21 @@ def mock_db_empty_employers():
 
 
 LEGACY_ENTRY_KEYS = {
-    "id", "job_id", "title", "company", "location", "work_type",
-    "description", "min_experience_years", "required_skills",
-    "match_score", "score", "match_breakdown", "score_breakdown",
-    "explanation", "recommendation_reason",
+    "id",
+    "job_id",
+    "title",
+    "company",
+    "location",
+    "work_type",
+    "description",
+    "min_experience_years",
+    "required_skills",
+    "match_score",
+    "score",
+    "match_breakdown",
+    "score_breakdown",
+    "explanation",
+    "recommendation_reason",
 }
 
 
@@ -127,20 +139,21 @@ def test_present_serves_the_list_once_without_a_duplicate_key():
 def test_present_more_matches_pagination():
     db = mock_db_empty_employers()
 
-    page = service_module._present(1, db, make_reranked(30), "jobs",
-                                  more_offset=5, more_limit=5)
+    page = service_module._present(1, db, make_reranked(30), "jobs", more_offset=5, more_limit=5)
     assert [e["job_id"] for e in page["more_matches"]] == [16, 17, 18, 19, 20]
     assert page["more_offset"] == 5
     assert page["more_limit"] == 5
     assert page["more_total"] == 20
 
-    past_end = service_module._present(1, db, make_reranked(30), "jobs",
-                                      more_offset=99, more_limit=10)
+    past_end = service_module._present(
+        1, db, make_reranked(30), "jobs", more_offset=99, more_limit=10
+    )
     assert past_end["more_matches"] == []
     assert past_end["more_total"] == 20
 
-    clamped = service_module._present(1, db, make_reranked(30), "jobs",
-                                     more_offset=-3, more_limit=10**9)
+    clamped = service_module._present(
+        1, db, make_reranked(30), "jobs", more_offset=-3, more_limit=10**9
+    )
     assert clamped["more_offset"] == 0
     assert clamped["more_limit"] == MORE_MATCHES_MAX_LIMIT
     assert len(clamped["more_matches"]) == 20  # rest is smaller than the cap
@@ -167,19 +180,30 @@ def _run_facade(n, purpose="jobs", **kwargs):
     def fake_rerank(app, scored, db, purpose="jobs", interview_score=None):
         captured["purpose"] = purpose
         return [
-            {"job": job, "breakdown": dict(bd), "score": sc,
-             "missing_skills": [], "gap_signal": 0.0, "explanation": "exp"}
+            {
+                "job": job,
+                "breakdown": dict(bd),
+                "score": sc,
+                "missing_skills": [],
+                "gap_signal": 0.0,
+                "explanation": "exp",
+            }
             for job, bd, sc in scored
         ]
 
-    with patch.object(service_module, "compute_ranked_for_applicant",
-                      return_value=(applicant, ranked)), \
-         patch.object(service_module, "fetch_interview_score", return_value=None), \
-         patch.object(service_module, "rerank_scored", side_effect=fake_rerank), \
-         patch.object(service_module, "attach_explanations",
-                      side_effect=lambda a, r, db, top_n, lightweight: r), \
-         patch.object(service_module, "persist_recommendations",
-                      return_value=[]) as persist_mock:
+    with (
+        patch.object(
+            service_module, "compute_ranked_for_applicant", return_value=(applicant, ranked)
+        ),
+        patch.object(service_module, "fetch_interview_score", return_value=None),
+        patch.object(service_module, "rerank_scored", side_effect=fake_rerank),
+        patch.object(
+            service_module,
+            "attach_explanations",
+            side_effect=lambda a, r, db, top_n, lightweight: r,
+        ),
+        patch.object(service_module, "persist_recommendations", return_value=[]) as persist_mock,
+    ):
         result = service_module.get_recommendations(1, mock_db, purpose=purpose, **kwargs)
     return result, captured, persist_mock
 
@@ -211,8 +235,7 @@ def test_facade_caps_what_it_persists_and_presents():
 
 def test_facade_empty_result_keeps_the_response_shape():
     mock_db = MagicMock()
-    with patch.object(service_module, "compute_ranked_for_applicant",
-                      return_value=(None, [])):
+    with patch.object(service_module, "compute_ranked_for_applicant", return_value=(None, [])):
         out = service_module.get_recommendations(1, mock_db, purpose="skill_gaps")
 
     assert out["recommended"] == []
@@ -255,14 +278,24 @@ def _seed_route_db(rows: int):
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=engine)
     db = sessionmaker(bind=engine)()
-    db.add(User(
-        id=1, email="owner@example.com", password_hash="x", role="student",
-        name="Owner", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=1,
+            email="owner@example.com",
+            password_hash="x",
+            role="student",
+            name="Owner",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.flush()
     applicant = Applicant(
-        user_id=1, applicant_id="app_" + "a" * 32, display_name="Owner",
-        location_city="Pune", location_state="MH",
+        user_id=1,
+        applicant_id="app_" + "a" * 32,
+        display_name="Owner",
+        location_city="Pune",
+        location_state="MH",
     )
     db.add(applicant)
     db.flush()
@@ -286,15 +319,17 @@ def _seed_route_db(rows: int):
         )
         db.add(job)
         db.flush()
-        db.add(JobRecommendation(
-            applicant_id=applicant.id,
-            job_id=job.id,
-            score=95.0 - i,
-            score_breakdown={"final_score": 0.9},
-            explanation="Strong skill overlap for this role.",
-            computed_at=utcnow(),
-            engine_version="v2",
-        ))
+        db.add(
+            JobRecommendation(
+                applicant_id=applicant.id,
+                job_id=job.id,
+                score=95.0 - i,
+                score_breakdown={"final_score": 0.9},
+                explanation="Strong skill overlap for this role.",
+                computed_at=utcnow(),
+                engine_version="v2",
+            )
+        )
         jobs.append(job)
     db.commit()
     return db, applicant, db.query(User).filter(User.id == 1).one(), jobs
@@ -312,8 +347,16 @@ def test_route_response_has_the_split_and_no_duplicate_full_list():
 
     # Contract: the old key is gone, the split shape is present.
     assert "job_recommendations" not in payload
-    for key in ("recommended", "more_matches", "total", "recommended_count",
-                "more_total", "more_offset", "more_limit", "purpose"):
+    for key in (
+        "recommended",
+        "more_matches",
+        "total",
+        "recommended_count",
+        "more_total",
+        "more_offset",
+        "more_limit",
+        "purpose",
+    ):
         assert key in payload, key
     assert payload["total"] == 3
     assert payload["recommended_count"] == 3
@@ -326,16 +369,35 @@ def test_route_entry_has_the_exact_public_key_set():
     entry = _get_route(db, applicant, user)["recommended"][0]
 
     assert set(entry) == {
-        "id", "job", "match_score", "score", "match_factors",
-        "experience_met", "academic_met", "matched_skills", "partial_skills",
-        "explanation", "explain", "status", "application_status",
-        "is_fallback", "fallback_source", "is_saved",
+        "id",
+        "job",
+        "match_score",
+        "score",
+        "match_factors",
+        "experience_met",
+        "academic_met",
+        "matched_skills",
+        "partial_skills",
+        "explanation",
+        "explain",
+        "status",
+        "application_status",
+        "is_fallback",
+        "fallback_source",
+        "is_saved",
     }
     assert "scoring_breakdown" not in entry
     for key in (
-        "explain", "match_factors", "experience_met", "academic_met",
-        "matched_skills", "partial_skills", "is_fallback", "fallback_source",
-        "status", "application_status",
+        "explain",
+        "match_factors",
+        "experience_met",
+        "academic_met",
+        "matched_skills",
+        "partial_skills",
+        "is_fallback",
+        "fallback_source",
+        "status",
+        "application_status",
     ):
         assert key in entry, key
 
@@ -343,9 +405,7 @@ def test_route_entry_has_the_exact_public_key_set():
 def test_route_omits_internal_ml_keys_and_returns_plain_match_factors():
     """GET /api/recommendations maps raw score_breakdown to curated match_factors."""
     db, applicant, user, jobs = _seed_route_db(1)
-    rec = db.query(JobRecommendation).filter(
-        JobRecommendation.applicant_id == applicant.id
-    ).one()
+    rec = db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).one()
     rec.score_breakdown = {
         "tfidf_score": 0.72,
         "semantic_skill_score": 0.88,
@@ -420,9 +480,7 @@ def test_present_match_details_includes_mock_interview_only_when_completed():
         "academic_score": 0.5,
         "interview_score": None,
     }
-    without_interview = presentation_module.present_match_details(
-        base_breakdown, job=MockJob(1)
-    )
+    without_interview = presentation_module.present_match_details(base_breakdown, job=MockJob(1))
     assert [f["label"] for f in without_interview["match_factors"]] == [
         "Skills Match",
         "Location Fit",
@@ -473,14 +531,18 @@ def test_route_returns_at_most_the_persisted_cap():
     assert len(payload["more_matches"]) == MORE_MATCHES_DEFAULT_LIMIT
     assert payload["more_offset"] + len(payload["more_matches"]) <= payload["more_total"]
     # Highest scores survive; the tail beyond the cap is not served.
-    served_ids = {
-        e["job"]["id"] for e in payload["recommended"] + payload["more_matches"]
-    }
+    served_ids = {e["job"]["id"] for e in payload["recommended"] + payload["more_matches"]}
     assert jobs[0].id in served_ids
     assert jobs[-1].id not in served_ids
     # Paging semantics are unchanged: an offset past the remainder is empty.
-    past_end = _get_route(db, applicant, user, purpose="browse",
-                          more_offset=MAX_PERSISTED_RECOMMENDATIONS, more_limit=10)
+    past_end = _get_route(
+        db,
+        applicant,
+        user,
+        purpose="browse",
+        more_offset=MAX_PERSISTED_RECOMMENDATIONS,
+        more_limit=10,
+    )
     assert past_end["more_matches"] == []
     assert past_end["more_total"] == MAX_PERSISTED_RECOMMENDATIONS - 20
 
@@ -494,9 +556,7 @@ def test_route_hides_rejected_and_expired_jobs():
     db.expire_all()
 
     payload = _get_route(db, applicant, user)
-    served = {
-        entry["job"]["id"] for entry in payload["recommended"] + payload["more_matches"]
-    }
+    served = {entry["job"]["id"] for entry in payload["recommended"] + payload["more_matches"]}
     assert served == {jobs[0].id}
     assert payload["total"] == 1
 
@@ -504,8 +564,8 @@ def test_route_hides_rejected_and_expired_jobs():
 def test_facade_browse_does_not_persist_or_reset_the_cooldown():
     """L: browse shares jobs' rerank weights but must stay a read."""
     result, captured, persist_mock = _run_facade(12, purpose="browse")
-    assert captured["purpose"] == "jobs"      # same rerank weights as jobs
-    assert persist_mock.call_count == 0       # but no row rewrite / cooldown reset
+    assert captured["purpose"] == "jobs"  # same rerank weights as jobs
+    assert persist_mock.call_count == 0  # but no row rewrite / cooldown reset
     assert result["purpose"] == "browse"
     assert result["total"] == 12
 
@@ -544,9 +604,7 @@ def _trace_route_sql(db, applicant, user, **kwargs):
 
 def test_route_more_limit_zero_materializes_only_top_slice():
     db, applicant, user, _ = _seed_route_db(100)
-    payload, rec_queries, _, rows_loaded = _trace_route_sql(
-        db, applicant, user, more_limit=0
-    )
+    payload, rec_queries, _, rows_loaded = _trace_route_sql(db, applicant, user, more_limit=0)
 
     assert len(rec_queries) == 1
     assert rows_loaded == 10
@@ -583,9 +641,7 @@ def test_route_include_recommended_false_fetches_only_more_matches_window():
 
 def test_route_contiguous_initial_load_uses_single_row_query():
     db, applicant, user, _ = _seed_route_db(100)
-    payload, rec_queries, _, rows_loaded = _trace_route_sql(
-        db, applicant, user, purpose="browse"
-    )
+    payload, rec_queries, _, rows_loaded = _trace_route_sql(db, applicant, user, purpose="browse")
 
     assert len(rec_queries) == 1
     assert rows_loaded == 70
@@ -651,9 +707,9 @@ def test_route_projects_job_application_columns_for_fetched_jobs_only():
 def test_route_tied_scores_paginate_deterministically():
     db, applicant, user, jobs = _seed_route_db(30)
     # Give all rows identical scores so tie-breaking by JobRecommendation.id is exercised.
-    db.query(JobRecommendation).filter(
-        JobRecommendation.applicant_id == applicant.id
-    ).update({JobRecommendation.score: 80.0})
+    db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).update(
+        {JobRecommendation.score: 80.0}
+    )
     db.commit()
 
     page1 = _get_route(db, applicant, user, purpose="jobs", more_offset=0, more_limit=10)
@@ -667,10 +723,8 @@ def test_route_tied_scores_paginate_deterministically():
         include_recommended=False,
     )
     all_ids = [
-        e["job"]["id"]
-        for e in page1["recommended"] + page1["more_matches"] + page2["more_matches"]
+        e["job"]["id"] for e in page1["recommended"] + page1["more_matches"] + page2["more_matches"]
     ]
     assert len(all_ids) == 30
     assert len(set(all_ids)) == 30
     assert all_ids == [j.id for j in jobs]
-

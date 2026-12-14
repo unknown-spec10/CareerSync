@@ -5,8 +5,8 @@ Every endpoint requires the ``admin`` role via :func:`auth.require_role`.
 Read endpoints aggregate existing models; write endpoints record an
 :class:`db.AuditLog` row describing actor, action, and target.
 """
+
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..api_deps import get_db
 from ..auth import require_role
-from ..db.helpers import latest_applicant_for_user
+from ..core.time import utcnow
 from ..db import (
     Applicant,
     ApplicantEmbedding,
@@ -38,8 +38,8 @@ from ..db import (
     User,
     UserFeedback,
 )
+from ..db.helpers import latest_applicant_for_user
 from ..schemas import AdminCreditAdjustment
-from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ class AdminUserUpdate(BaseModel):
 class JobRejectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    reason: Optional[str] = Field(default=None, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
@@ -114,37 +114,25 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
     if applicant is not None:
         applicant_id = applicant.id
         counts["applications"] = (
-            db.query(JobApplication)
-            .filter(JobApplication.applicant_id == applicant_id)
-            .count()
+            db.query(JobApplication).filter(JobApplication.applicant_id == applicant_id).count()
         )
         counts["recommendations"] = (
             db.query(JobRecommendation)
             .filter(JobRecommendation.applicant_id == applicant_id)
             .count()
         )
-        counts["uploads"] = (
-            db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
-        )
+        counts["uploads"] = db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
         counts["interviews"] = (
-            db.query(InterviewSession)
-            .filter(InterviewSession.applicant_id == applicant_id)
-            .count()
+            db.query(InterviewSession).filter(InterviewSession.applicant_id == applicant_id).count()
         )
         counts["live_interviews"] = (
-            db.query(LiveSession)
-            .filter(LiveSession.applicant_id == applicant_id)
-            .count()
+            db.query(LiveSession).filter(LiveSession.applicant_id == applicant_id).count()
         )
         counts["learning_paths"] = (
-            db.query(LearningPath)
-            .filter(LearningPath.applicant_id == applicant_id)
-            .count()
+            db.query(LearningPath).filter(LearningPath.applicant_id == applicant_id).count()
         )
         counts["parsed_records"] = (
-            db.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == applicant_id)
-            .count()
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).count()
         )
         counts["applicant_embeddings"] = (
             db.query(ApplicantEmbedding)
@@ -152,20 +140,12 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
             .count()
         )
         counts["user_feedback"] = (
-            db.query(UserFeedback)
-            .filter(UserFeedback.applicant_id == applicant_id)
-            .count()
+            db.query(UserFeedback).filter(UserFeedback.applicant_id == applicant_id).count()
         )
         counts["human_reviews"] = (
-            db.query(HumanReview)
-            .filter(HumanReview.applicant_id == applicant_id)
-            .count()
+            db.query(HumanReview).filter(HumanReview.applicant_id == applicant_id).count()
         )
-        account = (
-            db.query(CreditAccount)
-            .filter(CreditAccount.applicant_id == applicant_id)
-            .first()
-        )
+        account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
         if account is not None:
             counts["credit_accounts"] = 1
             counts["credit_transactions"] = (
@@ -174,13 +154,9 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
                 .count()
             )
             counts["credit_usage_stats"] = (
-                db.query(CreditUsageStats)
-                .filter(CreditUsageStats.account_id == account.id)
-                .count()
+                db.query(CreditUsageStats).filter(CreditUsageStats.account_id == account.id).count()
             )
-    counts["audit_entries"] = (
-        db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
-    )
+    counts["audit_entries"] = db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
     return counts
 
 
@@ -196,9 +172,9 @@ def _write_audit(
     db: Session,
     action: str,
     target_type: str,
-    target_id: Optional[int],
-    user_id: Optional[int],
-    details: Optional[dict] = None,
+    target_id: int | None,
+    user_id: int | None,
+    details: dict | None = None,
     *,
     commit: bool = True,
 ) -> None:
@@ -232,7 +208,7 @@ def _write_audit(
             pass
 
 
-def _user_dict(user: User, db: Optional[Session] = None) -> dict:
+def _user_dict(user: User, db: Session | None = None) -> dict:
     created = getattr(user, "created_at", None)
     # The admin drawer needs the integer applicant id to grant a first balance
     # to a user who has no credit transaction yet. There is no ledger row to
@@ -267,6 +243,7 @@ def _escape_like(value: str) -> str:
 # ============================================================
 # OVERVIEW
 # ============================================================
+
 
 @router.get("/api/admin/overview")
 def admin_overview(
@@ -308,9 +285,7 @@ def admin_overview(
     # Two row-set reads remain: they cannot be folded into the statement above
     # without a JSON aggregate, which SQLite (used by the test suite) lacks.
     latest_audits = db.query(AuditLog).order_by(desc(AuditLog.id)).limit(10).all()
-    recent_attempts = (
-        db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
-    )
+    recent_attempts = db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
 
     users_total = agg["users_total"] or 0
     applicants_total = agg["applicants_total"] or 0
@@ -360,11 +335,12 @@ def admin_overview(
 # USERS
 # ============================================================
 
+
 @router.get("/api/admin/users")
 def admin_list_users(
     skip: int = 0,
     limit: int = 20,
-    search: Optional[str] = Query(default=None),
+    search: str | None = Query(default=None),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -539,6 +515,7 @@ def admin_delete_user(
 # JOBS
 # ============================================================
 
+
 @router.get("/api/admin/jobs")
 def admin_list_jobs(
     status_filter: str = Query(default="pending", alias="status"),
@@ -587,7 +564,7 @@ def admin_list_jobs(
 
 
 @router.get("/api/admin/jobs/{job_id}")
-async def admin_get_job_detail(
+def admin_get_job_detail(
     job_id: int,
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
@@ -617,15 +594,9 @@ async def admin_get_job_detail(
             "location_state": job.location_state,
             "work_type": job.work_type,
             "min_experience_years": (
-                float(job.min_experience_years)
-                if job.min_experience_years is not None
-                else None
+                float(job.min_experience_years) if job.min_experience_years is not None else None
             ),
-            "min_cgpa": (
-                float(job.min_cgpa)
-                if job.min_cgpa is not None
-                else None
-            ),
+            "min_cgpa": (float(job.min_cgpa) if job.min_cgpa is not None else None),
             "required_skills": job.required_skills or [],
             "optional_skills": job.optional_skills or [],
             "status": job.status,
@@ -652,7 +623,7 @@ async def admin_get_job_detail(
 
 
 def _transition_job_from_pending(
-    db: Session, job_id: int, new_status: str, admin_user, reason: Optional[str] = None
+    db: Session, job_id: int, new_status: str, admin_user, reason: str | None = None
 ) -> Job:
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
@@ -702,7 +673,7 @@ def admin_approve_job(
 @router.post("/api/admin/jobs/{job_id}/reject")
 def admin_reject_job(
     job_id: int,
-    payload: Optional[JobRejectBody] = Body(default=None),
+    payload: JobRejectBody | None = Body(default=None),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -717,11 +688,12 @@ def admin_reject_job(
 # CREDITS
 # ============================================================
 
+
 @router.get("/api/admin/credits/transactions")
 def admin_list_credit_transactions(
     skip: int = 0,
     limit: int = 20,
-    search: Optional[str] = Query(default=None, description="Filter by user email"),
+    search: str | None = Query(default=None, description="Filter by user email"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -729,7 +701,9 @@ def admin_list_credit_transactions(
     search filter."""
     skip, limit = _clamp_pagination(skip, limit)
     query = (
-        db.query(CreditTransaction, User.email.label("user_email"), Applicant.id.label("applicant_id"))
+        db.query(
+            CreditTransaction, User.email.label("user_email"), Applicant.id.label("applicant_id")
+        )
         .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
         .join(Applicant, CreditAccount.applicant_id == Applicant.id)
         .join(User, Applicant.user_id == User.id)
@@ -823,9 +797,7 @@ def admin_adjust_credits(
             },
             commit=False,
         )
-        commit_credits(
-            db, context=f"admin credit adjustment for applicant {applicant.id}"
-        )
+        commit_credits(db, context=f"admin credit adjustment for applicant {applicant.id}")
     except Exception:
         db.rollback()
         logger.error(
@@ -858,6 +830,7 @@ def admin_adjust_credits(
 # CONFIG + AUDIT LOGS
 # ============================================================
 
+
 @router.get("/api/admin/config")
 def admin_list_config(
     current_user=Depends(require_role("admin")),
@@ -883,8 +856,8 @@ def admin_list_config(
 def admin_list_audit_logs(
     skip: int = 0,
     limit: int = 20,
-    actor: Optional[int] = Query(default=None, description="Filter by user id"),
-    action: Optional[str] = Query(default=None, description="Filter by action name"),
+    actor: int | None = Query(default=None, description="Filter by user id"),
+    action: str | None = Query(default=None, description="Filter by action name"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):

@@ -10,13 +10,15 @@
   the shared _mock_completion helper may be reused directly as a stubbed
   return value, never via a global flag.
 """
+
 import logging
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import pytest
 
-from app.core.llm_router import _mock_completion, llm_router
-from app.core import rate_limiter
 from app.config import settings
+from app.core import rate_limiter
+from app.core.llm_router import _mock_completion, llm_router
 
 
 class MockChoice:
@@ -77,11 +79,11 @@ def run_around_tests():
 
 
 def test_json_cleaning():
-    text_with_fences = "```json\n{\n  \"key\": \"value\"\n}\n```"
+    text_with_fences = '```json\n{\n  "key": "value"\n}\n```'
     cleaned = llm_router.clean_json_text(text_with_fences)
-    assert cleaned == "{\n  \"key\": \"value\"\n}"
+    assert cleaned == '{\n  "key": "value"\n}'
 
-    text_no_fences = "{\n  \"key\": \"value\"\n}"
+    text_no_fences = '{\n  "key": "value"\n}'
     cleaned = llm_router.clean_json_text(text_no_fences)
     assert cleaned == text_no_fences
 
@@ -101,9 +103,11 @@ def test_groq_chat_removed_raises_without_http(mock_post):
 @patch("app.core.llm_router.requests.post")
 def test_groq_stream_removed_raises_without_http(mock_post):
     with pytest.raises(ValueError, match="Unknown provider"):
-        list(llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="groq"
-        ))
+        list(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}], provider="groq"
+            )
+        )
     assert mock_post.call_count == 0
 
 
@@ -276,7 +280,9 @@ def test_opencode_client_error_raises_without_breaker_trip(mock_post):
 def test_opencode_missing_key_raises():
     settings.OPENCODE_API_KEY = ""
     with pytest.raises(ValueError, match="OpenCode API key is not configured"):
-        llm_router.generate_chat_completion([{"role": "user", "content": "hi"}], provider="opencode")
+        llm_router.generate_chat_completion(
+            [{"role": "user", "content": "hi"}], provider="opencode"
+        )
 
 
 @patch("app.core.llm_router.requests.post")
@@ -307,7 +313,9 @@ def test_primary_name_override_and_unknown_primary():
     assert llm_router.model_for("opencode", "chat") == settings.OPENCODE_CHAT_MODEL
     settings.MODEL_CHAT_PRIMARY_PROVIDER = "nim"
     with pytest.raises(ValueError, match="Unknown provider"):
-        llm_router.generate_chat_completion([{"role": "user", "content": "hi"}], provider=None, capability="chat")
+        llm_router.generate_chat_completion(
+            [{"role": "user", "content": "hi"}], provider=None, capability="chat"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +343,7 @@ def test_opencode_headers_include_go_gateway_fields():
 
     # Stable per process, not a fresh uuid per call.
     assert _SESSION_ID.startswith("careerguidance-")
-    _uuid.UUID(_SESSION_ID[len("careerguidance-"):])
+    _uuid.UUID(_SESSION_ID[len("careerguidance-") :])
 
 
 @patch("app.core.llm_router.requests.post")
@@ -343,9 +351,7 @@ def test_opencode_headers_sent_on_chat_and_stream(mock_post):
     from app.core.llm_router import _SESSION_ID
 
     mock_post.return_value = _opencode_ok("ok")
-    llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode"
-    )
+    llm_router.generate_chat_completion([{"role": "user", "content": "Hello"}], provider="opencode")
     chat_headers = mock_post.call_args.kwargs["headers"]
     assert chat_headers["x-opencode-session"] == _SESSION_ID
     assert chat_headers["User-Agent"] == "career-guidance-backend/1.0"
@@ -355,11 +361,14 @@ def test_opencode_headers_sent_on_chat_and_stream(mock_post):
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode"
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}], provider="opencode"
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     stream_headers = mock_post.call_args.kwargs["headers"]
     assert stream_headers["x-opencode-session"] == _SESSION_ID
     assert stream_headers["User-Agent"] == "career-guidance-backend/1.0"
@@ -378,15 +387,11 @@ def test_opencode_disable_reasoning_flag_true_on_chat_and_stream(mock_post):
     adapter = OpenCodeAdapter()
 
     # _body() is shared: both chat() and stream() must carry the field.
-    chat_body = adapter._body(
-        [{"role": "user", "content": "long prompt"}], "m", 0.1, 4096, None
-    )
+    chat_body = adapter._body([{"role": "user", "content": "long prompt"}], "m", 0.1, 4096, None)
     assert chat_body["reasoning_effort"] == "none"
 
     mock_post.return_value = _opencode_ok("ok")
-    llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode"
-    )
+    llm_router.generate_chat_completion([{"role": "user", "content": "Hello"}], provider="opencode")
     sent_chat = mock_post.call_args.kwargs["json"]
     assert sent_chat["reasoning_effort"] == "none"
     # Existing payload fields are untouched.
@@ -397,11 +402,14 @@ def test_opencode_disable_reasoning_flag_true_on_chat_and_stream(mock_post):
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode"
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}], provider="opencode"
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     sent_stream = mock_post.call_args.kwargs["json"]
     assert sent_stream["stream"] is True
     assert sent_stream["reasoning_effort"] == "none"
@@ -415,9 +423,7 @@ def test_opencode_disable_reasoning_flag_false_omits_field(mock_post):
     adapter = OpenCodeAdapter()
 
     # Byte-identical body to the historical payload: no extra keys at all.
-    body = adapter._body(
-        [{"role": "user", "content": "hi"}], "m", 0.1, 128, None
-    )
+    body = adapter._body([{"role": "user", "content": "hi"}], "m", 0.1, 128, None)
     assert body == {
         "model": "m",
         "messages": [{"role": "user", "content": "hi"}],
@@ -427,20 +433,21 @@ def test_opencode_disable_reasoning_flag_false_omits_field(mock_post):
     assert "reasoning_effort" not in body
 
     mock_post.return_value = _opencode_ok("ok")
-    llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode"
-    )
+    llm_router.generate_chat_completion([{"role": "user", "content": "Hello"}], provider="opencode")
     assert "reasoning_effort" not in mock_post.call_args.kwargs["json"]
 
     mock_post.return_value = MockOpenAIResponse(
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode"
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}], provider="opencode"
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     assert "reasoning_effort" not in mock_post.call_args.kwargs["json"]
 
 
@@ -466,19 +473,20 @@ def test_router_passes_a_scalar_timeout_to_the_adapter(mock_post):
     any timeout shape.
     """
     mock_post.return_value = _opencode_ok("ok")
-    llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode"
-    )
+    llm_router.generate_chat_completion([{"role": "user", "content": "Hello"}], provider="opencode")
     assert mock_post.call_args.kwargs["timeout"] == (5, 60)
 
     mock_post.return_value = MockOpenAIResponse(
         status_code=200, sse_lines=[_sse_chunk("hi"), "data: [DONE]"]
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode"
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}], provider="opencode"
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     assert mock_post.call_args.kwargs["timeout"] == (5, 60)
 
 
@@ -494,10 +502,12 @@ def test_empty_non_streaming_body_truncated_by_reasoning_raises_explicitly(mock_
     mock_post.return_value = MockOpenAIResponse(
         status_code=200,
         json_data={
-            "choices": [{
-                "message": {"content": "", "reasoning_content": "thinking..."},
-                "finish_reason": "length",
-            }],
+            "choices": [
+                {
+                    "message": {"content": "", "reasoning_content": "thinking..."},
+                    "finish_reason": "length",
+                }
+            ],
             "usage": {
                 "completion_tokens": 600,
                 "completion_tokens_details": {"reasoning_tokens": 600},
@@ -509,8 +519,11 @@ def test_empty_non_streaming_body_truncated_by_reasoning_raises_explicitly(mock_
         with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
             OpenCodeAdapter().chat(
                 messages=[{"role": "user", "content": "hi"}],
-                model="m", temperature=0.2, max_tokens=600,
-                response_format=None, timeout=30,
+                model="m",
+                temperature=0.2,
+                max_tokens=600,
+                response_format=None,
+                timeout=30,
             )
     assert "finish_reason=length" in caplog.text
     assert "reasoning_tokens=600" in caplog.text
@@ -527,8 +540,11 @@ def test_empty_non_streaming_body_without_length_still_uses_generic_error(mock_p
     with pytest.raises(RuntimeError, match="Empty response candidates"):
         OpenCodeAdapter().chat(
             messages=[{"role": "user", "content": "hi"}],
-            model="m", temperature=0.2, max_tokens=150,
-            response_format=None, timeout=30,
+            model="m",
+            temperature=0.2,
+            max_tokens=150,
+            response_format=None,
+            timeout=30,
         )
 
 
@@ -548,10 +564,15 @@ def test_stream_with_no_deltas_and_length_finish_reason_raises(mock_post, caplog
 
     with caplog.at_level(logging.ERROR, logger="app.core.llm_router"):
         with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
-            list(OpenCodeAdapter().stream(
-                messages=[{"role": "user", "content": "hi"}],
-                model="m", temperature=0.2, max_tokens=600, timeout=30,
-            ))
+            list(
+                OpenCodeAdapter().stream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            )
     assert "finish_reason=length" in caplog.text
 
 
@@ -567,10 +588,15 @@ def test_stream_with_deltas_and_length_finish_reason_is_allowed(mock_post):
             "data: [DONE]",
         ],
     )
-    assert list(OpenCodeAdapter().stream(
-        messages=[{"role": "user", "content": "hi"}],
-        model="m", temperature=0.2, max_tokens=600, timeout=30,
-    )) == ["hi"]
+    assert list(
+        OpenCodeAdapter().stream(
+            messages=[{"role": "user", "content": "hi"}],
+            model="m",
+            temperature=0.2,
+            max_tokens=600,
+            timeout=30,
+        )
+    ) == ["hi"]
 
 
 # ---------------------------------------------------------------------------
@@ -590,16 +616,15 @@ def test_extra_headers_override_sticky_session_but_keep_defaults():
     assert headers["Content-Type"] == "application/json"
     assert headers["User-Agent"] == "career-guidance-backend/1.0"
     # No overrides: the process-stable session id still applies.
-    assert adapter._headers()["x-opencode-session"] == adapter._headers(None)[
-        "x-opencode-session"
-    ]
+    assert adapter._headers()["x-opencode-session"] == adapter._headers(None)["x-opencode-session"]
 
 
 @patch("app.core.llm_router.requests.post")
 def test_extra_headers_sent_on_chat_and_stream(mock_post):
     mock_post.return_value = _opencode_ok("ok")
     llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode",
+        [{"role": "user", "content": "Hello"}],
+        provider="opencode",
         extra_headers={"x-opencode-session": "live-sess-123"},
     )
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
@@ -609,12 +634,16 @@ def test_extra_headers_sent_on_chat_and_stream(mock_post):
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode",
-            extra_headers={"x-opencode-session": "live-sess-123"},
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}],
+                provider="opencode",
+                extra_headers={"x-opencode-session": "live-sess-123"},
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
 
 
@@ -627,7 +656,11 @@ def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
 
     # Explicit effort wins over the global disable flag (shared _body).
     body = adapter._body(
-        [{"role": "user", "content": "hi"}], "m", 0.2, 4000, None,
+        [{"role": "user", "content": "hi"}],
+        "m",
+        0.2,
+        4000,
+        None,
         reasoning_effort="low",
     )
     assert body["reasoning_effort"] == "low"
@@ -635,7 +668,8 @@ def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
     # ...and through the router on both transports.
     mock_post.return_value = _opencode_ok("ok")
     llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode",
+        [{"role": "user", "content": "Hello"}],
+        provider="opencode",
         reasoning_effort="low",
     )
     assert mock_post.call_args.kwargs["json"]["reasoning_effort"] == "low"
@@ -644,12 +678,16 @@ def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode",
-            reasoning_effort="low",
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}],
+                provider="opencode",
+                reasoning_effort="low",
+            )
         )
-    ) == "hi"
+        == "hi"
+    )
     assert mock_post.call_args.kwargs["json"]["reasoning_effort"] == "low"
 
 
@@ -661,9 +699,7 @@ def test_no_per_call_overrides_keeps_historical_body_and_header(mock_post):
     from app.core.llm_router import _SESSION_ID
 
     mock_post.return_value = _opencode_ok("ok")
-    llm_router.generate_chat_completion(
-        [{"role": "user", "content": "Hello"}], provider="opencode"
-    )
+    llm_router.generate_chat_completion([{"role": "user", "content": "Hello"}], provider="opencode")
     sent = mock_post.call_args.kwargs["json"]
     assert "reasoning_effort" not in sent
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == _SESSION_ID
@@ -677,15 +713,17 @@ def test_stream_response_format_passthrough(mock_post):
         status_code=200,
         sse_lines=[_sse_chunk("hi"), "data: [DONE]"],
     )
-    assert "".join(
-        llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "Hi"}], provider="opencode",
-            response_format={"type": "json_object"},
+    assert (
+        "".join(
+            llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "Hi"}],
+                provider="opencode",
+                response_format={"type": "json_object"},
+            )
         )
-    ) == "hi"
-    assert mock_post.call_args.kwargs["json"]["response_format"] == {
-        "type": "json_object"
-    }
+        == "hi"
+    )
+    assert mock_post.call_args.kwargs["json"]["response_format"] == {"type": "json_object"}
 
 
 @patch("app.core.llm_router.requests.post")
@@ -714,5 +752,3 @@ def test_debrief_shaped_call_combines_all_three_overrides(mock_post):
     assert sent["max_tokens"] == 4000
     assert mock_post.call_args.kwargs["timeout"] == (5, 120)
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
-
-

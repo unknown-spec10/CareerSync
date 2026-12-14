@@ -7,6 +7,7 @@ dicts, strings and junk must resolve to the same names in the scorers and the sa
 entries in the profile route, and a record that carries only the legacy ``personal_info``
 key must still resolve.
 """
+
 from __future__ import annotations
 
 import sys
@@ -65,14 +66,16 @@ class Job:
 
 def _personal_info_only() -> Record:
     """A legacy row: no ``personal`` block, only ``personal_info``."""
-    return Record({
-        "personal_info": {
-            "name": "Legacy Person",
-            "email": "legacy@example.com",
-            "location": "Pune, MH",
-        },
-        "skills": SKILLS,
-    })
+    return Record(
+        {
+            "personal_info": {
+                "name": "Legacy Person",
+                "email": "legacy@example.com",
+                "location": "Pune, MH",
+            },
+            "skills": SKILLS,
+        }
+    )
 
 
 # ------------------------------------------------------------------ accessors
@@ -165,16 +168,31 @@ STUDENT_ID = 41
 def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(id=STUDENT_ID, email="skills_owner@example.com", password_hash="x",
-                role="student", name=None, is_active=True, is_verified=True))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="skills_owner@example.com",
+            password_hash="x",
+            role="student",
+            name=None,
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
-    applicant = Applicant(user_id=STUDENT_ID, applicant_id="app_skills_owner",
-                          display_name="Legacy Person")
+    applicant = Applicant(
+        user_id=STUDENT_ID, applicant_id="app_skills_owner", display_name="Legacy Person"
+    )
     db.add(applicant)
     db.commit()
     db.refresh(applicant)
-    db.add(LLMParsedRecord(applicant_id=applicant.id, raw_llm_output={},
-                           normalized=_personal_info_only().normalized))
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized=_personal_info_only().normalized,
+        )
+    )
     db.commit()
 
     def override_db():

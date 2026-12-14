@@ -6,7 +6,9 @@ pipeline (scikit-learn, onnxruntime) into a cold start. The pipeline itself
 stays behind `app.recommendation.service`, imported when a handler generates
 rows.
 """
-from typing import Any, Dict, List, Optional, Sequence
+
+from collections.abc import Sequence
+from typing import Any
 
 from ..config import settings
 
@@ -32,11 +34,11 @@ def present_top_n(purpose: str) -> int:
 
 
 def split_present(
-    items: List[Dict[str, Any]],
+    items: list[dict[str, Any]],
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Split shaped entries into `recommended` + paged `more_matches`."""
     top_n = present_top_n(purpose)
     try:
@@ -52,7 +54,7 @@ def split_present(
     rest = list(items[top_n:])
     return {
         "recommended": recommended,
-        "more_matches": rest[offset:offset + limit],
+        "more_matches": rest[offset : offset + limit],
         "total": len(items),
         "recommended_count": len(recommended),
         "more_total": len(rest),
@@ -61,7 +63,7 @@ def split_present(
     }
 
 
-def _to_float(value: Any) -> Optional[float]:
+def _to_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -70,7 +72,7 @@ def _to_float(value: Any) -> Optional[float]:
         return None
 
 
-def _to_percent(value: Any) -> Optional[int]:
+def _to_percent(value: Any) -> int | None:
     num = _to_float(value)
     if num is None:
         return None
@@ -78,10 +80,10 @@ def _to_percent(value: Any) -> Optional[int]:
     return max(0, min(100, int(round(pct))))
 
 
-def _extract_skill_names(raw: Any) -> List[str]:
+def _extract_skill_names(raw: Any) -> list[str]:
     if not isinstance(raw, (list, tuple)):
         return []
-    names: List[str] = []
+    names: list[str] = []
     seen: set[str] = set()
     for item in raw:
         if isinstance(item, dict):
@@ -111,7 +113,7 @@ def _format_number(value: float) -> str:
     return f"{value:g}"
 
 
-def _skills_factor(score: int, matched_skills: Sequence[str]) -> Dict[str, Any]:
+def _skills_factor(score: int, matched_skills: Sequence[str]) -> dict[str, Any]:
     if score >= 80:
         tier = "Strong"
     elif score >= 60:
@@ -141,7 +143,7 @@ def _skills_factor(score: int, matched_skills: Sequence[str]) -> Dict[str, Any]:
     }
 
 
-def _location_factor(score: int, job: Any) -> Dict[str, Any]:
+def _location_factor(score: int, job: Any) -> dict[str, Any]:
     work_type = str(getattr(job, "work_type", "") or "").strip().lower() if job is not None else ""
     city = str(getattr(job, "location_city", "") or "").strip() if job is not None else ""
     state = str(getattr(job, "location_state", "") or "").strip() if job is not None else ""
@@ -181,7 +183,7 @@ def _location_factor(score: int, job: Any) -> Dict[str, Any]:
     }
 
 
-def _experience_factor(score: int, job: Any) -> Dict[str, Any]:
+def _experience_factor(score: int, job: Any) -> dict[str, Any]:
     min_exp = _to_float(getattr(job, "min_experience_years", None)) if job is not None else None
 
     if score >= 95:
@@ -220,7 +222,7 @@ def _experience_factor(score: int, job: Any) -> Dict[str, Any]:
     }
 
 
-def _academic_factor(score: int, job: Any) -> Dict[str, Any]:
+def _academic_factor(score: int, job: Any) -> dict[str, Any]:
     min_cgpa = _to_float(getattr(job, "min_cgpa", None)) if job is not None else None
 
     if score >= 95:
@@ -255,7 +257,7 @@ def _academic_factor(score: int, job: Any) -> Dict[str, Any]:
     }
 
 
-def _interview_factor(score: int) -> Dict[str, Any]:
+def _interview_factor(score: int) -> dict[str, Any]:
     if score >= 80:
         tier = "Strong"
         reason = "Strong mock interview performance boosts this match."
@@ -279,10 +281,10 @@ def _interview_factor(score: int) -> Dict[str, Any]:
 
 
 def present_match_details(
-    score_breakdown: Optional[Dict[str, Any]],
+    score_breakdown: dict[str, Any] | None,
     job: Any = None,
-    candidate_skills: Optional[Sequence[str]] = None,
-) -> Dict[str, Any]:
+    candidate_skills: Sequence[str] | None = None,
+) -> dict[str, Any]:
     """Map persisted internal ``score_breakdown`` to student-facing match data.
 
     Returns curated plain-language ``match_factors`` plus structured fit flags
@@ -312,7 +314,7 @@ def present_match_details(
     experience_met = bool(exp_raw is not None and exp_raw >= 0.5)
     academic_met = bool(acad_raw is not None and acad_raw >= 0.5)
 
-    match_factors: List[Dict[str, Any]] = []
+    match_factors: list[dict[str, Any]] = []
 
     skills_raw = breakdown.get("combined_skill_score")
     if skills_raw is None:
@@ -346,4 +348,3 @@ def present_match_details(
         "matched_skills": matched_skills,
         "partial_skills": partial_skills,
     }
-

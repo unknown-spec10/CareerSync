@@ -10,6 +10,7 @@ no request-session factory.
 This is the only ``get_db``: every route module depends on this function, so a
 test overriding request sessions overrides ``app.api_deps.get_db`` once.
 """
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session as DBSession
 

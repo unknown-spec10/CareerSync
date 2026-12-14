@@ -73,6 +73,8 @@ export default function useLiveInterview() {
   const [suggestionSource, setSuggestionSource] = useState('resume')
   const [executionEnabled, setExecutionEnabled] = useState(false)
   const [history, setHistory] = useState([])
+  const [problemsError, setProblemsError] = useState('')
+  const [historyError, setHistoryError] = useState('')
 
   const groqRecorder = useAudioRecorder()
   const groqRecorderRef = useRef(groqRecorder)
@@ -316,12 +318,20 @@ export default function useLiveInterview() {
       setSuggestedSlug(data.suggested_slug || null)
       setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
       setNeedsProfile(false)
+      setProblemsError('')
       return data
     } catch (err) {
       // Only the "no Applicants row yet" 404 is a setup state; a hidden job
       // is also a 404 and must not be reported as a missing profile.
       const detail = getApiError(err, '')
-      setNeedsProfile(err?.response?.status === 404 && /applicant profile not found/i.test(detail))
+      const missingProfile =
+        err?.response?.status === 404 && /applicant profile not found/i.test(detail)
+      setNeedsProfile(missingProfile)
+      setProblemsError(
+        missingProfile
+          ? ''
+          : getApiError(err, 'Could not load interview problems. Please try again.')
+      )
       return null
     }
   }, [])
@@ -330,8 +340,11 @@ export default function useLiveInterview() {
     try {
       const { data } = await api.get(`${LIVE_BASE}/history`)
       setHistory(Array.isArray(data) ? data : [])
+      setHistoryError('')
       return data
-    } catch {
+    } catch (err) {
+      setHistory([])
+      setHistoryError(getApiError(err, 'Could not load recent interviews. Please try again.'))
       return []
     }
   }, [])
@@ -843,6 +856,8 @@ export default function useLiveInterview() {
     suggestedSlug,
     suggestionSource,
     history,
+    problemsError,
+    historyError,
     activity,
     notify,
     clock,

@@ -6,6 +6,7 @@ returns the names and ``persist_parse_result`` records them in
 ``unrecognized_skills_queue`` inside a savepoint, so a curation failure cannot
 fail a parse.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -41,15 +42,10 @@ def _session():
 def test_record_upserts_and_counts_repeat_sightings():
     db = _session()
     try:
-        assert review_queue.record_unrecognized(
-            db, "app_x", ["Rust", "Rust", "K8s"]
-        ) == 2
+        assert review_queue.record_unrecognized(db, "app_x", ["Rust", "Rust", "K8s"]) == 2
         db.commit()
 
-        rows = {
-            row.skill_normalized: row
-            for row in db.query(UnrecognizedSkillQueue).all()
-        }
+        rows = {row.skill_normalized: row for row in db.query(UnrecognizedSkillQueue).all()}
         assert set(rows) == {"rust", "k8s"}
         assert rows["rust"].seen_count == 1
         assert rows["k8s"].seen_count == 1
@@ -65,9 +61,7 @@ def test_record_upserts_and_counts_repeat_sightings():
 def test_legacy_dict_skill_shape_uses_the_name():
     db = _session()
     try:
-        review_queue.record_unrecognized(
-            db, "app_x", [{"name": "Rust", "raw": "Rust "}]
-        )
+        review_queue.record_unrecognized(db, "app_x", [{"name": "Rust", "raw": "Rust "}])
         db.commit()
         row = db.query(UnrecognizedSkillQueue).one()
         assert row.skill_normalized == "rust"
@@ -93,10 +87,7 @@ def test_persist_parse_result_records_the_queue():
             db,
         )
 
-        names = {
-            row.skill_normalized
-            for row in db.query(UnrecognizedSkillQueue).all()
-        }
+        names = {row.skill_normalized for row in db.query(UnrecognizedSkillQueue).all()}
         assert names == {"rust", "k8s"}
         assert db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
     finally:

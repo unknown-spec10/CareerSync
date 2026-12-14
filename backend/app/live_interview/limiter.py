@@ -6,8 +6,8 @@ survives restarts on the single demo instance like the old limiter.
 Ownership/state checks always run BEFORE these in the routes: a rejected
 request must not spend the applicant's allowance.
 """
+
 import datetime
-from typing import Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session as DBSession
@@ -106,7 +106,7 @@ def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="This live session has reached its copilot call limit.",
         )
-    last: Optional[LiveSessionEvent] = (
+    last: LiveSessionEvent | None = (
         db.query(LiveSessionEvent)
         .filter(
             LiveSessionEvent.session_id == session_id,

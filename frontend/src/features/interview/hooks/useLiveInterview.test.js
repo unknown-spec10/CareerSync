@@ -197,6 +197,25 @@ describe('useLiveInterview lobby state and turn pacing', () => {
     expect(result.current.needsProfile).toBe(false)
   })
 
+  it('records readable errors when the problem or history reads fail', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Interview service unavailable' } },
+    })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.loadProblems({})
+    })
+    expect(result.current.problemsError).toBe('Interview service unavailable')
+    expect(result.current.needsProfile).toBe(false)
+
+    api.get.mockRejectedValueOnce(new Error('Network Error'))
+    await act(async () => {
+      await result.current.refreshHistory()
+    })
+    expect(result.current.historyError).toMatch(/could not load recent interviews/i)
+  })
+
   it('restores a 429-rejected reply instead of leaving a phantom turn', async () => {
     api.post.mockResolvedValue({ data: {} })
     const { result } = renderHook(() => useLiveInterview())

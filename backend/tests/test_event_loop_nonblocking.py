@@ -11,15 +11,16 @@
 3. Thread-safety guard: ``rate_limit`` in ``app.routers.deps`` must enforce exact
    request caps under parallel worker threads without read-modify-write races.
 """
+
 from __future__ import annotations
 
 import ast
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import httpx
 import pytest
@@ -149,9 +150,7 @@ def test_slow_smtp_does_not_block_event_loop(isolated_env, monkeypatch):
             t_start = time.perf_counter()
 
             async def slow_forgot():
-                resp = await client.post(
-                    "/api/auth/forgot-password", json={"email": USER_EMAIL}
-                )
+                resp = await client.post("/api/auth/forgot-password", json={"email": USER_EMAIL})
                 return resp.status_code, time.perf_counter() - t_start
 
             async def fast_get(path: str, delay: float = 0.05):

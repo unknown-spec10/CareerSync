@@ -64,6 +64,8 @@ docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pi
 # Backend + docs guard (from backend/)
 cd backend
 pip install -r requirements-dev.lock
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
@@ -151,7 +153,9 @@ Violating one of these is a bug even if the feature appears to work.
 ## Code style
 
 **Python** — relative imports inside `app`; type hints on every signature; 4-space indent,
-~100 columns; no formatter is enforced, match the surrounding file.
+100 columns. Linting and formatting are enforced by Ruff (`backend/pyproject.toml`, Python 3.11
+target) via `ruff check .`, `ruff format --check .`, and the root `.pre-commit-config.yaml`
+(`pre-commit install` once per clone).
 
 ## Code Quality & Maintainability
 

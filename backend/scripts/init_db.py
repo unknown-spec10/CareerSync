@@ -1,4 +1,6 @@
-import sys, pathlib
+import pathlib
+import sys
+
 p = pathlib.Path(__file__).resolve().parents[1]
 if str(p) not in sys.path:
     sys.path.insert(0, str(p))
@@ -16,19 +18,20 @@ if __name__ == "__main__":
     # Mask password in DSN output if not already masked
     url_str = str(engine.url)
     safe_url = url_str
-    if '@' in url_str and '://' in url_str:
+    if "@" in url_str and "://" in url_str:
         try:
-            prefix, rest = url_str.split('://', 1)
-            auth, host = rest.split('@', 1)
-            if ':' in auth:
-                user, _pwd = auth.split(':', 1)
+            prefix, rest = url_str.split("://", 1)
+            auth, host = rest.split("@", 1)
+            if ":" in auth:
+                user, _pwd = auth.split(":", 1)
                 safe_url = f"{prefix}://{user}:***@{host}"
         except Exception:
             pass
     print(f"Using DSN: {safe_url}")
-    
+
     # Enable pgvector extension before creating tables
     from sqlalchemy import text
+
     try:
         with engine.connect() as conn:
             # Wipe public schema to clear partially created enum types from the previous failed run
@@ -38,6 +41,6 @@ if __name__ == "__main__":
             print("OK: public schema cleaned and pgvector extension enabled successfully")
     except Exception as e:
         print(f"WARNING: Could not clean public schema or enable pgvector: {e}")
-        
+
     head = bootstrap()
     print(f"DB schema at Alembic head {head}.")

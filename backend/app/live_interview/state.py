@@ -8,6 +8,7 @@ so this module is correct for exactly one worker/instance (the demo profile
 is ``--max-instances=1``); the production port swaps it for Postgres row
 locks. Weak-value handles keep idle sessions from retaining a lock forever.
 """
+
 from __future__ import annotations
 
 import threading
@@ -139,7 +140,9 @@ class Notepad(BaseModel):
     execution_state: ExecutionState = Field(default_factory=ExecutionState)
     copilot_log: list[CopilotEntry] = Field(default_factory=list)
 
-    def record_run(self, passed: int, failed: int, exec_time_ms: int | None, error_summary: str) -> None:
+    def record_run(
+        self, passed: int, failed: int, exec_time_ms: int | None, error_summary: str
+    ) -> None:
         """Apply a CODE_RUN result; a run with any failure counts as a
         consecutive failure, a clean run resets the streak."""
         self.execution_state.total_runs += 1

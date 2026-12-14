@@ -15,7 +15,7 @@ Public API:
 
 import logging
 import re
-from typing import Any, Dict
+from typing import Any
 
 from ..config import CONFIDENCE_WEIGHTS
 from . import profile_view
@@ -23,7 +23,7 @@ from . import profile_view
 logger = logging.getLogger(__name__)
 
 
-def _unreadable_section(section: Dict[str, Any]) -> bool:
+def _unreadable_section(section: dict[str, Any]) -> bool:
     """True when a section payload carries content the shape accessors cannot read.
 
     ``profile_view.education`` and ``profile_view.experience`` return ``[]`` both for a
@@ -41,7 +41,7 @@ class ConfidenceScorer:
     All scores are in the range [0.0, 1.0].
     """
 
-    def score_contact(self, contact: Dict[str, Any]) -> float:
+    def score_contact(self, contact: dict[str, Any]) -> float:
         """
         Score based on completeness of 4 core contact fields.
         Bonus for LinkedIn/GitHub URL presence.
@@ -60,7 +60,7 @@ class ConfidenceScorer:
 
         return round(score, 4)
 
-    def score_education(self, education_data: Dict[str, Any], resume_word_count: int = 0) -> float:
+    def score_education(self, education_data: dict[str, Any], resume_word_count: int = 0) -> float:
         """
         Score based on completeness of education entries.
         CGPA/grade is a critical field — missing grade caps section confidence at 0.70.
@@ -96,7 +96,9 @@ class ConfidenceScorer:
 
         return round(avg, 4)
 
-    def score_experience(self, experience_data: Dict[str, Any], resume_word_count: int = 0) -> float:
+    def score_experience(
+        self, experience_data: dict[str, Any], resume_word_count: int = 0
+    ) -> float:
         """
         Score based on completeness of experience entries.
         If zero roles extracted but resume is long (>500 words) → likely extraction failure.
@@ -129,7 +131,7 @@ class ConfidenceScorer:
 
         return round(sum(scores) / len(scores), 4)
 
-    def score_skills(self, skills_data: Dict[str, Any]) -> float:
+    def score_skills(self, skills_data: dict[str, Any]) -> float:
         """
         Score based on skill count.
         Minimum 3 skills expected for any technical resume.
@@ -146,7 +148,7 @@ class ConfidenceScorer:
         score = min(count / 8.0, 1.0)
         return round(score, 4)
 
-    def score_projects(self, projects_data: Dict[str, Any]) -> float:
+    def score_projects(self, projects_data: dict[str, Any]) -> float:
         """
         Projects is an optional section.
         Default 0.80 (absence is normal — many resumes lack a projects section).
@@ -168,7 +170,7 @@ class ConfidenceScorer:
 
         return round(sum(scores) / len(scores), 4)
 
-    def score_extras(self, extras_data: Dict[str, Any], resume_text: str = "") -> float:
+    def score_extras(self, extras_data: dict[str, Any], resume_text: str = "") -> float:
         """
         Extras is an optional section — defaults to 0.85.
         Penalized only if certifications are mentioned in the resume text but not extracted.
@@ -180,7 +182,8 @@ class ConfidenceScorer:
 
         # Check if certifications seem to be in the resume but weren't extracted
         has_cert_mention = bool(
-            resume_text and re.search(
+            resume_text
+            and re.search(
                 r"certif|credential|course|udemy|coursera|aws|gcp|azure",
                 resume_text,
                 re.IGNORECASE,
@@ -192,7 +195,7 @@ class ConfidenceScorer:
 
         return round(score, 4)
 
-    def compute_overall(self, section_scores: Dict[str, float]) -> float:
+    def compute_overall(self, section_scores: dict[str, float]) -> float:
         """
         Weighted average of per-section scores using CONFIDENCE_WEIGHTS from config.py.
         """
@@ -210,15 +213,15 @@ class ConfidenceScorer:
 
     def score_all(
         self,
-        contact: Dict[str, Any],
-        education: Dict[str, Any],
-        experience: Dict[str, Any],
-        skills: Dict[str, Any],
-        projects: Dict[str, Any],
-        extras: Dict[str, Any],
+        contact: dict[str, Any],
+        education: dict[str, Any],
+        experience: dict[str, Any],
+        skills: dict[str, Any],
+        projects: dict[str, Any],
+        extras: dict[str, Any],
         resume_text: str = "",
         resume_word_count: int = 0,
-    ) -> Dict[str, float]:
+    ) -> dict[str, float]:
         """
         Compute all per-section scores and the weighted overall score.
 
@@ -234,12 +237,12 @@ class ConfidenceScorer:
             }
         """
         scores = {
-            "contact":    self.score_contact(contact),
-            "education":  self.score_education(education, resume_word_count),
+            "contact": self.score_contact(contact),
+            "education": self.score_education(education, resume_word_count),
             "experience": self.score_experience(experience, resume_word_count),
-            "skills":     self.score_skills(skills),
-            "projects":   self.score_projects(projects),
-            "extras":     self.score_extras(extras, resume_text),
+            "skills": self.score_skills(skills),
+            "projects": self.score_projects(projects),
+            "extras": self.score_extras(extras, resume_text),
         }
         scores["overall"] = self.compute_overall(scores)
         logger.info(f"ConfidenceScorer: {scores}")

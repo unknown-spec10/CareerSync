@@ -8,9 +8,9 @@ import { logout } from '../../../shared/utils/logout'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import PasswordInput from '../../../shared/components/PasswordInput'
-import FormField from '../../../shared/components/FormField'
 
 const buttonClass = 'app-btn-primary'
+const fieldClass = 'app-input'
 
 /**
  * Security and account: account status, the change-password form and the

@@ -5,6 +5,7 @@ prose despite prompt instructions. This module centralises fence stripping and
 outermost-span extraction with no dependencies on ``LLMRouter``, settings, or
 provider adapters.
 """
+
 import json
 import re
 from typing import Any

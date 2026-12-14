@@ -1,9 +1,17 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from ..api_deps import get_db
+from ..auth import (
+    require_role,
+)
+from ..core.time import utcnow
 from ..db import (
     Job,
     JobApplication,
@@ -15,11 +23,6 @@ from ..schemas import (
     JobApplicationCreate,
     JobApplicationResponse,
 )
-from ..auth import (
-    require_role,
-)
-from ..core.time import utcnow
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +33,13 @@ router = APIRouter()
 # STUDENT APPLICATION ENDPOINTS
 # ============================================================
 
+
 @router.post("/api/jobs/{job_id}/apply", response_model=JobApplicationResponse)
 def apply_to_job(
     job_id: int,
     application_data: JobApplicationCreate,
-    current_user = Depends(require_role("student")),
-    db: Session = Depends(get_db)
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
 ):
     """Student applies to a job.
 
@@ -49,14 +53,10 @@ def apply_to_job(
 
     # Public-visibility predicate, shared with the listings: approved *and* unexpired.
     # Filtering on status alone let a student apply to a job nobody could see.
-    job = (
-        db.query(Job)
-        .filter(Job.id == job_id, *active_job_criteria(utcnow()))
-        .first()
-    )
+    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found or not available")
-    
+
     # Get student's applicant profile
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
@@ -65,31 +65,28 @@ def apply_to_job(
         raise HTTPException(status_code=404, detail="Please upload your resume first")
 
     # Check if already applied
-    existing = db.query(JobApplication).filter(
-        JobApplication.applicant_id == applicant.id,
-        JobApplication.job_id == job_id
-    ).first()
+    existing = (
+        db.query(JobApplication)
+        .filter(JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id)
+        .first()
+    )
     if existing:
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")
-    
+
     # Create application
     application = JobApplication(
         applicant_id=applicant.id,
         job_id=job_id,
         cover_letter=application_data.cover_letter,
-        status='applied'
+        status="applied",
     )
     db.add(application)
-    
+
     # Personalization implicit feedback logging
-    feedback = UserFeedback(
-        applicant_id=applicant.id,
-        job_id=job_id,
-        action_type='apply'
-    )
+    feedback = UserFeedback(applicant_id=applicant.id, job_id=job_id, action_type="apply")
     db.add(feedback)
-    
+
     try:
         db.commit()
     except IntegrityError:
@@ -106,14 +103,16 @@ def apply_to_job(
     # not hide behind the routine "recommendation will be computed on demand" path.
     try:
         from ..recommendation.ranking import ensure_applicant_job_recommendation
+
         ensure_applicant_job_recommendation(applicant.id, job_id, db)
     except Exception:
         logger.error(
             "Pre-compute recommendation failed for applicant_id=%s job_id=%s; the "
             "application is committed and the recommendation will be computed on demand.",
-            applicant.id, job_id, exc_info=True,
+            applicant.id,
+            job_id,
+            exc_info=True,
         )
-    
+
     logger.info(f"Student {applicant.display_name} applied to job {job.title}")
     return application
-

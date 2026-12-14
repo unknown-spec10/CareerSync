@@ -1,16 +1,15 @@
-import sys
 import os
-import pytest
+import sys
 from unittest.mock import MagicMock, patch
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.db import Job, Applicant, LLMParsedRecord, JobRecommendation
+from app.db import Applicant, LLMParsedRecord
 from app.recommendation.explainer import (
     build_explanation_prompt,
-    generate_explanation,
     generate_employer_match_analysis,
+    generate_explanation,
 )
 from app.recommendation.ranking import ensure_applicant_job_recommendation
 
@@ -33,15 +32,11 @@ def test_offline_explanation_fallback_on_llm_failure():
     """Verify generate_explanation successfully falls back to offline rule-based logic when LLMs fail."""
     applicant = MagicMock(spec=Applicant)
     parsed_record = MagicMock(spec=LLMParsedRecord)
-    parsed_record.normalized = {
-        "skills": [{"name": "Python"}, {"name": "Django"}]
-    }
+    parsed_record.normalized = {"skills": [{"name": "Python"}, {"name": "Django"}]}
     applicant.parsed_record = parsed_record
 
     job = MockJob(
-        id=1,
-        title="Django Developer",
-        required_skills=[{"name": "Python"}, {"name": "React"}]
+        id=1, title="Django Developer", required_skills=[{"name": "Python"}, {"name": "React"}]
     )
 
     breakdown = {"skills_score": 0.5}
@@ -52,7 +47,7 @@ def test_offline_explanation_fallback_on_llm_failure():
 
         assert source == "offline_fallback"
         assert "Python" in explanation  # Matched skill
-        assert "React" in explanation   # Missing skill
+        assert "React" in explanation  # Missing skill
         assert "Django" not in explanation  # Not a job skill
 
 
@@ -69,7 +64,8 @@ def test_explanation_prompt_reads_aggregator_breakdown_keys():
     """M: the prompt must show the keys the aggregator actually emits."""
     job = MockJob(1, "Django Developer", [{"name": "Python"}])
     prompt = build_explanation_prompt(
-        _prompt_applicant(), job,
+        _prompt_applicant(),
+        job,
         {"combined_skill_score": 0.73, "experience_fit": 0.64, "location_score": 0.9},
     )
     assert "0.73" in prompt and "0.64" in prompt
@@ -88,7 +84,8 @@ def test_employer_prompt_reads_aggregator_breakdown_keys():
 
     with patch("app.recommendation.explainer._try_opencode_once", side_effect=_capture):
         generate_employer_match_analysis(
-            _prompt_applicant(), job,
+            _prompt_applicant(),
+            job,
             {"combined_skill_score": 0.73, "experience_fit": 0.64},
         )
     assert "0.73" in seen["prompt"] and "0.64" in seen["prompt"]
@@ -100,15 +97,11 @@ def test_offline_employer_match_analysis_fallback_on_llm_failure():
     """Verify generate_employer_match_analysis successfully falls back to rule-based logic when LLMs fail."""
     applicant = MagicMock(spec=Applicant)
     parsed_record = MagicMock(spec=LLMParsedRecord)
-    parsed_record.normalized = {
-        "skills": [{"name": "Python"}]
-    }
+    parsed_record.normalized = {"skills": [{"name": "Python"}]}
     applicant.parsed_record = parsed_record
 
     job = MockJob(
-        id=1,
-        title="Django Developer",
-        required_skills=[{"name": "Python"}, {"name": "React"}]
+        id=1, title="Django Developer", required_skills=[{"name": "Python"}, {"name": "React"}]
     )
 
     breakdown = {"skills_score": 0.5}
@@ -140,7 +133,8 @@ def test_ensure_recommendation_saves_fallback_flags(
     applicant.parsed_record = parsed_record
 
     job = MockJob(
-        id=15, title="Django Developer",
+        id=15,
+        title="Django Developer",
         required_skills=[{"name": "Python"}, {"name": "React"}],
     )
 
@@ -148,7 +142,8 @@ def test_ensure_recommendation_saves_fallback_flags(
     # then the active jobs used to build the TF-IDF corpus.
     mock_db.query.return_value.filter.return_value.first.side_effect = [None]
     mock_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
-        applicant, job,
+        applicant,
+        job,
     ]
     mock_db.query.return_value.filter.return_value.all.return_value = [job]
     mock_score_pair.return_value = {"final_score": 0.8}
@@ -184,13 +179,12 @@ def test_embedding_failure_falls_back_to_tfidf():
     fails. The engine must still rank via TF-IDF with the fallback flag set.
     """
     from app.recommendation.embedder import Embedder, GeminiEmbeddingUnavailable
-
     from app.recommendation.ranking import run_pipeline_for_applicant_job
-    from app.recommendation.scorers.tfidf_scorer import TfidfScorer
-    from app.recommendation.scorers.semantic_scorer import SemanticScorer
-    from app.recommendation.scorers.personalization_scorer import PersonalizationScorer
-    from app.recommendation.scorers.temporal_scorer import TemporalScorer
     from app.recommendation.scorers.document_scorer import DocumentScorer
+    from app.recommendation.scorers.personalization_scorer import PersonalizationScorer
+    from app.recommendation.scorers.semantic_scorer import SemanticScorer
+    from app.recommendation.scorers.temporal_scorer import TemporalScorer
+    from app.recommendation.scorers.tfidf_scorer import TfidfScorer
 
     mock_db = MagicMock()
     # Configure mock_db for cache misses (no stored vectors anywhere).
@@ -207,14 +201,15 @@ def test_embedding_failure_falls_back_to_tfidf():
     applicant = MagicMock(spec=Applicant)
     applicant.id = 12
     parsed_record = MagicMock(spec=LLMParsedRecord)
-    parsed_record.normalized = {
-        "skills": [{"name": "Python"}],
-        "experience": [],
-        "education": []
-    }
+    parsed_record.normalized = {"skills": [{"name": "Python"}], "experience": [], "education": []}
     applicant.parsed_record = parsed_record
 
-    job = MockJob(id=15, title="Django Developer", required_skills=[{"name": "Python"}], location_city="Kolkata")
+    job = MockJob(
+        id=15,
+        title="Django Developer",
+        required_skills=[{"name": "Python"}],
+        location_city="Kolkata",
+    )
 
     # Mocks for scorers
     tfidf_scorer = MagicMock(spec=TfidfScorer)
@@ -240,9 +235,8 @@ def test_embedding_failure_falls_back_to_tfidf():
             semantic_scorer=semantic_scorer,
             personalization_scorer=personalization_scorer,
             temporal_scorer=temporal_scorer,
-            document_scorer=document_scorer
+            document_scorer=document_scorer,
         )
 
     assert breakdown["embedding_fallback"] is True
     assert "model broken" in breakdown["embedding_fallback_reason"]
-

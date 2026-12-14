@@ -1,4 +1,5 @@
 """Unit tests for the shared stateless LLM JSON parser in ``app.core.llm_json``."""
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,7 +7,6 @@ import pytest
 from app.core.llm_json import clean_json_text, parse_json_object, parse_json_payload
 from app.db import Applicant, LLMParsedRecord
 from app.recommendation.explainer import generate_employer_match_analysis
-
 
 # ---------------------------------------------------------------------------
 # clean_json_text
@@ -22,7 +22,7 @@ def test_clean_json_text_strips_fences_case_insensitively():
     assert clean_json_text('```json\n{"a": 1}\n```') == '{"a": 1}'
     assert clean_json_text('```JSON\n{"a": 1}\n```') == '{"a": 1}'
     assert clean_json_text('```\n{"a": 1}\n```') == '{"a": 1}'
-    assert clean_json_text('Preamble ```json\n[1, 2]\n``` trailing') == "[1, 2]"
+    assert clean_json_text("Preamble ```json\n[1, 2]\n``` trailing") == "[1, 2]"
 
 
 def test_clean_json_text_empty_and_falsy():

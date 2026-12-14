@@ -16,7 +16,7 @@ const RANKED = [
     mode: 'coding',
     matched_skills: ['caching', 'redis'],
     match_strength: 'role',
-    why: "Backend role â€” caching, redis are in this role's stack.",
+    why: "Backend role — caching, redis are in this role's stack.",
   },
   {
     id: 'rate-limiter',
@@ -26,7 +26,7 @@ const RANKED = [
     mode: 'coding',
     matched_skills: [],
     match_strength: 'general',
-    why: 'No stack tags matched â€” this is from the general practice set.',
+    why: 'No stack tags matched — this is from the general practice set.',
   },
   {
     id: 'rag-pipeline-architecture',
@@ -36,7 +36,7 @@ const RANKED = [
     mode: 'discussion',
     matched_skills: [],
     match_strength: 'general',
-    why: 'No stack tags matched â€” this is from the general practice set.',
+    why: 'No stack tags matched — this is from the general practice set.',
   },
 ]
 
@@ -178,6 +178,27 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.getByRole('button', { name: 'Start the interview' })).toBeDisabled()
     expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reload the page/i)).not.toBeInTheDocument()
+  })
+
+  it('reports failed lobby reads inline instead of claiming an empty problem bank or history', async () => {
+    useLiveInterview.mockReturnValue(
+      baseState({
+        role: null,
+        ranked: [],
+        problems: [],
+        history: [],
+        problemsError: 'Live interview service unavailable',
+        historyError: 'Live interview service unavailable',
+      })
+    )
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Live interview service unavailable')
+    expect(screen.getAllByText('Live interview service unavailable')).toHaveLength(1)
+    expect(screen.queryByText('No interviews yet')).not.toBeInTheDocument()
+    expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
   it('renders an inline See plans link on HTTP 402 without a duplicate notice', async () => {

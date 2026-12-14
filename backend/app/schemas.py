@@ -1,10 +1,14 @@
-"""  
+"""
 Pydantic models for API request/response schemas
 """
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
-from typing import Optional, List, Dict, Any, Union
+
 from datetime import datetime
 from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+
 # Auth schemas
 class UserRole(str, Enum):
     STUDENT = "student"
@@ -17,7 +21,7 @@ class UserRegister(BaseModel):
     password: str = Field(..., min_length=8)
     name: str
     role: UserRole
-    phone: Optional[str] = None
+    phone: str | None = None
 
 
 class Token(BaseModel):
@@ -34,21 +38,21 @@ class VerifyCodeRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
-    name: Optional[str]
-    phone: Optional[str] = None
-    profile_picture_url: Optional[str] = None
+    name: str | None
+    phone: str | None = None
+    profile_picture_url: str | None = None
     role: str
     is_active: bool
     is_verified: bool
     created_at: datetime
-    
+
     model_config = ConfigDict(from_attributes=True)
 
 
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int
-    cover_letter: Optional[str] = None
+    cover_letter: str | None = None
 
 
 class JobApplicationResponse(BaseModel):
@@ -57,13 +61,14 @@ class JobApplicationResponse(BaseModel):
     job_id: int
     status: str
     applied_at: datetime
-    
+
     model_config = ConfigDict(from_attributes=True)
 
 
 # ============================================================
 # LEARNING PATH SCHEMAS
 # ============================================================
+
 
 class RoadmapStage(BaseModel):
     """One stage of the generated week-by-week roadmap.
@@ -79,20 +84,22 @@ class RoadmapStage(BaseModel):
     a legacy topic tree (``topic``/``subtopics``) which the detail route must keep
     serving unchanged.
     """
-    week: Optional[Union[int, str]] = None
-    skill_focus: Optional[str] = None
-    action: Optional[str] = None
-    why_recommended: Optional[str] = None
-    what_it_achieves: Optional[str] = None
-    video: Optional[Dict[str, Any]] = None
+
+    week: int | str | None = None
+    skill_focus: str | None = None
+    action: str | None = None
+    why_recommended: str | None = None
+    what_it_achieves: str | None = None
+    video: dict[str, Any] | None = None
 
     model_config = ConfigDict(extra="allow")
 
 
 class LearningPathProgressUpdate(BaseModel):
     """Toggle or set completion state for a single item in a learning path."""
+
     item_key: str = Field(..., min_length=1, max_length=64)
-    completed: Optional[bool] = None
+    completed: bool | None = None
 
     @field_validator("item_key")
     @classmethod
@@ -105,6 +112,7 @@ class LearningPathProgressUpdate(BaseModel):
 
 class LearningPathTitleUpdate(BaseModel):
     """Rename a learning path title."""
+
     title: str = Field(..., min_length=1, max_length=160)
 
     @field_validator("title")
@@ -120,39 +128,40 @@ class LearningPathTitleUpdate(BaseModel):
 
 class LearningPathResponse(BaseModel):
     """Personalized learning path"""
+
     id: int
     applicant_id: int
-    job_id: Optional[int] = None
-    title: Optional[str] = None
+    job_id: int | None = None
+    title: str | None = None
     generated_from: str
     # Interview sessions use UUIDs, and learning_paths.source_session_id is a
     # String(36) holding one. It was typed int here, which made every
     # interview-generated path fail response validation with `int_parsing`.
-    source_session_id: Optional[str]
+    source_session_id: str | None
     # Provenance of the paid payload, persisted on the row at generation time so
     # the detail GET reports the same value the POST returned.
     generation_source: str = "llm_generated"
-    skill_gaps: Dict[str, Any]
-    recommended_courses: Optional[List[Dict[str, Any]]]
-    recommended_projects: Optional[List[Dict[str, Any]]]
-    practice_problems: Optional[List[Dict[str, Any]]]
-    topics_outline: Optional[List[RoadmapStage]]
-    priority_skills: Optional[List[str]]
+    skill_gaps: dict[str, Any]
+    recommended_courses: list[dict[str, Any]] | None
+    recommended_projects: list[dict[str, Any]] | None
+    practice_problems: list[dict[str, Any]] | None
+    topics_outline: list[RoadmapStage] | None
+    priority_skills: list[str] | None
     status: str
     progress_percentage: float
-    completed_items: List[str] = Field(default_factory=list)
+    completed_items: list[str] = Field(default_factory=list)
     # Soft-delete bookkeeping is on the row, not inside `skill_gaps`. The list page
     # splits active vs. trash on these and computes the 30-day countdown from
     # `deleted_at`.
     is_deleted: bool = False
-    deleted_at: Optional[datetime] = None
-    already_exists: Optional[bool] = None
+    deleted_at: datetime | None = None
+    already_exists: bool | None = None
     created_at: datetime
     updated_at: datetime
 
     @field_validator("completed_items", mode="before")
     @classmethod
-    def _default_completed_items(cls, value: Any) -> List[str]:
+    def _default_completed_items(cls, value: Any) -> list[str]:
         if value is None:
             return []
         return list(value)
@@ -161,9 +170,8 @@ class LearningPathResponse(BaseModel):
     def _ensure_display_title(self) -> "LearningPathResponse":
         if not self.title or not self.title.strip():
             from .learning.paths import build_default_title
-            self.title = build_default_title(
-                self.priority_skills, self.skill_gaps, path_id=self.id
-            )
+
+            self.title = build_default_title(self.priority_skills, self.skill_gaps, path_id=self.id)
         return self
 
     model_config = ConfigDict(from_attributes=True)
@@ -178,23 +186,23 @@ class LearningPathSummary(BaseModel):
     The trash split and countdown read the top-level ``is_deleted``/``deleted_at``
     columns (they used to be smuggled through ``skill_gaps``).
     """
+
     id: int
-    title: Optional[str] = None
-    skill_gaps: Dict[str, Any]
-    priority_skills: Optional[List[str]]
+    title: str | None = None
+    skill_gaps: dict[str, Any]
+    priority_skills: list[str] | None
     status: str
     progress_percentage: float
     is_deleted: bool = False
-    deleted_at: Optional[datetime] = None
+    deleted_at: datetime | None = None
     created_at: datetime
 
     @model_validator(mode="after")
     def _ensure_display_title(self) -> "LearningPathSummary":
         if not self.title or not self.title.strip():
             from .learning.paths import build_default_title
-            self.title = build_default_title(
-                self.priority_skills, self.skill_gaps, path_id=self.id
-            )
+
+            self.title = build_default_title(self.priority_skills, self.skill_gaps, path_id=self.id)
         return self
 
     model_config = ConfigDict(from_attributes=True)
@@ -204,35 +212,39 @@ class LearningPathSummary(BaseModel):
 # CREDIT SYSTEM SCHEMAS
 # ============================================================
 
+
 class CreditAccountResponse(BaseModel):
     """Credit account summary"""
+
     current_credits: int
     weekly_limit: int
     is_premium: bool
     next_refill_days: int
     next_refill_hours: int
     next_refill_at: str
-    usage_today: Dict[str, int]
-    usage_this_week: Dict[str, int]
-    limits: Dict[str, int]
-    costs: Dict[str, int]
+    usage_today: dict[str, int]
+    usage_this_week: dict[str, int]
+    limits: dict[str, int]
+    costs: dict[str, int]
 
 
 class CreditTransactionResponse(BaseModel):
     """Credit transaction log entry"""
+
     id: int
     transaction_type: str
     amount: int
     balance_after: int
-    activity_type: Optional[str]
-    description: Optional[str]
+    activity_type: str | None
+    description: str | None
     created_at: datetime
-    
+
     model_config = ConfigDict(from_attributes=True)
 
 
 class AdminCreditAdjustment(BaseModel):
     """Admin request to adjust user credits"""
+
     applicant_id: int
     amount: int = Field(..., ge=-1000, le=1000)  # +/- 1000 max
     reason: str = Field(..., min_length=10, max_length=255)
@@ -240,84 +252,92 @@ class AdminCreditAdjustment(BaseModel):
 
 class StudentPersonalInfoInput(BaseModel):
     """Editable personal details stored in LLMParsedRecord.normalized.personal."""
-    name: Optional[str] = Field(None, max_length=200)
-    email: Optional[str] = Field(None, max_length=255)
-    phone: Optional[str] = Field(None, max_length=32)
-    location: Optional[str] = Field(None, max_length=200)
+
+    name: str | None = Field(None, max_length=200)
+    email: str | None = Field(None, max_length=255)
+    phone: str | None = Field(None, max_length=32)
+    location: str | None = Field(None, max_length=200)
 
 
 class StudentEducationEntry(BaseModel):
     """Education item stored in LLMParsedRecord.normalized.education."""
+
     institution: str = Field(..., min_length=1, max_length=200)
-    degree: Optional[str] = Field(None, max_length=200)
-    field: Optional[str] = Field(None, max_length=200)
-    start_date: Optional[str] = Field(None, max_length=64)
-    end_date: Optional[str] = Field(None, max_length=64)
-    cgpa: Optional[Union[str, float]] = None
-    grade: Optional[str] = Field(None, max_length=64)
-    description: Optional[str] = Field(None, max_length=1000)
+    degree: str | None = Field(None, max_length=200)
+    field: str | None = Field(None, max_length=200)
+    start_date: str | None = Field(None, max_length=64)
+    end_date: str | None = Field(None, max_length=64)
+    cgpa: str | float | None = None
+    grade: str | None = Field(None, max_length=64)
+    description: str | None = Field(None, max_length=1000)
 
     model_config = ConfigDict(extra="allow")
 
 
 class StudentExperienceEntry(BaseModel):
     """Experience item stored in LLMParsedRecord.normalized.experience."""
+
     title: str = Field(..., min_length=1, max_length=200)
     company: str = Field(..., min_length=1, max_length=200)
-    start_date: Optional[str] = Field(None, max_length=64)
-    end_date: Optional[str] = Field(None, max_length=64)
-    description: Optional[str] = Field(None, max_length=2000)
-    responsibilities: Optional[List[str]] = None
+    start_date: str | None = Field(None, max_length=64)
+    end_date: str | None = Field(None, max_length=64)
+    description: str | None = Field(None, max_length=2000)
+    responsibilities: list[str] | None = None
 
     model_config = ConfigDict(extra="allow")
 
 
 class StudentProfileUpdateRequest(BaseModel):
     """Inline edit and manual onboarding payload for PATCH /api/student/profile."""
-    personal: Optional[StudentPersonalInfoInput] = None
-    skills: Optional[List[Union[str, Dict[str, Any]]]] = None
-    education: Optional[List[StudentEducationEntry]] = None
-    experience: Optional[List[StudentExperienceEntry]] = None
-    projects: Optional[List[Dict[str, Any]]] = None
-    certifications: Optional[List[Union[str, Dict[str, Any]]]] = None
-    summary: Optional[str] = Field(None, max_length=3000)
+
+    personal: StudentPersonalInfoInput | None = None
+    skills: list[str | dict[str, Any]] | None = None
+    education: list[StudentEducationEntry] | None = None
+    experience: list[StudentExperienceEntry] | None = None
+    projects: list[dict[str, Any]] | None = None
+    certifications: list[str | dict[str, Any]] | None = None
+    summary: str | None = Field(None, max_length=3000)
 
 
 class StudentProfileResponse(BaseModel):
     """Response model for student profile reads and writes."""
-    applicant_id: Optional[str] = None
-    id: Optional[int] = None
-    display_name: Optional[str] = None
-    skills: List[Any] = Field(default_factory=list)
-    education: List[Dict[str, Any]] = Field(default_factory=list)
-    experience: List[Dict[str, Any]] = Field(default_factory=list)
-    projects: List[Dict[str, Any]] = Field(default_factory=list)
-    certifications: List[Any] = Field(default_factory=list)
-    jee_rank: Optional[Any] = None
-    summary: Optional[str] = None
-    personal_info: Dict[str, Any] = Field(default_factory=dict)
-    resume_filename: Optional[str] = None
-    profile_picture_url: Optional[str] = None
-    llm_provenance: Optional[Dict[str, Any]] = None
-    parse_status: Optional[str] = None
+
+    applicant_id: str | None = None
+    id: int | None = None
+    display_name: str | None = None
+    skills: list[Any] = Field(default_factory=list)
+    education: list[dict[str, Any]] = Field(default_factory=list)
+    experience: list[dict[str, Any]] = Field(default_factory=list)
+    projects: list[dict[str, Any]] = Field(default_factory=list)
+    certifications: list[Any] = Field(default_factory=list)
+    jee_rank: Any | None = None
+    summary: str | None = None
+    personal_info: dict[str, Any] = Field(default_factory=dict)
+    resume_filename: str | None = None
+    profile_picture_url: str | None = None
+    llm_provenance: dict[str, Any] | None = None
+    parse_status: str | None = None
     needs_review: bool = False
 
 
 # Recommendation triage schemas
 class RecommendationSaveRequest(BaseModel):
     """Toggle saved/bookmarked state on a job recommendation."""
+
     is_saved: bool
 
 
 class RecommendationDismissRequest(BaseModel):
     """Set or clear dismissed state on a job recommendation."""
+
     dismissed: bool
 
 
 class RecommendationTriageResponse(BaseModel):
     """Persisted triage state returned after save/dismiss mutations."""
+
     job_id: int
     is_saved: bool
-    status: Optional[str] = None
+    status: str | None = None
     is_dismissed: bool
     saved_count: int

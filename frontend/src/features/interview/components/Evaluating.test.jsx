@@ -164,6 +164,32 @@ describe('Evaluating sequential polling', () => {
     )
   })
 
+  it('surfaces a failed poll inline while continuing to retry', async () => {
+    api.get
+      .mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Debrief poll failed' } } })
+      .mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-err' } })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-err" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Debrief poll failed')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+  })
+
   it('stops polling after 180 seconds of PENDING responses and allows Check again recovery', async () => {
     api.get.mockResolvedValue({ data: { status: 'PENDING', session_id: 'sess-slow' } })
     const onReady = vi.fn()

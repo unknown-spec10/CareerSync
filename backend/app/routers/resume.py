@@ -1,26 +1,43 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Depends, Request, status, BackgroundTasks
+
+import asyncio
+import io
+import logging
+import zipfile
+from pathlib import Path
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+
 from ..api_deps import get_db
-from ..db import (
-    LLMParsedRecord,
-)
-from typing import Optional, List
-from ..config import (
-    settings,
-    ALLOWED_EXTENSIONS,
-    MAX_FILE_SIZE_MB,
-    MAX_MARKSHEETS_PER_UPLOAD,
-    MAX_DOCX_UNCOMPRESSED_BYTES,
-    MAX_TEXT_RESUME_CHARS,
-    API_MESSAGES,
-    PARSE_STATUS_ACCEPTED,
-    PARSE_STATUS_FAILED,
-)
 from ..auth import (
     get_current_user,
+)
+from ..config import (
+    ALLOWED_EXTENSIONS,
+    API_MESSAGES,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_FILE_SIZE_MB,
+    MAX_MARKSHEETS_PER_UPLOAD,
+    MAX_TEXT_RESUME_CHARS,
+    PARSE_STATUS_ACCEPTED,
+    PARSE_STATUS_FAILED,
+    settings,
+)
+from ..db import (
+    LLMParsedRecord,
 )
 from ..resume.uploads import (
     ApplicantStorageMissing,
@@ -28,17 +45,12 @@ from ..resume.uploads import (
     resolve_applicant_dir,
     store_upload,
 )
-from pathlib import Path
-import asyncio
-import io
-import logging
-import zipfile
 from .deps import (
-    resolve_applicant,
-    authorize_applicant_access,
-    validate_file_size,
-    rate_limit,
     DATA_ROOT,
+    authorize_applicant_access,
+    rate_limit,
+    resolve_applicant,
+    validate_file_size,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +58,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _sniff_resume(content: bytes, extension: str) -> Optional[str]:
+def _sniff_resume(content: bytes, extension: str) -> str | None:
     """Reject bytes that do not match the extension, before anything is stored.
 
     Extension-only validation accepts a renamed executable. PDF and DOCX have
@@ -76,8 +88,7 @@ def _sniff_resume(content: bytes, extension: str) -> Optional[str]:
                 total = sum(info.file_size for info in archive.infolist())
                 if total > MAX_DOCX_UNCOMPRESSED_BYTES:
                     return (
-                        f"DOCX parts expand to {total} bytes "
-                        f"(limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
+                        f"DOCX parts expand to {total} bytes (limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
                     )
         except (zipfile.BadZipFile, OSError, RuntimeError):
             return "invalid DOCX archive"
@@ -96,10 +107,7 @@ def _sniff_resume(content: bytes, extension: str) -> Optional[str]:
         # or parse task exists. Count characters (not bytes) so ordinary UTF-8
         # resumes are not penalised for multi-byte characters.
         if len(text) > MAX_TEXT_RESUME_CHARS:
-            return (
-                f"TXT has {len(text)} characters "
-                f"(limit {MAX_TEXT_RESUME_CHARS})"
-            )
+            return f"TXT has {len(text)} characters (limit {MAX_TEXT_RESUME_CHARS})"
         return None
 
     return "unsupported extension"
@@ -111,18 +119,20 @@ async def upload_resume(
     request: Request,
     background_tasks: BackgroundTasks,
     resume: UploadFile = File(...),
-    jee_rank: Optional[int] = Form(None),
-    location: Optional[str] = Form(None),
-    preferences: Optional[str] = Form(None),
-    marksheets: Optional[List[UploadFile]] = File(None),
+    jee_rank: int | None = Form(None),
+    location: str | None = Form(None),
+    preferences: str | None = Form(None),
+    marksheets: list[UploadFile] | None = File(None),
     upload_type: str = Form("resume"),  # "resume" or "marksheet"
-    twelfth_percentage: Optional[float] = Form(None),
-    twelfth_board: Optional[str] = Form(None),
-    twelfth_subjects: Optional[str] = Form(None),  # JSON string
-    current_user = Depends(get_current_user),  # Authentication required (no anonymous uploads)
-    db: Session = Depends(get_db)
+    twelfth_percentage: float | None = Form(None),
+    twelfth_board: str | None = Form(None),
+    twelfth_subjects: str | None = Form(None),  # JSON string
+    current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
+    db: Session = Depends(get_db),
 ):
-    logger.info(f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}")
+    logger.info(
+        f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}"
+    )
 
     # Apply rate limiting (5 uploads per 5 min)
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
@@ -136,10 +146,7 @@ async def upload_resume(
 
     file_ext = Path(resume.filename).suffix.lower()
     if file_ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=API_MESSAGES['INVALID_FILE_TYPE']
-        )
+        raise HTTPException(status_code=400, detail=API_MESSAGES["INVALID_FILE_TYPE"])
 
     await validate_file_size(resume, MAX_FILE_SIZE_MB)
 
@@ -169,7 +176,7 @@ async def upload_resume(
             if marksheet_ext not in ALLOWED_EXTENSIONS:
                 raise HTTPException(
                     status_code=400,
-                    detail=API_MESSAGES['INVALID_FILE_TYPE'],
+                    detail=API_MESSAGES["INVALID_FILE_TYPE"],
                 )
 
             await validate_file_size(marksheet, MAX_FILE_SIZE_MB)
@@ -200,22 +207,26 @@ async def upload_resume(
 
     if stored.duplicate:
         created_at = stored.applicant.created_at
-        return JSONResponse({
-            "status": "duplicate",
-            "message": "This resume has already been uploaded",
+        return JSONResponse(
+            {
+                "status": "duplicate",
+                "message": "This resume has already been uploaded",
+                "applicant_id": stored.applicant.applicant_id,
+                "db_id": stored.applicant.id,
+                "resume_hash": stored.resume_hash,
+                "existing_created_at": created_at.isoformat() if created_at is not None else None,
+            }
+        )
+
+    return JSONResponse(
+        {
+            "status": "ok",
             "applicant_id": stored.applicant.applicant_id,
             "db_id": stored.applicant.id,
             "resume_hash": stored.resume_hash,
-            "existing_created_at": created_at.isoformat() if created_at is not None else None
-        })
-
-    return JSONResponse({
-        "status": "ok",
-        "applicant_id": stored.applicant.applicant_id,
-        "db_id": stored.applicant.id,
-        "resume_hash": stored.resume_hash,
-        "parse_task_id": stored.parse_task_id,
-    })
+            "parse_task_id": stored.parse_task_id,
+        }
+    )
 
 
 @router.post("/parse/{applicant_id}")
@@ -225,7 +236,7 @@ async def parse_applicant(
     background_tasks: BackgroundTasks,
     sync: bool = False,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_user)
+    current_user=Depends(get_current_user),
 ):
     from ..db import Applicant, LLMParsedRecord
 
@@ -242,9 +253,7 @@ async def parse_applicant(
             # A row that does not exist is a 404, not an ownership denial. The
             # authorizer sees ``None`` as "no owner" and answers 403, which told a
             # caller probing ids that something was there to be denied.
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found")
         try:
             authorize_applicant_access(db, current_user, owner, employer_scoped=False)
         except HTTPException:
@@ -266,9 +275,7 @@ async def parse_applicant(
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
 
     try:
-        applicant_dir_str = await asyncio.to_thread(
-            resolve_applicant_dir, applicant_id, DATA_ROOT
-        )
+        applicant_dir_str = await asyncio.to_thread(resolve_applicant_dir, applicant_id, DATA_ROOT)
     except ApplicantStorageMissing as exc:
         # Domain error from the storage read: the applicant row was resolved and
         # authorised above, so a missing directory keeps this route's historical
@@ -313,7 +320,7 @@ async def parse_applicant(
         except Exception as e:
             logger.warning("Failed to queue parse task for %s: %s", applicant_id, e)
             logger.warning("Falling back to sync parse for %s", applicant_id)
-    
+
     # Sync path: run the *same* pipeline the background task runs, but off the event loop.
     # This used to be a second, divergent implementation: it skipped the `processing`
     # placeholder, the human_reviews row and the embedding/recommendation chain, and it
@@ -350,15 +357,15 @@ async def parse_applicant(
         return dict(llm_record.raw_llm_output or {}) if llm_record is not None else {}
 
     result = await asyncio.to_thread(_load_parsed_result)
-    result['db_applicant_id'] = db_applicant_id
+    result["db_applicant_id"] = db_applicant_id
     # The parse status, repeated at the top level so one field tells the client what
     # happened; `parse_status` inside the body is the parser's own key and stays as is.
-    result['status'] = outcome.get("status")
+    result["status"] = outcome.get("status")
 
     if outcome.get("status") == PARSE_STATUS_ACCEPTED:
         # Generated inline by the pipeline, instead of a BackgroundTask that Cloud Run
         # freezes once the response is sent.
-        result['auto_recommendations_generated'] = "generated"
+        result["auto_recommendations_generated"] = "generated"
 
     logger.info(
         "✓ Saved parsed data for applicant %s (ID: %s, status=%s)",
@@ -371,9 +378,7 @@ async def parse_applicant(
 
 @router.get("/api/applicant/{applicant_id}")
 def get_applicant_details(
-    applicant_id: str,
-    db: Session = Depends(get_db),
-    current_user = Depends(get_current_user)
+    applicant_id: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
     """Get detailed applicant information.
 
@@ -395,7 +400,9 @@ def get_applicant_details(
     authorize_applicant_access(db, current_user, applicant)
 
     # Fetch parsed record using the resolved DB id
-    llm_record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    llm_record = (
+        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    )
 
     return {
         "applicant": {
@@ -406,11 +413,13 @@ def get_applicant_details(
             "location_state": applicant.location_state,
             "country": applicant.country,
             "preferred_locations": applicant.preferred_locations,
-            "created_at": applicant.created_at.isoformat() if applicant.created_at is not None else None,
+            "created_at": applicant.created_at.isoformat()
+            if applicant.created_at is not None
+            else None,
             "user_id": applicant.user_id,
-            "is_active": applicant.user.is_active if applicant.user else True
+            "is_active": applicant.user.is_active if applicant.user else True,
         },
         "parsed_data": llm_record.normalized if llm_record else None,
         "needs_review": llm_record.needs_review if llm_record else False,
-        "per_section_confidence": llm_record.per_section_confidence if llm_record else None
+        "per_section_confidence": llm_record.per_section_confidence if llm_record else None,
     }

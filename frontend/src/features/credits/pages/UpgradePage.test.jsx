@@ -19,7 +19,7 @@ function renderUpgrade() {
   )
 }
 
-describe('UpgradePage â€” honest plan surface', () => {
+describe('UpgradePage — honest plan surface', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     clearQueryCache()
@@ -117,8 +117,8 @@ describe('UpgradePage â€” honest plan surface', () => {
       await Promise.resolve()
     })
 
-    // The 402 detail is the only channel for this failure â€” one toast, no
-    // duplicate inline copy â€” and the button comes back from processing.
+    // The 402 detail is the only channel for this failure — one toast, no
+    // duplicate inline copy — and the button comes back from processing.
     const notice = await screen.findByText('Upgrade unavailable in this demo')
     expect(screen.getAllByText('Upgrade unavailable in this demo')).toHaveLength(1)
     expect(notice.closest('.toast-item')).not.toBeNull()
@@ -129,8 +129,8 @@ describe('UpgradePage â€” honest plan surface', () => {
   it('discloses the 20-credit daily usage cap for both plans', async () => {
     renderUpgrade()
 
-    expect(await screen.findByText(/20-credit daily usage cap/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/20-credit daily usage cap/i)).toHaveLength(2)
+    const caps = await screen.findAllByText(/20-credit daily usage cap/i)
+    expect(caps).toHaveLength(2)
   })
 
   it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading', async () => {

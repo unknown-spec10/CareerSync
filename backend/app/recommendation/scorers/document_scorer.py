@@ -1,6 +1,7 @@
 import logging
-from ..embedder import Embedder
+
 from ...resume import profile_view
+from ..embedder import Embedder
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ def build_job_document_payload(job) -> str:
 
 class DocumentScorer:
     """Tier 5: Full Semantic Understanding via Document Embeddings.
-    
+
     Compares the full resume profile summary text against the complete job description text.
     Uses cached job embeddings in the DB.
     """

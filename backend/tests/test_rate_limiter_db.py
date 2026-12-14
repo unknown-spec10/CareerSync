@@ -1,4 +1,5 @@
 """Tests for DB-backed rate limiter behaviour."""
+
 import logging
 import threading
 import time
@@ -81,9 +82,7 @@ def test_singletons_present():
     assert isinstance(rate_limiter.opencode_limiter, rate_limiter.RateLimiter)
 
 
-def test_sqlite_uses_the_in_process_lock_so_two_threads_reserve_one_slot(
-    monkeypatch
-):
+def test_sqlite_uses_the_in_process_lock_so_two_threads_reserve_one_slot(monkeypatch):
     """M: SELECT FOR UPDATE is a no-op on SQLite, so the DB path must be skipped.
 
     Two threads calling ``acquire_sync`` would both read the same last_call_at

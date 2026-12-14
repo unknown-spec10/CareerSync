@@ -3,13 +3,13 @@ import json
 import logging
 import math
 import threading
-from typing import Callable, Optional, Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
-
 from sqlalchemy.orm import Session
+
 from ..core.minilm_onnx import EMBEDDING_DIM, MODEL_NAME, get_encoder
-from ..db import JobEmbeddingsCache, ApplicantEmbedding
+from ..db import ApplicantEmbedding, JobEmbeddingsCache
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ def _is_fresh(vector) -> bool:
     return vector is not None and len(vector) == EMBEDDING_DIM
 
 
-def coerce_embedding_vector(value) -> Optional[list[float]]:
+def coerce_embedding_vector(value) -> list[float] | None:
     """Coerce a stored embedding to ``list[float]``; ``None`` when unusable.
 
     Tolerates every shape the embedding columns have held across backends:
@@ -348,8 +348,7 @@ class Embedder:
         cached = (
             self.db.query(JobEmbeddingsCache)
             .filter(
-                JobEmbeddingsCache.job_id == job_id,
-                JobEmbeddingsCache.source_hash == source_hash
+                JobEmbeddingsCache.job_id == job_id, JobEmbeddingsCache.source_hash == source_hash
             )
             .first()
         )
@@ -367,7 +366,9 @@ class Embedder:
         vector = self.embed(payload, instruction=_JOB_EMBEDDING_INSTRUCTION)
 
         try:
-            cache_entry = JobEmbeddingsCache(job_id=job_id, source_hash=source_hash, embedding=vector)
+            cache_entry = JobEmbeddingsCache(
+                job_id=job_id, source_hash=source_hash, embedding=vector
+            )
             self.db.merge(cache_entry)
             self.db.commit()
             logger.info(f"Cached job embedding in DB for job_id={job_id}")

@@ -229,7 +229,6 @@ export default function UpgradePage() {
                   { text: 'Same per-action costs as the Free tier' },
                   { text: 'Refills every 7 days' },
                   { text: 'Everything in the Free tier' },
-                  { text: `${proDailyCap}-credit daily usage cap` },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-white/80 font-medium">
                     <Check className="w-4 h-4 text-primary-300 shrink-0 mt-0.5" />

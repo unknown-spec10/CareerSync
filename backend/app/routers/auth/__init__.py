@@ -6,11 +6,12 @@ per concern; lifecycle (startup/shutdown) wiring already lives in
 
 Import surface is backward compatible: ``from .routers.auth import router``.
 """
+
 from fastapi import APIRouter
 
-from .session import router as session_router
 from .oauth import router as oauth_router
 from .password_reset import router as password_reset_router
+from .session import router as session_router
 from .verification import router as verification_router
 
 router = APIRouter()

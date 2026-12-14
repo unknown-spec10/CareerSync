@@ -21,6 +21,7 @@ is called out in the downgrade test: ``docs/reference/engineering-audit.md`` say
 the route writes ``transaction_type='charge'``; the code now writes ``'spend'``
 with a negative amount.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -39,6 +40,7 @@ import app.api_deps as api_deps  # noqa: E402
 import app.main as main_module  # noqa: E402
 import app.recommendation.service as reco_service_module  # noqa: E402
 from app.auth import get_current_user, get_current_user_optional, get_password_hash  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     AuditLog,
@@ -53,7 +55,6 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app, get_db  # noqa: E402
-from app.core.time import utcnow
 
 STUDENT_ID = 201
 EMPLOYER_USER_ID = 202
@@ -93,23 +94,40 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add_all([
-        User(
-            id=STUDENT_ID, email=STUDENT_EMAIL, password_hash=PASSWORD_HASH,
-            role="student", name="Ada Student", phone="9999999999",
-            is_active=True, is_verified=True,
-        ),
-        User(
-            id=EMPLOYER_USER_ID, email="employer@example.com", password_hash=PASSWORD_HASH,
-            role="employer", name="Employer", is_active=True, is_verified=True,
-        ),
-        User(
-            id=UNVERIFIED_ID, email="unverified@example.com", password_hash=PASSWORD_HASH,
-            role="student", name="Unverified", is_active=True, is_verified=False,
-            verification_token="123456-deadbeef",
-            verification_token_created_at=utcnow(),
-        ),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email=STUDENT_EMAIL,
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Ada Student",
+                phone="9999999999",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=EMPLOYER_USER_ID,
+                email="employer@example.com",
+                password_hash=PASSWORD_HASH,
+                role="employer",
+                name="Employer",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=UNVERIFIED_ID,
+                email="unverified@example.com",
+                password_hash=PASSWORD_HASH,
+                role="student",
+                name="Unverified",
+                is_active=True,
+                is_verified=False,
+                verification_token="123456-deadbeef",
+                verification_token_created_at=utcnow(),
+            ),
+        ]
+    )
     db.commit()
 
     employer = Employer(user_id=EMPLOYER_USER_ID, company_name="Acme Corp")
@@ -129,20 +147,22 @@ def env():
     db.commit()
     db.refresh(applicant)
 
-    db.add(LLMParsedRecord(
-        applicant_id=applicant.id,
-        raw_llm_output={"canned": True},
-        normalized={
-            "skills": [{"name": "Python", "level": "advanced"}, {"name": "SQL"}],
-            "education": [{"degree": "B.Tech", "field": "Computer Science"}],
-            "experience": [],
-            "projects": [],
-            "certifications": [],
-            "jee_rank": 1234,
-        },
-        parse_status="accepted",
-        needs_review=False,
-    ))
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={
+                "skills": [{"name": "Python", "level": "advanced"}, {"name": "SQL"}],
+                "education": [{"degree": "B.Tech", "field": "Computer Science"}],
+                "experience": [],
+                "projects": [],
+                "certifications": [],
+                "jee_rank": 1234,
+            },
+            parse_status="accepted",
+            needs_review=False,
+        )
+    )
 
     account = CreditAccount(
         applicant_id=applicant.id,
@@ -159,16 +179,22 @@ def env():
     db.refresh(account)
 
     target_job = _job(
-        db, employer.id, "Backend Engineer",
+        db,
+        employer.id,
+        "Backend Engineer",
         skills=[{"name": "Python", "level": "required"}, {"name": "Go"}],
     )
     other_job = _job(
-        db, employer.id, "Data Engineer",
+        db,
+        employer.id,
+        "Data Engineer",
         skills=[{"name": "Python", "level": "required"}, {"name": "SQL"}],
     )
 
     application = JobApplication(
-        applicant_id=applicant.id, job_id=target_job.id, status="applied",
+        applicant_id=applicant.id,
+        job_id=target_job.id,
+        status="applied",
         cover_letter="Hire me",
     )
     db.add(application)
@@ -258,6 +284,7 @@ def test_api_health_deep_redacts_sqlite_schema_and_db_diagnostics(monkeypatch, t
     import logging
     import shutil
     from collections import namedtuple
+
     import app.db as db_module
     import app.db.helpers as db_helpers
     from app.db.schema_version import SCHEMA_HEAD
@@ -397,7 +424,11 @@ def test_scorecard_scores_the_parsed_record(env):
     assert response.status_code == 200, response.text
     body = response.json()
     assert set(body["breakdown"]) == {
-        "keyword_match", "completeness", "formatting", "experience_depth", "contact_info",
+        "keyword_match",
+        "completeness",
+        "formatting",
+        "experience_depth",
+        "contact_info",
     }
     for value in body["breakdown"].values():
         assert isinstance(value, int)
@@ -410,9 +441,7 @@ def test_scorecard_scores_the_parsed_record(env):
     assert body["target_job_title"] == "General Market Demand"
     assert body["job_id"] is None
 
-    targeted = client.get(
-        "/api/student/resume/scorecard", params={"job_id": env["other_job"].id}
-    )
+    targeted = client.get("/api/student/resume/scorecard", params={"job_id": env["other_job"].id})
     assert targeted.status_code == 200, targeted.text
     targeted_body = targeted.json()
     assert targeted_body["target_job_title"] == "Data Engineer"
@@ -431,17 +460,15 @@ def test_scorecard_404s_for_a_job_the_public_cannot_see(env):
     """
     db = env["db"]
     employer_id = env["target_job"].employer_id
-    pending = _job(db, employer_id, "Hidden Pending",
-                   skills=[{"name": "SecretSkill"}], status="pending")
-    expired = _job(db, employer_id, "Hidden Expired",
-                   skills=[{"name": "SecretSkill"}])
+    pending = _job(
+        db, employer_id, "Hidden Pending", skills=[{"name": "SecretSkill"}], status="pending"
+    )
+    expired = _job(db, employer_id, "Hidden Expired", skills=[{"name": "SecretSkill"}])
     expired.expires_at = utcnow() - dt.timedelta(days=1)
     db.commit()
 
     for job in (pending, expired):
-        response = env["client"].get(
-            "/api/student/resume/scorecard", params={"job_id": job.id}
-        )
+        response = env["client"].get("/api/student/resume/scorecard", params={"job_id": job.id})
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "Job not found or not available"
 
@@ -455,13 +482,15 @@ def test_scorecard_accepts_list_valued_experience_descriptions(env):
         .first()
     )
     normalized = dict(record.normalized)
-    normalized["experience"] = [{
-        "company": "Acme",
-        "title": "Engineer",
-        "start_date": "2021",
-        "end_date": "2023",
-        "responsibilities": ["Built the API serving 20000 users", "cut latency 40%"],
-    }]
+    normalized["experience"] = [
+        {
+            "company": "Acme",
+            "title": "Engineer",
+            "start_date": "2021",
+            "end_date": "2023",
+            "responsibilities": ["Built the API serving 20000 users", "cut latency 40%"],
+        }
+    ]
     record.normalized = normalized
     db.commit()
 
@@ -472,9 +501,7 @@ def test_scorecard_accepts_list_valued_experience_descriptions(env):
 
 def test_scorecard_404s_without_a_parsed_record(env):
     db = env["db"]
-    db.query(LLMParsedRecord).filter(
-        LLMParsedRecord.applicant_id == env["applicant"].id
-    ).delete()
+    db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == env["applicant"].id).delete()
     db.commit()
 
     response = env["client"].get("/api/student/resume/scorecard")
@@ -525,9 +552,7 @@ def test_application_status_legal_transition_writes_the_row(env):
     db = env["db"]
     application_id = env["application"].id
 
-    response = client.patch(
-        f"/api/student/applications/{application_id}/status", json="withdrawn"
-    )
+    response = client.patch(f"/api/student/applications/{application_id}/status", json="withdrawn")
     assert response.status_code == 200, response.text
     assert response.json() == {
         "status": "success",
@@ -539,9 +564,11 @@ def test_application_status_legal_transition_writes_the_row(env):
     assert application.status == "withdrawn"
     assert application.updated_at is not None
 
-    audit = db.query(AuditLog).filter_by(
-        action="student_application_status_update", target_id=application_id
-    ).one()
+    audit = (
+        db.query(AuditLog)
+        .filter_by(action="student_application_status_update", target_id=application_id)
+        .one()
+    )
     assert audit.target_type == "JobApplication"
     assert audit.user_id == STUDENT_ID
     assert audit.details == {
@@ -557,31 +584,27 @@ def test_application_status_refuses_illegal_transitions(env):
     application_id = env["application"].id
 
     # Unknown status value: rejected by the vocabulary check.
-    invalid = client.patch(
-        f"/api/student/applications/{application_id}/status", json="pending"
-    )
+    invalid = client.patch(f"/api/student/applications/{application_id}/status", json="pending")
     assert invalid.status_code == 400
     assert invalid.json()["detail"] == (
-        "Invalid status. Students can only update status to: "
-        "accepted, rejected, or withdrawn"
+        "Invalid status. Students can only update status to: accepted, rejected, or withdrawn"
     )
 
     # Legal vocabulary, illegal transition: an offer was never made. The request is
     # well-formed but conflicts with the row's state, so the contract says 409.
-    too_early = client.patch(
-        f"/api/student/applications/{application_id}/status", json="accepted"
-    )
+    too_early = client.patch(f"/api/student/applications/{application_id}/status", json="accepted")
     assert too_early.status_code == 409
-    assert too_early.json()["detail"] == (
-        "Can only accept or decline when an offer is active"
-    )
+    assert too_early.json()["detail"] == ("Can only accept or decline when an offer is active")
 
     db.expire_all()
     application = db.query(JobApplication).filter(JobApplication.id == application_id).one()
     assert application.status == "applied"
-    assert db.query(AuditLog).filter_by(
-        action="student_application_status_update", target_id=application_id
-    ).count() == 0
+    assert (
+        db.query(AuditLog)
+        .filter_by(action="student_application_status_update", target_id=application_id)
+        .count()
+        == 0
+    )
 
 
 # ------------------------------------------------------------------ generate recommendations
@@ -602,9 +625,7 @@ class _FakeRecommendationService:
 
 def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     _FakeRecommendationService.calls = []
-    monkeypatch.setattr(
-        reco_service_module, "RecommendationService", _FakeRecommendationService
-    )
+    monkeypatch.setattr(reco_service_module, "RecommendationService", _FakeRecommendationService)
     client = env["client"]
     db = env["db"]
     applicant_id = env["applicant"].id
@@ -617,9 +638,7 @@ def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     assert refused.json()["last_computed_at"]
     assert _FakeRecommendationService.calls == []
     db.expire_all()
-    assert db.query(CreditAccount).filter_by(
-        applicant_id=applicant_id
-    ).one().current_credits == 42
+    assert db.query(CreditAccount).filter_by(applicant_id=applicant_id).one().current_credits == 42
 
     paid = client.post(
         f"/api/applicant/{applicant_id}/generate-recommendations",
@@ -641,9 +660,11 @@ def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     # The route itself no longer clears rows: the stand-in persisted nothing, so the
     # pre-existing row survives. Replacing it is `persist_recommendations`' job.
     assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 1
-    charge = db.query(CreditTransaction).filter_by(
-        account_id=account.id, activity_type="recommendation_refresh"
-    ).one()
+    charge = (
+        db.query(CreditTransaction)
+        .filter_by(account_id=account.id, activity_type="recommendation_refresh")
+        .one()
+    )
     assert charge.transaction_type == "spend"
     assert charge.amount == -5
     assert charge.balance_after == 37
@@ -666,9 +687,7 @@ def test_an_empty_generation_keeps_the_previous_recommendations(env, monkeypatch
     answered 200 with zero rows and the previous list was gone. Generation now
     replaces rows only when it persists something, so a no-op keeps them.
     """
-    monkeypatch.setattr(
-        reco_service_module, "RecommendationService", _EmptyRecommendationService
-    )
+    monkeypatch.setattr(reco_service_module, "RecommendationService", _EmptyRecommendationService)
     db = env["db"]
     applicant_id = env["applicant"].id
 
@@ -730,9 +749,12 @@ def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env):
     assert account.weekly_credit_limit == 60
     assert account.current_credits == 60
 
-    transactions = db.query(CreditTransaction).filter(
-        CreditTransaction.account_id == account.id
-    ).order_by(CreditTransaction.id).all()
+    transactions = (
+        db.query(CreditTransaction)
+        .filter(CreditTransaction.account_id == account.id)
+        .order_by(CreditTransaction.id)
+        .all()
+    )
     # docs/reference/engineering-audit.md still claims 'charge'; the enum only
     # allows spend/refill/bonus/refund, and the code writes a negative spend.
     assert {tx.transaction_type for tx in transactions} <= {"bonus", "spend", "refill", "refund"}

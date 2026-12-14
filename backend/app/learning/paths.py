@@ -13,11 +13,13 @@ the JSON and called ``flag_modified``. This module is the one owner of the contr
 ``skill_gaps`` is now the pure skill -> level map. The generator used to hide a
 ``session_id`` idempotency key in it; idempotency reads ``source_session_id``.
 """
+
 from __future__ import annotations
 
 import datetime
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -46,10 +48,10 @@ def _truncate_label(text: str, max_len: int = 48) -> str:
 
 
 def build_default_title(
-    priority_skills: Optional[Sequence[Any]] = None,
-    skill_gaps: Optional[Dict[str, Any]] = None,
+    priority_skills: Sequence[Any] | None = None,
+    skill_gaps: dict[str, Any] | None = None,
     *,
-    path_id: Optional[int] = None,
+    path_id: int | None = None,
 ) -> str:
     """Build a concise, human-readable title from top priority skills.
 
@@ -57,7 +59,7 @@ def build_default_title(
     is absent (legacy rows), and finally to ``Learning Path #{path_id}`` or
     ``Personalized Learning Path``.
     """
-    candidates: List[str] = []
+    candidates: list[str] = []
     if isinstance(priority_skills, (list, tuple)):
         for raw in priority_skills:
             if not isinstance(raw, str):
@@ -106,7 +108,7 @@ def _is_roadmap_stage(entry: Any) -> bool:
     )
 
 
-def collect_item_keys(path: LearningPath) -> List[str]:
+def collect_item_keys(path: LearningPath) -> list[str]:
     """Return the ordered list of stable item keys for a learning path.
 
     Mirrors ``LearningPathPage.jsx`` item construction so backend progress
@@ -118,7 +120,7 @@ def collect_item_keys(path: LearningPath) -> List[str]:
     * ``project:{idx}`` for ``recommended_projects``
     * ``practice:{idx}`` for ``practice_problems``
     """
-    keys: List[str] = []
+    keys: list[str] = []
     milestone_idx = 0
     topic_idx = 0
 
@@ -154,7 +156,8 @@ def collect_item_keys(path: LearningPath) -> List[str]:
 
     if not keys and isinstance(path.skill_gaps, dict):
         gap_keys = [
-            key for key in path.skill_gaps
+            key
+            for key in path.skill_gaps
             if isinstance(key, str) and key not in _LEGACY_BOOKKEEPING_SET
         ]
         for idx in range(min(6, len(gap_keys))):
@@ -164,13 +167,13 @@ def collect_item_keys(path: LearningPath) -> List[str]:
 
 
 def compute_progress(
-    completed_items: Optional[Iterable[str]],
+    completed_items: Iterable[str] | None,
     valid_keys: Sequence[str],
-) -> Tuple[List[str], float, str]:
+) -> tuple[list[str], float, str]:
     """Normalize completed item keys and compute ``(completed, percentage, status)``."""
     valid_set = set(valid_keys)
     seen: set[str] = set()
-    normalized: List[str] = []
+    normalized: list[str] = []
     for key in completed_items or []:
         if isinstance(key, str) and key in valid_set and key not in seen:
             seen.add(key)
@@ -190,7 +193,7 @@ def is_deleted(path: LearningPath) -> bool:
     return bool(path.is_deleted)
 
 
-def soft_delete(path: LearningPath, now: Optional[datetime.datetime] = None) -> None:
+def soft_delete(path: LearningPath, now: datetime.datetime | None = None) -> None:
     """Move a path to the trash. The caller owns the transaction."""
     path.is_deleted = True
     path.deleted_at = now or utcnow()
@@ -209,7 +212,7 @@ def restore(path: LearningPath) -> bool:
     return True
 
 
-def _parse_deleted_at(raw) -> Optional[datetime.datetime]:
+def _parse_deleted_at(raw) -> datetime.datetime | None:
     """Parse a legacy ``deleted_at`` value, or ``None`` when it is unreadable."""
     if raw is None:
         return None
@@ -249,9 +252,7 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
             continue
 
         cleaned = {
-            key: value
-            for key, value in skill_gaps.items()
-            if key not in _LEGACY_BOOKKEEPING_KEYS
+            key: value for key, value in skill_gaps.items() if key not in _LEGACY_BOOKKEEPING_KEYS
         }
 
         raw_deleted_at = skill_gaps.get("deleted_at")
@@ -260,7 +261,8 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
             logger.warning(
                 "Learning path %s: unreadable legacy deleted_at %r; keeping the row "
                 "and storing NULL.",
-                path.id, raw_deleted_at,
+                path.id,
+                raw_deleted_at,
             )
 
         path.skill_gaps = cleaned
@@ -278,12 +280,13 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
     if rewritten:
         db.commit()
         logger.info(
-            "Normalised soft-delete bookkeeping for %d learning path(s).", rewritten,
+            "Normalised soft-delete bookkeeping for %d learning path(s).",
+            rewritten,
         )
     return rewritten
 
 
-def purge_expired(db: DBSession, now: Optional[datetime.datetime] = None) -> int:
+def purge_expired(db: DBSession, now: datetime.datetime | None = None) -> int:
     """Hard-delete soft-deleted paths whose retention window has elapsed.
 
     Returns the number of rows deleted and commits once. Rows whose ``deleted_at``
@@ -326,6 +329,7 @@ def purge_expired(db: DBSession, now: Optional[datetime.datetime] = None) -> int
         db.commit()
         logger.info(
             "Purged %d learning path(s) soft-deleted more than %d days ago.",
-            len(expired), SOFT_DELETE_RETENTION_DAYS,
+            len(expired),
+            SOFT_DELETE_RETENTION_DAYS,
         )
     return len(expired)

@@ -14,11 +14,11 @@ not silently become the production path. These tests pin both halves:
 Startup's other sweeps are stubbed out so this file proves the schema check in
 isolation without mutating process-wide breaker state or the shared stub DB.
 """
+
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,7 +38,7 @@ from app.core import llm_budget  # noqa: E402
 from app.db.schema_version import SCHEMA_HEAD  # noqa: E402
 
 
-def _engine_with_revision(revision: Optional[str]) -> Engine:
+def _engine_with_revision(revision: str | None) -> Engine:
     """Private SQLite engine with no version table, or one stamped at ``revision``."""
     engine = create_engine("sqlite:///:memory:")
     if revision is not None:
@@ -108,9 +108,7 @@ def test_lifespan_calls_the_verifier_when_the_ci_flag_is_off(isolated_startup):
     isolated_startup.assert_called_once_with()
 
 
-def test_lifespan_skips_the_verifier_when_the_ci_flag_is_set(
-    isolated_startup, monkeypatch
-):
+def test_lifespan_skips_the_verifier_when_the_ci_flag_is_set(isolated_startup, monkeypatch):
     monkeypatch.setattr(main, "_ci_skip_db_validation", lambda: True)
     with TestClient(_app_with_lifespan()) as client:
         assert client.get("/does-not-exist").status_code == 404

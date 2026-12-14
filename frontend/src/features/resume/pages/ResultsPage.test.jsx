@@ -214,7 +214,7 @@ describe('ResultsPage — resume analysis surface', () => {
     })
     renderResults()
 
-    expect(await screen.findByText('Parse Issues Detected')).toBeInTheDocument()
+    expect(await screen.findByText('Resume Parse Notices')).toBeInTheDocument()
     const fixLink = screen.getByRole('link', { name: /fix issues in profile/i })
     expect(fixLink).toHaveAttribute('href', '/student/profile?edit=true')
   })
