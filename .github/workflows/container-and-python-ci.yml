@@ -1,0 +1,161 @@
+name: Container and Python CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend-tests:
+    name: Backend pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Cache HuggingFace MiniLM ONNX assets
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hf-cache
+          key: hf-minilm-onnx-${{ hashFiles('backend/app/core/minilm_onnx.py') }}
+          restore-keys: |
+            hf-minilm-onnx-
+
+      - name: Install backend test dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.lock
+
+      - name: Run backend test suite
+        working-directory: backend
+        env:
+          CI_SKIP_DB_VALIDATION: "true"
+          SECRET_KEY: "test_secret_key_at_least_32_characters_long_for_signing_jwt"
+          HF_HOME: ${{ runner.temp }}/hf-cache
+        run: pytest tests/ -q --ignore=tests/test_api.py
+
+  backend-container:
+    name: Backend Docker build and health check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: careersync-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Verify backend /health endpoint
+        run: |
+          set -euo pipefail
+          container_name="careersync-backend-ci"
+          trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
+
+          docker run -d --name "$container_name" \
+            -p 8080:8080 \
+            -e APP_ENV=local \
+            -e DB_BACKEND=sqlite \
+            -e SQLITE_PATH=/tmp/careersync.db \
+            -e STORAGE_BACKEND=local \
+            -e FILE_STORAGE_PATH=/tmp/raw_files \
+            -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
+            careersync-backend:ci
+
+          healthy=false
+          for attempt in $(seq 1 30); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health || true)"
+            if [ "$status" = "200" ]; then
+              echo "Backend /health returned HTTP 200 on attempt $attempt"
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$healthy" != "true" ]; then
+            echo "Backend /health did not return HTTP 200 in time (last status: ${status:-none})"
+            docker logs "$container_name" || true
+            exit 1
+          fi
+
+  frontend-container:
+    name: Frontend Docker build and health check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build frontend container image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: careersync-web:ci
+          build-args: |
+            VITE_API_URL=http://localhost:8000
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Verify frontend /health endpoint
+        run: |
+          set -euo pipefail
+          container_name="careersync-web-ci"
+          trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
+
+          docker run -d --name "$container_name" \
+            -p 8080:8080 \
+            careersync-web:ci
+
+          healthy=false
+          for attempt in $(seq 1 15); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health || true)"
+            if [ "$status" = "200" ]; then
+              echo "Frontend /health returned HTTP 200 on attempt $attempt"
+              healthy=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$healthy" != "true" ]; then
+            echo "Frontend /health did not return HTTP 200 in time (last status: ${status:-none})"
+            docker logs "$container_name" || true
+            exit 1
+          fi

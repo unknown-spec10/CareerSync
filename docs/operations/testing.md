@@ -5,14 +5,28 @@
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
-on every pull request targeting `master` and every push to `master`. Run them locally before
-pushing to catch regressions early.
+on every pull request targeting `master` and every push to `master`: the backend pytest suite on
+Python 3.11 and 3.12, both container builds with `/health` probes, and frontend lint/Vitest/build.
+Run them locally before pushing to catch regressions early.
 
 ## Prerequisites
 
-- **Backend.** A venv built from `backend/requirements-dev.txt` — the runtime set plus
-  `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
-  locally, 3.11 in the image.
+- **Backend.** A venv built from `backend/requirements-dev.lock` (compiled from
+  `backend/requirements-dev.txt` for Linux Python 3.11 with `pip-compile`; Windows environments
+  can use `backend/requirements-dev.txt` for the platform `onnxruntime` marker) — the runtime set
+  plus `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
+  locally, `3.11` in `backend/Dockerfile` (both tested in CI).
+- **Lockfiles.** `backend/Dockerfile` installs exact pinned versions from
+  `backend/requirements.lock`. Regenerate both lockfiles with `pip-compile` inside
+  `python:3.11-slim` whenever `backend/requirements.txt` or `backend/requirements-dev.txt` changes:
+
+  ```bash
+  docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -q pip-tools &&
+    pip-compile --no-emit-index-url --strip-extras --output-file=requirements.lock requirements.txt &&
+    pip-compile --no-emit-index-url --strip-extras -c requirements.lock --output-file=requirements-dev.lock requirements-dev.txt
+  "
+  ```
 - **Frontend.** `npm install` in `frontend/`.
 - **`backend/pytest.ini` is the single test configuration.** It sets `testpaths = tests`,
   `addopts = -ra --strict-markers`, the asyncio mode and loop scope, and `filterwarnings` (see
@@ -24,8 +38,24 @@ pushing to catch regressions early.
 
 ```powershell
 cd backend
+pip install -r requirements-dev.lock
 $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
+```
+
+```bash
+# Python 3.11 parity run (matches the CI 3.11 matrix leg)
+docker run --rm -v "$(pwd):/repo" -w /repo/backend \
+  -e CI_SKIP_DB_VALIDATION=true \
+  -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
+  python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -r requirements-dev.lock &&
+    pytest tests/ -q --ignore=tests/test_api.py
+  "
+
+# Container image builds (matches the CI Buildx jobs)
+docker build -t careersync-backend backend/
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
 ```
 
 ```powershell
@@ -372,5 +402,5 @@ state and on the mocked calls.
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
 - **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs pytest,
-  ESLint, Vitest, and the Vite build on pull requests and pushes to `master`, but there are no
-  local git hooks — run the commands locally before pushing.
+  ESLint, Vitest, the Vite build, and both container health checks on pull requests and pushes
+  to `master`, but there are no local git hooks - run the commands locally before pushing.
