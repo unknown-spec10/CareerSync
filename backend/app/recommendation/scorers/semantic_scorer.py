@@ -5,6 +5,11 @@ from ...resume.profile_view import skill_names
 logger = logging.getLogger(__name__)
 
 
+def build_job_skills_payload(job) -> str:
+    """Build the canonical required-skills text used as the job-skills embedding payload."""
+    return ", ".join(skill_names(job.required_skills))
+
+
 class SemanticScorer:
     """Tier 2: Semantic Skill Matching via Embeddings.
 
@@ -47,12 +52,8 @@ class SemanticScorer:
             # Fallback: embed on-the-fly (no caching — avoids DB dependency)
             user_vector = self.embedder.embed(user_skills_text, instruction=instruction)
 
-        # Helper payload builder for caching job skills
-        def _build_job_skills_payload(j) -> str:
-            return ", ".join(skill_names(j.required_skills))
-
         # Get or compute cached job embedding vector
-        job_vector = self.embedder.get_job_embedding(job.id, _build_job_skills_payload, job)
+        job_vector = self.embedder.get_job_embedding(job.id, build_job_skills_payload, job)
 
         similarity = self.embedder.cosine_similarity(user_vector, job_vector)
         return min(1.0, max(0.0, float(similarity)))
