@@ -223,3 +223,63 @@ def test_weekly_full_interview_limit_is_enforced_by_the_spend(ledger, monkeypatc
     assert balance == 90
     assert used_today == 10
     assert spends == 1
+
+
+def test_pro_account_daily_cap_allows_60_credits_while_free_stays_at_20(ledger):
+    db = ledger["Session"]()
+    try:
+        service = CreditService(db)
+        account = db.query(CreditAccount).filter_by(id=ledger["account_id"]).one()
+
+        # Free account reports 20-credit daily cap and is blocked above 20/day
+        free_summary = service.get_account_summary(ledger["applicant_id"])
+        assert free_summary["limits"]["max_daily_credits"] == 20
+        eligible, _, _ = service.check_eligibility(
+            ledger["applicant_id"], "full_interview", custom_cost=20
+        )
+        assert eligible is True
+        eligible, reason, ctx = service.check_eligibility(
+            ledger["applicant_id"], "full_interview", custom_cost=25
+        )
+        assert eligible is False
+        assert ctx["daily_limit_reached"] is True
+        assert "20 credits used today" in reason
+
+        # Upgrade to Pro: reports 60-credit daily cap, allows up to 60/day, blocks above 60/day
+        account.is_premium = True
+        account.weekly_credit_limit = 300
+        account.current_credits = 300
+        db.commit()
+
+        pro_summary = service.get_account_summary(ledger["applicant_id"])
+        assert pro_summary["limits"]["max_daily_credits"] == 60
+
+        eligible, _, _ = service.check_eligibility(
+            ledger["applicant_id"], "full_interview", custom_cost=60
+        )
+        assert eligible is True
+
+        # Atomic spend up to 60 credits in a single day succeeds for Pro
+        service.spend_credits(ledger["applicant_id"], "learning_path_generation", 30)
+        service.spend_credits(ledger["applicant_id"], "learning_path_generation", 30)
+        db.commit()
+
+        # Next spend above 60 credits in the same day is blocked by both advisory check and atomic guard
+        eligible, reason, ctx = service.check_eligibility(
+            ledger["applicant_id"], "learning_path_generation"
+        )
+        assert eligible is False
+        assert ctx["daily_limit_reached"] is True
+        assert "60/60" in reason
+
+        with pytest.raises(InsufficientCreditsError, match="Daily usage limit"):
+            service.spend_credits(ledger["applicant_id"], "learning_path_generation", 10)
+        db.rollback()
+    finally:
+        db.close()
+
+    balance, used_today, spends = _balance(ledger["Session"], ledger["account_id"])
+    assert balance == 240
+    assert used_today == 60
+    assert spends == 2
+

@@ -125,4 +125,114 @@ describe('UpgradePage — honest plan surface', () => {
     expect(activate).toBeEnabled()
     expect(activate).toHaveAttribute('aria-busy', 'false')
   })
+
+  it('renders a 2-column loading skeleton inside max-w-4xl while loading', () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}))
+    renderUpgrade()
+
+    const skeleton = screen.getByTestId('upgrade-loading-skeleton')
+    expect(skeleton).toHaveClass('lg:grid-cols-2', 'max-w-4xl')
+    expect(skeleton.children).toHaveLength(2)
+  })
+
+  it('discloses daily usage caps on both plan cards and reflects server-returned limits', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: true,
+        current_credits: 300,
+        weekly_limit: 300,
+        limits: { max_daily_credits: 60 },
+      },
+    })
+    renderUpgrade()
+
+    expect(await screen.findByText(/20-credit daily usage cap/i)).toBeInTheDocument()
+    expect(screen.getByText(/60-credit daily usage cap/i)).toBeInTheDocument()
+  })
+
+  it('opens a destructive confirmation modal showing exact credit forfeiture and does not downgrade when cancelled', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: true,
+        current_credits: 300,
+        weekly_limit: 300,
+        limits: { max_daily_credits: 60 },
+      },
+    })
+    renderUpgrade()
+
+    await user.click(await screen.findByRole('button', { name: /switch to free tier/i }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(await screen.findByRole('heading', { name: /switch to free student\?/i })).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /switching to free student caps your balance at 60 credits\. you will immediately lose 240 credits \(from 300 to 60\) and your daily usage limit will drop from 60 to 20 credits per day\./i
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /keep practice pro/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading', { name: /switch to free student\?/i })).not.toBeInTheDocument()
+  })
+
+  it('downgrades and invalidates credits cache only after confirming in the modal', async () => {
+    const user = userEvent.setup()
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          is_premium: true,
+          current_credits: 300,
+          weekly_limit: 300,
+          limits: { max_daily_credits: 60 },
+        },
+      })
+      .mockResolvedValue({
+        data: {
+          is_premium: false,
+          current_credits: 60,
+          weekly_limit: 60,
+          limits: { max_daily_credits: 20 },
+        },
+      })
+    api.post.mockResolvedValueOnce({
+      data: {
+        is_premium: false,
+        current_credits: 60,
+        weekly_limit: 60,
+        limits: { max_daily_credits: 20 },
+      },
+    })
+    renderUpgrade()
+
+    await user.click(await screen.findByRole('button', { name: /switch to free tier/i }))
+    await user.click(await screen.findByRole('button', { name: /confirm downgrade/i }))
+
+    expect(api.post).toHaveBeenCalledWith('/api/credits/downgrade')
+    expect(await screen.findByText(/switched back to the free tier \(demo\)\./i)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: /switch to free student\?/i })).not.toBeInTheDocument()
+    )
+    expect(await screen.findByRole('button', { name: /current active plan/i })).toBeInTheDocument()
+  })
+
+  it('shows 0 credits lost when downgrading with a balance at or below 60', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: true,
+        current_credits: 45,
+        weekly_limit: 300,
+        limits: { max_daily_credits: 60 },
+      },
+    })
+    renderUpgrade()
+
+    await user.click(await screen.findByRole('button', { name: /switch to free tier/i }))
+
+    expect(
+      await screen.findByText(/you will lose 0 credits \(your current balance of 45 credits will stay the same\)/i)
+    ).toBeInTheDocument()
+  })
 })

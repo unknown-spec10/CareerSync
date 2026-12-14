@@ -6,10 +6,16 @@ import { loadCredits } from '../../../shared/api/queries'
 import { useToast } from '../../../shared/hooks/useToast'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
+
+const FREE_WEEKLY_CREDITS = 60
+const DEFAULT_FREE_DAILY_CAP = 20
+const DEFAULT_PRO_DAILY_CAP = 60
 
 export default function UpgradePage() {
   const [processing, setProcessing] = useState(false)
+  const [confirmDowngradeOpen, setConfirmDowngradeOpen] = useState(false)
 
   const toast = useToast()
 
@@ -25,6 +31,14 @@ export default function UpgradePage() {
   } = useCachedQuery(CACHE_KEYS.credits, loadCredits)
 
   const balance = data ?? null
+  const currentCredits = balance?.current_credits ?? 0
+  const forfeitedCredits = Math.max(0, currentCredits - FREE_WEEKLY_CREDITS)
+  const serverDailyCap = balance?.limits?.max_daily_credits
+  const freeDailyCap = !balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_FREE_DAILY_CAP
+  const proDailyCap = balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_PRO_DAILY_CAP
+  const downgradeMessage = forfeitedCredits > 0
+    ? `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will immediately lose ${forfeitedCredits} ${forfeitedCredits === 1 ? 'credit' : 'credits'} (from ${currentCredits} to ${FREE_WEEKLY_CREDITS}) and your daily usage limit will drop from ${proDailyCap} to ${freeDailyCap} credits per day.`
+    : `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will lose 0 credits (your current balance of ${currentCredits} credits will stay the same) and your daily usage limit will drop from ${proDailyCap} to ${freeDailyCap} credits per day.`
   // A failed revalidation of an already-rendered balance keeps the cards; only
   // a failed first read hides the plan comparison.
   const loadError = balance === null && queryError
@@ -56,6 +70,7 @@ export default function UpgradePage() {
       setProcessing(true)
       await api.post('/api/credits/downgrade')
       invalidate(CACHE_KEYS.credits)
+      setConfirmDowngradeOpen(false)
       toast.success('Switched back to the Free tier (demo).')
     } catch (err) {
       toast.error(getApiError(err, 'Downgrade adjustment failed'))
@@ -69,7 +84,7 @@ export default function UpgradePage() {
         <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
 
         {/* Hero Section */}
-        <div>
+        <div className="mb-8">
           <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-overline uppercase text-primary mb-4 shadow-soft-xs">
             <Zap className="w-3.5 h-3.5" />
             Pricing & Quotas
@@ -89,8 +104,11 @@ export default function UpgradePage() {
 
         {/* Loading Skeleton */}
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto animate-pulse">
-            {[1, 2, 3].map((i) => (
+          <div
+            data-testid="upgrade-loading-skeleton"
+            className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto animate-pulse"
+          >
+            {[1, 2].map((i) => (
               <div key={i} className="h-96 rounded-panel border border-hairline bg-surface-sunken" />
             ))}
           </div>
@@ -144,7 +162,7 @@ export default function UpgradePage() {
                   { text: '10 credits per generated learning path' },
                   { text: '5 credits to refresh recommendations inside the cooldown' },
                   { text: 'Resume parsing and ATS scorecard at no credit cost' },
-                  { text: '20-credit daily usage cap' },
+                  { text: `${freeDailyCap}-credit daily usage cap` },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-ink-muted font-medium">
                     <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
@@ -155,7 +173,7 @@ export default function UpgradePage() {
 
               {balance?.is_premium ? (
                 <button type="button"
-                  onClick={handleDowngrade}
+                  onClick={() => setConfirmDowngradeOpen(true)}
                   disabled={processing}
                   aria-busy={processing}
                   className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 active:scale-95 duration-200"
@@ -206,6 +224,7 @@ export default function UpgradePage() {
                   { text: 'Same per-action costs as the Free tier' },
                   { text: 'Refills every 7 days' },
                   { text: 'Everything in the Free tier' },
+                  { text: `${proDailyCap}-credit daily usage cap` },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-white/80 font-medium">
                     <Check className="w-4 h-4 text-primary-300 shrink-0 mt-0.5" />
@@ -237,6 +256,21 @@ export default function UpgradePage() {
           </div>
         )}
 
+        <ConfirmDialog
+          isOpen={confirmDowngradeOpen}
+          title="Switch to Free Student?"
+          message={downgradeMessage}
+          confirmLabel="Confirm downgrade"
+          cancelLabel="Keep Practice Pro"
+          destructive
+          loading={processing}
+          onConfirm={handleDowngrade}
+          onClose={() => {
+            if (!processing) {
+              setConfirmDowngradeOpen(false)
+            }
+          }}
+        />
       </div>
   )
 }
