@@ -21,8 +21,9 @@ import math
 import re
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 import httpx
 
@@ -53,6 +54,43 @@ _MAX_PER_OBJECTIVE = 2
 
 _catalog_cache: Optional[List[Dict[str, Any]]] = None
 _catalog_lock = threading.Lock()
+
+_SKILL_SPLIT_RE = re.compile(r"[^a-z0-9+#]+")
+_ALNUM_RE = re.compile(r"[a-z0-9]+")
+_WORD_RE = re.compile(r"\w+")
+
+
+@dataclass(frozen=True, slots=True)
+class _CatalogEntry:
+    problem: Dict[str, Any]
+    raw_slug: str
+    difficulty: Any
+    norm_slug: str
+    norm_title: str
+    slug_text: str
+    title_text: str
+    slug_words: FrozenSet[str]
+    title_words: FrozenSet[str]
+    tags: Tuple[str, ...]
+    tag_set: FrozenSet[str]
+    tag_words: FrozenSet[str]
+    tag_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class _TokenMatcher:
+    token: str
+    is_pure_word: bool
+    is_phrase: bool
+    pattern: Optional[re.Pattern[str]]
+
+
+# Derived index of free catalog entries, keyed by object identity of the list
+# returned by load_leetcode_catalog() so tests that monkeypatch _catalog_cache
+# never observe stale entries.
+_catalog_index_state: Tuple[
+    Optional[List[Dict[str, Any]]], Tuple[_CatalogEntry, ...]
+] = (None, ())
 
 
 def load_leetcode_catalog() -> List[Dict[str, Any]]:
@@ -153,7 +191,7 @@ def _skill_tokens(skill: str) -> List[str]:
         return []
     words = [
         _PLURAL_TO_SINGULAR.get(w, w)
-        for w in re.split(r"[^a-z0-9+#]+", lowered)
+        for w in _SKILL_SPLIT_RE.split(lowered)
         if len(w) > 2 and w not in _STOPWORDS
     ]
     if not words:
@@ -204,6 +242,129 @@ def _text_hit(text: str, token: str) -> bool:
     return re.search(rf"\b{re.escape(token)}\b", text) is not None
 
 
+def _compile_token_matcher(token: str) -> _TokenMatcher:
+    """Build a reusable matcher for one normalised token.
+
+    Pure word tokens (``^\\w+$``) match precomputed word sets in O(1) without
+    regex execution. Multi-word phrases use substring checks on slug/title and
+    a single compiled word-boundary pattern for partial tag matches. Single
+    tokens with punctuation (e.g. ``c++``, ``c#``) compile ``\\b...\\b`` once
+    so exact regex semantics are preserved.
+    """
+    if _WORD_RE.fullmatch(token):
+        return _TokenMatcher(token=token, is_pure_word=True, is_phrase=False, pattern=None)
+    pattern = re.compile(rf"\b{re.escape(token)}\b")
+    return _TokenMatcher(
+        token=token,
+        is_pure_word=False,
+        is_phrase=(" " in token),
+        pattern=pattern,
+    )
+
+
+def _compile_token_matchers(
+    tokens: Sequence[str],
+    cache: Optional[Dict[str, _TokenMatcher]] = None,
+) -> List[_TokenMatcher]:
+    local_cache: Dict[str, _TokenMatcher] = {} if cache is None else cache
+    matchers: List[_TokenMatcher] = []
+    for token in tokens:
+        if not token:
+            continue
+        matcher = local_cache.get(token)
+        if matcher is None:
+            matcher = _compile_token_matcher(token)
+            local_cache[token] = matcher
+        matchers.append(matcher)
+    return matchers
+
+
+def _build_catalog_entry(problem: Dict[str, Any]) -> _CatalogEntry:
+    raw_slug = str(problem.get("slug") or "")
+    raw_title = str(problem.get("title") or "")
+    slug_text = raw_slug.lower().replace("-", " ")
+    title_text = raw_title.lower()
+    raw_tags = problem.get("tags") or ()
+    tags = tuple(_normalise_tag(tag) for tag in raw_tags)
+    return _CatalogEntry(
+        problem=problem,
+        raw_slug=raw_slug,
+        difficulty=problem.get("difficulty"),
+        norm_slug=_normalise_slug(raw_slug),
+        norm_title=_normalise_title(raw_title),
+        slug_text=slug_text,
+        title_text=title_text,
+        slug_words=frozenset(_WORD_RE.findall(slug_text)),
+        title_words=frozenset(_WORD_RE.findall(title_text)),
+        tags=tags,
+        tag_set=frozenset(tags),
+        tag_words=frozenset(word for tag in tags for word in _WORD_RE.findall(tag)),
+        tag_count=len(tags),
+    )
+
+
+def _load_free_catalog_index() -> Tuple[_CatalogEntry, ...]:
+    """Return precomputed entries for free problems in the active catalog."""
+    global _catalog_index_state
+    catalog = load_leetcode_catalog()
+    source, entries = _catalog_index_state
+    if source is catalog:
+        return entries
+    with _catalog_lock:
+        source, entries = _catalog_index_state
+        if source is not catalog:
+            entries = tuple(
+                _build_catalog_entry(problem)
+                for problem in catalog
+                if not problem.get("paid_only")
+            )
+            _catalog_index_state = (catalog, entries)
+    return entries
+
+
+def _score_entry(entry: _CatalogEntry, matchers: Sequence[_TokenMatcher]) -> int:
+    """Score one precomputed catalog entry against compiled token matchers."""
+    score = 0
+    for matcher in matchers:
+        token = matcher.token
+        if matcher.is_pure_word:
+            if token in entry.slug_words:
+                score += 3
+            if token in entry.title_words:
+                score += 2
+            if token in entry.tag_set:
+                score += _TAG_MATCH_BONUS + _TAG_EXACT_BONUS
+            elif token in entry.tag_words:
+                score += _TAG_MATCH_BONUS
+        elif matcher.is_phrase:
+            if token in entry.slug_text:
+                score += 3
+            if token in entry.title_text:
+                score += 2
+            if token in entry.tag_set:
+                score += _TAG_MATCH_BONUS + _TAG_EXACT_BONUS
+            elif matcher.pattern is not None and any(
+                token in tag and matcher.pattern.search(tag) is not None
+                for tag in entry.tags
+            ):
+                score += _TAG_MATCH_BONUS
+        else:
+            pattern = matcher.pattern
+            if pattern is not None:
+                if token in entry.slug_text and pattern.search(entry.slug_text) is not None:
+                    score += 3
+                if token in entry.title_text and pattern.search(entry.title_text) is not None:
+                    score += 2
+                if token in entry.tag_set:
+                    score += _TAG_MATCH_BONUS + _TAG_EXACT_BONUS
+                elif any(
+                    token in tag and pattern.search(tag) is not None
+                    for tag in entry.tags
+                ):
+                    score += _TAG_MATCH_BONUS
+    return score
+
+
 def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
     """How strongly one problem matches one weak skill (0 = no match).
 
@@ -211,19 +372,10 @@ def _skill_match_score(problem: Dict[str, Any], tokens: List[str]) -> int:
     tag is the only signal that reliably identifies e.g. a concurrency or database
     problem whose title says nothing about the skill.
     """
-    slug = str(problem.get("slug") or "").lower().replace("-", " ")
-    title = str(problem.get("title") or "").lower()
-    tags = [_normalise_tag(tag) for tag in (problem.get("tags") or [])]
-    score = 0
-    for token in tokens:
-        if _text_hit(slug, token):
-            score += 3
-        if _text_hit(title, token):
-            score += 2
-        tag_hit = _tag_hit_score(tags, token) if token else 0
-        if tag_hit:
-            score += _TAG_MATCH_BONUS + (_TAG_EXACT_BONUS if tag_hit == 2 else 0)
-    return score
+    matchers = _compile_token_matchers(tokens)
+    if not matchers:
+        return 0
+    return _score_entry(_build_catalog_entry(problem), matchers)
 
 
 def _ranked_for_skill(
@@ -236,10 +388,12 @@ def _ranked_for_skill(
     order, which is also the refresh script's order.
     """
     tokens = _skill_tokens(skill)
-    if not tokens:
+    matchers = _compile_token_matchers(tokens)
+    if not matchers:
         return []
     scored = [
-        (_skill_match_score(problem, tokens), problem) for problem in catalog
+        (_score_entry(_build_catalog_entry(problem), matchers), problem)
+        for problem in catalog
     ]
     scored = [item for item in scored if item[0] > 0]
     scored.sort(key=lambda item: -item[0])
@@ -256,8 +410,13 @@ def _padding_candidates(
     a weak-skill token, then the most broadly tagged ones, and break ties on slug so
     the result stays deterministic.
     """
+    matchers = _compile_token_matchers(tokens)
     ranked = [
-        (_skill_match_score(problem, tokens), len(problem.get("tags") or []), problem)
+        (
+            _score_entry(_build_catalog_entry(problem), matchers) if matchers else 0,
+            len(problem.get("tags") or []),
+            problem,
+        )
         for problem in catalog
     ]
     ranked.sort(key=lambda item: (-item[0], -item[1], str(item[2].get("slug") or "")))
@@ -265,11 +424,11 @@ def _padding_candidates(
 
 
 def _normalise_slug(value: Any) -> str:
-    return "-".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+    return "-".join(_ALNUM_RE.findall(str(value or "").lower()))
 
 
 def _normalise_title(value: Any) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+    return " ".join(_ALNUM_RE.findall(str(value or "").lower()))
 
 
 def _excluded_problem_keys(exclude_problems: Any) -> Tuple[set, set]:
@@ -329,29 +488,33 @@ def fetch_leetcode_candidates(
     """
     allowed = set(_allowed_difficulties(experience_level))
     excluded_slugs, excluded_titles = _excluded_problem_keys(exclude_problems)
-    catalog = [
-        problem
-        for problem in load_leetcode_catalog()
-        if not problem.get("paid_only")
-        and problem.get("difficulty") in allowed
-        and _normalise_slug(problem.get("slug")) not in excluded_slugs
-        and _normalise_title(problem.get("title")) not in excluded_titles
-    ]
-    if not catalog or not objectives:
+    free_entries = _load_free_catalog_index()
+    if excluded_slugs or excluded_titles:
+        filtered = [
+            entry
+            for entry in free_entries
+            if entry.difficulty in allowed
+            and entry.norm_slug not in excluded_slugs
+            and entry.norm_title not in excluded_titles
+        ]
+    else:
+        filtered = [entry for entry in free_entries if entry.difficulty in allowed]
+    if not filtered or not objectives:
         return []
 
     # Ranked (score desc, catalog order) problem indexes per objective.
+    matcher_cache: Dict[str, _TokenMatcher] = {}
     ranked_per_objective: List[List[int]] = []
     score_by_objective: List[Dict[int, int]] = []
     for objective in objectives:
-        tokens = _objective_tokens(objective)
+        matchers = _compile_token_matchers(_objective_tokens(objective), matcher_cache)
         hint = objective.get("leetcode_difficulty_hint")
         scores: Dict[int, int] = {}
-        if tokens:
-            for index, problem in enumerate(catalog):
-                score = _skill_match_score(problem, tokens)
+        if matchers:
+            for index, entry in enumerate(filtered):
+                score = _score_entry(entry, matchers)
                 if score > 0:
-                    if hint and problem.get("difficulty") == hint:
+                    if hint and entry.difficulty == hint:
                         score += 3
                     scores[index] = score
         score_by_objective.append(scores)
@@ -363,7 +526,7 @@ def fetch_leetcode_candidates(
     seen: set = set()
 
     def _claim(index: int, objective_id: Any) -> None:
-        problem = catalog[index]
+        problem = filtered[index].problem
         payload = _catalog_problem_payload(problem)
         payload["slug"] = problem.get("slug")
         payload["tags"] = list(problem.get("tags") or [])
@@ -390,13 +553,13 @@ def fetch_leetcode_candidates(
             for index, score in scores.items():
                 totals[index] = totals.get(index, 0) + score
         if not totals:
-            all_tokens: List[str] = []
-            for objective in objectives:
-                for token in _objective_tokens(objective):
-                    if token not in all_tokens:
-                        all_tokens.append(token)
-            for _score, _tag_count, problem in _padding_candidates(catalog, all_tokens):
-                index = catalog.index(problem)
+            # Every entry in the filtered band already scored 0 across all
+            # objective tokens, so sort directly by tag breadth and slug.
+            padded = sorted(
+                enumerate(filtered),
+                key=lambda item: (-item[1].tag_count, item[1].raw_slug),
+            )
+            for index, _entry in padded:
                 if index not in seen:
                     _claim(index, None)
                     if len(selected) >= _MIN_CANDIDATES:
