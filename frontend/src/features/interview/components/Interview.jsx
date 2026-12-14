@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { ChevronDown, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import ScratchpadPane from './ScratchpadPane'
@@ -85,11 +85,74 @@ function PaneDivider({ label, value, min, max, onValue, className = '' }) {
   )
 }
 
+const DEFAULT_SPLIT_PCT = 38
+const DEFAULT_MAIN_PCT = 65
+
+function PaneResizeControls({
+  label,
+  value,
+  min,
+  max,
+  defaultValue,
+  step = 10,
+  decreaseLabel,
+  resetLabel,
+  increaseLabel,
+  onValue,
+  className = 'inline-flex',
+}) {
+  const rounded = Math.round(value)
+  const atMin = value <= min
+  const atMax = value >= max
+  const atDefault = rounded === defaultValue
+  const ratioText = `${rounded}/${100 - rounded}`
+  const defaultRatioText = `${defaultValue}/${100 - defaultValue}`
+
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={`${className} items-center rounded border border-hairline bg-surface-raised shrink-0`}
+    >
+      <button
+        type="button"
+        aria-label={decreaseLabel}
+        title={decreaseLabel}
+        disabled={atMin}
+        onClick={() => onValue(Math.max(min, value - step))}
+        className="min-w-7 min-h-7 w-7 h-7 inline-flex items-center justify-center rounded-l border-r border-hairline text-ink-muted hover:text-ink hover:bg-surface-overlay transition-colors focus-visible:relative focus-visible:z-10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+      >
+        <ChevronLeft size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label={resetLabel}
+        title={`${resetLabel} (${defaultRatioText})`}
+        disabled={atDefault}
+        onClick={() => onValue(defaultValue)}
+        className="min-w-7 min-h-7 h-7 px-1.5 inline-flex items-center justify-center border-r border-hairline font-mono text-caption tabular-nums text-ink hover:bg-surface-overlay transition-colors focus-visible:relative focus-visible:z-10 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+      >
+        {ratioText}
+      </button>
+      <button
+        type="button"
+        aria-label={increaseLabel}
+        title={increaseLabel}
+        disabled={atMax}
+        onClick={() => onValue(Math.min(max, value + step))}
+        className="min-w-7 min-h-7 w-7 h-7 inline-flex items-center justify-center rounded-r text-ink-muted hover:text-ink hover:bg-surface-overlay transition-colors focus-visible:relative focus-visible:z-10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 export default function Interview({ iv, onEnded }) {
   const [leftTab, setLeftTab] = useState('editor')
   const [split, setSplit] = useState(false)
-  const [splitPct, setSplitPct] = useState(38)
-  const [mainPct, setMainPct] = useState(65)
+  const [splitPct, setSplitPct] = useState(DEFAULT_SPLIT_PCT)
+  const [mainPct, setMainPct] = useState(DEFAULT_MAIN_PCT)
   const [sidebarTab, setSidebarTab] = useState('interviewer')
   const [drawerTab, setDrawerTab] = useState('cases')
   const [drawerOpen, setDrawerOpen] = useState(true)
@@ -187,8 +250,8 @@ export default function Interview({ iv, onEnded }) {
           className="flex flex-col border-r border-hairline min-h-0 overflow-hidden bg-canvas"
           style={{ flexBasis: `${mainPct}%` }}
         >
-          <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-md flex items-center justify-between gap-md">
-            <div role="tablist" aria-label="Coding workspace tabs" className="flex items-center h-full gap-xs">
+          <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-sm flex items-center justify-between gap-sm">
+            <div role="tablist" aria-label="Coding workspace tabs" className="flex items-center h-full gap-xs min-w-0">
               {['problem', 'editor'].map((tab) => (
                 <button
                   key={tab}
@@ -200,16 +263,16 @@ export default function Interview({ iv, onEnded }) {
                     setSplit(false)
                     iv.activity()
                   }}
-                  className={`h-full px-md border-b-2 flex items-center gap-xs font-body text-body transition-colors ${
+                  className={`h-full min-w-0 px-sm border-b-2 flex items-center gap-xs font-body text-body whitespace-nowrap transition-colors ${
                     leftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {tab === 'problem' ? <FileText size={16} aria-hidden="true" /> : (discussion ? <PenLine size={16} aria-hidden="true" /> : <Code size={16} aria-hidden="true" />)}
-                  <span>{tab === 'problem' ? 'Problem Statement' : (discussion ? 'Scratchpad' : 'Code Editor')}</span>
+                  {tab === 'problem' ? <FileText size={16} className="shrink-0" aria-hidden="true" /> : (discussion ? <PenLine size={16} className="shrink-0" aria-hidden="true" /> : <Code size={16} className="shrink-0" aria-hidden="true" />)}
+                  <span className="truncate">{tab === 'problem' ? 'Problem Statement' : (discussion ? 'Scratchpad' : 'Code Editor')}</span>
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-sm">
+            <div className="flex items-center gap-xs shrink-0">
               <button
                 type="button"
                 aria-pressed={split}
@@ -225,6 +288,22 @@ export default function Interview({ iv, onEnded }) {
               >
                 <span>Split</span>
               </button>
+              {split && (
+                <PaneResizeControls
+                  label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
+                  value={splitPct}
+                  min={20}
+                  max={80}
+                  defaultValue={DEFAULT_SPLIT_PCT}
+                  decreaseLabel="Narrow problem pane"
+                  resetLabel={discussion ? 'Reset problem and scratchpad split' : 'Reset problem and editor split'}
+                  increaseLabel="Widen problem pane"
+                  onValue={(v) => {
+                    setSplitPct(v)
+                    iv.activity()
+                  }}
+                />
+              )}
               {!discussion && (
                 <select
                   aria-label="Programming language"
@@ -255,7 +334,7 @@ export default function Interview({ iv, onEnded }) {
             )}
             {split && (
               <PaneDivider
-                label="Resize problem and editor panes"
+                label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
                 value={splitPct}
                 min={20}
                 max={80}
@@ -389,28 +468,45 @@ export default function Interview({ iv, onEnded }) {
         />
 
         <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
-          <div role="tablist" aria-label="Sidebar mode" className={`h-10 shrink-0 border-b border-hairline px-sm grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}>
-            {[
-              ['interviewer', 'Interviewer', User],
-              ...(discussion ? [] : [['assistant', 'AI Assistant', Bot]]),
-            ].map(([tab, label, Icon]) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={sidebarTab === tab}
-                onClick={() => {
-                  setSidebarTab(tab)
-                  iv.activity()
-                }}
-                className={`h-full border-b-2 flex items-center justify-center gap-xs font-body text-body transition-colors ${
-                  sidebarTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
-                }`}
-              >
-                <Icon size={16} aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
+          <div className="h-10 shrink-0 border-b border-hairline px-sm flex items-center justify-between gap-sm">
+            <div role="tablist" aria-label="Sidebar mode" className={`flex-1 min-w-0 h-full grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              {[
+                ['interviewer', 'Interviewer', User],
+                ...(discussion ? [] : [['assistant', 'AI Assistant', Bot]]),
+              ].map(([tab, label, Icon]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={sidebarTab === tab}
+                  onClick={() => {
+                    setSidebarTab(tab)
+                    iv.activity()
+                  }}
+                  className={`h-full min-w-0 px-xs border-b-2 flex items-center justify-center gap-xs font-body text-body transition-colors ${
+                    sidebarTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Icon size={16} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+            </div>
+            <PaneResizeControls
+              label="Resize workspace and sidebar"
+              value={mainPct}
+              min={40}
+              max={85}
+              defaultValue={DEFAULT_MAIN_PCT}
+              decreaseLabel="Narrow workspace pane"
+              resetLabel="Reset workspace and sidebar split"
+              increaseLabel="Widen workspace pane"
+              className="hidden lg:inline-flex"
+              onValue={(v) => {
+                setMainPct(v)
+                iv.activity()
+              }}
+            />
           </div>
           {sidebarTab === 'interviewer' || discussion
             ? <InterviewerPanel iv={iv} />

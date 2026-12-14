@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
@@ -35,6 +35,7 @@ import LoginPage from '../features/auth/pages/LoginPage'
 import ResetPasswordPage from '../features/auth/pages/ResetPasswordPage'
 import InterviewPage from '../features/interview/pages/InterviewPage'
 import InterviewSessionPage from '../features/interview/pages/InterviewSessionPage'
+import Interview from '../features/interview/components/Interview'
 import MyLearningPathsPage from '../features/learning/pages/MyLearningPathsPage'
 
 const recorderState = (overrides = {}) => ({
@@ -331,6 +332,169 @@ describe('interview controls', () => {
     expect(screen.getByRole('button', { name: 'End Interview' })).toBeInTheDocument()
     // Run-less Phase 1: no Run Code button while execution is disabled.
     expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+  })
+
+  it('Interview provides single-pointer resize buttons for problem/editor and workspace/sidebar panes in coding mode', async () => {
+    const user = userEvent.setup()
+    const iv = liveState({
+      mode: 'coding',
+      phase: 'CORE_TASK',
+      session: {
+        session_id: 'sess-1',
+        problem: { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', statement: 'Build a rate limiter.', difficulty: 'medium' },
+        duration_sec: 2700,
+      },
+    })
+
+    render(<Interview iv={iv} />)
+
+    // Split resize controls stay hidden until Split view is enabled.
+    expect(screen.queryByRole('group', { name: 'Resize problem and editor panes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('separator', { name: 'Resize problem and editor panes' })).not.toBeInTheDocument()
+
+    // Sidebar resize controls live outside the sidebar tablist and hide below lg like their divider.
+    const sidebarTablist = screen.getByRole('tablist', { name: 'Sidebar mode' })
+    expect(within(sidebarTablist).queryByRole('group')).toBeNull()
+
+    const sidebarGroup = screen.getByRole('group', { name: 'Resize workspace and sidebar' })
+    expect(sidebarGroup).toHaveClass('hidden', 'lg:inline-flex')
+
+    const sidebarDivider = screen.getByRole('separator', { name: 'Resize workspace and sidebar' })
+    expect(within(sidebarDivider).queryByRole('button')).toBeNull()
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '65')
+
+    const narrowWorkspace = within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' })
+    const resetWorkspace = within(sidebarGroup).getByRole('button', { name: 'Reset workspace and sidebar split' })
+    const widenWorkspace = within(sidebarGroup).getByRole('button', { name: 'Widen workspace pane' })
+
+    expect(resetWorkspace).toBeDisabled()
+    expect(resetWorkspace).toHaveTextContent('65/35')
+
+    // Widen to max (65 -> 75 -> 85) and verify clamping & disabled boundary state.
+    await user.click(widenWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '75')
+    expect(resetWorkspace).toBeEnabled()
+    expect(resetWorkspace).toHaveTextContent('75/25')
+    expect(iv.activity).toHaveBeenCalled()
+
+    await user.click(widenWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '85')
+    expect(widenWorkspace).toBeDisabled()
+
+    // Reset back to default 65/35.
+    await user.click(resetWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '65')
+    expect(resetWorkspace).toBeDisabled()
+    expect(widenWorkspace).toBeEnabled()
+
+    // Narrow to min (65 -> 55 -> 45 -> 40) and verify clamping & disabled boundary state.
+    await user.click(narrowWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '55')
+    await user.click(narrowWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '45')
+    await user.click(narrowWorkspace)
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '40')
+    expect(narrowWorkspace).toBeDisabled()
+
+    // Existing keyboard resizing on the separator stays synchronized with the buttons.
+    sidebarDivider.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '42')
+    expect(narrowWorkspace).toBeEnabled()
+
+    // Enable Split view and test problem/editor single-pointer resize buttons.
+    await user.click(screen.getByRole('button', { name: 'Split' }))
+    const splitGroup = screen.getByRole('group', { name: 'Resize problem and editor panes' })
+    const splitDivider = screen.getByRole('separator', { name: 'Resize problem and editor panes' })
+    expect(within(splitDivider).queryByRole('button')).toBeNull()
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
+
+    const narrowProblem = within(splitGroup).getByRole('button', { name: 'Narrow problem pane' })
+    const resetProblem = within(splitGroup).getByRole('button', { name: 'Reset problem and editor split' })
+    const widenProblem = within(splitGroup).getByRole('button', { name: 'Widen problem pane' })
+
+    expect(resetProblem).toBeDisabled()
+    expect(resetProblem).toHaveTextContent('38/62')
+
+    // Narrow to min (38 -> 28 -> 20).
+    await user.click(narrowProblem)
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '28')
+    expect(resetProblem).toBeEnabled()
+    await user.click(narrowProblem)
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '20')
+    expect(narrowProblem).toBeDisabled()
+
+    // Reset to default 38.
+    await user.click(resetProblem)
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
+    expect(resetProblem).toBeDisabled()
+
+    // Widen to max (38 -> 48 -> 58 -> 68 -> 78 -> 80).
+    for (const expected of ['48', '58', '68', '78', '80']) {
+      await user.click(widenProblem)
+      expect(splitDivider).toHaveAttribute('aria-valuenow', expected)
+    }
+    expect(widenProblem).toBeDisabled()
+
+    // Dragging to a fractional percentage still clamps cleanly on step clicks.
+    const splitContainer = splitDivider.parentElement
+    vi.spyOn(splitContainer, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      width: 1000,
+      top: 0,
+      height: 500,
+      right: 1000,
+      bottom: 500,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    })
+    fireEvent.pointerDown(splitDivider, { clientX: 246 })
+    fireEvent.pointerMove(window, { clientX: 246 })
+    fireEvent.pointerUp(window)
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '25')
+    expect(narrowProblem).toBeEnabled()
+
+    await user.click(narrowProblem)
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '20')
+    expect(narrowProblem).toBeDisabled()
+  })
+
+  it('Interview uses scratchpad-accurate resize labels and keeps sidebar controls outside tablist in discussion mode', async () => {
+    const user = userEvent.setup()
+    const iv = liveState({
+      mode: 'discussion',
+      phase: 'CORE_TASK',
+      codeByLang: { notes: 'Initial architecture notes' },
+      session: {
+        session_id: 'sess-2',
+        problem: { id: 'news-feed', title: 'Design a News Feed', statement: 'Design a scalable news feed.', difficulty: 'hard' },
+        duration_sec: 2700,
+      },
+    })
+
+    render(<Interview iv={iv} />)
+
+    const sidebarTablist = screen.getByRole('tablist', { name: 'Sidebar mode' })
+    expect(within(sidebarTablist).getAllByRole('tab')).toHaveLength(1)
+    expect(within(sidebarTablist).queryByRole('group')).toBeNull()
+
+    const sidebarGroup = screen.getByRole('group', { name: 'Resize workspace and sidebar' })
+    const sidebarDivider = screen.getByRole('separator', { name: 'Resize workspace and sidebar' })
+    await user.click(within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' }))
+    expect(sidebarDivider).toHaveAttribute('aria-valuenow', '55')
+
+    await user.click(screen.getByRole('button', { name: 'Split' }))
+    const splitGroup = screen.getByRole('group', { name: 'Resize problem and scratchpad panes' })
+    const splitDivider = screen.getByRole('separator', { name: 'Resize problem and scratchpad panes' })
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
+
+    await user.click(within(splitGroup).getByRole('button', { name: 'Widen problem pane' }))
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '48')
+
+    await user.click(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' }))
+    expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
+    expect(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' })).toBeDisabled()
   })
 })
 
