@@ -92,15 +92,15 @@ Run these bootstrap steps once per GCP project with an administrator identity:
 
 Cloud Run releases run through `.github/workflows/release-cloudrun.yml` on either:
 
-- pushing a `v*` version tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`), or
 - manually triggering `workflow_dispatch` in GitHub Actions (with `environment=demo` and an
   optional `dry_run` toggle to run verification, builds, and attestations without shifting
   traffic).
 
 ### Local verification parity
 
-Before pushing a release tag, run the exact same verification commands that
+Before triggering a release, run the exact same verification commands that
 `.github/workflows/release-cloudrun.yml` enforces:
+
 
 ```powershell
 # Backend tests + docs guard (from backend/)
@@ -315,5 +315,10 @@ non-200, so a deep failure that appears after the shift is rolled back automatic
 
 ## Known gaps
 
+- Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with
+  `workflow_dispatch`. It runs the release gates, builds the API on Docker Hub and the web
+  image in Artifact Registry, then executes `deploy/cloudrun/deploy.sh --deploy-only`.
+- `deploy/docker/build-and-push.sh` and `.ps1` were removed; `deploy/cloudrun/deploy.sh` is the
+  single deploy path for both local and workflow runs.
 - The production system (GCE VM + Supabase at `D:/Projects/CareerSync`) is a separate
   repository with its own procedure. Nothing here deploys it.

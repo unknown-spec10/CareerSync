@@ -4,8 +4,9 @@
 > how to add a suite. Source of truth: `backend/tests/`, `backend/app/db/helpers.py`,
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
-There is no CI in this repository. The commands in [What runs](#what-runs) are the release
-check; if they were not run, nothing was verified.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
+on every pull request targeting `master` and every push to `master`. Run them locally before
+pushing to catch regressions early.
 
 ## Prerequisites
 
@@ -29,7 +30,11 @@ pytest tests/ -q --ignore=tests/test_api.py
 
 ```powershell
 cd frontend
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1"
+npm ci
+npm run lint
 npm test
+npm run build
 ```
 
 | Variable | Effect | Needed |
@@ -366,5 +371,6 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Nothing runs these for you.** No CI and no hook: run pytest and Vitest before claiming a
-  change works.
+- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs pytest,
+  ESLint, Vitest, and the Vite build on pull requests and pushes to `master`, but there are no
+  local git hooks — run the commands locally before pushing.

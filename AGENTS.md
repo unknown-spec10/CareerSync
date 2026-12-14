@@ -24,11 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-Cloud Run releases are automated through `.github/workflows/release-cloudrun.yml` (triggered by
-`v*` tags or `workflow_dispatch`). The workflow runs backend tests, documentation guard tests,
-and all five frontend release gates before building images, generating build provenance
-attestations, and executing the traffic-gated Cloud Run rollout via `deploy/cloudrun/deploy.sh`.
-Run the exact same verification commands locally before cutting a release tag.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs `backend-tests` and `frontend-checks` on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
 
 ## Commands
 
@@ -74,7 +70,7 @@ npm run build
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
 what each file protects: [`docs/operations/testing.md`](docs/operations/testing.md).
 
-Docs, from `backend/`:
+Docs, from `backend/` (`tests/test_docs.py` also runs inside the full `backend-tests` suite):
 
 ```powershell
 python scripts/docs_guard.py --write   # regenerate docs/reference/api.md after route changes

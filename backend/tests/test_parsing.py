@@ -328,9 +328,9 @@ def test_gcs_storage_backend():
 
 # ── Rule-based parser coverage (deterministic, no LLMs) ──
 
-def _skill(name, confidence=1.0, match_type="exact"):
+def _skill(name, canonical_id=None, confidence=1.0, match_type="exact"):
     return {
-        "name": name, "canonical_id": None,
+        "name": name, "canonical_id": canonical_id,
         "match_confidence": confidence, "match_type": match_type,
     }
 
@@ -377,9 +377,11 @@ def test_rule_parser_golden_bars():
                 ],
                 "experience": [],
                 "skills": [
-                    _skill("python"), _skill("java"), _skill("machine learning"),
-                    _skill("data analysis"), _skill("deep learning"),
-                    _skill("sql"), _skill("react"),
+                    _skill("python", "skill_001"), _skill("java", "skill_002"),
+                    _skill("machine learning", "skill_006"),
+                    _skill("data analysis", "skill_012"),
+                    _skill("deep learning", "skill_007"),
+                    _skill("sql", "skill_008"), _skill("react", "skill_004"),
                 ],
                 "projects": [
                     {
@@ -458,10 +460,13 @@ def test_rule_parser_golden_bars():
                     ],
                 }],
                 "skills": [
-                    _skill("python"), _skill("c++"), _skill("javascript"),
-                    _skill("html"), _skill("css"), _skill("node.js"),
-                    _skill("sql", 0.95, "substring"), _skill("mongodb"),
-                    _skill("git"), _skill("docker"),
+                    _skill("python", "skill_001"), _skill("c++", "skill_013"),
+                    _skill("javascript", "skill_003"),
+                    _skill("html", "skill_097"), _skill("css", "skill_098"),
+                    _skill("node.js", "skill_005"),
+                    _skill("sql", "skill_008", 0.95, "substring"),
+                    _skill("mongodb", "skill_014"),
+                    _skill("git", "skill_011"), _skill("docker", "skill_009"),
                 ],
                 "projects": [],
                 "certifications": [

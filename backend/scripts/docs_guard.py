@@ -279,8 +279,7 @@ def _candidate_paths(token: str, repo_root: Optional[Path] = None) -> Optional[L
                     out.append(cand)
         return out
     if token == ".env":
-        # `.env` is gitignored and absent on fresh clones and in CI.
-        return None
+        return [root / ".env", root / ".env.example"]
     if token.startswith(".env"):
         return [root / token]
     if suffix in ROOT_EXTS:

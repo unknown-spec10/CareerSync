@@ -38,8 +38,11 @@ done
 PROJECT=${PROJECT:-gen-lang-client-0977081292}
 # us-central1 per the org standard (other Cloud Run services live there).
 REGION=${REGION:-us-central1}
-# Both careersync-api and careersync-web live in Artifact Registry so Cloud Run
-# pulls OCI indexes with provenance/SBOM attestations directly without mirror lag.
+# API image stays public on Docker Hub (Cloud Run cannot pull these public repos
+# through mirror.gcr.io, and Artifact Registry bills per GB for no benefit here).
+# The web image is the only one kept in Artifact Registry.
+DH_USER=${DH_USER:-deepdocker2023}
+API_IMAGE=${API_IMAGE:-careersync-api}
 AR_REPO=${AR_REPO:-careersync}
 AR_BASE="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}"
 API_SERVICE=${API_SERVICE:-careersync-api}
@@ -278,18 +281,18 @@ else
   gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
   # -------------------------------------------------------------------------
-  # API image (Artifact Registry with full OCI provenance + SBOM)
+  # API image (Docker Hub, no attestation index so Cloud Run mirror can pull it)
   # -------------------------------------------------------------------------
-  log "building api image ${AR_BASE}/api:${TAG}"
+  log "building api image ${DH_USER}/${API_IMAGE}:${TAG}"
   API_META="${OUT_DIR}/api.metadata.json"
-  docker buildx build --platform linux/amd64 \
-    --provenance=mode=max --sbom=true \
-    --push \
+  docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+    --output type=image,push=true,oci-mediatypes=false \
     --metadata-file "$API_META" \
-    -t "${AR_BASE}/api:${TAG}" \
+    -t "${DH_USER}/${API_IMAGE}:${TAG}" \
+    -t "${DH_USER}/${API_IMAGE}:latest" \
     -f backend/Dockerfile backend
   API_DIGEST="$(extract_digest "$API_META")"
-  API_IMAGE_REF="${AR_BASE}/api@${API_DIGEST}"
+  API_IMAGE_REF="${DH_USER}/${API_IMAGE}@${API_DIGEST}"
   log "api digest ${API_IMAGE_REF}"
 fi
 

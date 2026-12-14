@@ -126,8 +126,9 @@ These apply everywhere; violating one is a bug even if the feature works.
 
 Stated here once so no future document implies otherwise:
 
-- **No CI.** The pytest and Vitest commands in [testing.md](../operations/testing.md) are
-  the release check, run by a person.
+- **No automated CD.** GitHub Actions (`.github/workflows/ci.yml`) runs the pytest, lint,
+  Vitest, and build gates in [testing.md](../operations/testing.md) on PRs and pushes to
+  `master`, while Cloud Run deployment (`deploy/cloudrun/deploy.sh`) is run manually by a person.
 - **No Postgres in this profile** — and no vector column. Embeddings are stored as JSON.
   Schema changes are versioned with Alembic (SQLite batch mode); the demo file is seeded through
   the same migration chain by `backend/scripts/seed_demo_db.py`.
