@@ -6,8 +6,10 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
+import FormField from '../../../shared/components/FormField'
 import { getApiError } from '../../../shared/utils/apiError'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate()
@@ -17,12 +19,17 @@ export default function ResetPasswordPage() {
 
   const [email, setEmail] = useState(emailFromState)
   const [code, setCode] = useState('')
-  const [codeError, setCodeError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [resending, setResending] = useState(false)
+
+  const emailRef = useRef(null)
+  const codeRef = useRef(null)
+  const newPasswordRef = useRef(null)
+  const confirmPasswordRef = useRef(null)
 
   // Each resend click used to send another forgot-password request; the ref is
   // the synchronous guard, `resending` drives the disabled/busy UI.
@@ -52,7 +59,11 @@ export default function ResetPasswordPage() {
   const handleCodeChange = (e) => {
     const value = e.target.value
     setCode(value)
-    setCodeError(codeProblem(value))
+    setFieldErrors((prev) => ({ ...prev, code: codeProblem(value) }))
+  }
+
+  const clearFieldError = (field) => {
+    setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: '' } : prev))
   }
 
   const handleSubmit = async (e) => {
@@ -60,27 +71,39 @@ export default function ResetPasswordPage() {
 
     // Validation
     const sanitizedEmail = sanitizeEmail(email)
+    const nextErrors = {}
+
     if (!sanitizedEmail) {
-      toast.error('Please enter a valid email address')
-      return
+      nextErrors.email = 'Please enter a valid email address'
     }
 
     if (!/^[0-9]{6}$/.test(code)) {
-      setCodeError(codeProblem(code) || 'Enter the 6-digit code from your email.')
-      toast.error('Please enter a valid 6-digit code')
-      return
+      nextErrors.code = 'Please enter a valid 6-digit code'
     }
 
     if (newPassword.length < 8) {
-      toast.error('Password must be at least 8 characters')
-      return
+      nextErrors.newPassword = 'Password must be at least 8 characters'
     }
 
     if (newPassword !== confirmPassword) {
-      toast.error('Passwords do not match')
+      nextErrors.confirmPassword = 'Passwords do not match'
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField(
+        {
+          email: emailRef,
+          code: codeRef,
+          newPassword: newPasswordRef,
+          confirmPassword: confirmPasswordRef,
+        },
+        nextErrors
+      )
       return
     }
 
+    setFieldErrors({})
     setLoading(true)
 
     try {
@@ -110,7 +133,9 @@ export default function ResetPasswordPage() {
 
     const sanitizedEmail = sanitizeEmail(email)
     if (!sanitizedEmail) {
-      toast.error('Please enter your email address')
+      const nextErrors = { ...fieldErrors, email: 'Please enter your email address' }
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField({ email: emailRef }, nextErrors)
       return
     }
 
@@ -154,54 +179,44 @@ export default function ResetPasswordPage() {
             </div>
 
             {!success ? (
-              <form onSubmit={handleSubmit} className="space-y-6">
+              <form onSubmit={handleSubmit} noValidate className="space-y-6">
                 {/* Email Input */}
-                <div>
-                  <label htmlFor="email" className="app-label mb-2 block">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      required
-                      autoComplete="email"
-                      className="app-input pl-10"
-                    />
-                  </div>
-                </div>
+                <FormField
+                  ref={emailRef}
+                  id="email"
+                  label="Email Address"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    clearFieldError('email')
+                  }}
+                  placeholder="you@example.com"
+                  required
+                  autoComplete="email"
+                  startIcon={<Mail className="w-5 h-5" />}
+                  error={fieldErrors.email}
+                  className="app-input pl-10"
+                />
 
                 {/* Reset Code Input */}
                 <div>
-                  <label htmlFor="code" className="app-label mb-2 block">
-                    6-Digit Reset Code
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      value={code}
-                      onChange={handleCodeChange}
-                      placeholder="123456"
-                      maxLength={6}
-                      required
-                      aria-invalid={Boolean(codeError)}
-                      aria-describedby={codeError ? 'code-error' : undefined}
-                      className="app-input pl-10 text-center text-2xl tracking-widest font-mono"
-                    />
-                  </div>
-                  {codeError && (
-                    <p id="code-error" role="alert" className="mt-1 text-caption text-error-ink">
-                      {codeError}
-                    </p>
-                  )}
+                  <FormField
+                    ref={codeRef}
+                    id="code"
+                    label="6-Digit Reset Code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={code}
+                    onChange={handleCodeChange}
+                    placeholder="123456"
+                    maxLength={6}
+                    required
+                    startIcon={<KeyRound className="w-5 h-5" />}
+                    error={fieldErrors.code}
+                    className="app-input pl-10 text-center text-2xl tracking-widest font-mono"
+                  />
                   <button
                     type="button"
                     onClick={handleResendCode}
@@ -214,53 +229,47 @@ export default function ResetPasswordPage() {
                 </div>
 
                 {/* New Password Input */}
-                <div>
-                  <label htmlFor="newPassword" className="app-label mb-2 block">
-                    New Password
-                  </label>
-                  <PasswordInput
-                    id="newPassword"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    minLength={8}
-                    className="pl-10"
-                    leadingIcon={
-                      <Lock
-                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
-                        aria-hidden="true"
-                      />
-                    }
-                  />
-                  <p className="text-caption text-ink-subtle mt-1">
-                    Must be at least 8 characters
-                  </p>
-                </div>
+                <PasswordInput
+                  ref={newPasswordRef}
+                  id="newPassword"
+                  label="New Password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value)
+                    clearFieldError('newPassword')
+                  }}
+                  placeholder="Enter new password"
+                  required
+                  minLength={8}
+                  leadingIcon={<Lock className="w-5 h-5" />}
+                  hint="Must be at least 8 characters"
+                  error={fieldErrors.newPassword}
+                  className="pl-10"
+                  showLabel="Show new password"
+                  hideLabel="Hide new password"
+                />
 
                 {/* Confirm Password Input */}
-                <div>
-                  <label htmlFor="confirmPassword" className="app-label mb-2 block">
-                    Confirm New Password
-                  </label>
-                  <PasswordInput
-                    id="confirmPassword"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    minLength={8}
-                    className="pl-10"
-                    showLabel="Show confirmation password"
-                    hideLabel="Hide confirmation password"
-                    leadingIcon={
-                      <Lock
-                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-subtle"
-                        aria-hidden="true"
-                      />
-                    }
-                  />
-                </div>
+                <PasswordInput
+                  ref={confirmPasswordRef}
+                  id="confirmPassword"
+                  label="Confirm New Password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value)
+                    clearFieldError('confirmPassword')
+                  }}
+                  placeholder="Confirm new password"
+                  required
+                  minLength={8}
+                  leadingIcon={<Lock className="w-5 h-5" />}
+                  error={fieldErrors.confirmPassword}
+                  className="pl-10"
+                  showLabel="Show confirmation password"
+                  hideLabel="Hide confirmation password"
+                />
 
                 {/* Submit Button */}
                 <button

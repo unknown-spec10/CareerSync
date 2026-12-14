@@ -4,6 +4,7 @@ import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-re
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import Spinner from '../../../shared/components/Spinner'
+import FormField from '../../../shared/components/FormField'
 
 export default function VerifyCodePage() {
   const navigate = useNavigate()
@@ -78,40 +79,34 @@ export default function VerifyCodePage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="verify-email" className="app-label mb-2 block">Email Address</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="verify-email"
-                  type="email"
-                  required
-                  className="app-input pl-10"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="your-email@example.com"
-                />
-              </div>
-            </div>
+            <FormField
+              id="verify-email"
+              label="Email Address"
+              type="email"
+              required
+              autoComplete="email"
+              startIcon={<Mail className="w-5 h-5" />}
+              className="app-input pl-10"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="your-email@example.com"
+            />
 
-            <div>
-              <label htmlFor="verify-code" className="app-label mb-2 block">Verification Code</label>
-              <div className="relative">
-                <KeyRound className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="verify-code"
-                  type="text"
-                  required
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={12}
-                  className="app-input pl-10 tracking-widest"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\s/g, ''))}
-                  placeholder="Enter 6-digit code"
-                />
-              </div>
-            </div>
+            <FormField
+              id="verify-code"
+              label="Verification Code"
+              type="text"
+              required
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={12}
+              autoComplete="one-time-code"
+              startIcon={<KeyRound className="w-5 h-5" />}
+              className="app-input pl-10 tracking-widest"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\s/g, ''))}
+              placeholder="Enter 6-digit code"
+            />
 
             <button
               type="submit"

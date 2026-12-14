@@ -5,15 +5,19 @@ import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import FormField from '../../../shared/components/FormField'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getApiError } from '../../../shared/utils/apiError'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 
 export default function ForgotPasswordPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const [email, setEmail] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const emailRef = useRef(null)
   // The redirect timer must not fire after the page is gone.
   const redirectTimerRef = useRef(null)
 
@@ -26,16 +30,19 @@ export default function ForgotPasswordPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+
+    const sanitizedEmail = sanitizeEmail(email)
+    if (!sanitizedEmail) {
+      const nextErrors = { email: 'Please enter a valid email address' }
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField({ email: emailRef }, nextErrors)
+      return
+    }
+
+    setFieldErrors({})
     setLoading(true)
 
     try {
-      const sanitizedEmail = sanitizeEmail(email)
-      if (!sanitizedEmail) {
-        toast.error('Please enter a valid email address')
-        setLoading(false)
-        return
-      }
-
       await api.post('/api/auth/forgot-password', { email: sanitizedEmail })
       
       setSuccess(true)
@@ -71,25 +78,25 @@ export default function ForgotPasswordPage() {
             </div>
 
             {!success ? (
-              <form onSubmit={handleSubmit} className="space-y-6">
+              <form onSubmit={handleSubmit} noValidate className="space-y-6">
                 {/* Email Input */}
-                <div>
-                  <label htmlFor="email" className="app-label mb-2 block">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      required
-                      className="app-input pl-10"
-                    />
-                  </div>
-                </div>
+                <FormField
+                  ref={emailRef}
+                  id="email"
+                  label="Email Address"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: '' }))
+                  }}
+                  placeholder="you@example.com"
+                  required
+                  startIcon={<Mail className="w-5 h-5" />}
+                  error={fieldErrors.email}
+                  className="app-input pl-10"
+                />
 
                 {/* Submit Button */}
                 <button

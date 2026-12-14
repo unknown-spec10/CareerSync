@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Eye, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -75,7 +76,10 @@ export default function CopilotPanel({ iv }) {
             setPrompt('');
           }}
         >
-          <input
+          <FormField
+            label="Prompt for AI Assistant"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={prompt}
             onChange={(e) => {

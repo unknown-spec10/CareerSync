@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -132,7 +133,10 @@ export default function InterviewerPanel({ iv }) {
             iv.setDraft('');
           }}
         >
-          <input
+          <FormField
+            label="Interview response"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={iv.draft}
             onChange={(e) => {

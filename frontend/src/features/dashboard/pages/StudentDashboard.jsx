@@ -12,6 +12,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import Modal from '../../../shared/components/Modal'
+import FormField from '../../../shared/components/FormField'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
@@ -708,8 +709,19 @@ export default function StudentDashboard() {
             </div>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <input name="location" placeholder="Preferred Location" className="app-input" />
-            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
+            <FormField
+              label="Preferred Location"
+              name="location"
+              placeholder="Preferred Location"
+              className="app-input"
+            />
+            <FormField
+              label="JEE Rank (Optional)"
+              name="jee_rank"
+              type="number"
+              placeholder="JEE Rank (Optional)"
+              className="app-input"
+            />
           </div>
           <button 
             type="submit" 
