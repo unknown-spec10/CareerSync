@@ -44,17 +44,13 @@ log() { printf '\n==> %s\n' "$*"; }
 log "project ${PROJECT} / region ${REGION}"
 gcloud config set project "$PROJECT" --quiet
 
-log "enabling APIs"
-for api in run.googleapis.com secretmanager.googleapis.com; do
-  gcloud services enable "$api" --quiet
-done
-
-log "runtime service account ${RUN_SA}"
-gcloud iam service-accounts describe "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" >/dev/null 2>&1 ||
-  gcloud iam service-accounts create "$RUN_SA" --display-name="$RUN_SA"
-gcloud projects add-iam-policy-binding "$PROJECT" --quiet \
-  --member="serviceAccount:${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor >/dev/null
+SA_EMAIL="${RUN_SA}@${PROJECT}.iam.gserviceaccount.com"
+log "verifying runtime service account ${SA_EMAIL}"
+if ! gcloud iam service-accounts describe "$SA_EMAIL" --project="$PROJECT" >/dev/null 2>&1; then
+  printf 'ERROR: runtime service account %s does not exist in project %s.\n' "$SA_EMAIL" "$PROJECT" >&2
+  printf 'Run the one-time IAM bootstrap first:\n  PROJECT=%s RUN_SA=%s ./deploy/cloudrun/bootstrap-iam.sh\n' "$PROJECT" "$RUN_SA" >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Non-secret config, derived from the local .env (values never printed).
@@ -103,7 +99,30 @@ CORS_ORIGINS: "${web_url}"
 EOF
 }
 
-SECRETS="SECRET_KEY=SECRET_KEY:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest,OPENCODE_API_KEY=OPENCODE_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest,GOOGLE_API_KEY=GOOGLE_API_KEY:latest,GOOGLE_SEARCH_API_KEY=GOOGLE_SEARCH_API_KEY:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,GMAIL_APP_PASSWORD=GMAIL_APP_PASSWORD:latest,YOUTUBE_DATA_API_KEY=YOUTUBE_DATA_API_KEY:latest"
+SECRETS_FILE="${SECRETS_FILE:-deploy/cloudrun/secrets.list}"
+
+build_secrets_arg() {
+  local file="$1" line spec=""
+  if [ ! -f "$file" ]; then
+    printf 'ERROR: secrets manifest not found: %s\n' "$file" >&2
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line%%#*}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -z "$line" ] && continue
+    spec="${spec:+${spec},}${line}=${line}:latest"
+  done < "$file"
+  if [ -z "$spec" ]; then
+    printf 'ERROR: secrets manifest is empty: %s\n' "$file" >&2
+    return 1
+  fi
+  printf '%s' "$spec"
+}
+
+SECRETS="$(build_secrets_arg "$SECRETS_FILE")"
 
 # ---------------------------------------------------------------------------
 # API image + service
