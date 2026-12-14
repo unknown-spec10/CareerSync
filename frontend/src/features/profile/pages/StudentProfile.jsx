@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -28,6 +28,7 @@ import SecuritySection from '../components/SecuritySection'
  * interaction state that only it reads.
  */
 export default function StudentProfile() {
+  const { hash } = useLocation()
   const navigate = useNavigate()
   const toast = useToast()
 
@@ -55,6 +56,22 @@ export default function StudentProfile() {
     hasParsedResume,
   } = overview.data
   const { loading, loadingResumeData, error } = overview
+
+  useEffect(() => {
+    if (loading || error || !hash) return
+    const targetId = hash.slice(1)
+    if (!targetId) return
+    const target = document.getElementById(targetId)
+    if (!target) return
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView?.({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }, [loading, error, hash])
 
   const resumeUpload = useResumeUpload({
     refreshResume: overview.refreshResume,

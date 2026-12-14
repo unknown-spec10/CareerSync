@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useParams, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useParams, useLocation, useNavigate } from 'react-router-dom'
 import { 
   ArrowLeft, User, Mail, Phone, GraduationCap, Briefcase, 
   Award, TrendingUp, AlertTriangle, CheckCircle
@@ -100,14 +100,20 @@ export default function ResultsPage() {
           className="mb-8"
         >
           <button type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/student/dashboard')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
-            <span>Back to Home</span>
+            <span>Back to Dashboard</span>
           </button>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="app-page-title">Resume Analysis Results</h1>
+            <Link
+              to="/student/profile#resume"
+              className="app-btn-secondary app-btn-sm"
+            >
+              Open ATS Scorecard
+            </Link>
           </div>
         </div>
 

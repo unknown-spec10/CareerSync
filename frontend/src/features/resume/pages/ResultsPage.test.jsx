@@ -15,6 +15,8 @@ const renderResults = () =>
     <MemoryRouter initialEntries={['/results/app_1']}>
       <Routes>
         <Route path="/results/:applicantId" element={<ResultsPage />} />
+        <Route path="/student/dashboard" element={<div>DASHBOARD</div>} />
+        <Route path="/student/profile" element={<div>PROFILE</div>} />
         <Route path="/" element={<div>HOME</div>} />
       </Routes>
     </MemoryRouter>
@@ -115,5 +117,26 @@ describe('ResultsPage — resume analysis surface', () => {
     // Must NOT be unconditionally sticky: below the lg breakpoint the
     // layout collapses to one column, so only the `lg:` variant may exist.
     expect(rail.className).not.toMatch(/(^|\s)sticky(\s|$)/)
+  })
+
+  it('navigates back to the student dashboard from the header button', async () => {
+    api.get.mockResolvedValueOnce({ data: parsedPayload })
+    renderResults()
+
+    await screen.findByText('Resume Analysis Results')
+    await userEvent.click(screen.getByRole('button', { name: /back to dashboard/i }))
+    expect(await screen.findByText('DASHBOARD')).toBeInTheDocument()
+  })
+
+  it('links to the ATS scorecard on /student/profile#resume from the header', async () => {
+    api.get.mockResolvedValueOnce({ data: parsedPayload })
+    renderResults()
+
+    await screen.findByText('Resume Analysis Results')
+    const scorecardLink = screen.getByRole('link', { name: /open ats scorecard/i })
+    expect(scorecardLink).toHaveAttribute('href', '/student/profile#resume')
+
+    await userEvent.click(scorecardLink)
+    expect(await screen.findByText('PROFILE')).toBeInTheDocument()
   })
 })

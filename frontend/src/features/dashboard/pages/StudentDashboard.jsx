@@ -515,7 +515,7 @@ export default function StudentDashboard() {
                   </p>
                   <div className="flex flex-wrap gap-sm justify-center md:justify-start">
                     <Link
-                      to={`/results/${applicantData.applicant_id}`}
+                      to="/student/profile#resume"
                       className="app-btn-secondary app-btn-sm"
                     >
                       Review Scorecard

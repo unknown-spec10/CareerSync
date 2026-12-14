@@ -100,9 +100,9 @@ function mockProfileApi() {
   })
 }
 
-const renderPage = () =>
+const renderPage = (initialEntries = ['/student/profile']) =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <StudentProfile />
     </MemoryRouter>
   )
@@ -537,5 +537,69 @@ describe('StudentProfile', () => {
     expect(screen.getByLabelText('Full Name').value).toBe(malicious)
     expect(screen.getByLabelText('Full Name').value).not.toContain('&lt;')
     expect(container.querySelector('img[onerror]')).toBeNull()
+  })
+
+  it('scrolls the #resume section into view on load when navigated with #resume hash', async () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    const originalMatchMedia = window.matchMedia
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false })
+
+    try {
+      renderPage(['/student/profile#resume'])
+
+      await screen.findByDisplayValue('Ada Lovelace')
+      const resumeSection = document.getElementById('resume')
+      expect(resumeSection).not.toBeNull()
+      expect(resumeSection.className).toMatch(/\bscroll-mt-24\b/)
+      await waitFor(() => {
+        expect(scrollIntoView).toHaveBeenCalledWith({
+          behavior: 'smooth',
+          block: 'start',
+        })
+      })
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('uses auto scroll behavior for #resume when prefers-reduced-motion is enabled', async () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    const originalMatchMedia = window.matchMedia
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true })
+
+    try {
+      renderPage(['/student/profile#resume'])
+
+      await screen.findByDisplayValue('Ada Lovelace')
+      await waitFor(() => {
+        expect(scrollIntoView).toHaveBeenCalledWith({
+          behavior: 'auto',
+          block: 'start',
+        })
+      })
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('does not scroll any section into view when loaded without a hash', async () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+
+    try {
+      renderPage(['/student/profile'])
+
+      await screen.findByDisplayValue('Ada Lovelace')
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+    }
   })
 })
