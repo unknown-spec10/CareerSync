@@ -139,7 +139,7 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
-function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, statusPending }) {
+function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWithdraw, statusPending }) {
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -147,11 +147,16 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
     ? new Date(appliedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : null
 
+  const roleTitle = app.job_title || app.title || 'Untitled role'
+  const hasJobId = Boolean(app.job_id)
   const statusLabel = STATUS_LABELS[String(app.status || '').toLowerCase()] || app.status || 'Applied'
   const isInterviewing = laneId === 'interviewing'
   const isOffered = laneId === 'offered'
   const isRejected = laneId === 'rejected'
   const isClosed = laneId === 'closed'
+  const canWithdraw = !isRejected && !isClosed
+  const hasPrimaryAction = isInterviewing || isOffered
+  const hasSecondaryRow = canWithdraw || hasJobId
 
   return (
     <div
@@ -168,7 +173,16 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
             <CompanyLogo company={app.company || app.company_name} />
             <div className="min-w-0 flex-1">
               <h4 className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
-                {app.job_title || app.title || 'Untitled role'}
+                {hasJobId ? (
+                  <Link
+                    to={`/job/${app.job_id}`}
+                    className="hover:text-primary-700 dark:hover:text-primary-300 hover:underline transition-colors"
+                  >
+                    {roleTitle}
+                  </Link>
+                ) : (
+                  roleTitle
+                )}
               </h4>
               <p className="text-caption text-ink-muted truncate" title={app.company || app.company_name}>
                 {app.company || app.company_name || 'Company not listed'}
@@ -214,42 +228,62 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, stat
         )}
 
         {/* Actions */}
-        <div className="pt-3 border-t border-hairline">
-          {isInterviewing ? (
-            <button type="button"
-              onClick={() => onPrepareAI(app)}
-              className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Prepare with AI Coach
-            </button>
-          ) : isOffered ? (
-            <div className="flex gap-2">
+        {(hasPrimaryAction || hasSecondaryRow) && (
+          <div className="pt-3 border-t border-hairline">
+            {isInterviewing && (
               <button type="button"
-                onClick={() => onStatusChange(app.application_id, 'accepted')}
-                disabled={statusPending}
-                aria-busy={statusPending}
-                className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => onPrepareAI(app)}
+                className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
               >
-                Accept
+                <Sparkles className="w-3.5 h-3.5" />
+                Prepare with AI Coach
               </button>
-              <button type="button"
-                onClick={() => onStatusChange(app.application_id, 'rejected')}
-                disabled={statusPending}
-                aria-busy={statusPending}
-                className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Decline
-              </button>
-            </div>
-          ) : (
-            <div className="flex justify-end">
-              <Link to={`/job/${app.job_id}`} className="flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors">
-                View Details <ArrowRight className="w-3 h-3" />
-              </Link>
-            </div>
-          )}
-        </div>
+            )}
+            {isOffered && (
+              <div className="flex gap-2">
+                <button type="button"
+                  onClick={() => onStatusChange(app.application_id, 'accepted')}
+                  disabled={statusPending}
+                  aria-busy={statusPending}
+                  className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Accept
+                </button>
+                <button type="button"
+                  onClick={() => onStatusChange(app.application_id, 'rejected')}
+                  disabled={statusPending}
+                  aria-busy={statusPending}
+                  className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Decline
+                </button>
+              </div>
+            )}
+            {hasSecondaryRow && (
+              <div className={`${hasPrimaryAction ? 'mt-3 ' : ''}flex items-center justify-between gap-2`}>
+                {canWithdraw && (
+                  <button
+                    type="button"
+                    onClick={() => onWithdraw?.(app)}
+                    disabled={statusPending}
+                    aria-busy={statusPending}
+                    className="text-caption font-medium text-ink-subtle hover:text-ink-muted transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Withdraw
+                  </button>
+                )}
+                {hasJobId && (
+                  <Link
+                    to={`/job/${app.job_id}`}
+                    className="ml-auto inline-flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors"
+                  >
+                    View Details <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -267,6 +301,7 @@ export default function ApplicationTracker({
   loading = false,
   pendingStatusIds,
   onStatusChange,
+  onWithdraw,
   onPrepareAI,
 }) {
   const grouped = groupApplicationsByLane(applications)
@@ -310,6 +345,7 @@ export default function ApplicationTracker({
                     index={idx}
                     onPrepareAI={onPrepareAI}
                     onStatusChange={onStatusChange}
+                    onWithdraw={onWithdraw}
                     statusPending={pending.has(app.application_id)}
                   />
                 ))

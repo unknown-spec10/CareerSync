@@ -10,6 +10,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
@@ -48,6 +49,8 @@ export default function MyApplicationsPage() {
   // ref is the synchronous guard, the Set drives the disabled buttons.
   const [pendingStatusIds, setPendingStatusIds] = useState(() => new Set())
   const pendingStatusRef = useRef(new Set())
+  const [withdrawTarget, setWithdrawTarget] = useState(null)
+  const isWithdrawing = Boolean(withdrawTarget && pendingStatusIds.has(withdrawTarget.application_id))
 
   // Same lane buckets the tracker renders, reused for the summary and the
   // upcoming-interviews rail so the counts can never disagree with the board.
@@ -93,7 +96,16 @@ export default function MyApplicationsPage() {
 
   function handlePrepareAI(app) {
     toast.info(`Opening AI Coach to prepare for ${app.job_title || 'your interview'}...`)
-    navigate('/dashboard/interview')
+    navigate(app.job_id ? `/dashboard/interview?job=${app.job_id}` : '/dashboard/interview')
+  }
+
+  const handleConfirmWithdraw = async () => {
+    if (!withdrawTarget) return
+    try {
+      await handleUpdateStatus(withdrawTarget.application_id, 'withdrawn')
+    } finally {
+      setWithdrawTarget(null)
+    }
   }
 
   const handleUpdateStatus = async (appId, newStatus) => {
@@ -167,6 +179,7 @@ export default function MyApplicationsPage() {
               loading={loading}
               pendingStatusIds={pendingStatusIds}
               onStatusChange={handleUpdateStatus}
+              onWithdraw={setWithdrawTarget}
               onPrepareAI={handlePrepareAI}
             />
 
@@ -354,6 +367,19 @@ export default function MyApplicationsPage() {
         </div>
         )}
       </div>
+      <ConfirmDialog
+        isOpen={Boolean(withdrawTarget)}
+        title="Withdraw application?"
+        message={`Are you sure you want to withdraw your application for ${withdrawTarget?.job_title || withdrawTarget?.title || 'this role'} at ${withdrawTarget?.company || withdrawTarget?.company_name || 'this company'}? This moves the application to Closed and cannot be undone.`}
+        confirmLabel="Withdraw"
+        cancelLabel="Cancel"
+        destructive
+        loading={isWithdrawing}
+        onConfirm={handleConfirmWithdraw}
+        onClose={() => {
+          if (!isWithdrawing) setWithdrawTarget(null)
+        }}
+      />
     </div>
   )
 }
