@@ -114,7 +114,6 @@ def _private_engine():
     """A private, connection-backed in-memory database for one test only."""
     return create_engine(
         "sqlite:///:memory:",
-        future=True,
         poolclass=StaticPool,
         connect_args={"check_same_thread": False},
     )
@@ -241,7 +240,7 @@ def test_create_all_does_not_create_retired_covered_indexes(fresh_engine):
 
 def test_fresh_database_uniqueness_is_enforced_without_the_shim(fresh_engine):
     """create_all alone must reject the duplicate rows the shim used to police."""
-    session = sessionmaker(bind=fresh_engine, future=True)()
+    session = sessionmaker(bind=fresh_engine)()
     try:
         alice = Applicant(applicant_id="app_" + "a" * 32, display_name="alice")
         session.add(alice)
@@ -269,7 +268,7 @@ def test_fresh_database_uniqueness_is_enforced_without_the_shim(fresh_engine):
 def test_fresh_database_allows_one_applicant_per_user(fresh_engine):
     """The applicants index is partial: two owned rows are rejected, legacy
     ownerless rows are not, which is exactly what the model declares."""
-    session = sessionmaker(bind=fresh_engine, future=True)()
+    session = sessionmaker(bind=fresh_engine)()
     try:
         owner = User(email="owner@example.com", password_hash="x", role="student")
         session.add(owner)

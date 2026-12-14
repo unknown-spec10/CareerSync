@@ -28,10 +28,10 @@ SAME_BYTES_HASH = "a" * 64
 @pytest.fixture()
 def scratch_db():
     """A private in-memory database with the shipped schema plus the startup shims."""
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     Base.metadata.create_all(bind=engine)
     ensure_schema_shims(engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     try:
         yield engine, session
     finally:

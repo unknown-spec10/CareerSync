@@ -61,7 +61,6 @@ if _ci_skip_db:
     engine = sqlalchemy.create_engine(
         "sqlite:///:memory:",
         echo=False,
-        future=True,
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
@@ -76,7 +75,6 @@ else:
         engine = create_engine(
             settings.PG_DSN,
             echo=False,
-            future=True,
             connect_args={"check_same_thread": False},
             # Starlette runs sync (``def``) handlers in anyio's 40-thread pool, so
             # the pool has to absorb a request burst and fail fast rather than park
@@ -115,7 +113,6 @@ else:
             engine = create_engine(
                 dsn,
                 echo=False,
-                future=True,
                 pool_size=settings.PG_POOL_SIZE,
                 max_overflow=settings.PG_MAX_OVERFLOW,
                 pool_timeout=settings.PG_POOL_TIMEOUT,
@@ -142,7 +139,6 @@ else:
             engine = create_engine(
                 _url,
                 echo=False,
-                future=True,
                 pool_size=settings.PG_POOL_SIZE,
                 max_overflow=settings.PG_MAX_OVERFLOW,
                 pool_timeout=settings.PG_POOL_TIMEOUT,
@@ -153,7 +149,6 @@ else:
         engine = create_engine(
             settings.PG_DSN,
             echo=False,
-            future=True,
             pool_size=settings.PG_POOL_SIZE,
             max_overflow=settings.PG_MAX_OVERFLOW,
             pool_timeout=settings.PG_POOL_TIMEOUT,

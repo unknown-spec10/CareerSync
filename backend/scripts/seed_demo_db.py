@@ -31,7 +31,7 @@ LIMIT = int(os.environ.get("SEED_ROWS", "20"))
 def source_engine():
     dsn = os.environ.get("PG_DSN") or settings.PG_DSN
     if dsn and dsn.startswith(("postgresql", "postgres://")):
-        return create_engine(dsn, future=True)
+        return create_engine(dsn)
     url = URL.create(
         drivername="postgresql+psycopg2",
         username=os.environ.get("PG_USER") or settings.PG_USER,
@@ -41,7 +41,7 @@ def source_engine():
         database=os.environ.get("PG_DB") or settings.PG_DB,
         query={"sslmode": "require", "gssencmode": "disable"},
     )
-    return create_engine(url, future=True)
+    return create_engine(url)
 
 
 def normalize_demo_data(dst) -> None:

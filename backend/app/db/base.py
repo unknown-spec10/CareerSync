@@ -1,7 +1,8 @@
 import os
+from typing import List, Optional
 
-from sqlalchemy import Column, JSON
-from sqlalchemy.orm import declarative_base
+from sqlalchemy import JSON
+from sqlalchemy.orm import DeclarativeBase, MappedColumn, mapped_column
 
 # SQLite has no pgvector type: the demo profile stores embeddings as JSON.
 _SQLITE_BACKEND = os.environ.get("DB_BACKEND", "").lower() == "sqlite"
@@ -62,9 +63,11 @@ class _TolerantVector(_PGVector if _PGVector is not None else object):  # type: 
         return process
 
 
-def _vector_column(dim: int = LOCAL_EMBEDDING_DIM) -> Column:
+def _vector_column(dim: int = LOCAL_EMBEDDING_DIM) -> MappedColumn[Optional[List[float]]]:
     if _PGVECTOR_AVAILABLE and _PGVector is not None:
-        return Column(_TolerantVector(dim), nullable=True)
-    return Column(JSON, nullable=True)  # fallback — no ANN index support
+        return mapped_column(_TolerantVector(dim), nullable=True)
+    return mapped_column(JSON, nullable=True)  # fallback — no ANN index support
 
-Base = declarative_base()
+
+class Base(DeclarativeBase):
+    pass

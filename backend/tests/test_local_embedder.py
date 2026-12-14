@@ -146,7 +146,7 @@ def test_tolerant_vector_processor_reads_json_lists():
 
     # result_processor() needs a real dialect, not the string "default".
     # SQLite is representative here: the demo DB stores vectors as JSON text.
-    proc = _vector_column().type.result_processor(sa_sqlite.dialect(), None)
+    proc = _vector_column().column.type.result_processor(sa_sqlite.dialect(), None)
     decoded = proc("[0.1, 0.2]")
     assert decoded == [0.1, 0.2]
     assert all(isinstance(value, float) for value in decoded)
