@@ -13,196 +13,67 @@
 // protocol-allowlisted (http/https or root-relative) before they can become
 // an anchor.
 //
-// This is the only markdown renderer in the app: the full markdown engine
-// (react-markdown + rehype-sanitize) was removed with its last consumer, so there
-// is no `dangerouslySetInnerHTML` and no sanitizer to get wrong. This renderer is
-// only for job descriptions and keeps their deliberately narrow shape.
+// Parsing lives in the shared zero-dependency `shared/utils/markdownLite`
+// utility (also used by interview `Statement`), keeping the lazy-loaded job
+// routes free of `react-markdown`. Full markdown rendering with `react-markdown`
+// + `remark-gfm` is isolated to the lazy-loaded interview chat renderer in
+// `features/interview/components/Markdown.jsx`.
 
-const HEADING_RE = /^(#{1,3})\s+(.*)$/
-const LIST_ITEM_RE = /^[-*]\s+(.*)$/
-const ORDERED_ITEM_RE = /^\d+[.)]\s+(.*)$/
-const BLOCKQUOTE_RE = /^>\s?(.*)$/
+import { parseBlocks, tokenizeInline } from '../../../shared/utils/markdownLite'
 
-function parseBlocks(source) {
-  const blocks = []
-  let paragraph = []
-  let items = []
-  let itemsOrdered = false
-  let quoteLines = []
-  let fenceLines = []
-  let inFence = false
-
-  const flushParagraph = () => {
-    if (paragraph.length === 0) return
-    blocks.push({ type: 'paragraph', text: paragraph.join(' ') })
-    paragraph = []
-  }
-  const flushList = () => {
-    if (items.length === 0) return
-    blocks.push({ type: 'list', ordered: itemsOrdered, items })
-    items = []
-    itemsOrdered = false
-  }
-  const flushQuote = () => {
-    if (quoteLines.length === 0) return
-    blocks.push({ type: 'blockquote', text: quoteLines.join(' ') })
-    quoteLines = []
-  }
-  const flushAll = () => {
-    flushParagraph()
-    flushList()
-    flushQuote()
-  }
-
-  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n')
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-
-    // Fenced blocks stay literal text (no inline parsing inside ` ``` `), so
-    // their contents can never accidentally form links/code spans.
-    if (inFence || line.startsWith('```')) {
-      if (line.startsWith('```')) {
-        flushAll()
-        if (inFence) {
-          blocks.push({ type: 'raw', text: [...fenceLines, line].join('\n') })
-          fenceLines = []
-          inFence = false
-        } else {
-          inFence = true
-          fenceLines = [line]
-        }
-        continue
-      }
-      fenceLines.push(rawLine)
-      continue
-    }
-
-    if (line === '') {
-      flushAll()
-      continue
-    }
-
-    const heading = HEADING_RE.exec(line)
-    if (heading) {
-      flushAll()
-      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() })
-      continue
-    }
-
-    const listItem = LIST_ITEM_RE.exec(line)
-    if (listItem) {
-      flushParagraph()
-      flushQuote()
-      if (itemsOrdered) flushList()
-      itemsOrdered = false
-      items.push(listItem[1].trim())
-      continue
-    }
-
-    const orderedItem = ORDERED_ITEM_RE.exec(line)
-    if (orderedItem) {
-      flushParagraph()
-      flushQuote()
-      if (items.length > 0 && !itemsOrdered) flushList()
-      itemsOrdered = true
-      items.push(orderedItem[1].trim())
-      continue
-    }
-
-    const quote = BLOCKQUOTE_RE.exec(line)
-    if (quote) {
-      flushParagraph()
-      flushList()
-      quoteLines.push(quote[1].trim())
-      continue
-    }
-
-    flushList()
-    flushQuote()
-    paragraph.push(line)
-  }
-
-  if (inFence) {
-    blocks.push({ type: 'raw', text: fenceLines.join('\n') })
-  }
-  flushAll()
-  return blocks
+const PARSE_OPTIONS = {
+  blockquotes: true,
+  literalFences: true,
+  parenthesizedOrderedLists: true,
 }
 
-// Inline constructs: `**bold**`, `` `code` `` and `[label](href)` links. The
-// tokenizer only matches complete constructs, so an unbalanced `**` or an
-// unclosed `[` stays literal text instead of swallowing the rest of the line.
-// The regex is created per call: renderInline recurses for bold/link-label
-// inners, and a shared global regex would have its lastIndex reset beneath
-// the outer loop (an infinite re-match).
-const INLINE_RE_SOURCE = /(?:\*\*([^*]+?)\*\*)|(?:`([^`\n]+)`)|(?:\[([^\]]+)\]\(([^)\s]+)\))/.source
+const INLINE_OPTIONS = { links: true }
 
-function safeHref(href) {
-  const trimmed = String(href || '').trim()
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
-  try {
-    const url = new URL(trimmed)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? trimmed : null
-  } catch {
-    return null
-  }
-}
-
-function renderInline(text) {
-  const parts = []
-  let last = 0
-  let key = 0
-  const re = new RegExp(INLINE_RE_SOURCE, 'g')
-  let match
-  // eslint-disable-next-line no-cond-assign
-  while ((match = re.exec(text)) !== null) {
-    if (match.index > last) parts.push(text.slice(last, match.index))
-    const [whole, bold, code, label, href] = match
-    if (bold !== undefined) {
-      parts.push(
-        <strong key={key++} className="font-semibold text-ink">{renderInline(bold)}</strong>
+function renderInlineTokens(tokens) {
+  return tokens.map((token, i) => {
+    if (token.type === 'bold') {
+      return (
+        <strong key={i} className="font-semibold text-ink">
+          {renderInlineTokens(token.children)}
+        </strong>
       )
-    } else if (code !== undefined) {
-      parts.push(
-        <code key={key++} className="font-mono text-[0.9em] bg-surface-sunken rounded px-1">{code}</code>
-      )
-    } else {
-      const safe = safeHref(href)
-      if (safe) {
-        parts.push(
-          <a
-            key={key++}
-            href={safe}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-2 hover:text-ink"
-          >
-            {renderInline(label)}
-          </a>
-        )
-      } else {
-        // Unsafe or unparsable href: the whole construct stays literal text.
-        parts.push(whole)
-      }
     }
-    last = match.index + whole.length
-    if (whole === '') re.lastIndex += 1
-  }
-  if (last < text.length) parts.push(text.slice(last))
-  return parts.length > 0 ? parts : text
+    if (token.type === 'code') {
+      return (
+        <code key={i} className="font-mono text-[0.9em] bg-surface-sunken rounded px-1">
+          {token.text}
+        </code>
+      )
+    }
+    if (token.type === 'link') {
+      return (
+        <a
+          key={i}
+          href={token.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:text-ink"
+        >
+          {renderInlineTokens(token.children)}
+        </a>
+      )
+    }
+    return token.text
+  })
 }
 
 export default function JobDescription({ children }) {
-  const blocks = parseBlocks(children)
+  const blocks = parseBlocks(children, PARSE_OPTIONS)
+  const renderText = (text) => renderInlineTokens(tokenizeInline(text, INLINE_OPTIONS))
 
   return (
     <>
       {blocks.map((block, index) => {
         if (block.type === 'heading') {
           return block.level <= 2 ? (
-            <h2 key={index} className="text-sm font-bold text-ink mb-2">{renderInline(block.text)}</h2>
+            <h2 key={index} className="text-sm font-bold text-ink mb-2">{renderText(block.text)}</h2>
           ) : (
-            <h3 key={index} className="text-sm font-semibold text-ink mb-1.5">{renderInline(block.text)}</h3>
+            <h3 key={index} className="text-sm font-semibold text-ink mb-1.5">{renderText(block.text)}</h3>
           )
         }
 
@@ -214,7 +85,7 @@ export default function JobDescription({ children }) {
           return (
             <ListTag key={index} className={listClass}>
               {block.items.map((item, itemIndex) => (
-                <li key={itemIndex} className="leading-relaxed pl-1">{renderInline(item)}</li>
+                <li key={itemIndex} className="leading-relaxed pl-1">{renderText(item)}</li>
               ))}
             </ListTag>
           )
@@ -223,7 +94,7 @@ export default function JobDescription({ children }) {
         if (block.type === 'blockquote') {
           return (
             <blockquote key={index} className="border-l-2 border-hairline pl-3 mb-2 text-ink-muted">
-              {renderInline(block.text)}
+              {renderText(block.text)}
             </blockquote>
           )
         }
@@ -238,7 +109,7 @@ export default function JobDescription({ children }) {
 
         return (
           <p key={index} className="mb-2 last:mb-0 leading-relaxed text-inherit">
-            {renderInline(block.text)}
+            {renderText(block.text)}
           </p>
         )
       })}
