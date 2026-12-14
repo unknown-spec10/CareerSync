@@ -264,10 +264,12 @@ export default function StudentDashboard() {
     {
       key: 'resume',
       label: 'Upload your resume',
-      hint: 'Powers matching, the ATS check and interview prep.',
-      done: scoreTotal !== null,
+      hint: 'Upload a resume or build your profile manually for matching, ATS checks and interview prep.',
+      done: hasProfile || scoreTotal !== null,
       onClick: () => openUploadForm(),
       actionLabel: 'Upload',
+      secondaryTo: '/student/profile?setup=manual',
+      secondaryLabel: 'Build Manually',
     },
     {
       key: 'matches',
@@ -418,15 +420,24 @@ export default function StudentDashboard() {
                     {!step.done && <p className="text-[11px] text-ink-subtle">{step.hint}</p>}
                   </div>
                 </div>
-                {!step.done && (step.to ? (
-                  <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
-                    {step.actionLabel}
-                  </Link>
-                ) : (
-                  <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
-                    {step.actionLabel}
-                  </button>
-                ))}
+                {!step.done && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {step.secondaryTo && (
+                      <Link to={step.secondaryTo} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.secondaryLabel}
+                      </Link>
+                    )}
+                    {step.to ? (
+                      <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.actionLabel}
+                      </Link>
+                    ) : (
+                      <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.actionLabel}
+                      </button>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -444,14 +455,22 @@ export default function StudentDashboard() {
             </div>
             <h3 className="font-display text-title font-bold text-ink mb-2">Create Your Profile</h3>
             <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
-              Upload your resume so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
+              Upload your resume or build your profile manually so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
             </p>
-            <button type="button"
-              onClick={openUploadForm}
-              className="app-btn-primary"
-            >
-              Get Started
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button"
+                onClick={openUploadForm}
+                className="app-btn-primary"
+              >
+                Get Started
+              </button>
+              <Link
+                to="/student/profile?setup=manual"
+                className="app-btn-secondary"
+              >
+                Build Profile Manually
+              </Link>
+            </div>
           </div>
         )
       ) : (

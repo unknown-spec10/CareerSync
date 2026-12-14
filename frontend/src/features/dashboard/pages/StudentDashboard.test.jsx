@@ -630,4 +630,30 @@ describe('StudentDashboard — interview readiness card', () => {
     expect(await screen.findByText(/No scored debrief yet/i)).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
   })
+
+  it('offers Build Profile Manually links in the empty-state card and onboarding checklist', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } })
+      }
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/live-interview/history') {
+        return Promise.resolve({ data: [] })
+      }
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.reject({ response: { status: 404 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Create Your Profile')).toBeInTheDocument()
+    const manualCardLink = screen.getByRole('link', { name: /build profile manually/i })
+    expect(manualCardLink).toHaveAttribute('href', '/student/profile?setup=manual')
+    const manualStepLink = screen.getByRole('link', { name: /build manually/i })
+    expect(manualStepLink).toHaveAttribute('href', '/student/profile?setup=manual')
+  })
 })

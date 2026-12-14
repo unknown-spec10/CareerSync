@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { calculateProfileCompletion } from '../utils/profileCompletion'
 import { useProfileOverview } from '../hooks/useProfileOverview'
 import { useResumeUpload } from '../hooks/useResumeUpload'
@@ -18,29 +19,36 @@ import ResumeSection from '../components/ResumeSection'
 import SkillsSection from '../components/SkillsSection'
 import SecuritySection from '../components/SecuritySection'
 
+const extractSkillNames = (skillsList) =>
+  Array.isArray(skillsList)
+    ? skillsList
+      .map((skill) => (typeof skill === 'string' ? skill : skill?.name))
+      .filter(Boolean)
+    : []
+
 /**
- * My Profile — composition only.
+ * My Profile — composition and global edit draft coordination.
  *
  * Data comes from `useProfileOverview` (identity, parsed resume,
  * scorecard job list), `useResumeUpload` (upload + parse poll),
  * `useScorecard` (job-keyed ATS grade) and `usePreviewToken` (preview token,
- * toggle, download). Every section below renders one of those and owns the
- * interaction state that only it reads.
+ * toggle, download).
  */
 export default function StudentProfile() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
 
   const [editing, setEditing] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState('')
+  const [draftSections, setDraftSections] = useState(null)
+  const [pendingUpload, setPendingUpload] = useState(null)
 
-  // The personal draft is mutated on every keystroke, so Cancel must put back
-  // the three fields the form owns — otherwise the disabled inputs keep showing
-  // edits the user discarded, and the next Save would persist them. Only those
-  // fields are snapshotted: the avatar and skills are written immediately and
-  // are not part of this draft.
+  // Snapshot of personal fields taken when editing begins so Cancel discards
+  // all unsaved personal and section edits cleanly.
   const draftBeforeEditRef = useRef(null)
+  const initialEditAppliedRef = useRef(false)
 
   // Synchronous in-flight guard: the state below drives the disabled UI, but a
   // ref is what stops a second submit that arrives before React re-renders.
@@ -56,23 +64,90 @@ export default function StudentProfile() {
   } = overview.data
   const { loading, loadingResumeData, error } = overview
 
+  const autoEditRequested =
+    searchParams.get('setup') === 'manual' || searchParams.get('edit') === 'true'
+
+  const serverSkills = useMemo(() => {
+    const parsedSkills = extractSkillNames(resumeData?.skills)
+    return parsedSkills.length > 0 ? parsedSkills : extractSkillNames(profile.skills)
+  }, [resumeData?.skills, profile.skills])
+  const serverEducation = useMemo(
+    () => (Array.isArray(resumeData?.education) ? resumeData.education : []),
+    [resumeData?.education]
+  )
+  const serverExperience = useMemo(
+    () => (Array.isArray(resumeData?.experience) ? resumeData.experience : []),
+    [resumeData?.experience]
+  )
+
+  useEffect(() => {
+    if (!autoEditRequested || initialEditAppliedRef.current || loading || loadingResumeData) {
+      return
+    }
+    initialEditAppliedRef.current = true
+    draftBeforeEditRef.current = {
+      full_name: profile.full_name,
+      phone: profile.phone,
+      location: profile.location,
+    }
+    setDraftSections({
+      skills: [...serverSkills],
+      education: serverEducation.map((item) => ({ ...item })),
+      experience: serverExperience.map((item) => ({ ...item })),
+    })
+    setEditing(true)
+  }, [
+    autoEditRequested,
+    loading,
+    loadingResumeData,
+    profile.full_name,
+    profile.phone,
+    profile.location,
+    serverSkills,
+    serverEducation,
+    serverExperience,
+  ])
+
   const resumeUpload = useResumeUpload({
     refreshResume: overview.refreshResume,
     refreshRecommendations: overview.refreshRecommendations,
   })
   const { clearStatus } = resumeUpload
 
+  const hasManualEdits = Boolean(
+    resumeData?.llm_provenance?.manual_edit ||
+    resumeData?.llm_provenance?.source === 'manual'
+  )
+
   // One hook backs two upload surfaces. Only the surface that started the
   // attempt renders its status, so a failure appears exactly once rather than
   // both in the header and in the Resume section.
   const [uploadSurface, setUploadSurface] = useState('resume')
-  const uploadFromHeader = (input) => {
-    setUploadSurface('header')
-    return resumeUpload.upload(input)
+
+  const startResumeUpload = (surface, input, options) => {
+    const fileInput = input?.target?.files ? input.target : null
+    const file = fileInput ? fileInput.files[0] : input
+    if (!file) return
+
+    if (hasManualEdits) {
+      if (fileInput) fileInput.value = ''
+      setPendingUpload({ surface, file, options })
+      return
+    }
+
+    setUploadSurface(surface)
+    return resumeUpload.upload(input, options)
   }
-  const uploadFromResume = (...args) => {
-    setUploadSurface('resume')
-    return resumeUpload.upload(...args)
+
+  const uploadFromHeader = (input) => startResumeUpload('header', input)
+  const uploadFromResume = (input, options) => startResumeUpload('resume', input, options)
+
+  const confirmReplaceWithUpload = () => {
+    if (!pendingUpload) return
+    const { surface, file, options } = pendingUpload
+    setPendingUpload(null)
+    setUploadSurface(surface)
+    resumeUpload.upload(file, options)
   }
 
   // Grading only starts once a parse has settled: `enabled` stays false while a
@@ -84,7 +159,7 @@ export default function StudentProfile() {
   })
 
   const preview = usePreviewToken({
-    enabled: hasParsedResume,
+    enabled: hasParsedResume && Boolean(resumeData?.resume_filename),
     resumeToken: resumeData,
     filename: resumeData?.resume_filename,
   })
@@ -97,6 +172,10 @@ export default function StudentProfile() {
       return preview.toggle(...args)
     },
   }
+
+  const activeSkills = editing && draftSections ? draftSections.skills : serverSkills
+  const activeEducation = editing && draftSections ? draftSections.education : serverEducation
+  const activeExperience = editing && draftSections ? draftSections.experience : serverExperience
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault()
@@ -111,28 +190,47 @@ export default function StudentProfile() {
       phone: profile.phone,
       location: profile.location,
     }
-    try {
-      await api.patch('/api/auth/profile', {
+    const payload = {
+      personal: {
         name: submitted.full_name,
         phone: submitted.phone,
         location: submitted.location,
-      })
+      },
+      skills: activeSkills,
+      education: activeEducation,
+      experience: activeExperience,
+    }
+    try {
+      const response = await api.patch('/api/student/profile', payload)
       toast.success('Profile updated successfully')
-      // The draft is now the server's copy: there is nothing to discard.
       draftBeforeEditRef.current = null
+      setDraftSections(null)
       setEditing(false)
-      await overview.refreshProfile()
-      // `/auth/me` has no `location` — it lives on the applicant row — so its
-      // re-read re-seeds the draft from the stale resume fallback and drops
-      // what was just saved. Re-read the resume too, then restore the values
-      // the user submitted: no reload, and no flash back to the old location.
-      try {
-        await overview.refreshResume({ reportError: false })
-      } catch (err) {
-        // silent-ok: the PATCH already committed; the submitted draft below
-        // stays on screen even if the follow-up read fails.
+      if (autoEditRequested) {
+        setSearchParams({}, { replace: true })
       }
-      overview.setProfile((prev) => ({ ...prev, ...submitted }))
+
+      const savedData = response?.data
+      if (savedData && (savedData.applicant_id || Array.isArray(savedData.skills))) {
+        overview.setResumeData(savedData)
+      } else {
+        try {
+          await overview.refreshResume({ reportError: false })
+        } catch (err) {
+          // silent-ok: the PATCH already committed
+        }
+      }
+
+      await overview.refreshProfile()
+      overview.setProfile((prev) => ({
+        ...prev,
+        ...submitted,
+        skills: activeSkills,
+      }))
+
+      if (savedData?.applicant_id && typeof savedData.applicant_id === 'string') {
+        overview.refreshRecommendations(savedData.applicant_id)
+      }
     } catch (err) {
       logApiFailure('Error updating profile:', err)
       toast.error('Failed to update profile')
@@ -152,13 +250,47 @@ export default function StudentProfile() {
         phone: profile.phone,
         location: profile.location,
       }
+      setDraftSections({
+        skills: [...serverSkills],
+        education: serverEducation.map((item) => ({ ...item })),
+        experience: serverExperience.map((item) => ({ ...item })),
+      })
       setEditing(true)
       return
     }
     const snapshot = draftBeforeEditRef.current
     draftBeforeEditRef.current = null
     if (snapshot) overview.setProfile((prev) => ({ ...prev, ...snapshot }))
+    setDraftSections(null)
     setEditing(false)
+    if (autoEditRequested) {
+      setSearchParams({}, { replace: true })
+    }
+  }
+
+  const updateDraftSection = (sectionKey, updater) => {
+    setDraftSections((prev) => {
+      const base = prev || {
+        skills: [...serverSkills],
+        education: serverEducation.map((item) => ({ ...item })),
+        experience: serverExperience.map((item) => ({ ...item })),
+      }
+      return {
+        ...base,
+        [sectionKey]: updater(base[sectionKey]),
+      }
+    })
+  }
+
+  const handleAddSkill = (skillName) => {
+    updateDraftSection('skills', (list) => {
+      const exists = list.some((s) => s.toLowerCase() === skillName.toLowerCase())
+      return exists ? list : [...list, skillName]
+    })
+  }
+
+  const handleRemoveSkill = (skillName) => {
+    updateDraftSection('skills', (list) => list.filter((s) => s !== skillName))
   }
 
   if (loading) {
@@ -202,12 +334,6 @@ export default function StudentProfile() {
     )
   }
 
-  const parsedSkills = Array.isArray(resumeData?.skills)
-    ? resumeData.skills
-      .map((skill) => (typeof skill === 'string' ? skill : skill?.name))
-      .filter(Boolean)
-    : []
-  const mergedSkills = parsedSkills.length > 0 ? parsedSkills : profile.skills
   const mergedPersonalInfo = {
     name: profile.full_name || resumeData?.personal_info?.name || resumeData?.display_name || '',
     email: profile.email || resumeData?.personal_info?.email || '',
@@ -216,9 +342,9 @@ export default function StudentProfile() {
   }
   const profileCompletion = calculateProfileCompletion({
     personal_info: mergedPersonalInfo,
-    skills: mergedSkills,
-    education: resumeData?.education || [],
-    experience: resumeData?.experience || [],
+    skills: activeSkills,
+    education: activeEducation,
+    experience: activeExperience,
     projects: resumeData?.projects || [],
     certifications: resumeData?.certifications || [],
     cgpa: profile.cgpa,
@@ -264,9 +390,33 @@ export default function StudentProfile() {
               }
             />
 
-            <EducationSection education={resumeData?.education} editing={editing} />
+            <EducationSection
+              education={activeEducation}
+              editing={editing}
+              onAdd={(entry) => updateDraftSection('education', (list) => [...list, entry])}
+              onUpdate={(idx, entry) =>
+                updateDraftSection('education', (list) =>
+                  list.map((item, i) => (i === idx ? entry : item))
+                )
+              }
+              onDelete={(idx) =>
+                updateDraftSection('education', (list) => list.filter((_, i) => i !== idx))
+              }
+            />
 
-            <ExperienceSection experience={resumeData?.experience} editing={editing} />
+            <ExperienceSection
+              experience={activeExperience}
+              editing={editing}
+              onAdd={(entry) => updateDraftSection('experience', (list) => [...list, entry])}
+              onUpdate={(idx, entry) =>
+                updateDraftSection('experience', (list) =>
+                  list.map((item, i) => (i === idx ? entry : item))
+                )
+              }
+              onDelete={(idx) =>
+                updateDraftSection('experience', (list) => list.filter((_, i) => i !== idx))
+              }
+            />
 
             <ResumeSection
               resumeData={resumeData}
@@ -285,7 +435,12 @@ export default function StudentProfile() {
               preview={previewSurface}
             />
 
-            <SkillsSection skills={mergedSkills} />
+            <SkillsSection
+              skills={activeSkills}
+              editing={editing}
+              onAddSkill={handleAddSkill}
+              onRemoveSkill={handleRemoveSkill}
+            />
 
             <SecuritySection accountActive={accountActive} toast={toast} />
           </div>
@@ -296,6 +451,17 @@ export default function StudentProfile() {
           <p>© 2026 CareerSync AI. Empowering students with intelligent guidance.</p>
         </footer>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingUpload)}
+        title="Replace manually edited profile?"
+        message="Uploading and re-parsing a new resume will replace your current skills, education, and experience sections. Do you want to continue?"
+        confirmLabel="Upload & Replace"
+        destructive
+        onConfirm={confirmReplaceWithUpload}
+        onClose={() => setPendingUpload(null)}
+      />
+
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>
   )

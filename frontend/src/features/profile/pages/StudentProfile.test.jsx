@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
@@ -100,9 +100,9 @@ function mockProfileApi() {
   })
 }
 
-const renderPage = () =>
+const renderPage = (initialEntries = ['/student/profile']) =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <StudentProfile />
     </MemoryRouter>
   )
@@ -432,11 +432,16 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => {
-      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
-        name: 'Ada Lovelace',
-        phone: '+911234567890',
-        location: 'Pune',
-      })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          personal: {
+            name: 'Ada Lovelace',
+            phone: '+911234567890',
+            location: 'Pune',
+          },
+        })
+      )
     })
   })
 
@@ -471,12 +476,15 @@ describe('StudentProfile', () => {
     api.patch.mockImplementation((url, payload) => {
       // The server writes the city on the applicant row, which the resume read
       // reports on the next GET.
+      const loc = payload.personal?.location ?? payload.location
+      const nm = payload.personal?.name ?? payload.name
+      const ph = payload.personal?.phone ?? payload.phone
       resumePayload = {
         ...resumePayload,
-        personal_info: { ...resumePayload.personal_info, location: payload.location },
+        personal_info: { ...resumePayload.personal_info, location: loc },
       }
-      meResponse = { ...meResponse, name: payload.name, phone: payload.phone }
-      return Promise.resolve({ data: { status: 'success' } })
+      meResponse = { ...meResponse, name: nm, phone: ph }
+      return Promise.resolve({ data: resumePayload })
     })
 
     renderPage()
@@ -489,11 +497,16 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => {
-      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
-        name: 'Ada Lovelace',
-        phone: '+911234567890',
-        location: 'Chennai',
-      })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          personal: {
+            name: 'Ada Lovelace',
+            phone: '+911234567890',
+            location: 'Chennai',
+          },
+        })
+      )
     })
     expect(await screen.findByDisplayValue('Chennai')).toBeInTheDocument()
     expect(screen.getByLabelText('Location').value).toBe('Chennai')
@@ -528,14 +541,133 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => {
-      expect(api.patch).toHaveBeenCalledWith('/api/auth/profile', {
-        name: malicious,
-        phone: '+911234567890',
-        location: 'Pune',
-      })
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          personal: {
+            name: malicious,
+            phone: '+911234567890',
+            location: 'Pune',
+          },
+        })
+      )
     })
     expect(screen.getByLabelText('Full Name').value).toBe(malicious)
     expect(screen.getByLabelText('Full Name').value).not.toContain('&lt;')
     expect(container.querySelector('img[onerror]')).toBeNull()
+  })
+
+  it('opens directly in edit mode for ?setup=manual and ?edit=true', async () => {
+    const first = renderPage(['/student/profile?setup=manual'])
+    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add education/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /add experience/i })).toBeEnabled()
+    expect(screen.getByLabelText('Add a skill')).toBeInTheDocument()
+    first.unmount()
+
+    renderPage(['/student/profile?edit=true'])
+    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+  })
+
+  it('adds, edits, and deletes skills, education, and experience inline and discards on Cancel', async () => {
+    const user = userEvent.setup()
+    api.patch.mockImplementation((_url, payload) =>
+      Promise.resolve({
+        data: {
+          ...parsedResume,
+          skills: payload.skills,
+          education: payload.education,
+          experience: payload.experience,
+          llm_provenance: { manual_edit: true, source: 'resume' },
+        },
+      })
+    )
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    // Add a skill and remove an existing skill
+    await user.type(screen.getByLabelText('Add a skill'), 'TypeScript{enter}')
+    expect(screen.getByText('TypeScript')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /remove react/i }))
+    expect(screen.queryByText('React')).not.toBeInTheDocument()
+
+    // Add an education record
+    await user.click(screen.getByRole('button', { name: /add education/i }))
+    const eduInstitution = screen.getByLabelText('Institution')
+    await user.type(eduInstitution, 'Stanford University')
+    await user.type(screen.getByLabelText('Degree'), 'MS')
+    await user.click(within(eduInstitution.closest('form')).getByRole('button', { name: /^add$/i }))
+    expect(screen.getByText('Stanford University')).toBeInTheDocument()
+
+    // Cancel discards all section edits
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    expect(screen.queryByText('TypeScript')).not.toBeInTheDocument()
+    expect(screen.getByText('React')).toBeInTheDocument()
+    expect(screen.queryByText('Stanford University')).not.toBeInTheDocument()
+
+    // Re-enter edit mode, add experience & skill, and save
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Docker{enter}')
+    await user.click(screen.getByRole('button', { name: /add experience/i }))
+    const expTitle = screen.getByLabelText('Job Title')
+    await user.type(expTitle, 'Intern')
+    await user.type(screen.getByLabelText('Company'), 'FinStack')
+    await user.click(within(expTitle.closest('form')).getByRole('button', { name: /^add$/i }))
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          skills: ['Python', 'React', 'Docker'],
+          experience: expect.arrayContaining([
+            expect.objectContaining({ title: 'Intern', company: 'FinStack' }),
+          ]),
+        })
+      )
+    })
+  })
+
+  it('prompts with ConfirmDialog before uploading a resume when manual edits exist', async () => {
+    const user = userEvent.setup()
+    resumePayload = {
+      ...parsedResume,
+      llm_provenance: { manual_edit: true, source: 'manual' },
+    }
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+      }
+      if (url.startsWith('/parse/')) {
+        return Promise.resolve({ data: { status: 'completed' } })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    fireEvent.change(input, {
+      target: { files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })] },
+    })
+
+    // Upload is held until the user confirms the dialog
+    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
+
+    await user.click(screen.getByRole('button', { name: /upload & replace/i }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/upload/resume',
+        expect.any(FormData),
+        expect.any(Object)
+      )
+    })
   })
 })
