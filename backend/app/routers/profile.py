@@ -5,6 +5,7 @@ from fastapi.responses import RedirectResponse, FileResponse
 from sqlalchemy.orm import Session
 from ..api_deps import get_db
 from ..db import (
+    Applicant,
     AuditLog,
     Employer,
     Job,
@@ -15,15 +16,20 @@ from ..db import (
 )
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
-from typing import Optional
-from ..config import settings
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+from ..config import PARSE_STATUS_ACCEPTED, settings
 from ..auth import (
     get_current_user,
     get_current_user_allow_preview,
     require_role,
     decode_access_token,
 )
+from ..core.credit_service import CreditService
 from ..core.time import utcnow
+from ..schemas import StudentProfileResponse, StudentProfileUpdateRequest
+from .auth.session import clean_profile_text
+from .deps import authorize_applicant_access
 from pathlib import Path
 import logging
 import datetime as dt
@@ -33,41 +39,41 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/api/student/profile")
-async def get_student_profile(
-    current_user = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Get student resume profile with parsed data.
+def _split_location(location: str) -> tuple[str, Optional[str]]:
+    parts = [part.strip() for part in location.split(",")]
+    city = parts[0] if parts else ""
+    state = parts[1] if len(parts) > 1 and parts[1] else None
+    return city, state
 
-    Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
-    ``app_<32 hex>`` string the API exposes; the integer ``applicants.id`` is
-    returned separately as ``id`` for callers that need the DB key.
-    """
 
-    # Always use the latest applicant record linked to this user. `with_parsed` keeps the
-    # parsed record in the same round trip — this handler serialises it below.
-    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
-    
-    if not applicant:
-        # Return empty profile structure if no applicant found
-        return {
-            "applicant_id": None,
-            "id": None,
-            "skills": [],
-            "education": [],
-            "experience": [],
-            "projects": [],
-            "certifications": [],
-            "jee_rank": None
-        }
-    
-    # Get parsed resume data
-    parsed = applicant.parsed_record
-    
-    upload = db.query(Upload).filter(Upload.applicant_id == applicant.id, Upload.file_type == 'resume').first()
+def _clean_nested_dict(entry: Dict[str, Any], max_length: int = 2000) -> Dict[str, Any]:
+    cleaned: Dict[str, Any] = {}
+    for key, value in entry.items():
+        if isinstance(value, str):
+            cleaned[key] = clean_profile_text(value, max_length=max_length)
+        elif isinstance(value, list):
+            cleaned[key] = [
+                clean_profile_text(item, max_length=max_length) if isinstance(item, str) else item
+                for item in value
+            ]
+        else:
+            cleaned[key] = value
+    return cleaned
+
+
+def _build_student_profile_response(
+    applicant: Applicant,
+    parsed: Optional[LLMParsedRecord],
+    current_user: User,
+    db: Session,
+) -> Dict[str, Any]:
+    upload = (
+        db.query(Upload)
+        .filter(Upload.applicant_id == applicant.id, Upload.file_type == 'resume')
+        .first()
+    )
     resume_filename = upload.file_name if upload else None
-    
+
     if not parsed:
         return {
             "applicant_id": applicant.applicant_id,
@@ -78,16 +84,17 @@ async def get_student_profile(
             "projects": [],
             "certifications": [],
             "jee_rank": None,
-            "resume_filename": resume_filename
+            "resume_filename": resume_filename,
+            "llm_provenance": None,
+            "parse_status": None,
+            "needs_review": False,
         }
-    
-    # Extract normalized data
+
     normalized = parsed.normalized or {}
-    
-    # Helper to ensure lists
-    def get_list(key, default=[]):
-        val = normalized.get(key, default)
-        return val if isinstance(val, list) else default
+
+    def get_list(key: str) -> List[Any]:
+        val = normalized.get(key)
+        return val if isinstance(val, list) else []
 
     skills = profile_view.skill_entries(parsed)
     parsed_personal = profile_view.personal(parsed)
@@ -121,8 +128,7 @@ async def get_student_profile(
             summary = f"Parsed skills include {', '.join(top_skills)}."
         else:
             summary = "Resume parsed successfully."
-    
-    # Generate a presigned URL for the profile picture if stored in GCS
+
     profile_pic = getattr(current_user, "profile_picture_url", None)
     if profile_pic:
         from .media import avatar_public_url
@@ -134,16 +140,224 @@ async def get_student_profile(
         "id": applicant.id,
         "display_name": applicant.display_name or current_user.name,
         "skills": skills,
-        "education": get_list("education", []),
-        "experience": get_list("experience", []),
-        "projects": get_list("projects", []),
-        "certifications": get_list("certifications", []),
+        "education": get_list("education"),
+        "experience": get_list("experience"),
+        "projects": get_list("projects"),
+        "certifications": get_list("certifications"),
         "jee_rank": normalized.get("jee_rank"),
         "summary": summary,
         "personal_info": personal_info,
         "resume_filename": resume_filename,
-        "profile_picture_url": profile_pic
+        "profile_picture_url": profile_pic,
+        "llm_provenance": parsed.llm_provenance if isinstance(parsed.llm_provenance, dict) else None,
+        "parse_status": parsed.parse_status,
+        "needs_review": bool(parsed.needs_review),
     }
+
+
+@router.get("/api/student/profile")
+async def get_student_profile(
+    current_user = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Get student resume profile with parsed data.
+
+    Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
+    ``app_<32 hex>`` string the API exposes; the integer ``applicants.id`` is
+    returned separately as ``id`` for callers that need the DB key.
+    """
+
+    # Always use the latest applicant record linked to this user. `with_parsed` keeps the
+    # parsed record in the same round trip — this handler serialises it below.
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+
+    if not applicant:
+        # Return empty profile structure if no applicant found
+        return {
+            "applicant_id": None,
+            "id": None,
+            "skills": [],
+            "education": [],
+            "experience": [],
+            "projects": [],
+            "certifications": [],
+            "jee_rank": None,
+            "llm_provenance": None,
+            "parse_status": None,
+            "needs_review": False,
+        }
+
+    return _build_student_profile_response(applicant, applicant.parsed_record, current_user, db)
+
+
+@router.patch("/api/student/profile", response_model=StudentProfileResponse)
+async def update_student_profile(
+    payload: StudentProfileUpdateRequest,
+    current_user: User = Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Create or update the student's profile sections in ``LLMParsedRecord.normalized``.
+
+    Supports manual onboarding without an uploaded resume by upserting the
+    ``Applicant``, ``CreditAccount``, and ``LLMParsedRecord`` rows when absent.
+    Leaves ``Applicant.candidate_profile`` untouched (owned by AI Guru).
+    Refreshes embeddings and recommendations synchronously inside the request.
+    """
+    user = db.query(User).filter(User.id == current_user.id).first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None:
+        new_applicant_id = f"app_{uuid4().hex}"
+        applicant = Applicant(
+            user_id=current_user.id,
+            applicant_id=new_applicant_id,
+            display_name=(user.name or "").strip() or f"Applicant {new_applicant_id[:8]}",
+        )
+        db.add(applicant)
+        db.flush()
+        CreditService(db).get_or_create_account(applicant.id)
+
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    parsed = applicant.parsed_record
+    created_parsed = False
+    if parsed is None:
+        created_parsed = True
+        parsed = LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"source": "manual"},
+            normalized={},
+            parse_status=PARSE_STATUS_ACCEPTED,
+            needs_review=False,
+        )
+        db.add(parsed)
+
+    normalized: Dict[str, Any] = dict(parsed.normalized or {})
+    edited_fields: List[str] = []
+
+    if payload.personal is not None:
+        edited_fields.append("personal")
+        existing_personal = dict(profile_view.personal(normalized))
+        if payload.personal.name is not None:
+            cleaned_name = clean_profile_text(payload.personal.name, max_length=200)
+            existing_personal["name"] = cleaned_name
+            user.name = cleaned_name
+            if cleaned_name:
+                applicant.display_name = cleaned_name
+        if payload.personal.email is not None:
+            existing_personal["email"] = clean_profile_text(payload.personal.email, max_length=255)
+        elif not existing_personal.get("email") and user.email:
+            existing_personal["email"] = user.email
+        if payload.personal.phone is not None:
+            cleaned_phone = clean_profile_text(payload.personal.phone, max_length=20)
+            existing_personal["phone"] = cleaned_phone
+            user.phone = cleaned_phone or None
+        if payload.personal.location is not None:
+            cleaned_location = clean_profile_text(payload.personal.location, max_length=200)
+            existing_personal["location"] = cleaned_location
+            city, state = _split_location(cleaned_location)
+            applicant.location_city = city[:100]
+            applicant.location_state = state[:100] if state else None
+        normalized["personal"] = existing_personal
+
+    if payload.skills is not None:
+        edited_fields.append("skills")
+        cleaned_skills: List[str] = []
+        seen_skills = set()
+        for entry in payload.skills:
+            raw_name = entry.get("name", "") if isinstance(entry, dict) else entry
+            cleaned_name = clean_profile_text(str(raw_name), max_length=120)
+            if cleaned_name and cleaned_name.lower() not in seen_skills:
+                seen_skills.add(cleaned_name.lower())
+                cleaned_skills.append(cleaned_name)
+        normalized["skills"] = cleaned_skills
+
+    if payload.education is not None:
+        edited_fields.append("education")
+        cleaned_education: List[Dict[str, Any]] = []
+        for item in payload.education:
+            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=1000)
+            if not entry_dict.get("institution"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Education institution must not be blank",
+                )
+            cleaned_education.append(entry_dict)
+        normalized["education"] = cleaned_education
+
+    if payload.experience is not None:
+        edited_fields.append("experience")
+        cleaned_experience: List[Dict[str, Any]] = []
+        for item in payload.experience:
+            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=2000)
+            if not entry_dict.get("title") or not entry_dict.get("company"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Experience title and company must not be blank",
+                )
+            cleaned_experience.append(entry_dict)
+        normalized["experience"] = cleaned_experience
+
+    if payload.projects is not None:
+        edited_fields.append("projects")
+        normalized["projects"] = [_clean_nested_dict(item, max_length=2000) for item in payload.projects]
+
+    if payload.certifications is not None:
+        edited_fields.append("certifications")
+        cleaned_certs: List[Any] = []
+        for item in payload.certifications:
+            if isinstance(item, dict):
+                cleaned_certs.append(_clean_nested_dict(item, max_length=500))
+            else:
+                text = clean_profile_text(str(item), max_length=500)
+                if text:
+                    cleaned_certs.append(text)
+        normalized["certifications"] = cleaned_certs
+
+    if payload.summary is not None:
+        edited_fields.append("summary")
+        normalized["summary"] = clean_profile_text(payload.summary, max_length=3000)
+
+    now = utcnow()
+    existing_provenance = dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
+    existing_provenance.update(
+        {
+            "source": existing_provenance.get("source") or ("manual" if created_parsed else "resume"),
+            "manual_edit": True,
+            "manual_edited_at": now.isoformat(),
+            "edited_fields": sorted(edited_fields),
+        }
+    )
+
+    parsed.normalized = normalized
+    parsed.llm_provenance = existing_provenance
+    parsed.needs_review = False
+    parsed.parse_status = PARSE_STATUS_ACCEPTED
+    parsed.updated_at = now
+    applicant.updated_at = now
+
+    db.commit()
+    db.refresh(applicant)
+    db.refresh(parsed)
+
+    # Synchronous embedding and recommendation refresh (never post-response BackgroundTasks).
+    try:
+        from ..recommendation.precompute import ensure_applicant_embeddings
+
+        ensure_applicant_embeddings(applicant, db)
+    except Exception as exc:
+        logger.warning("Applicant embedding precompute failed after profile edit: %s", exc)
+
+    try:
+        from ..embedding_tasks import generate_recommendations_task
+
+        generate_recommendations_task(None, applicant.id)
+    except Exception as exc:
+        logger.warning("Recommendation refresh failed after profile edit: %s", exc)
+
+    return _build_student_profile_response(applicant, parsed, user, db)
 
 
 @router.get("/api/student/resume/scorecard")

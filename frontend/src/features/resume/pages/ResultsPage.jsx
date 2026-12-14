@@ -157,6 +157,14 @@ export default function ResultsPage() {
                     Manual review recommended for accuracy
                   </p>
                 )}
+                <div className="mt-4">
+                  <Link
+                    to="/student/profile?edit=true"
+                    className="app-btn-primary app-btn-sm inline-flex items-center"
+                  >
+                    Fix Issues in Profile
+                  </Link>
+                </div>
               </div>
             </div>
           </div>

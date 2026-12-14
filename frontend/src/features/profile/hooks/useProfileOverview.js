@@ -237,6 +237,7 @@ export function useProfileOverview({ editing = false }) {
       hasParsedResume: hasParsedResumeData(resumeData),
     },
     setProfile,
+    setResumeData,
     // The cache's own loading flag: true only before the first settled `user`
     // read, so a cached identity paints immediately instead of flashing a spinner.
     loading: userLoading,

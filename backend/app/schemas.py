@@ -179,3 +179,68 @@ class AdminCreditAdjustment(BaseModel):
     applicant_id: int
     amount: int = Field(..., ge=-1000, le=1000)  # +/- 1000 max
     reason: str = Field(..., min_length=10, max_length=255)
+
+
+class StudentPersonalInfoInput(BaseModel):
+    """Editable personal details stored in LLMParsedRecord.normalized.personal."""
+    name: Optional[str] = Field(None, max_length=200)
+    email: Optional[str] = Field(None, max_length=255)
+    phone: Optional[str] = Field(None, max_length=32)
+    location: Optional[str] = Field(None, max_length=200)
+
+
+class StudentEducationEntry(BaseModel):
+    """Education item stored in LLMParsedRecord.normalized.education."""
+    institution: str = Field(..., min_length=1, max_length=200)
+    degree: Optional[str] = Field(None, max_length=200)
+    field: Optional[str] = Field(None, max_length=200)
+    start_date: Optional[str] = Field(None, max_length=64)
+    end_date: Optional[str] = Field(None, max_length=64)
+    cgpa: Optional[Union[str, float]] = None
+    grade: Optional[str] = Field(None, max_length=64)
+    description: Optional[str] = Field(None, max_length=1000)
+
+    model_config = ConfigDict(extra="allow")
+
+
+class StudentExperienceEntry(BaseModel):
+    """Experience item stored in LLMParsedRecord.normalized.experience."""
+    title: str = Field(..., min_length=1, max_length=200)
+    company: str = Field(..., min_length=1, max_length=200)
+    start_date: Optional[str] = Field(None, max_length=64)
+    end_date: Optional[str] = Field(None, max_length=64)
+    description: Optional[str] = Field(None, max_length=2000)
+    responsibilities: Optional[List[str]] = None
+
+    model_config = ConfigDict(extra="allow")
+
+
+class StudentProfileUpdateRequest(BaseModel):
+    """Inline edit and manual onboarding payload for PATCH /api/student/profile."""
+    personal: Optional[StudentPersonalInfoInput] = None
+    skills: Optional[List[Union[str, Dict[str, Any]]]] = None
+    education: Optional[List[StudentEducationEntry]] = None
+    experience: Optional[List[StudentExperienceEntry]] = None
+    projects: Optional[List[Dict[str, Any]]] = None
+    certifications: Optional[List[Union[str, Dict[str, Any]]]] = None
+    summary: Optional[str] = Field(None, max_length=3000)
+
+
+class StudentProfileResponse(BaseModel):
+    """Response model for student profile reads and writes."""
+    applicant_id: Optional[str] = None
+    id: Optional[int] = None
+    display_name: Optional[str] = None
+    skills: List[Any] = Field(default_factory=list)
+    education: List[Dict[str, Any]] = Field(default_factory=list)
+    experience: List[Dict[str, Any]] = Field(default_factory=list)
+    projects: List[Dict[str, Any]] = Field(default_factory=list)
+    certifications: List[Any] = Field(default_factory=list)
+    jee_rank: Optional[Any] = None
+    summary: Optional[str] = None
+    personal_info: Dict[str, Any] = Field(default_factory=dict)
+    resume_filename: Optional[str] = None
+    profile_picture_url: Optional[str] = None
+    llm_provenance: Optional[Dict[str, Any]] = None
+    parse_status: Optional[str] = None
+    needs_review: bool = False

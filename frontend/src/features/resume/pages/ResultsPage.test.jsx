@@ -203,4 +203,19 @@ describe('ResultsPage — resume analysis surface', () => {
     // layout collapses to one column, so only the `lg:` variant may exist.
     expect(rail.className).not.toMatch(/(^|\s)sticky(\s|$)/)
   })
+
+  it('shows a Fix Issues in Profile link to /student/profile?edit=true when parse flags exist', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...parsedPayload,
+        flags: ['Low confidence in education dates'],
+        needs_review: true,
+      },
+    })
+    renderResults()
+
+    expect(await screen.findByText('Parse Issues Detected')).toBeInTheDocument()
+    const fixLink = screen.getByRole('link', { name: /fix issues in profile/i })
+    expect(fixLink).toHaveAttribute('href', '/student/profile?edit=true')
+  })
 })
