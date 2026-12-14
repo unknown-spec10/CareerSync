@@ -24,7 +24,11 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-There is **no CI**. The pytest and Vitest commands below are the release check; run them.
+Cloud Run releases are automated through `.github/workflows/release-cloudrun.yml` (triggered by
+`v*` tags or `workflow_dispatch`). The workflow runs backend tests, documentation guard tests,
+and all five frontend release gates before building images, generating build provenance
+attestations, and executing the traffic-gated Cloud Run rollout via `deploy/cloudrun/deploy.sh`.
+Run the exact same verification commands locally before cutting a release tag.
 
 ## Commands
 
@@ -41,19 +45,30 @@ python -m scripts.set_demo_password data/demo.db "your-password"   # positional 
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 
-Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run build`, `npm run lint`, `npm test`.
+Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
+`npm run audit:feedback`, `npm run audit:failures`, `npm run build`.
 
-Tests — the release gate. Install `backend/requirements-dev.txt` first; the pins there
-(`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
+Release gate checks (identical to `.github/workflows/release-cloudrun.yml`). Install
+`backend/requirements-dev.txt` first; the pins there (`bcrypt`, plus the optional runtime deps)
+are what make the backend suite meaningful.
 
 ```powershell
+# Backend + docs guard (from backend/)
 cd backend
 pip install -r requirements-dev.txt
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
+pytest tests/test_docs.py -q
 
-cd frontend; npm test
+# Frontend release gates (from frontend/; install Chromium once with `npx playwright install chromium`)
+cd frontend
+npm ci
+npm run lint
+npm test
+npm run audit:feedback
+npm run audit:failures
+npm run build
 ```
 
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
