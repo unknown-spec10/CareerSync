@@ -25,6 +25,7 @@ export function useRecommendations({ enabled, toast }) {
   const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(false)
   const [fetchError, setFetchError] = useState(null)
+  const [needsResume, setNeedsResume] = useState(false)
 
   // Student attributes
   const [candidateSkills, setCandidateSkills] = useState([])
@@ -131,12 +132,22 @@ export function useRecommendations({ enabled, toast }) {
         .then((applicantRes) => applicantRes.data || null)
         .catch((err) => {
           if (!isCurrent()) return null
+          const status = err?.response?.status
+          // 404 means "no applicant row yet" — an expected onboarding state for
+          // new students, not a page-level failure.
+          if (status === 404) {
+            if (!storedApplicantId) {
+              setNeedsResume(true)
+            }
+            return null
+          }
           console.error('Error fetching applicant details:', err)
           // Without a stored id this read is the only way to address the
           // recommendations request, so its failure is the page-level failure and
           // belongs in the existing error banner. With a stored id it is
           // enrichment.
           if (!storedApplicantId) {
+            setNeedsResume(false)
             setFetchError(getApiError(err, 'Unable to load your recommendations right now.'))
           }
           return null
@@ -160,7 +171,10 @@ export function useRecommendations({ enabled, toast }) {
         if (appDbId) {
           secureStorage.setItem('db_applicant_id', String(appDbId))
           setApplicantId(appDbId)
+          setNeedsResume(false)
         }
+      } else {
+        setNeedsResume(false)
       }
 
       if (!appDbId) {
@@ -353,6 +367,7 @@ export function useRecommendations({ enabled, toast }) {
     hasMore,
     loading,
     fetchError,
+    needsResume,
     candidateSkills,
     candidateCity,
     cooldownActive,

@@ -842,4 +842,277 @@ describe('JobsPage — job listing & application contract', () => {
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
     expect(screen.queryByTestId('filter-count-badge')).not.toBeInTheDocument()
   })
+
+  describe('needsResume fallback and inline resume upload', () => {
+    function seedNewStudentWithoutResume() {
+      sessionStorage.clear()
+      sessionStorage.setItem('_secure_user', enc({ id: 5, email: 'new@x.com', role: 'student' }))
+      sessionStorage.setItem('_secure_token', enc('tok'))
+      sessionStorage.setItem('_secure_login_time', enc(Date.now()))
+    }
+
+    it('falls back to public jobs with an inline onboarding banner and hides recommendation-only controls when applicant returns 404', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+          })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // Public job listing loads without any error banner.
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+
+      // Header switches to public student copy with Learning Paths only.
+      expect(screen.getByRole('heading', { name: 'Browse Open Roles' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /learning paths/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /re-run ai/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /refresh now/i })).not.toBeInTheDocument()
+
+      // Inline onboarding banner renders with Upload Resume button.
+      const banner = screen.getByRole('region', { name: /resume upload prompt/i })
+      expect(within(banner).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+
+      // Sort defaults to recent and omits Sort: Relevance.
+      const sortSelect = screen.getByLabelText(/sort jobs/i)
+      expect(sortSelect).toHaveValue('recent')
+      expect(within(sortSelect).queryByRole('option', { name: /relevance/i })).not.toBeInTheDocument()
+
+      // GET /api/jobs was requested with sort=recent.
+      const jobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+      expect(jobsCall[1]?.params?.sort).toBe('recent')
+    })
+
+    it('opens the inline resume upload modal from the banner, Easy Apply on a card, and Apply Now in the details modal without posting /apply', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        if (url === '/api/job/11') {
+          return Promise.resolve({ data: { job } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+      await screen.findByText('React Developer')
+
+      // 1. Clicking Upload Resume in the banner opens the modal.
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /close/i }))
+
+      // 2. Clicking Easy Apply on a card opens the upload modal instead of POST /apply.
+      await userEvent.click(screen.getByRole('button', { name: /easy apply/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      expect(api.post).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /close/i }))
+
+      // 3. Clicking Apply Now inside the job details modal also opens the upload modal.
+      await userEvent.click(screen.getByRole('button', { name: /^details$/i }))
+      const detailsDialog = await screen.findByRole('dialog', { name: 'React Developer' })
+      await userEvent.click(within(detailsDialog).getByRole('button', { name: /apply now/i }))
+      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      expect(api.post).not.toHaveBeenCalled()
+    })
+
+    it('transitions automatically from needsResume public listings to personalized recommendations after resume upload completes', async () => {
+      seedNewStudentWithoutResume()
+      let hasResume = false
+      const personalizedJob = {
+        ...job,
+        id: 22,
+        title: 'Personalized Staff Engineer',
+        company: 'MatchCorp',
+      }
+      const personalizedRec = {
+        job: personalizedJob,
+        match_score: 0.94,
+        scoring_breakdown: { skills_breakdown: { matched_skills: ['React'], partial_matches: [] } },
+      }
+
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          if (!hasResume) {
+            return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+          }
+          return Promise.resolve({ data: { id: 42, location_city: 'kolkata' } })
+        }
+        if (url.startsWith('/api/student/profile')) {
+          if (!hasResume) {
+            return Promise.resolve({ data: { skills: [], personal_info: {} } })
+          }
+          return Promise.resolve({
+            data: {
+              applicant_id: 'app_1234',
+              skills: [{ name: 'React' }],
+              personal_info: { name: 'New Student', location: 'Kolkata, India' },
+            },
+          })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        if (url.startsWith('/api/recommendations/42')) {
+          return Promise.resolve({ data: { recommended: [personalizedRec], more_matches: [], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      api.post.mockImplementation((url) => {
+        if (url === '/api/upload/resume') {
+          return Promise.resolve({ data: { ok: true, applicant_id: 'app_1234' } })
+        }
+        if (url === '/parse/app_1234') {
+          hasResume = true
+          return Promise.resolve({ data: { ok: true, status: 'completed' } })
+        }
+        return Promise.reject(new Error(`unexpected POST ${url}`))
+      })
+
+      renderJobs()
+
+      // Starts in needsResume public browse mode.
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: /resume upload prompt/i })).toBeInTheDocument()
+
+      // Open upload modal, select a PDF, and submit.
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      const file = new File(['resume content'], 'resume.pdf', { type: 'application/pdf' })
+      await userEvent.upload(fileInput, file)
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      // Modal closes, banner disappears, and personalized recommendations appear automatically.
+      expect(await screen.findByText('Personalized Staff Engineer')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Upload Resume' })).not.toBeInTheDocument()
+      })
+      expect(screen.queryByRole('region', { name: /resume upload prompt/i })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Recommended Match Roles' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /re-run ai/i })).toBeInTheDocument()
+    })
+
+    it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url, config) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          const q = config?.params?.q || ''
+          return Promise.resolve({
+            data: { jobs: q ? [] : [], total: 0 },
+          })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // Zero active filters -> honest empty state with no filter mention or Clear All Filters button.
+      expect(await screen.findByText('No open jobs available right now')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/adjusting your filters/i)).not.toBeInTheDocument()
+
+      // Activate a filter -> shows Clear All Filters and clicking it resets filters.
+      const keyword = screen.getByLabelText(/keyword search/i)
+      await userEvent.type(keyword, 'rust')
+      const clearBtn = await screen.findByRole('button', { name: /clear all filters/i }, { timeout: 3000 })
+      expect(screen.getByText(/adjusting your filters/i)).toBeInTheDocument()
+
+      await userEvent.click(clearBtn)
+      expect(keyword).toHaveValue('')
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
+      })
+    })
+
+    it('still displays ErrorNotice with a working Retry button on a 500 error from /api/student/applicant or /api/jobs', async () => {
+      seedNewStudentWithoutResume()
+      let applicantAttempts = 0
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          applicantAttempts += 1
+          if (applicantAttempts === 1) {
+            return Promise.reject({ response: { status: 500, data: { detail: 'Applicant service unavailable' } } })
+          }
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.reject({ response: { status: 500, data: { detail: 'Jobs service unavailable' } } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+
+      // 500 on /api/student/applicant surfaces ErrorNotice with Retry.
+      expect(await screen.findByText('Applicant service unavailable')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+
+      // After retry returns 404 -> falls back to /api/jobs, whose 500 also surfaces ErrorNotice with Retry.
+      expect(await screen.findByText('Jobs service unavailable')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
+      await waitFor(() => {
+        expect(api.get.mock.calls.filter(([url]) => url === '/api/jobs').length).toBeGreaterThanOrEqual(2)
+      })
+    })
+  })
 })
