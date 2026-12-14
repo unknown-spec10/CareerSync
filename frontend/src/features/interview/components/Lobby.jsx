@@ -8,6 +8,7 @@ import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 
 const LANGS = [
@@ -147,12 +148,29 @@ function roleSourceLabel(role) {
   return 'Role you chose'
 }
 
-export default function Lobby({ iv, onJoin, jobId = null }) {
-  const [language, setLanguage] = useState('python')
-  const [roleChoice, setRoleChoice] = useState(() => (jobId ? { jobId } : {}))
+function formatSessionDate(iso) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export default function Lobby({
+  iv,
+  onJoin,
+  jobId = null,
+  initialRoleTitle = '',
+  initialMode = null,
+  initialProblemSlug = null,
+  initialLanguage = null,
+}) {
+  const [language, setLanguage] = useState(initialLanguage || 'python')
+  const [roleChoice, setRoleChoice] = useState(() =>
+    jobId ? { jobId } : initialRoleTitle ? { roleTitle: initialRoleTitle } : {}
+  )
   const [roleEditorOpen, setRoleEditorOpen] = useState(false)
   const [customRole, setCustomRole] = useState('')
-  const [mode, setMode] = useState('coding')
+  const [mode, setMode] = useState(initialMode || 'coding')
   const [selectedSlug, setSelectedSlug] = useState('')
   const [error, setError] = useState('')
   const [isCreditError, setIsCreditError] = useState(false)
@@ -161,6 +179,10 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   const [level, setLevel] = useState(0)
   const [db, setDb] = useState('-- dB')
   const [loadingProblems, setLoadingProblems] = useState(true)
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
+  const [historyModeFilter, setHistoryModeFilter] = useState('all')
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
+  const preferredSlugRef = useRef(initialProblemSlug)
   const streamRef = useRef(null)
   const ctxRef = useRef(null)
   const rafRef = useRef(0)
@@ -175,14 +197,26 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   }, [iv])
 
   const applyRole = useCallback(
-    async (next) => {
+    async (next, { preferredMode = null, preferredSlug = null } = {}) => {
       setLoadingProblems(true)
       setRoleChoice(next)
       setRoleEditorOpen(false)
+      preferredSlugRef.current = preferredSlug
       try {
         const data = await iv.loadProblems(next)
-        const nextMode = data?.recommended_mode || 'coding'
+        const rankedList = Array.isArray(data?.ranked) ? data.ranked : []
+        const matchedRow = preferredSlug
+          ? rankedList.find((row) => row.id === preferredSlug) || null
+          : null
+        if (preferredSlug && !matchedRow) {
+          preferredSlugRef.current = null
+        }
+        const nextMode =
+          matchedRow?.mode || preferredMode || data?.recommended_mode || 'coding'
         setMode(nextMode)
+        if (matchedRow) {
+          setSelectedSlug(matchedRow.id)
+        }
       } finally {
         setLoadingProblems(false)
       }
@@ -191,11 +225,23 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   )
 
   useEffect(() => {
+    if (initialLanguage) setLanguage(initialLanguage)
+  }, [initialLanguage])
+
+  useEffect(() => {
+    const initialChoice = jobId
+      ? { jobId }
+      : initialRoleTitle
+        ? { roleTitle: initialRoleTitle }
+        : {}
     void refreshResumable()
-    void applyRole(jobId ? { jobId } : {})
+    void applyRole(initialChoice, {
+      preferredMode: initialMode,
+      preferredSlug: initialProblemSlug,
+    })
     void iv.refreshHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId])
+  }, [jobId, initialRoleTitle, initialMode, initialProblemSlug])
 
   const rankedForMode = useMemo(
     () => iv.ranked.filter((row) => row.mode === mode),
@@ -205,14 +251,34 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   // The preselection follows the role/mode, not the other way round: a manual
   // pick survives re-renders, but a new role or mode re-ranks the list.
+  // A valid retry problem slug takes precedence once on initial load.
   useEffect(() => {
     if (!rankedForMode.length) {
       setSelectedSlug('')
       return
     }
+    const preferred = preferredSlugRef.current
+    if (preferred) {
+      if (rankedForMode.some((row) => row.id === preferred)) {
+        preferredSlugRef.current = null
+        setSelectedSlug(preferred)
+        return
+      }
+    }
     const top = recommended || rankedForMode[0]
     setSelectedSlug(top.id)
   }, [rankedForMode, recommended])
+
+  const filteredHistory = useMemo(
+    () =>
+      iv.history.filter((row) => {
+        const rowMode = row.mode || 'coding'
+        if (historyModeFilter !== 'all' && rowMode !== historyModeFilter) return false
+        if (historyStatusFilter !== 'all' && row.status !== historyStatusFilter) return false
+        return true
+      }),
+    [iv.history, historyModeFilter, historyStatusFilter]
+  )
 
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
@@ -596,7 +662,18 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           </section>
 
           <section aria-labelledby="history-heading" className="surface-card p-6">
-            <h2 id="history-heading" className="app-section-title mb-4">Recent interviews</h2>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 id="history-heading" className="app-section-title">Recent interviews</h2>
+              {iv.history.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalOpen(true)}
+                  className="text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+                >
+                  View all ({iv.history.length})
+                </button>
+              )}
+            </div>
             {iv.history.length === 0 ? (
               <EmptyState
                 title="No interviews yet"
@@ -636,6 +713,80 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           </section>
         </aside>
       </div>
+
+      <Modal
+        isOpen={historyModalOpen}
+        onClose={() => setHistoryModalOpen(false)}
+        title="All interviews"
+        size="lg"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by mode"
+              value={historyModeFilter}
+              onChange={(event) => setHistoryModeFilter(event.target.value)}
+              className="app-input-sm w-auto"
+            >
+              <option value="all">All modes</option>
+              <option value="coding">Coding</option>
+              <option value="discussion">System design &amp; discussion</option>
+            </select>
+            <select
+              aria-label="Filter by status"
+              value={historyStatusFilter}
+              onChange={(event) => setHistoryStatusFilter(event.target.value)}
+              className="app-input-sm w-auto"
+            >
+              <option value="all">All statuses</option>
+              {Object.entries(SESSION_STATE).map(([key, info]) => (
+                <option key={key} value={key}>{info.label}</option>
+              ))}
+            </select>
+          </div>
+          <span className="text-caption text-ink-muted tabular-nums">
+            Showing {filteredHistory.length} of {iv.history.length}
+          </span>
+        </div>
+
+        {filteredHistory.length === 0 ? (
+          <p className="py-6 text-center text-body text-ink-muted">
+            No interviews match the selected filters.
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-hairline">
+            {filteredHistory.map((row) => {
+              const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
+              const dateLabel = formatSessionDate(row.completed_at || row.created_at)
+              const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              return (
+                <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                  <Link
+                    to={`/dashboard/interview/results/${row.session_id}`}
+                    onClick={() => setHistoryModalOpen(false)}
+                    className="group flex items-start justify-between gap-3"
+                  >
+                    <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                      <span className="font-medium">{row.problem_title}</span>
+                      <span className="mt-0.5 block text-caption text-ink-subtle">
+                        {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {row.overall_score != null && (
+                        <span className="text-caption font-semibold tabular-nums text-ink">
+                          {Math.round(row.overall_score * 100)}%
+                        </span>
+                      )}
+                      <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                    </span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Modal>
     </div>
   )
 }

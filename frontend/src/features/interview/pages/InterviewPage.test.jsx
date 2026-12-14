@@ -16,7 +16,7 @@ const RANKED = [
     mode: 'coding',
     matched_skills: ['caching', 'redis'],
     match_strength: 'role',
-    why: "Backend role — caching, redis are in this role's stack.",
+    why: "Backend role â€” caching, redis are in this role's stack.",
   },
   {
     id: 'rate-limiter',
@@ -26,7 +26,7 @@ const RANKED = [
     mode: 'coding',
     matched_skills: [],
     match_strength: 'general',
-    why: 'No stack tags matched — this is from the general practice set.',
+    why: 'No stack tags matched â€” this is from the general practice set.',
   },
   {
     id: 'rag-pipeline-architecture',
@@ -36,7 +36,7 @@ const RANKED = [
     mode: 'discussion',
     matched_skills: [],
     match_strength: 'general',
-    why: 'No stack tags matched — this is from the general practice set.',
+    why: 'No stack tags matched â€” this is from the general practice set.',
   },
 ]
 
@@ -214,5 +214,83 @@ describe('InterviewPage (role-first lobby)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Interview engine temporarily unavailable')
     expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+  })
+
+  it('pre-selects problem, mode, language, and role from retry query params', async () => {
+    const user = userEvent.setup()
+    const state = baseState()
+    useLiveInterview.mockReturnValue(state)
+
+    renderPage('/dashboard/interview?problem=rate-limiter&mode=coding&lang=javascript&role=Backend+Engineer')
+
+    expect(await screen.findByDisplayValue('JavaScript')).toBeInTheDocument()
+    expect(state.loadProblems).toHaveBeenCalledWith({ roleTitle: 'Backend Engineer' })
+
+    await user.click(screen.getByRole('button', { name: 'Start the interview' }))
+    expect(state.join).toHaveBeenCalledWith({
+      problemSlug: 'rate-limiter',
+      language: 'javascript',
+      jobId: null,
+      roleTitle: 'Backend Engineer',
+      roleSkills: ['Redis'],
+    })
+  })
+
+  it('safely ignores invalid retry query params and keeps normal defaults', async () => {
+    const user = userEvent.setup()
+    const state = baseState()
+    useLiveInterview.mockReturnValue(state)
+
+    renderPage('/dashboard/interview?problem=nonexistent&mode=invalid&lang=rust&job=notanumber')
+
+    expect(await screen.findByDisplayValue('Python 3')).toBeInTheDocument()
+    expect(state.loadProblems).toHaveBeenCalledWith({})
+
+    await user.click(screen.getByRole('button', { name: 'Start the interview' }))
+    expect(state.join).toHaveBeenCalledWith(
+      expect.objectContaining({
+        problemSlug: 'lru-cache',
+        language: 'python',
+      })
+    )
+  })
+
+  it('shows View all when history exceeds five rows and filters sessions in the native modal', async () => {
+    const user = userEvent.setup()
+    const history = Array.from({ length: 7 }, (_, idx) => ({
+      session_id: `sess-${idx + 1}`,
+      status: idx === 6 ? 'abandoned' : 'ready',
+      problem_id: idx === 5 ? 'rag-pipeline-architecture' : 'rate-limiter',
+      problem_title: idx === 5 ? 'Design a RAG Pipeline' : `Problem #${idx + 1}`,
+      difficulty: 'medium',
+      mode: idx === 5 ? 'discussion' : 'coding',
+      role_title: 'Backend Engineer',
+      overall_score: idx === 6 ? null : 0.8,
+      created_at: '2026-12-10T10:00:00Z',
+    }))
+    useLiveInterview.mockReturnValue(baseState({ history }))
+    renderPage()
+
+    const viewAllBtn = await screen.findByRole('button', { name: /View all \(7\)/i })
+    await user.click(viewAllBtn)
+
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    expect(within(dialog).getByText('All interviews')).toBeInTheDocument()
+    expect(within(dialog).getByText('Showing 7 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /Problem #7/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/results/sess-7'
+    )
+
+    // Filter by discussion mode
+    await user.selectOptions(within(dialog).getByLabelText('Filter by mode'), 'discussion')
+    expect(within(dialog).getByText('Showing 1 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByText('Design a RAG Pipeline')).toBeInTheDocument()
+
+    // Reset mode and filter by abandoned status
+    await user.selectOptions(within(dialog).getByLabelText('Filter by mode'), 'all')
+    await user.selectOptions(within(dialog).getByLabelText('Filter by status'), 'abandoned')
+    expect(within(dialog).getByText('Showing 1 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByText('Problem #7')).toBeInTheDocument()
   })
 })
