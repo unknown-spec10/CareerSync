@@ -106,8 +106,10 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    `started_at`. Idempotent on ACTIVE; 409 from any later state.
 4. **Events** — `POST /{id}/events` (ACTIVE only) appends durable
    `LiveSessionEvent` rows and applies them to the Notepad through
-   `edit_notepad`: `CODE_SNAPSHOT` (code/language/diff summary),
-   `AI_ASSIST_USED` (paste queues `AUDIT_AI_CODE`), `CODE_RUN` (run streak).
+   `edit_notepad`: `CODE_SNAPSHOT` (code/language/diff summary) and
+   `AI_ASSIST_USED` (paste queues `AUDIT_AI_CODE`). `CODE_RUN` events are
+   server-recorded only via `POST /{id}/execute` and rejected with 422 if
+   submitted by a client.
 5. **Turn** — `POST /{id}/turn` (SSE) holds a per-session turn lock for the
    whole stream. Preparation applies any barge-in annotation, advances the
    phase clock, selects exactly one directive via `machine.py`, commits the

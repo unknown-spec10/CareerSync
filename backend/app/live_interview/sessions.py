@@ -45,7 +45,6 @@ from .problems import (
 )
 from .schemas import (
     AiAssistUsedEvent,
-    CodeRunEvent,
     CodeSnapshotEvent,
     CreateSession,
     EndRequest,
@@ -681,8 +680,6 @@ def post_events(
                     notepad.code_state.language = event.language
             elif isinstance(event, AiAssistUsedEvent):
                 _record_ai_usage(notepad, event)
-            elif isinstance(event, CodeRunEvent):
-                notepad.record_run(event.passed, event.failed, event.exec_time_ms, event.error_summary)
     return {"ok": True}
 
 
