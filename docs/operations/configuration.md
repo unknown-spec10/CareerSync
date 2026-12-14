@@ -234,7 +234,8 @@ Cloud Run edit cannot alter pricing.
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
 | `DEFAULT_WEEKLY_CREDITS` | 60 | Opening balance (also the literal `60` used when the account is created on first upload) |
-| `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap; `<= 0` disables it |
+| `MAX_DAILY_CREDITS_USAGE` | 20 | Free-tier daily spend cap; `<= 0` disables it |
+| `PRO_MAX_DAILY_CREDITS_USAGE` | 60 | Practice Pro daily spend cap (reaches 300/week in 5 days); `<= 0` disables it |
 | `CREDITS_REFILL_DAYS` | 7 | Refill period from the last refill |
 | `MAX_FULL_INTERVIEWS_PER_WEEK` | 4 | Session cap |
 | `FULL_MOCK_TOKEN_BUDGET` | 5000 | Target tokens per full interview |

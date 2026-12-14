@@ -125,4 +125,46 @@ describe('UpgradePage — honest plan surface', () => {
     expect(activate).toBeEnabled()
     expect(activate).toHaveAttribute('aria-busy', 'false')
   })
+
+  it('discloses both the Free 20-credit and Pro 60-credit daily usage caps', async () => {
+    renderUpgrade()
+
+    expect(await screen.findByText(/20-credit daily usage cap/i)).toBeInTheDocument()
+    expect(screen.getByText(/60-credit daily usage cap/i)).toBeInTheDocument()
+  })
+
+  it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading', async () => {
+    const user = userEvent.setup()
+    api.get
+      .mockResolvedValueOnce({ data: { is_premium: true, current_credits: 240, weekly_limit: 300 } })
+      .mockResolvedValue({ data: { is_premium: false, current_credits: 60, weekly_limit: 60 } })
+    api.post.mockResolvedValueOnce({
+      data: { is_premium: false, current_credits: 60, weekly_limit: 60 },
+    })
+    renderUpgrade()
+
+    const switchBtn = await screen.findByRole('button', { name: /switch to free tier/i })
+    await user.click(switchBtn)
+
+    // Clicking Switch to Free Tier must NOT downgrade immediately.
+    expect(api.post).not.toHaveBeenCalled()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Switch to Free Tier?')
+    expect(dialog).toHaveTextContent(/weekly allowance to 60 credits and your daily cap to 20 credits/i)
+    expect(dialog).toHaveTextContent(/180 credits above 60 will be removed immediately/i)
+
+    // Cancelling leaves the plan unchanged and never posts.
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+
+    // Re-opening and confirming calls POST /api/credits/downgrade.
+    await user.click(switchBtn)
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: /confirm downgrade/i }))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/credits/downgrade'))
+    expect(await screen.findByText(/switched back to the free tier \(demo\)/i)).toBeInTheDocument()
+  })
 })

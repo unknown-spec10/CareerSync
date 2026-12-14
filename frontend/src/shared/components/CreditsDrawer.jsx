@@ -69,6 +69,16 @@ export default function CreditsDrawer({
   const fillPercent = weeklyLimit > 0 ? Math.min(100, Math.max(0, (balance / weeklyLimit) * 100)) : 0
   const barTone = fillPercent >= 50 ? 'bg-success' : fillPercent >= 25 ? 'bg-warning' : 'bg-error'
 
+  const dailyUsed = credits?.usage_today?.credits
+  const dailyLimit = credits?.limits?.max_daily_credits
+  const hasDailyLimit = typeof dailyLimit === 'number' && dailyLimit > 0
+  const dailyUsedSafe = typeof dailyUsed === 'number' ? dailyUsed : 0
+  const dailyPercent = hasDailyLimit
+    ? Math.min(100, Math.max(0, (dailyUsedSafe / dailyLimit) * 100))
+    : 0
+  const dailyBarTone =
+    dailyPercent >= 100 ? 'bg-error' : dailyPercent >= 75 ? 'bg-warning' : 'bg-primary'
+
   // Only quote prices the backend actually returns; never invent a cost.
   const costs = [
     typeof credits?.costs?.full_interview === 'number'
@@ -146,6 +156,22 @@ export default function CreditsDrawer({
             <p className="mt-2 text-caption text-ink-subtle">
               Above the weekly allowance — this includes credits carried over from earlier weeks.
             </p>
+          )}
+          {hasDailyLimit && (
+            <div className="mt-4 rounded-card border border-hairline bg-surface-sunken px-3.5 py-3">
+              <div className="flex items-center justify-between gap-2 text-caption">
+                <span className="font-semibold text-ink">Daily usage</span>
+                <span className="tabular-nums text-ink-muted">
+                  {dailyUsedSafe} / {dailyLimit} credits today
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-surface-raised">
+                <div
+                  className={`h-full rounded-pill ${dailyBarTone}`}
+                  style={{ width: `${dailyPercent}%` }}
+                />
+              </div>
+            </div>
           )}
         </div>
 

@@ -50,11 +50,16 @@ export default function JobsPage() {
   // error into inline dialog state while the dialog is open; every other toast
   // still goes through the shared queue untouched.
   const [bypassError, setBypassError] = useState('')
+  const [bypassIsCreditError, setBypassIsCreditError] = useState(false)
   const bypassOpenRef = useRef(false)
   const recommendationsToast = {
     ...toast,
-    error: (message, duration) => {
-      if (bypassOpenRef.current) setBypassError(String(message ?? ''))
+    error: (message, duration, meta) => {
+      if (bypassOpenRef.current) {
+        setBypassError(String(message ?? ''))
+        setBypassIsCreditError(Boolean(meta?.status === 402))
+        return undefined
+      }
       return toast.error(message, duration)
     },
   }
@@ -153,6 +158,7 @@ export default function JobsPage() {
   // place and never closes the dialog, so the user can read it and decide.
   const runRecommendations = (bypass) => {
     setBypassError('')
+    setBypassIsCreditError(false)
     return handleRecomputeRecommendations(bypass)
   }
 
@@ -838,6 +844,7 @@ export default function JobsPage() {
         open={showBypassModal}
         onClose={() => {
           setBypassError('')
+          setBypassIsCreditError(false)
           setShowBypassModal(false)
         }}
         cooldownExpiresAt={cooldownExpiresAt}
@@ -847,6 +854,7 @@ export default function JobsPage() {
         recalcLoading={recalcLoading}
         onConfirmBypass={() => runRecommendations(true)}
         error={bypassError}
+        isCreditError={bypassIsCreditError}
       />
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />

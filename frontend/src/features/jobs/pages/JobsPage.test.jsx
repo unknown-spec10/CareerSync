@@ -619,10 +619,53 @@ describe('JobsPage — job listing & application contract', () => {
     // unseen behind the top layer. A failed paid run never closes the dialog.
     const alert = await within(dialog).findByRole('alert')
     expect(alert).toHaveTextContent('No credits left for a bypass')
+    expect(screen.getAllByText(/No credits left for a bypass/)).toHaveLength(1)
+    const link = within(alert).getByRole('link', { name: 'See plans' })
+    expect(link).toHaveAttribute('href', '/dashboard/upgrade')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(api.post).toHaveBeenCalledWith(
       '/api/applicant/7/generate-recommendations?bypass_cooldown=true'
     )
+    await userEvent.click(link)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows a See plans link inside the insufficient-credits notice in BypassModal and closes on click', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: [recommendation],
+            more_matches: [],
+            cooldown_active: true,
+            cooldown_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            bypass_cost: 5,
+          },
+        })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 2 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /refresh now/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Insufficient Credits')).toBeInTheDocument()
+    const link = within(dialog).getByRole('link', { name: 'See plans' })
+    expect(link).toHaveAttribute('href', '/dashboard/upgrade')
+
+    await userEvent.click(link)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('shows an honest error banner when recommendation fetching fails', async () => {

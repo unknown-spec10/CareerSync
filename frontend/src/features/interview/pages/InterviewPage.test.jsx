@@ -179,4 +179,40 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reload the page/i)).not.toBeInTheDocument()
   })
+
+  it('renders an inline See plans link on HTTP 402 without a duplicate notice', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: { status: 402, data: { detail: 'Daily usage limit reached (20/20 credits used today).' } },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Daily usage limit reached (20/20 credits used today).')
+    expect(screen.getAllByText('Daily usage limit reached (20/20 credits used today).')).toHaveLength(1)
+    const link = within(alert).getByRole('link', { name: 'See plans' })
+    expect(link).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('omits the See plans link on non-402 join errors', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: { status: 500, data: { detail: 'Interview engine temporarily unavailable' } },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Interview engine temporarily unavailable')
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+  })
 })

@@ -143,6 +143,7 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   const [mode, setMode] = useState('coding')
   const [selectedSlug, setSelectedSlug] = useState('')
   const [error, setError] = useState('')
+  const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
   const [micTest, setMicTest] = useState('idle')
   const [level, setLevel] = useState(0)
@@ -250,6 +251,7 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   const onJoinClick = async () => {
     setError('')
+    setIsCreditError(false)
     if (iv.needsProfile) {
       setError('Add your resume to set up your profile first.')
       return
@@ -271,6 +273,8 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
       })
       onJoin?.(created.session_id)
     } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? null
+      setIsCreditError(status === 402)
       setError(getApiError(err, 'Could not start the interview. Please try again.'))
     }
   }
@@ -534,7 +538,13 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
             </p>
           )}
 
-          {error && <ErrorNotice className="mb-4" message={error} />}
+          {error && (
+            <ErrorNotice
+              className="mb-4"
+              message={error}
+              action={isCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
+            />
+          )}
 
           <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
             <button
