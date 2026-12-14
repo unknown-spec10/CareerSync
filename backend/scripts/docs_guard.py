@@ -46,7 +46,6 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "web
 # the thing is gone, so legitimate "there is no Alembic here" notes stay allowed.
 RETIRED = {
     "resume_pipeline": "the package was flattened to backend/app/",
-    ".github/workflows": "GitHub Actions was removed",
     "app/constants.py": "settings live in backend/app/config.py",
     "skill_normalizer": "module deleted",
     "skill_mapper_simple": "module deleted",
@@ -279,6 +278,8 @@ def _candidate_paths(token: str, repo_root: Optional[Path] = None) -> Optional[L
                 if cand not in out:
                     out.append(cand)
         return out
+    if token == ".env":
+        return [root / ".env", root / ".env.example"]
     if token.startswith(".env"):
         return [root / token]
     if suffix in ROOT_EXTS:

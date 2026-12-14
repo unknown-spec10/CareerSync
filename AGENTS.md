@@ -24,7 +24,10 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-There is **no CI**. The pytest and Vitest commands below are the release check; run them.
+CI runs in `.github/workflows/container-and-python-ci.yml` on every pull request and push to
+`master`: a Python `3.11` and `3.12` backend pytest matrix plus Docker image build and `/health`
+checks for `backend/Dockerfile` and `frontend/Dockerfile`. Run the matching local commands below
+(including frontend Vitest and lint) before shipping.
 
 ## Commands
 
@@ -32,7 +35,7 @@ Backend, from `backend/`:
 
 ```powershell
 python -m venv .venv; .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements.lock
 python -m app.db.alembic_bootstrap       # once per database; the container entrypoint does it
 uvicorn app.main:app --reload --port 8000
 
@@ -41,19 +44,48 @@ python -m scripts.set_demo_password data/demo.db "your-password"   # positional 
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 
+Lockfiles (regenerate for Linux Python 3.11 whenever `backend/requirements.txt` or
+`backend/requirements-dev.txt` changes):
+
+```bash
+docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pipefail -c "
+  pip install --no-cache-dir -q pip-tools &&
+  pip-compile --no-emit-index-url --strip-extras --output-file=requirements.lock requirements.txt &&
+  pip-compile --no-emit-index-url --strip-extras -c requirements.lock --output-file=requirements-dev.lock requirements-dev.txt
+"
+```
+
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run build`, `npm run lint`, `npm test`.
 
-Tests — the release gate. Install `backend/requirements-dev.txt` first; the pins there
-(`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
+Tests — the release gate. Install `backend/requirements-dev.lock` first (matches CI on Python
+3.11 and 3.12; Windows contributors can install `backend/requirements-dev.txt` for the platform
+`onnxruntime` marker):
 
 ```powershell
 cd backend
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.lock
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 
 cd frontend; npm test
+```
+
+Verify Python 3.11 parity and both container images locally (matching CI):
+
+```bash
+# Python 3.11 backend test run in Linux container
+docker run --rm -v "$(pwd):/repo" -w /repo/backend \
+  -e CI_SKIP_DB_VALIDATION=true \
+  -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
+  python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -r requirements-dev.lock &&
+    pytest tests/ -q --ignore=tests/test_api.py
+  "
+
+# Container builds (same targets as .github/workflows/container-and-python-ci.yml)
+docker build -t careersync-backend backend/
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
 ```
 
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
