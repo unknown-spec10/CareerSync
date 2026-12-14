@@ -78,7 +78,7 @@ export default function CopilotPanel({ iv }) {
             }}
             disabled={iv.copilotBusy}
             placeholder="Ask AI Assistant about syntax or edge cases..."
-            className="flex-1 rounded bg-canvas border border-interactive-purple/30 px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-interactive-purple focus:ring-1 focus:ring-interactive-purple focus:outline-none disabled:opacity-60"
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60"
           />
           <button
             type="submit"

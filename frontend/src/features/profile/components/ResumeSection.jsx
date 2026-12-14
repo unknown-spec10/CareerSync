@@ -171,7 +171,7 @@ export default function ResumeSection({
             tabIndex={0}
             aria-label="Upload Resume"
             onKeyDown={activateFileInput}
-            className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
+            className="app-btn-primary inline-flex items-center gap-2 cursor-pointer"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
             Upload Resume

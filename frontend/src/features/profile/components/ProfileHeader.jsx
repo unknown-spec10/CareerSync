@@ -131,13 +131,13 @@ export default function ProfileHeader({
               )}
             </div>
 
-            <div className="absolute inset-0 bg-black/60 rounded-pill opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2">
+            <div className="absolute inset-0 bg-black/60 rounded-pill opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2">
               <label
                 role="button"
                 tabIndex={0}
                 aria-label="Upload Photo"
                 onKeyDown={activateFileInput(avatarInputRef)}
-                className="cursor-pointer p-1.5 bg-primary-600 text-white rounded-pill hover:bg-primary-700 transition focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className="cursor-pointer p-1.5 bg-primary-600 text-white rounded-pill hover:bg-primary-700 transition"
                 title="Upload Photo"
               >
                 <Camera className="w-4 h-4" aria-hidden="true" />
@@ -185,7 +185,7 @@ export default function ProfileHeader({
             tabIndex={0}
             aria-label="Upload Resume"
             onKeyDown={activateFileInput(resumeInputRef)}
-            className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
+            className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap"
           >
             {uploadingResume || parsingResume ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
             <span>Upload Resume</span>

@@ -138,7 +138,7 @@ export default function InterviewerPanel({ iv }) {
               iv.activity();
             }}
             placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
-            className="flex-1 rounded bg-canvas border border-hairline px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
           />
           <button
             type="submit"
