@@ -27,13 +27,13 @@ router = APIRouter()
 
 
 @router.post("/api/auth/verify-email")
-async def verify_email_disabled(token: str = Body(..., embed=True)):
+def verify_email_disabled(token: str = Body(..., embed=True)):
     """Link-based verification disabled in this deployment."""
     raise HTTPException(status_code=410, detail="Link-based verification is disabled; use /api/auth/verify-code")
 
 
 @router.post("/api/auth/verify-code")
-async def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depends(get_db)):
+def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depends(get_db)):
     """Verify user email using a short code sent via email.
 
     Brute-force protection: max 5 failed attempts per email per 15-minute
@@ -101,7 +101,7 @@ async def verify_code(request: Request, payload: VerifyCodeRequest, db: Session 
 
 
 @router.post("/api/auth/resend-verification")
-async def resend_verification_email(request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)):
+def resend_verification_email(request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)):
     """Resend verification email.
 
     Rate-limited (per IP and per email) to prevent SMTP abuse. Responses are

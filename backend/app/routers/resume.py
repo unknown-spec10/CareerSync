@@ -221,25 +221,28 @@ async def parse_applicant(
     # endpoint's historical detail, which clients and the operations runbook quote.
     # The lookup is by the external applicant id only — `resolve_applicant` would
     # also accept the numeric db_id, which this route has always rejected.
-    owner = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
-    if owner is None:
-        # A row that does not exist is a 404, not an ownership denial. The
-        # authorizer sees ``None`` as "no owner" and answers 403, which told a
-        # caller probing ids that something was there to be denied.
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found"
-        )
-    try:
-        authorize_applicant_access(db, current_user, owner, employer_scoped=False)
-    except HTTPException:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Access denied. You can only parse your own resume."
-                if current_user.role == "student"
-                else "Access denied. Only the owning student or an admin can trigger parsing."
-            ),
-        )
+    def _load_and_authorize():
+        owner = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
+        if owner is None:
+            # A row that does not exist is a 404, not an ownership denial. The
+            # authorizer sees ``None`` as "no owner" and answers 403, which told a
+            # caller probing ids that something was there to be denied.
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Applicant not found"
+            )
+        try:
+            authorize_applicant_access(db, current_user, owner, employer_scoped=False)
+        except HTTPException:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Access denied. You can only parse your own resume."
+                    if current_user.role == "student"
+                    else "Access denied. Only the owning student or an admin can trigger parsing."
+                ),
+            )
+
+    await asyncio.to_thread(_load_and_authorize)
 
     # The parse is the expensive operation this route starts (page rendering at 300 DPI,
     # OCR, skill matching); without a throttle one authenticated student can loop it.
@@ -248,7 +251,9 @@ async def parse_applicant(
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
 
     try:
-        applicant_dir_str = resolve_applicant_dir(applicant_id, DATA_ROOT)
+        applicant_dir_str = await asyncio.to_thread(
+            resolve_applicant_dir, applicant_id, DATA_ROOT
+        )
     except ApplicantStorageMissing as exc:
         # Domain error from the storage read: the applicant row was resolved and
         # authorised above, so a missing directory keeps this route's historical
@@ -261,7 +266,7 @@ async def parse_applicant(
     # is too large to parse safely. The upload gate rejects new ones; this is
     # the guard for a file that predates it (or was written by another caller).
     # Without it an explicit re-parse could still wedge this single instance.
-    oversized_chars = text_resume_over_limit(applicant_dir_str)
+    oversized_chars = await asyncio.to_thread(text_resume_over_limit, applicant_dir_str)
     if oversized_chars is not None:
         raise HTTPException(
             status_code=413,
@@ -320,13 +325,16 @@ async def parse_applicant(
 
     # The task committed through its own session; drop this session's identity map so
     # the response is built from what was actually written.
-    db.expire_all()
-    llm_record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == db_applicant_id)
-        .first()
-    )
-    result = dict(llm_record.raw_llm_output or {}) if llm_record is not None else {}
+    def _load_parsed_result() -> dict:
+        db.expire_all()
+        llm_record = (
+            db.query(LLMParsedRecord)
+            .filter(LLMParsedRecord.applicant_id == db_applicant_id)
+            .first()
+        )
+        return dict(llm_record.raw_llm_output or {}) if llm_record is not None else {}
+
+    result = await asyncio.to_thread(_load_parsed_result)
     result['db_applicant_id'] = db_applicant_id
     # The parse status, repeated at the top level so one field tells the client what
     # happened; `parse_status` inside the body is the parser's own key and stays as is.
@@ -347,7 +355,7 @@ async def parse_applicant(
 
 
 @router.get("/api/applicant/{applicant_id}")
-async def get_applicant_details(
+def get_applicant_details(
     applicant_id: str,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user)

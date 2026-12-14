@@ -19,7 +19,6 @@ and no client or app startup event is involved.
 """
 from __future__ import annotations
 
-import asyncio
 import datetime
 import sys
 from pathlib import Path
@@ -200,7 +199,7 @@ def _admin(db, applicant) -> User:
 
 
 def _adjust(applicant, admin, db, amount: int):
-    return asyncio.run(admin_module.admin_adjust_credits(
+    return admin_module.admin_adjust_credits(
         AdminCreditAdjustment(
             applicant_id=applicant.id,
             amount=amount,
@@ -208,7 +207,7 @@ def _adjust(applicant, admin, db, amount: int):
         ),
         current_user=admin,
         db=db,
-    ))
+    )
 
 
 def test_an_admin_adjustment_and_its_audit_row_commit_together(db):

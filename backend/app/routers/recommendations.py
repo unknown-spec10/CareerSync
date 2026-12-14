@@ -94,7 +94,7 @@ def cooldown_state(
 
 
 @router.get("/api/recommendations/{applicant_id}")
-async def get_applicant_recommendations(
+def get_applicant_recommendations(
     applicant_id: str,
     purpose: str = "jobs",
     more_offset: int = 0,

@@ -29,7 +29,7 @@ router = APIRouter()
 
 
 @router.patch("/api/auth/change-password")
-async def change_password(
+def change_password(
     request: Request,
     current_password: str = Body(...),
     new_password: str = Body(...),
@@ -84,7 +84,7 @@ async def change_password(
 
 
 @router.post("/api/auth/forgot-password")
-async def forgot_password(
+def forgot_password(
     request: Request,
     email: str = Body(..., embed=True),
     db: Session = Depends(get_db)
@@ -168,7 +168,7 @@ async def forgot_password(
 
 
 @router.post("/api/auth/reset-password")
-async def reset_password(
+def reset_password(
     request: Request,
     code: str = Body(...),
     new_password: str = Body(...),

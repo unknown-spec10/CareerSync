@@ -34,7 +34,7 @@ router = APIRouter()
 
 
 @router.get("/api/student/profile")
-async def get_student_profile(
+def get_student_profile(
     current_user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -148,7 +148,7 @@ async def get_student_profile(
 
 
 @router.get("/api/student/resume/scorecard")
-async def get_student_resume_scorecard(
+def get_student_resume_scorecard(
     job_id: Optional[int] = None,
     current_user = Depends(require_role("student")),
     db: Session = Depends(get_db)
@@ -191,7 +191,7 @@ async def get_student_resume_scorecard(
 
 
 @router.post("/api/student/resume/preview-token")
-async def mint_resume_preview_token(
+def mint_resume_preview_token(
     current_user = Depends(get_current_user),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
@@ -210,7 +210,7 @@ async def mint_resume_preview_token(
 
 
 @router.get("/api/student/resume/preview")
-async def preview_resume(
+def preview_resume(
     request: Request,
     token: Optional[str] = Query(None),
     download: bool = Query(False),
@@ -333,7 +333,7 @@ async def preview_resume(
 # ============================================================
 
 @router.get("/api/student/applicant")
-async def get_current_student_applicant(current_user = Depends(require_role("student")), db: Session = Depends(get_db)):
+def get_current_student_applicant(current_user = Depends(require_role("student")), db: Session = Depends(get_db)):
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
     # recommendations use the most recent parsed resume/profile data.
@@ -352,7 +352,7 @@ async def get_current_student_applicant(current_user = Depends(require_role("stu
 
 
 @router.get("/api/student/applications/jobs")
-async def get_student_job_applications(
+def get_student_job_applications(
     current_user = Depends(require_role("student")),
     db: Session = Depends(get_db)
 ):
@@ -384,7 +384,7 @@ async def get_student_job_applications(
 
 
 @router.patch("/api/student/applications/{application_id}/status")
-async def update_student_job_application_status(
+def update_student_job_application_status(
     application_id: int,
     status: str = Body(...),
     db: Session = Depends(get_db),

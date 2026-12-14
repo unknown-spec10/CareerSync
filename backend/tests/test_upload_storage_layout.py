@@ -187,10 +187,8 @@ def test_profile_serves_the_column_the_pipeline_writes(env):
     ))
     db.commit()
 
-    body = asyncio.run(
-        resume_router.get_applicant_details(
-            APPLICANT_KEY, db=db, current_user=env["user"]
-        )
+    body = resume_router.get_applicant_details(
+        APPLICANT_KEY, db=db, current_user=env["user"]
     )
 
     assert body["per_section_confidence"] == SECTION_SCORES

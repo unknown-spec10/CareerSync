@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, sta
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from typing import Dict, Optional, Tuple
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -188,7 +189,7 @@ def _login_error_url(code: str, message: str) -> str:
 
 
 @router.get("/api/auth/google/login")
-async def google_login(
+def google_login(
     role: str = Query("student", pattern="^(student|employer)$"),
 ):
     """
@@ -425,7 +426,8 @@ async def google_callback(
             # Identity resolution lives in one helper so every provider
             # (google today, github/apple later) follows the same rules.
             try:
-                user = _resolve_oauth_user(
+                user = await asyncio.to_thread(
+                    _resolve_oauth_user,
                     db,
                     email=email,
                     subject=user_info.get("sub"),
@@ -462,7 +464,7 @@ async def google_callback(
 
 
 @router.post("/api/auth/google/exchange")
-async def google_exchange(
+def google_exchange(
     request: Request,
     code: str = Body(..., embed=True),
     db: Session = Depends(get_db),

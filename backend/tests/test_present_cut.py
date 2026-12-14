@@ -4,7 +4,6 @@ Ranking is untouched — these tests pin the present-layer contract: split sizes
 per purpose, `more_matches` pagination, one copy of the list in the payload, and
 the persisted-row cap that bounds it.
 """
-import asyncio
 import datetime
 import json
 import os
@@ -301,10 +300,8 @@ def _seed_route_db(rows: int):
 
 
 def _get_route(db, applicant, user, **kwargs) -> dict:
-    return asyncio.run(
-        reco_router.get_applicant_recommendations(
-            str(applicant.id), db=db, current_user=user, **kwargs
-        )
+    return reco_router.get_applicant_recommendations(
+        str(applicant.id), db=db, current_user=user, **kwargs
     )
 
 
