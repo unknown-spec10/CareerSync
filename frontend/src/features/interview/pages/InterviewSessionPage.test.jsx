@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
@@ -162,5 +163,48 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
     expect(screen.getByText(/ML \/ AI Engineer/)).toBeInTheDocument()
+  })
+
+  it('keeps end dialog open with inline error and retry button when endInterview fails', async () => {
+    const user = userEvent.setup()
+    // jsdom lacks native HTMLDialogElement.showModal/close; stub them so dialog visibility reflects open state.
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+
+    const endInterview = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { data: { detail: 'Network unreachable' } } })
+      .mockResolvedValueOnce('sess-9')
+    useLiveInterview.mockReturnValue(liveState({ endInterview }))
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'End Interview' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAttribute('open')
+
+    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+
+    // Failure keeps the student in Interview with an inline error and retry button.
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Network unreachable')
+    expect(dialog).toHaveAttribute('open')
+    expect(screen.queryByText('RESULTS_MARKER')).not.toBeInTheDocument()
+
+    // Retrying succeeds and navigates to results.
+    await user.click(within(dialog).getByRole('button', { name: /Retry End & Evaluate/i }))
+    expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
+    expect(endInterview).toHaveBeenCalledTimes(2)
   })
 })

@@ -227,4 +227,29 @@ describe('useLiveInterview lobby state and turn pacing', () => {
     ).toBe(false)
     expect(result.current.draft).toBe('and then once deletes its own key')
   })
+
+  it('endInterview propagates /end failures and resets ended guard so retry succeeds', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    const networkErr = new Error('Network Error')
+    api.post.mockRejectedValueOnce(networkErr)
+
+    await act(async () => {
+      await expect(result.current.endInterview()).rejects.toThrow('Network Error')
+    })
+    expect(result.current.ended).toBe(false)
+
+    api.post.mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'evaluating' } })
+    let sid
+    await act(async () => {
+      sid = await result.current.endInterview()
+    })
+    expect(sid).toBe('sess-9')
+    expect(result.current.ended).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
 })

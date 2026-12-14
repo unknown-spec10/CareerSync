@@ -835,6 +835,14 @@ def get_debrief(
             **_debrief_review_data(db, session),
             **(row.payload or {}),
         }
+    if session.status in ("created", "active"):
+        return {
+            "session_id": session.id,
+            "status": "NOT_ENDED",
+            "session_status": session.status,
+            **_session_context(session),
+        }
+        }
     if session.status != "evaluating":
         return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
 

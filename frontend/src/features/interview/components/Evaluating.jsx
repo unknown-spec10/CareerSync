@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { Link, useInRouterContext } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'lucide-react'
 import api from '../../../shared/api/api'
 
 const LIVE_BASE = '/api/live-interview'
@@ -7,22 +8,76 @@ const LIVE_BASE = '/api/live-interview'
 // (120s each server-side); the axios default (60s) would abort the first
 // grading poll mid-flight. 130s covers one grading attempt comfortably.
 const DEBRIEF_POLL_TIMEOUT_MS = 130_000
+const MAX_POLL_DURATION_MS = 180_000
+
+function SafeLink({ to, className, children }) {
+  const inRouter = useInRouterContext()
+  if (inRouter) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    )
+  }
+  return (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  )
+}
+
+function BackToLobbyLink({ variant = 'secondary' }) {
+  const cls = variant === 'primary' ? 'app-btn-primary app-btn-sm' : 'app-btn-secondary app-btn-sm'
+  return (
+    <SafeLink to="/dashboard/interview" className={cls}>
+      <ArrowLeft size={16} aria-hidden="true" />
+      <span>Back to Interview Prep</span>
+    </SafeLink>
+  )
+}
 
 /**
  * Sequential debrief polling: the next 1.5s tick is scheduled only after
  * the prior response settles (never a blind setInterval), so a slow inline
- * grade cannot stack overlapping polls. PENDING -> keep polling;
- * READY -> done; ERROR -> retry state.
+ * grade cannot stack overlapping polls. PENDING -> keep polling (bounded to
+ * 180s); READY -> done; NOT_ENDED / ABANDONED / ERROR -> explicit recovery.
  */
 export default function Evaluating({ sid, onReady }) {
-  const [failed, setFailed] = useState(false)
+  const [phase, setPhase] = useState('pending')
+  const [sessionStatus, setSessionStatus] = useState(null)
   const [message, setMessage] = useState('')
   const [retrying, setRetrying] = useState(false)
+  const [pollEpoch, setPollEpoch] = useState(0)
   const timerRef = useRef(null)
 
   useEffect(() => {
-    if (retrying) return
+    setPhase('pending')
+    setSessionStatus(null)
+    setMessage('')
+  }, [sid])
+
+  useEffect(() => {
+    if (retrying || phase !== 'pending') return
     let alive = true
+    const startedAt = Date.now()
+
+    const scheduleNext = (delayMs) => {
+      const elapsed = Date.now() - startedAt
+      if (elapsed >= MAX_POLL_DURATION_MS) {
+        setPhase('timeout')
+        return
+      }
+      const nextDelay = Math.min(delayMs, MAX_POLL_DURATION_MS - elapsed)
+      timerRef.current = setTimeout(() => {
+        if (!alive) return
+        if (Date.now() - startedAt >= MAX_POLL_DURATION_MS) {
+          setPhase('timeout')
+          return
+        }
+        void poll()
+      }, nextDelay)
+    }
+
     const poll = async () => {
       try {
         const { data } = await api.get(`${LIVE_BASE}/${sid}/debrief`, {
@@ -37,19 +92,23 @@ export default function Evaluating({ sid, onReady }) {
           onReady(data)
           return
         }
-        if (data.status === 'ERROR') {
-          setFailed(true)
-          setMessage(data.message ?? 'Evaluation failed.')
+        if (data.status === 'NOT_ENDED') {
+          setSessionStatus(data.session_status ?? null)
+          setPhase('not_ended')
           return
         }
         if (data.status === 'ABANDONED') {
-          setFailed(true)
-          setMessage('This session was abandoned before evaluation.')
+          setPhase('abandoned')
           return
         }
-        timerRef.current = setTimeout(poll, 1500)
+        if (data.status === 'ERROR') {
+          setMessage(data.message ?? 'Evaluation failed.')
+          setPhase('error')
+          return
+        }
+        scheduleNext(1500)
       } catch {
-        if (alive) timerRef.current = setTimeout(poll, 2500)
+        if (alive) scheduleNext(2500)
       }
     }
     void poll()
@@ -57,22 +116,97 @@ export default function Evaluating({ sid, onReady }) {
       alive = false
       clearTimeout(timerRef.current)
     }
-  }, [sid, onReady, retrying])
+  }, [sid, onReady, retrying, phase, pollEpoch])
 
   const onRetry = async () => {
     setRetrying(true)
-    setFailed(false)
     try {
       await api.post(`${LIVE_BASE}/${sid}/retry-eval`)
+      setMessage('')
+      setPhase('pending')
+      setPollEpoch((n) => n + 1)
     } catch {
       setMessage('Could not re-trigger evaluation. Please try again.')
-      setFailed(true)
+      setPhase('error')
     } finally {
       setRetrying(false)
     }
   }
 
-  if (failed) {
+  const onCheckAgain = () => {
+    setPhase('pending')
+    setPollEpoch((n) => n + 1)
+  }
+
+  if (phase === 'not_ended') {
+    const isCreated = sessionStatus === 'created'
+    return (
+      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
+        <div className="flex flex-col items-center gap-lg text-center max-w-md">
+          <Clock size={32} className="text-primary-600 dark:text-primary-400" aria-hidden="true" />
+          <p className="font-display text-title text-ink">
+            {isCreated ? 'Interview not started yet' : 'Interview still in progress'}
+          </p>
+          <p className="font-body text-body text-ink-muted text-pretty">
+            This session has not been ended yet, so evaluation has not started. Resume the
+            interview to finish and receive your debrief.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-sm">
+            <SafeLink to={`/dashboard/interview/${sid}`} className="app-btn-primary app-btn-sm">
+              <span>Resume interview</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </SafeLink>
+            <BackToLobbyLink />
+          </div>
+        </div>
+      </main>
+    )
+  }
+
+  if (phase === 'abandoned') {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
+        <div className="flex flex-col items-center gap-lg text-center max-w-md">
+          <Ban size={32} className="text-ink-muted" aria-hidden="true" />
+          <p className="font-display text-title text-ink">Interview abandoned</p>
+          <p className="font-body text-body text-ink-muted text-pretty">
+            This session was abandoned before evaluation, so no debrief was generated.
+          </p>
+          <BackToLobbyLink variant="primary" />
+        </div>
+      </main>
+    )
+  }
+
+  if (phase === 'timeout') {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
+        <div className="flex flex-col items-center gap-lg text-center max-w-md">
+          <Clock size={32} className="text-warning" aria-hidden="true" />
+          <p className="font-display text-title text-ink">
+            Evaluation is taking longer than expected
+          </p>
+          <p className="font-body text-body text-ink-muted text-pretty">
+            We paused automatic checking after 3 minutes. Your transcript and code are safe — check
+            again now or come back from Interview Prep in a moment.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-sm">
+            <button
+              type="button"
+              onClick={onCheckAgain}
+              className="app-btn-primary app-btn-sm"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Check again</span>
+            </button>
+            <BackToLobbyLink />
+          </div>
+        </div>
+      </main>
+    )
+  }
+
+  if (phase === 'error') {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
@@ -81,14 +215,18 @@ export default function Evaluating({ sid, onReady }) {
           <p className="font-body text-body text-ink-muted text-pretty">
             {message} You can retry — your transcript and code are preserved.
           </p>
-          <button
-            type="button"
-            onClick={() => void onRetry()}
-            className="app-btn-primary app-btn-sm"
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            <span>Retry Evaluation</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-sm">
+            <button
+              type="button"
+              onClick={() => void onRetry()}
+              disabled={retrying}
+              className="app-btn-primary app-btn-sm"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              <span>Retry Evaluation</span>
+            </button>
+            <BackToLobbyLink />
+          </div>
         </div>
       </main>
     )
@@ -101,6 +239,7 @@ export default function Evaluating({ sid, onReady }) {
         <p className="font-body text-body text-ink-muted text-pretty">
           Evaluating session, code diffs, and AI collaboration...
         </p>
+        <BackToLobbyLink />
       </div>
     </main>
   )
