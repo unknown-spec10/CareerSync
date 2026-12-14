@@ -10,10 +10,10 @@ MODEL_EXPLAIN_PRIMARY_PROVIDER / MODEL_EXPLAIN_PRIMARY_NAME.
 The offline path fires IMMEDIATELY after the single LLM failure.
 The provider is attempted at most once.
 """
-import json
 import logging
 from typing import Optional, Tuple
 
+from ..core import llm_json
 from ..core.llm_router import AdapterClientError, llm_router
 from ..resume import profile_view
 
@@ -223,18 +223,6 @@ Respond ONLY with a valid JSON object:
 }}
 """
 
-    def _parse_employer_json(text: str) -> Optional[dict]:
-        try:
-            import re
-            # Strip markdown fences
-            clean = re.sub(r"```(?:json)?\s*|\s*```", "", text).strip()
-            parsed = json.loads(clean)
-            if "reasons" in parsed and "gaps" in parsed:
-                return parsed
-        except Exception:
-            pass
-        return None
-
     # Explanation provider (single configured primary) — tried exactly once.
     for adapter, _model in llm_router.ordered_adapters("explanation"):
         if adapter.name == "opencode":
@@ -242,8 +230,11 @@ Respond ONLY with a valid JSON object:
         else:
             continue
         if llm_result:
-            parsed = _parse_employer_json(llm_result)
-            if parsed:
+            try:
+                parsed = llm_json.parse_json_object(llm_result)
+            except ValueError:
+                parsed = None
+            if parsed and "reasons" in parsed and "gaps" in parsed:
                 parsed["source"] = "opencode"
                 logger.info(f"Employer analysis generated via {adapter.name} (direct, 1 attempt)")
                 return parsed

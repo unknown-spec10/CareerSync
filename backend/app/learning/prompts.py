@@ -24,6 +24,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
+from ..core import llm_json
 from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
 
@@ -51,22 +52,12 @@ _HABIT_RUBRIC_KEYS = frozenset({"communication", "ai_collaboration"})
 def parse_json_payload(content: str) -> Any:
     """Repair a chat-provider reply into Python data.
 
-    Providers wrap JSON in markdown fences despite the prompt and sometimes add
-    prose around it. Use the router's shared fence cleaner, then take the span from
-    the first ``{``/``[`` to the last ``}``/``]`` so a preamble or a trailing
-    "Hope this helps" does not break parsing. Malformed or truncated output raises
-    (``json.JSONDecodeError``/``ValueError``); the assembly caller aborts on it.
+    Delegates to :func:`app.core.llm_json.parse_json_payload` so markdown
+    fences and surrounding prose are stripped consistently. Malformed or
+    truncated output raises ``json.JSONDecodeError``/``ValueError``; the
+    assembly caller aborts on it.
     """
-    raw = llm_router.clean_json_text(content or "").strip()
-    if not raw:
-        raise ValueError("empty provider reply")
-    starts = [pos for pos in (raw.find("{"), raw.find("[")) if pos >= 0]
-    if starts:
-        start = min(starts)
-        end = max(raw.rfind("}"), raw.rfind("]"))
-        if end >= start:
-            raw = raw[start:end + 1]
-    return json.loads(raw)
+    return llm_json.parse_json_payload(content)
 
 
 # ---------------------------------------------------------------------------
