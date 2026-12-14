@@ -15,6 +15,7 @@ from ...auth import get_password_hash, verify_password, get_current_user
 from ..deps import (
     get_user_or_404,
     rate_limit,
+    _client_ip,
     _record_failed_code_attempt,
     _clear_code_attempts,
     _code_attempts_exceeded,
@@ -197,7 +198,7 @@ async def reset_password(
         raise
 
     email = email.strip().lower()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     attempt_key = f"reset:{client_ip}"
     account_key = f"reset:account-email:{email}"
 
