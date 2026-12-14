@@ -148,7 +148,7 @@ function safeHref(href) {
   }
 }
 
-function renderInline(text) {
+function renderInline(text, { allowLinks = true } = {}) {
   const parts = []
   let last = 0
   let key = 0
@@ -160,14 +160,14 @@ function renderInline(text) {
     const [whole, bold, code, label, href] = match
     if (bold !== undefined) {
       parts.push(
-        <strong key={key++} className="font-semibold text-ink">{renderInline(bold)}</strong>
+        <strong key={key++} className="font-semibold text-ink">{renderInline(bold, { allowLinks })}</strong>
       )
     } else if (code !== undefined) {
       parts.push(
         <code key={key++} className="font-mono text-[0.9em] bg-surface-sunken rounded px-1">{code}</code>
       )
     } else {
-      const safe = safeHref(href)
+      const safe = allowLinks ? safeHref(href) : null
       if (safe) {
         parts.push(
           <a
@@ -177,9 +177,11 @@ function renderInline(text) {
             rel="noopener noreferrer"
             className="underline underline-offset-2 hover:text-ink"
           >
-            {renderInline(label)}
+            {renderInline(label, { allowLinks })}
           </a>
         )
+      } else if (!allowLinks && safeHref(href)) {
+        parts.push(renderInline(label, { allowLinks: false }))
       } else {
         // Unsafe or unparsable href: the whole construct stays literal text.
         parts.push(whole)
@@ -192,8 +194,36 @@ function renderInline(text) {
   return parts.length > 0 ? parts : text
 }
 
-export default function JobDescription({ children }) {
+export default function JobDescription({ children, preview = false }) {
   const blocks = parseBlocks(children)
+
+  if (preview) {
+    if (blocks.length === 0) return null
+    const firstIsHeading = blocks[0].type === 'heading'
+    const headingText = firstIsHeading ? blocks[0].text : null
+    const bodyBlocks = firstIsHeading ? blocks.slice(1) : blocks
+    const bodyText = bodyBlocks
+      .map((block) => (block.type === 'list' ? block.items.join(' ') : block.text))
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    return (
+      <>
+        {headingText && (
+          <h4 className="text-xs sm:text-sm font-semibold text-ink mb-1 truncate">
+            {renderInline(headingText, { allowLinks: false })}
+          </h4>
+        )}
+        {bodyText && (
+          <p className={`${headingText ? 'line-clamp-3' : 'line-clamp-4'} leading-relaxed text-inherit`}>
+            {renderInline(bodyText, { allowLinks: false })}
+          </p>
+        )}
+      </>
+    )
+  }
 
   return (
     <>

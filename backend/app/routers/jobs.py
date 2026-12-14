@@ -169,6 +169,7 @@ def get_job_details(job_id: int, db: Session = Depends(get_db)):
         "job": {
             "id": job.id,
             "title": job.title,
+            "company": employer.company_name if employer else "Unknown",
             "description": job.description,
             "location_city": job.location_city,
             "location_state": job.location_state,

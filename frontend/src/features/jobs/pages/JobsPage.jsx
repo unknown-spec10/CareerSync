@@ -14,7 +14,9 @@ import {
   RefreshCcw,
   ArrowRight,
   Zap,
-  Send
+  Send,
+  ExternalLink,
+  Mic
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
@@ -36,13 +38,27 @@ import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
 import EmptyState from '../../../shared/components/EmptyState'
 
+function safeExternalWebsite(url) {
+  const trimmed = String(url || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : null
+  } catch {
+    return null
+  }
+}
+
 export default function JobsPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const currentUser = secureStorage.getItem('user')
   const showApplicantFeatures = currentUser?.role === 'student'
 
-  const [selectedJob, setSelectedJob] = useState(null)
+  const [selectedJobDetails, setSelectedJobDetails] = useState(null)
+  const selectedJob = selectedJobDetails?.job ?? null
+  const selectedEmployer = selectedJobDetails?.employer ?? null
+  const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -253,12 +269,24 @@ export default function JobsPage() {
   const handleOpenDetails = useCallback(async (job) => {
     try {
       const response = await api.get(`/api/job/${job.id}`)
-      setSelectedJob(response.data.job)
+      const detailJob = response.data?.job ?? job
+      const employer = response.data?.employer ?? null
+      setSelectedJobDetails({
+        job: {
+          ...job,
+          ...detailJob,
+          company: detailJob.company || employer?.company_name || job.company || 'Unknown',
+        },
+        employer,
+      })
     } catch (error) {
       console.error('Error fetching job details:', error)
-      setSelectedJob(job)
+      setSelectedJobDetails({
+        job,
+        employer: job.company ? { company_name: job.company } : null,
+      })
     }
-  }, [setSelectedJob])
+  }, [])
 
   const resetFilters = () => {
     setFilters({
@@ -532,7 +560,6 @@ export default function JobsPage() {
               candidateSkills={candidateSkills}
               isApplied={appliedJobIds.has(job.id)}
               isApplying={applyingIds.has(job.id)}
-              showApplicantFeatures={showApplicantFeatures}
               onApply={handleApply}
               onOpenDetails={handleOpenDetails}
             />
@@ -593,16 +620,16 @@ export default function JobsPage() {
       {selectedJob && (
         <Modal
           isOpen
-          onClose={() => setSelectedJob(null)}
+          onClose={() => setSelectedJobDetails(null)}
           size="xl"
           title={selectedJob.title}
           footer={(
-            <div className="flex gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {appliedJobIds.has(selectedJob.id) ? (
                 <button
                   type="button"
                   disabled
-                  className="h-11 flex-1 inline-flex items-center justify-center gap-2 px-4 border border-success/25 bg-success/10 text-success-ink font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
+                  className="h-11 flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-4 border border-success/25 bg-success/10 text-success-ink font-bold rounded-card cursor-not-allowed text-center shadow-soft-xs"
                 >
                   <CheckCircle className="h-5 w-5 shrink-0 text-success-ink" aria-hidden="true" />
                   <span>Applied</span>
@@ -613,7 +640,7 @@ export default function JobsPage() {
                   onClick={() => handleApply(selectedJob.id)}
                   disabled={applyingIds.has(selectedJob.id)}
                   aria-busy={applyingIds.has(selectedJob.id)}
-                  className="app-btn-primary inline-flex flex-1 items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {applyingIds.has(selectedJob.id)
                     ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
@@ -621,25 +648,45 @@ export default function JobsPage() {
                   <span>Apply Now</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setSelectedJob(null)}
-                className="app-btn-secondary"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2.5">
+                <Link
+                  to={`/job/${selectedJob.id}`}
+                  onClick={() => setSelectedJobDetails(null)}
+                  className="app-btn-secondary"
+                >
+                  Full job page
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setSelectedJobDetails(null)}
+                  className="app-btn-secondary"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           )}
         >
           <div className="mb-4 flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-700">
+            <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-700 dark:text-primary-300">
               <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
               Job Details
             </div>
-            <p className="text-caption font-semibold text-ink-muted flex items-center gap-2">
+            <p className="text-caption font-semibold text-ink flex items-center gap-1.5">
               <Building2 className="w-4 h-4 text-primary-500" aria-hidden="true" />
-              {selectedJob.company}
+              <span>{selectedJob.company || selectedEmployer?.company_name || 'Unknown'}</span>
             </p>
+            {selectedEmployerWebsite && (
+              <a
+                href={selectedEmployerWebsite}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-caption font-medium text-primary-600 dark:text-primary-400 hover:underline"
+              >
+                <span>Company Website</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </a>
+            )}
           </div>
 
           <div className="space-y-6">
@@ -768,13 +815,15 @@ export default function JobsPage() {
                 })()}
 
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {selectedJob.location_city && selectedJob.location_state && (
+                  {selectedJob.location_city && (
                     <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <MapPin className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Location</span>
                       </div>
-                      <p className="text-sm font-bold text-ink">{selectedJob.location_city}, {selectedJob.location_state}</p>
+                      <p className="text-sm font-bold text-ink">
+                        {selectedJob.location_city}{selectedJob.location_state ? `, ${selectedJob.location_state}` : ''}
+                      </p>
                     </div>
                   )}
                   {selectedJob.work_type && (
@@ -815,6 +864,29 @@ export default function JobsPage() {
                   )}
                 </div>
 
+                {!recommendationDetailsByJobId[selectedJob.id] &&
+                  Array.isArray(selectedJob.required_skills) &&
+                  selectedJob.required_skills.length > 0 && (
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">Key Skills</h3>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {selectedJob.required_skills.slice(0, 8).map((skill, idx) => {
+                          const skillName = typeof skill === 'string'
+                            ? skill
+                            : (skill?.name || skill?.skill || `Skill ${idx + 1}`)
+                          return (
+                            <span
+                              key={skillName}
+                              className="px-3 py-1 rounded-pill text-xs font-medium border border-hairline bg-surface-sunken text-ink-muted inline-flex items-center"
+                            >
+                              {skillName}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                 {selectedJob.description && (
                   <div className="surface-card p-5">
                     <h3 className="app-section-title mb-3">About This Role</h3>
@@ -825,10 +897,27 @@ export default function JobsPage() {
                 )}
 
                 <div className="surface-card p-5">
-                  <h3 className="app-section-title mb-2">Useful next steps</h3>
-                  <p className="text-sm text-ink-muted leading-relaxed">
-                    Open the job application and review the required skills. To build a gap-focused study plan, complete a mock interview from your dashboard — the skill-gap analysis will generate a personalized learning path for the areas you missed.
-                  </p>
+                  <h3 className="app-section-title mb-3">Next Steps</h3>
+                  <div className={`grid grid-cols-1 ${showApplicantFeatures ? 'sm:grid-cols-2' : ''} gap-3`}>
+                    {showApplicantFeatures && (
+                      <Link
+                        to={`/dashboard/interview?job=${selectedJob.id}`}
+                        onClick={() => setSelectedJobDetails(null)}
+                        className="app-btn-secondary inline-flex items-center justify-center gap-2"
+                      >
+                        <Mic className="w-4 h-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                        <span>Practice interview for this role</span>
+                      </Link>
+                    )}
+                    <Link
+                      to={`/job/${selectedJob.id}`}
+                      onClick={() => setSelectedJobDetails(null)}
+                      className="app-btn-secondary inline-flex items-center justify-center gap-2"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                      <span>View full job page</span>
+                    </Link>
+                  </div>
                 </div>
           </div>
         </Modal>

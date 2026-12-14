@@ -104,7 +104,10 @@ def env():
 def test_detail_serves_an_active_job(env):
     response = env["client"].get(f"/api/job/{env['active'].id}")
     assert response.status_code == 200
-    assert response.json()["job"]["title"] == "Active role"
+    payload = response.json()
+    assert payload["job"]["title"] == "Active role"
+    assert payload["job"]["company"] == "Acme"
+    assert payload["employer"]["company_name"] == "Acme"
 
 
 def test_detail_serves_a_job_with_no_expiry(env):

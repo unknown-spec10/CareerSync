@@ -1,4 +1,5 @@
 import React from 'react'
+import { Link } from 'react-router-dom'
 import {
   Briefcase,
   MapPin,
@@ -29,7 +30,6 @@ const JobCard = React.memo(({
   candidateSkills,
   isApplied,
   isApplying,
-  showApplicantFeatures,
   onApply,
   onOpenDetails
 }) => {
@@ -126,8 +126,8 @@ const JobCard = React.memo(({
       })()}
 
       {job.description && (
-        <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline line-clamp-4 overflow-hidden">
-          <JobDescription>{job.description}</JobDescription>
+        <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline">
+          <JobDescription preview>{job.description}</JobDescription>
         </div>
       )}
 
@@ -147,7 +147,7 @@ const JobCard = React.memo(({
             onClick={handleOpenDetails}
             className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
           >
-            <span>Details</span>
+            <span>Quick View</span>
           </button>
 
           {isApplied ? (
@@ -173,14 +173,12 @@ const JobCard = React.memo(({
           )}
         </div>
 
-        {!showApplicantFeatures && (
-          <button type="button"
-            onClick={handleOpenDetails}
-            className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
-          >
-            View full job details
-          </button>
-        )}
+        <Link
+          to={`/job/${job.id}`}
+          className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
+        >
+          View full job details
+        </Link>
       </div>
     </div>
   )

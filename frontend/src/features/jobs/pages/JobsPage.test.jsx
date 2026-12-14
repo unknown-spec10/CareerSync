@@ -510,7 +510,12 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { current_credits: 50 } })
       }
       if (url === '/api/job/11') {
-        return Promise.resolve({ data: { job: noSkillJob } })
+        return Promise.resolve({
+          data: {
+            job: noSkillJob,
+            employer: { company_name: 'Acme Corp', website: 'https://acme.example.com', location_city: 'Kolkata' },
+          },
+        })
       }
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [rec], more_matches: [], total: 1 } })
@@ -525,7 +530,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /^quick view$/i }))
 
     const rerun = await screen.findByRole('button', { name: /re-run recommendations/i })
     await userEvent.click(rerun)
@@ -553,7 +558,14 @@ describe('JobsPage — job listing & application contract', () => {
     try {
       const baseGet = api.get.getMockImplementation()
       api.get.mockImplementation((url) => {
-        if (url === '/api/job/11') return Promise.resolve({ data: { job } })
+        if (url === '/api/job/11') {
+          return Promise.resolve({
+            data: {
+              job,
+              employer: { company_name: 'Acme Corp', website: 'https://acme.example.com', location_city: 'Kolkata' },
+            },
+          })
+        }
         return baseGet(url)
       })
 
@@ -566,7 +578,7 @@ describe('JobsPage — job listing & application contract', () => {
       )
 
       await screen.findByText('React Developer')
-      await userEvent.click(await screen.findByRole('button', { name: /^details$/i }))
+      await userEvent.click(await screen.findByRole('button', { name: /^quick view$/i }))
 
       const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
       // Hold past the 74–364 ms window in which the stale close event arrived.
@@ -841,5 +853,101 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByText('React Developer', {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
     expect(screen.queryByTestId('filter-count-badge')).not.toBeInTheDocument()
+  })
+
+  it('renders employer identity, website link, and student next-step links in the quick-view modal and splits card actions', async () => {
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/11') {
+        return Promise.resolve({
+          data: {
+            job: { ...job, company: 'Acme Corp' },
+            employer: {
+              company_name: 'Acme Corp',
+              website: 'https://acme.example.com',
+              location_city: 'Kolkata',
+            },
+          },
+        })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+
+    // Every card exposes a direct anchor link to /job/:jobId for students too.
+    const cardLink = screen.getByRole('link', { name: /view full job details/i })
+    expect(cardLink).toHaveAttribute('href', '/job/11')
+
+    await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
+
+    const websiteLink = within(dialog).getByRole('link', { name: /company website/i })
+    expect(websiteLink).toHaveAttribute('href', 'https://acme.example.com')
+    expect(websiteLink).toHaveAttribute('target', '_blank')
+
+    const interviewLink = within(dialog).getByRole('link', { name: /practice interview for this role/i })
+    expect(interviewLink).toHaveAttribute('href', '/dashboard/interview?job=11')
+
+    const bodyFullPageLink = within(dialog).getByRole('link', { name: /view full job page/i })
+    expect(bodyFullPageLink).toHaveAttribute('href', '/job/11')
+
+    const footerFullPageLink = within(dialog).getByRole('link', { name: /^full job page$/i })
+    expect(footerFullPageLink).toHaveAttribute('href', '/job/11')
+  })
+
+  it('hides interview practice for visitors while still showing company name, skills, and full-page links', async () => {
+    sessionStorage.clear()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/11') {
+        return Promise.resolve({
+          data: {
+            job: { ...job, company: undefined },
+            employer: { company_name: 'Acme Corp', website: null, location_city: 'Kolkata' },
+          },
+        })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+
+    expect(screen.getByRole('link', { name: /view full job details/i })).toHaveAttribute('href', '/job/11')
+
+    await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+
+    expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('link', { name: /company website/i })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('link', { name: /practice interview for this role/i })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /view full job page/i })).toHaveAttribute('href', '/job/11')
+    expect(within(dialog).getByRole('link', { name: /^full job page$/i })).toHaveAttribute('href', '/job/11')
+    expect(within(dialog).getByText('Key Skills')).toBeInTheDocument()
+    expect(within(dialog).getByText('React')).toBeInTheDocument()
+  })
+
+  it('falls back to the list item payload when GET /api/job/:id fails', async () => {
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/11') {
+        return Promise.reject(new Error('network down'))
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /view full job page/i })).toHaveAttribute('href', '/job/11')
   })
 })
