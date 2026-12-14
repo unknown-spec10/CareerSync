@@ -328,7 +328,7 @@ def test_gcs_storage_backend():
 
 # ── Rule-based parser coverage (deterministic, no LLMs) ──
 
-def _skill(name, canonical_id=None, confidence=1.0, match_type="exact"):
+def _skill(name, confidence=1.0, match_type="exact", canonical_id=None):
     return {
         "name": name, "canonical_id": canonical_id,
         "match_confidence": confidence, "match_type": match_type,
@@ -377,11 +377,13 @@ def test_rule_parser_golden_bars():
                 ],
                 "experience": [],
                 "skills": [
-                    _skill("python", "skill_001"), _skill("java", "skill_002"),
-                    _skill("machine learning", "skill_006"),
-                    _skill("data analysis", "skill_012"),
-                    _skill("deep learning", "skill_007"),
-                    _skill("sql", "skill_008"), _skill("react", "skill_004"),
+                    _skill("python", canonical_id="skill_001"),
+                    _skill("java", canonical_id="skill_002"),
+                    _skill("machine learning", canonical_id="skill_006"),
+                    _skill("data analysis", canonical_id="skill_012"),
+                    _skill("deep learning", canonical_id="skill_007"),
+                    _skill("sql", canonical_id="skill_008"),
+                    _skill("react", canonical_id="skill_004"),
                 ],
                 "projects": [
                     {
@@ -460,13 +462,16 @@ def test_rule_parser_golden_bars():
                     ],
                 }],
                 "skills": [
-                    _skill("python", "skill_001"), _skill("c++", "skill_013"),
-                    _skill("javascript", "skill_003"),
-                    _skill("html", "skill_097"), _skill("css", "skill_098"),
-                    _skill("node.js", "skill_005"),
-                    _skill("sql", "skill_008", 0.95, "substring"),
-                    _skill("mongodb", "skill_014"),
-                    _skill("git", "skill_011"), _skill("docker", "skill_009"),
+                    _skill("python", canonical_id="skill_001"),
+                    _skill("c++", canonical_id="skill_013"),
+                    _skill("javascript", canonical_id="skill_003"),
+                    _skill("html", canonical_id="skill_097"),
+                    _skill("css", canonical_id="skill_098"),
+                    _skill("node.js", canonical_id="skill_005"),
+                    _skill("sql", 0.95, "substring", canonical_id="skill_008"),
+                    _skill("mongodb", canonical_id="skill_014"),
+                    _skill("git", canonical_id="skill_011"),
+                    _skill("docker", canonical_id="skill_009"),
                 ],
                 "projects": [],
                 "certifications": [
@@ -493,21 +498,28 @@ def test_rule_parser_golden_bars():
         },
     }
 
+    from unittest.mock import patch
+    from app.config import settings
+
+    taxonomy_path = str(
+        Path(__file__).resolve().parents[1] / "app" / "resume" / "skill_taxonomy.json"
+    )
     parser = RuleBasedParserService()
     test_dir = Path(__file__).parent
-    for fname, want in expectations.items():
-        with tempfile.TemporaryDirectory() as tmpdir:
-            shutil.copy(test_dir / fname, Path(tmpdir) / "resume.txt")
-            result = parser.run_parse(tmpdir, "golden_test")
+    with patch.object(settings, "SKILL_TAXONOMY_PATH", taxonomy_path):
+        for fname, want in expectations.items():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                shutil.copy(test_dir / fname, Path(tmpdir) / "resume.txt")
+                result = parser.run_parse(tmpdir, "golden_test")
 
-        assert result["parse_status"] == "accepted", fname
-        assert result["needs_review"] is False, fname
-        assert result["flags"] == [], fname
-        assert result["unrecognized_skills"] == [], fname
-        assert result["per_section_confidence"] == want["per_section_confidence"], fname
-        assert result["overall_confidence"] == want["overall_confidence"], fname
-        assert result["normalized"] == want["normalized"], fname
-        print(f"  {fname}: normalized/confidence/flags pinned exactly")
+            assert result["parse_status"] == "accepted", fname
+            assert result["needs_review"] is False, fname
+            assert result["flags"] == [], fname
+            assert result["unrecognized_skills"] == [], fname
+            assert result["per_section_confidence"] == want["per_section_confidence"], fname
+            assert result["overall_confidence"] == want["overall_confidence"], fname
+            assert result["normalized"] == want["normalized"], fname
+            print(f"  {fname}: normalized/confidence/flags pinned exactly")
 
     print("[OK] Golden bars hold on every sample")
 
