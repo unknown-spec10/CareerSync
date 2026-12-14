@@ -598,8 +598,12 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
     skills = [matched[k] for k in order]
     # Attach canonical ids from the taxonomy file values when available.
     try:
-        path = Path(settings.SKILL_TAXONOMY_PATH)
-        if path.exists():
+        candidates = []
+        if getattr(settings, "SKILL_TAXONOMY_PATH", None):
+            candidates.append(Path(settings.SKILL_TAXONOMY_PATH))
+        candidates.append(Path(__file__).resolve().parent / "skill_taxonomy.json")
+        path = next((p for p in candidates if p.exists()), None)
+        if path is not None:
             with open(path) as f:
                 id_map = {str(k).lower(): v for k, v in json.load(f).items()}
             for s in skills:

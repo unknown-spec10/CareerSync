@@ -34,8 +34,10 @@ reuses the existing ones on every run.
 `deploy/cloudrun/deploy.sh` is the whole procedure. It requires an authenticated `gcloud`,
 `docker` with `buildx`, and a populated `.env` at the repository root for non-secret config.
 
-**Before running it, the frontend gates must be green.** No CI enforces this; run them from
-`frontend/` and paste the results into the change description:
+**Before running it, the frontend gates must be green.** GitHub Actions
+(`.github/workflows/ci.yml`) runs `npm run lint`, `npm test`, and `npm run build` on every
+pull request and push to `master`, while the Playwright/static audits remain manual before a
+deploy. Run the full set from `frontend/` and paste the results into the change description:
 
 ```powershell
 npm run lint            # eslint --max-warnings 0, includes the feedback guard rules
@@ -193,7 +195,9 @@ non-200, so a deep failure that appears after the shift is rolled back automatic
 
 ## Known gaps
 
-- There is no CI: `deploy/cloudrun/deploy.sh` is run by a person, from a workstation, with a local `.env`.
+- There is no automated CD: GitHub Actions (`.github/workflows/ci.yml`) runs tests, lint, and
+  builds on PRs and pushes to `master`, while `deploy/cloudrun/deploy.sh` is still run by a
+  person, from a workstation, with a local `.env`.
 - `deploy/docker/build-and-push.sh` and `.ps1` are a legacy Docker Hub helper for the API
   image; they are not part of the Cloud Run flow.
 - The production system (GCE VM + Supabase at `D:/Projects/CareerSync`) is a separate

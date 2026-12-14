@@ -24,7 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-There is **no CI**. The pytest and Vitest commands below are the release check; run them.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs `backend-tests` and `frontend-checks` on every pull request targeting `master` and every push to `master`. Run the matching local commands below before pushing.
 
 ## Commands
 
@@ -41,25 +41,31 @@ python -m scripts.set_demo_password data/demo.db "your-password"   # positional 
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 
-Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run build`, `npm run lint`, `npm test`.
+Frontend, from `frontend/`: `npm ci` (or `npm install`), `npm run dev` (:3000), `npm run lint`, `npm test`, `npm run build`.
 
-Tests — the release gate. Install `backend/requirements-dev.txt` first; the pins there
-(`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
+CI / release gate — these commands match every step in `.github/workflows/ci.yml`. Install `backend/requirements-dev.txt` first; the pins there (`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
 
 ```powershell
+# backend-tests job (Python 3.11 in CI; includes tests/test_docs.py)
 cd backend
 pip install -r requirements-dev.txt
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 
-cd frontend; npm test
+# frontend-checks job (Node 22 in CI)
+cd frontend
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1"
+npm ci
+npm run lint
+npm test
+npm run build
 ```
 
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
 what each file protects: [`docs/operations/testing.md`](docs/operations/testing.md).
 
-Docs, from `backend/`:
+Docs, from `backend/` (`tests/test_docs.py` also runs inside the full `backend-tests` suite):
 
 ```powershell
 python scripts/docs_guard.py --write   # regenerate docs/reference/api.md after route changes
