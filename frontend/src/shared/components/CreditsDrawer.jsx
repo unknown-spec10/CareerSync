@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDown, Gift, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
 import Modal from './Modal'
 import api from '../api/api'
 import { getApiError } from '../utils/apiError'
@@ -194,7 +194,14 @@ export default function CreditsDrawer({
               {transactions.slice(0, PREVIEW_ROWS).map((tx, index) => {
                 const debit = isCreditDebit(tx)
                 const amount = Math.abs(creditAmount(tx))
-                const Icon = tx.transaction_type === 'refill' ? RefreshCw : tx.transaction_type === 'bonus' ? Gift : ArrowDown
+                const Icon =
+                  tx.transaction_type === 'refill'
+                    ? RefreshCw
+                    : tx.transaction_type === 'bonus'
+                      ? Gift
+                      : tx.transaction_type === 'refund'
+                        ? RotateCcw
+                        : ArrowDown
                 const createdAt = tx.created_at ? new Date(tx.created_at) : null
                 return (
                   <li

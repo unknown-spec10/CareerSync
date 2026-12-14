@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowDown, Gift, Clock, Filter, RefreshCw } from 'lucide-react'
+import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw } from 'lucide-react'
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -11,7 +11,7 @@ const TransactionHistoryPage = () => {
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [filter, setFilter] = useState('all') // 'all', 'spend', 'refill', 'bonus'
+  const [filter, setFilter] = useState('all') // 'all', 'spend', 'refill', 'bonus', 'refund'
 
   useEffect(() => {
     fetchTransactions()
@@ -50,6 +50,8 @@ const TransactionHistoryPage = () => {
         return <RefreshCw className="w-5 h-5 text-success-ink" />
       case 'bonus':
         return <Gift className="w-5 h-5 text-warning-ink" />
+      case 'refund':
+        return <RotateCcw className="w-5 h-5 text-success-ink" />
       default:
         return <Clock className="w-5 h-5 text-ink-subtle" />
     }
@@ -66,6 +68,8 @@ const TransactionHistoryPage = () => {
         return 'text-success-ink bg-success/10 border-success/25'
       case 'bonus':
         return 'text-warning-ink bg-warning/10 border-warning/25'
+      case 'refund':
+        return 'text-success-ink bg-success/10 border-success/25'
       default:
         return 'text-ink-muted bg-surface-sunken border-hairline'
     }
@@ -92,7 +96,7 @@ const TransactionHistoryPage = () => {
         <div>
           <p className="eyebrow mb-2">Credits</p>
           <h1 className="app-page-title mb-2">Credit Transaction History</h1>
-          <p className="app-page-subtitle">Track your credit usage, refills, and bonuses</p>
+          <p className="app-page-subtitle">Track your credit usage, refills, bonuses, and refunds</p>
         </div>
         <button
           type="button"
@@ -106,11 +110,11 @@ const TransactionHistoryPage = () => {
 
       {/* Filter Buttons */}
       <div className="surface-card p-4 mb-6">
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Filter className="w-5 h-5 text-ink-subtle" />
           <span className="text-caption font-medium text-ink-muted">Filter:</span>
-          <div className="flex space-x-2">
-            {['all', 'spend', 'refill', 'bonus'].map(type => (
+          <div className="flex flex-wrap gap-2">
+            {['all', 'spend', 'refill', 'bonus', 'refund'].map(type => (
               <button type="button"
                 key={type}
                 onClick={() => setFilter(type)}
@@ -137,17 +141,19 @@ const TransactionHistoryPage = () => {
       <div className="surface-card overflow-hidden">
         {filteredTransactions.length > 0 ? (
           <div className="divide-y divide-hairline">
-            {filteredTransactions.map((tx) => (
+            {filteredTransactions.map((tx) => {
+              const description = typeof tx.description === 'string' ? tx.description.trim() : ''
+              return (
               <div
                 key={tx.id}
                 className="app-reveal p-4 hov-surface transition-colors"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-4 flex-1">
-                    <div className={`p-2 rounded-card border ${getTypeColor(tx.transaction_type, tx)}`}>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start space-x-4 flex-1 min-w-0">
+                    <div className={`p-2 rounded-card border shrink-0 mt-0.5 ${getTypeColor(tx.transaction_type, tx)}`}>
                       {getTypeIcon(tx.transaction_type, tx)}
                     </div>
-                    <div className="flex-1">
+                    <div className="flex-1 min-w-0">
                       <div className="font-semibold text-ink">
                         {getActivityLabel(tx.activity_type)}
                       </div>
@@ -160,12 +166,12 @@ const TransactionHistoryPage = () => {
                           minute: '2-digit'
                         })}
                       </div>
-                      {tx.notes && (
-                        <div className="text-caption text-ink-muted mt-1">{tx.notes}</div>
+                      {description && (
+                        <div className="text-caption text-ink-muted mt-1">{description}</div>
                       )}
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <div
                       className={`text-title-lg font-bold ${
                         isDebit(tx)
@@ -182,7 +188,8 @@ const TransactionHistoryPage = () => {
                   </div>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         ) : (
           <EmptyState
