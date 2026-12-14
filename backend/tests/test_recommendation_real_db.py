@@ -17,13 +17,14 @@ issue real SQL. Only the non-SQL seams are patched, each named below:
 
 Nothing in the retrieve -> rank -> rerank -> persist path is patched.
 """
+from contextlib import contextmanager
 import datetime
 import hashlib
 import os
 import sys
 
 import pytest
-from sqlalchemy import create_engine, func
+from sqlalchemy import create_engine, event, func
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -34,6 +35,7 @@ from app.db import (
     Base,
     Employer,
     Job,
+    JobApplication,
     JobRecommendation,
     LLMParsedRecord,
 )
@@ -43,6 +45,7 @@ from app.recommendation import reranking as reranking_module
 from app.recommendation import retrieval as retrieval_module
 from app.recommendation import service as service_module
 from app.recommendation.embedder import Embedder
+from app.recommendation.scorers.temporal_scorer import TemporalScorer
 from app.recommendation.scoring import display_score
 
 OFFLINE_EXPLANATION = "Offline match from the real database."
@@ -222,3 +225,143 @@ def test_apply_precompute_does_not_reset_the_cooldown(db, monkeypatch):
 
     assert rec.score == display_score(rec.score_breakdown["final_score"])
     assert 0.0 < rec.score <= 100.0
+
+
+@contextmanager
+def _capture_sql(engine):
+    """Record every SQL statement executed on ``engine``."""
+    statements = []
+
+    def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+
+def _assert_single_grouped_count_on_job_applications(statements):
+    """Verify job_applications is never joined or row-selected, only grouped COUNTed once."""
+    app_queries = [stmt for stmt in statements if "job_applications" in stmt.lower()]
+    assert len(app_queries) == 1, (
+        f"Expected exactly 1 grouped COUNT query on job_applications, "
+        f"got {len(app_queries)}: {app_queries!r}"
+    )
+    sql_lower = app_queries[0].lower()
+    assert "join" not in sql_lower, f"Unexpected JOIN on job_applications: {app_queries[0]}"
+    assert "select *" not in sql_lower, f"Unexpected SELECT * on job_applications: {app_queries[0]}"
+    assert "cover_letter" not in sql_lower, f"Loaded cover_letter text column: {app_queries[0]}"
+    assert "employer_notes" not in sql_lower, f"Loaded employer_notes text column: {app_queries[0]}"
+    assert "count(" in sql_lower and "group by" in sql_lower, (
+        f"Expected grouped COUNT query on job_applications, got: {app_queries[0]}"
+    )
+
+
+def _seed_applications(db, job, count, prefix):
+    """Insert ``count`` distinct applicants and applications for ``job``."""
+    applicants = [
+        Applicant(
+            applicant_id=f"{prefix}_{i}",
+            display_name=f"Applicant {prefix} {i}",
+        )
+        for i in range(count)
+    ]
+    db.add_all(applicants)
+    db.flush()
+    db.add_all(
+        [
+            JobApplication(
+                applicant_id=app.id,
+                job_id=job.id,
+                cover_letter="Long cover letter text " * 20,
+                employer_notes="Internal recruiter notes " * 10,
+            )
+            for app in applicants
+        ]
+    )
+    db.commit()
+
+
+def test_fetch_application_counts_empty_issues_no_sql(db):
+    """Passing an empty job_ids sequence returns {} without querying the DB."""
+    with _capture_sql(db.get_bind()) as statements:
+        assert ranking_module.fetch_application_counts(db, []) == {}
+    assert statements == []
+
+
+def test_get_recommendations_batch_fetches_application_counts(db, monkeypatch):
+    """get_recommendations never joins job_applications, issues one grouped COUNT, and matches baseline scores."""
+    applicant, jobs = _seed(db)
+
+    # Configure distinct demand regimes: >20 apps (+0.05), 0 apps & >45d (-0.10), 5 apps (0.0)
+    jobs[0].created_at = utcnow() - datetime.timedelta(days=10)
+    jobs[1].created_at = utcnow() - datetime.timedelta(days=50)
+    jobs[2].created_at = utcnow() - datetime.timedelta(days=10)
+    db.commit()
+
+    _seed_applications(db, jobs[0], 21, "high")
+    _seed_applications(db, jobs[2], 5, "mid")
+
+    scorer = TemporalScorer()
+    expected_multipliers = {
+        jobs[0].id: round(scorer.opportunity_multiplier(jobs[0]), 3),
+        jobs[1].id: round(scorer.opportunity_multiplier(jobs[1]), 3),
+        jobs[2].id: round(scorer.opportunity_multiplier(jobs[2]), 3),
+    }
+    # Sanity check: the three regimes actually produce distinct multipliers.
+    assert expected_multipliers[jobs[0].id] > expected_multipliers[jobs[2].id] > expected_multipliers[jobs[1].id]
+
+    # Expire ORM state so any accidental lazy load of Job.applications would emit SQL.
+    db.expire_all()
+
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
+    monkeypatch.setattr(Embedder, "embed", _fake_embed)
+    monkeypatch.setattr(reranking_module, "generate_explanation", _offline_explanation)
+
+    with _capture_sql(db.get_bind()) as statements:
+        result = service_module.get_recommendations(applicant.id, db, purpose="jobs")
+
+    _assert_single_grouped_count_on_job_applications(statements)
+
+    by_job_id = {entry["job_id"]: entry for entry in result["recommended"]}
+    assert set(by_job_id) == {j.id for j in jobs}
+    for job_id, expected_mult in expected_multipliers.items():
+        assert by_job_id[job_id]["match_breakdown"]["opportunity_multiplier"] == pytest.approx(
+            expected_mult, abs=1e-3
+        )
+
+
+def test_ensure_applicant_job_recommendation_batch_fetches_count(db, monkeypatch):
+    """ensure_applicant_job_recommendation never lazy-loads job.applications and matches baseline score."""
+    applicant, jobs = _seed(db)
+    target_job = jobs[0]
+    target_job.created_at = utcnow() - datetime.timedelta(days=10)
+    db.commit()
+    _seed_applications(db, target_job, 21, "apply_high")
+
+    expected_mult = round(TemporalScorer().opportunity_multiplier(target_job), 3)
+    db.expire_all()
+
+    monkeypatch.setattr(Embedder, "embed", _fake_embed)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
+    monkeypatch.setattr(ranking_module, "generate_explanation", _offline_explanation)
+    monkeypatch.setattr(
+        ranking_module,
+        "generate_employer_match_analysis",
+        lambda *a, **k: {"reasons": "r", "gaps": "g", "source": "offline_fallback"},
+    )
+
+    with _capture_sql(db.get_bind()) as statements:
+        rec = ranking_module.ensure_applicant_job_recommendation(
+            applicant.id, target_job.id, db
+        )
+
+    _assert_single_grouped_count_on_job_applications(statements)
+    assert rec is not None
+    assert rec.score_breakdown["opportunity_multiplier"] == pytest.approx(
+        expected_mult, abs=1e-3
+    )
