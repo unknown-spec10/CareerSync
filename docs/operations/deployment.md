@@ -2,7 +2,8 @@
 
 > How the demo reaches Cloud Run, what `deploy/cloudrun/deploy.sh` actually does, and how to get back to the
 > previous revision.
-> Source of truth: `deploy/cloudrun/deploy.sh`, `backend/Dockerfile`,
+> Source of truth: `deploy/cloudrun/bootstrap-iam.sh`, `deploy/cloudrun/secrets.list`,
+> `deploy/cloudrun/deploy.sh`, `backend/Dockerfile`,
 > `backend/docker-entrypoint.py`, `frontend/Dockerfile`, `frontend/nginx.conf`.
 
 ## Topology
@@ -24,9 +25,10 @@ reuses the existing ones on every run.
 ## One-time prerequisites
 
 1. `gcloud auth login` on a machine with Docker running and `buildx` available.
-2. The nine secrets exist in Secret Manager under exactly the names listed below.
-3. A repo-root `.env` exists (gitignored). The script reads it only for non-secret config.
-4. The Google OAuth client lists `<api url>/api/auth/google/callback` as an authorized
+2. The nine secrets listed in `deploy/cloudrun/secrets.list` exist in Secret Manager under those exact names.
+3. Run `deploy/cloudrun/bootstrap-iam.sh` once with project IAM admin permissions. It enables `run.googleapis.com` and `secretmanager.googleapis.com`, creates the runtime service account `careersync-run` if absent, verifies each secret exists, grants `roles/secretmanager.secretAccessor` per secret (only on the secrets in `deploy/cloudrun/secrets.list`), and removes any legacy project-level `roles/secretmanager.secretAccessor` binding once all per-secret bindings succeed. Re-run `deploy/cloudrun/bootstrap-iam.sh` whenever a secret is added to `deploy/cloudrun/secrets.list`.
+4. A repo-root `.env` exists (gitignored). The script reads it only for non-secret config.
+5. The Google OAuth client lists `<api url>/api/auth/google/callback` as an authorized
    redirect URI — the script prints the URL but cannot register it.
 
 ## Release procedure
@@ -51,9 +53,9 @@ A regression in any of these is a release blocker, not a follow-up: the 2026-11 
 individual routes can report the same failure twice (banner + toast), show an empty state while a
 read failed, or misreport an outage as "not found", and none of that fails a unit test.
 
-1. **Preflight** — sets the project, enables `run.googleapis.com` and
-   `secretmanager.googleapis.com`, creates the runtime service account `careersync-run` if
-   absent, and grants it `roles/secretmanager.secretAccessor`.
+1. **Preflight** — sets the project and performs a read-only check that the runtime service
+   account `careersync-run` exists (failing with the `deploy/cloudrun/bootstrap-iam.sh` command if
+   absent). Routine deploys do not enable APIs or mutate IAM bindings.
 2. **Config file** — writes the API env file under `deploy/cloudrun/.generated/` (gitignored,
    regenerated on every run) from a fixed key list read out of `.env`, plus the demo overrides
    below. Secret *values* are
@@ -105,9 +107,10 @@ is exactly what a cp1252 Windows console or pipe did at boot.
 Non-secret config travels in `--env-vars-file`; credentials only as `--set-secrets` from
 Secret Manager. No `.env` is shipped in either image.
 
-Secrets mounted (all `:latest`): `SECRET_KEY`, `ADMIN_PASSWORD`, `OPENCODE_API_KEY`,
-`GROQ_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_SEARCH_API_KEY`, `GOOGLE_CLIENT_SECRET`,
-`GMAIL_APP_PASSWORD`, `YOUTUBE_DATA_API_KEY`.
+Secrets mounted (all `:latest`, read from `deploy/cloudrun/secrets.list`): `SECRET_KEY`,
+`ADMIN_PASSWORD`, `OPENCODE_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_SEARCH_API_KEY`,
+`GOOGLE_CLIENT_SECRET`, `GMAIL_APP_PASSWORD`, `YOUTUBE_DATA_API_KEY`. Access is granted per secret
+to `careersync-run` by `deploy/cloudrun/bootstrap-iam.sh`, not at the project level.
 
 The demo overrides written into the env file on every deploy:
 
