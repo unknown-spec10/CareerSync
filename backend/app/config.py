@@ -411,6 +411,9 @@ CREDIT_CONFIG = {
 
 # ── File upload limits ──────────────────────────────────────────────────────
 MAX_FILE_SIZE_MB = 10
+# Cap how many marksheet attachments a single upload request can include so a
+# caller cannot fan out unbounded storage writes in one request.
+MAX_MARKSHEETS_PER_UPLOAD = 5
 # A DOCX is a ZIP; the compressed upload cap alone does not bound what the XML
 # reader expands. 20 MB of uncompressed parts is far above a real resume and
 # small enough that a zip bomb cannot exhaust the 2 GiB Cloud Run instance.

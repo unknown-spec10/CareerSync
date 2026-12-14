@@ -12,6 +12,7 @@ from ..config import (
     settings,
     ALLOWED_EXTENSIONS,
     MAX_FILE_SIZE_MB,
+    MAX_MARKSHEETS_PER_UPLOAD,
     MAX_DOCX_UNCOMPRESSED_BYTES,
     MAX_TEXT_RESUME_CHARS,
     API_MESSAGES,
@@ -155,18 +156,32 @@ async def upload_resume(
     await resume.seek(0)
 
     if marksheets:
+        if len(marksheets) > MAX_MARKSHEETS_PER_UPLOAD:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Too many marksheets uploaded (maximum {MAX_MARKSHEETS_PER_UPLOAD})",
+            )
         for marksheet in marksheets:
+            if not marksheet.filename or not marksheet.filename.strip():
+                raise HTTPException(status_code=400, detail="No filename provided")
+
+            marksheet_ext = Path(marksheet.filename).suffix.lower()
+            if marksheet_ext not in ALLOWED_EXTENSIONS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=API_MESSAGES['INVALID_FILE_TYPE'],
+                )
+
             await validate_file_size(marksheet, MAX_FILE_SIZE_MB)
-            marksheet_ext = Path(marksheet.filename or "").suffix.lower()
-            if marksheet_ext in ALLOWED_EXTENSIONS:
-                marksheet_content = await marksheet.read()
-                rejection = _sniff_resume(marksheet_content, marksheet_ext)
-                if rejection:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
-                    )
-                await marksheet.seek(0)
+
+            marksheet_content = await marksheet.read()
+            rejection = _sniff_resume(marksheet_content, marksheet_ext)
+            if rejection:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
+                )
+            await marksheet.seek(0)
 
     try:
         stored = await store_upload(
