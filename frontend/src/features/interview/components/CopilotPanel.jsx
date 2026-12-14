@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Eye, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
 
 export default function CopilotPanel({ iv }) {
@@ -69,7 +70,10 @@ export default function CopilotPanel({ iv }) {
             setPrompt('');
           }}
         >
-          <input
+          <FormField
+            label="Prompt for AI Assistant"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={prompt}
             onChange={(e) => {
@@ -78,7 +82,7 @@ export default function CopilotPanel({ iv }) {
             }}
             disabled={iv.copilotBusy}
             placeholder="Ask AI Assistant about syntax or edge cases..."
-            className="flex-1 rounded bg-canvas border border-interactive-purple/30 px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-interactive-purple focus:ring-1 focus:ring-interactive-purple focus:outline-none disabled:opacity-60"
+            className="w-full rounded bg-canvas border border-interactive-purple/30 px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-interactive-purple focus:ring-1 focus:ring-interactive-purple focus:outline-none disabled:opacity-60"
           />
           <button
             type="submit"

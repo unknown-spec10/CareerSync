@@ -5,7 +5,9 @@ import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { logout } from '../../../shared/utils/logout'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import FormField from '../../../shared/components/FormField'
 
 const fieldClass = 'app-input'
 const buttonClass = 'app-btn-primary'
@@ -25,10 +27,15 @@ export default function SecuritySection({ accountActive, toast }) {
   // is a form error, never a session expiry, so it is rendered here and not as
   // a toast (one failure, one channel).
   const [passwordError, setPasswordError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [passwords, setPasswords] = useState({ current: '', new: '', confirm: '' })
   const [showPasswords, setShowPasswords] = useState({ current: false, new: false, confirm: false })
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
+
+  const currentPasswordRef = useRef(null)
+  const newPasswordRef = useRef(null)
+  const confirmPasswordRef = useRef(null)
 
   // Synchronous in-flight guards. The matching state drives the disabled UI,
   // but a ref is what stops a second click that arrives before React has
@@ -38,14 +45,26 @@ export default function SecuritySection({ accountActive, toast }) {
   const handleChangePassword = async (e) => {
     e.preventDefault()
     if (changingPasswordRef.current) return
-    if (passwords.new !== passwords.confirm) {
-      toast.error('New passwords do not match')
-      return
-    }
+    const nextErrors = {}
     if (passwords.new.length < 8) {
-      toast.error('Password must be at least 8 characters')
+      nextErrors.new = 'Password must be at least 8 characters'
+    }
+    if (passwords.new !== passwords.confirm) {
+      nextErrors.confirm = 'New passwords do not match'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField(
+        {
+          current: currentPasswordRef,
+          new: newPasswordRef,
+          confirm: confirmPasswordRef,
+        },
+        nextErrors
+      )
       return
     }
+    setFieldErrors({})
     changingPasswordRef.current = true
     setChangingPassword(true)
     setPasswordError('')
@@ -116,74 +135,86 @@ export default function SecuritySection({ accountActive, toast }) {
           </div>
 
           {/* Change Password */}
-          <form onSubmit={handleChangePassword} className="p-6 rounded-card border border-hairline">
+          <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
             <h4 className="font-bold text-ink mb-6">Change Password</h4>
             <div className="space-y-4">
-              <div>
-                <label htmlFor="current-password" className="app-label block mb-2">Current Password</label>
-                <div className="relative">
-                  <input
-                    id="current-password"
-                    type={showPasswords.current ? 'text' : 'password'}
-                    value={passwords.current}
-                    onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-                    className={fieldClass}
-                  />
+              <FormField
+                ref={currentPasswordRef}
+                id="current-password"
+                label="Current Password"
+                type={showPasswords.current ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={passwords.current}
+                onChange={(e) => {
+                  setPasswords({ ...passwords, current: e.target.value })
+                  if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
+                }}
+                error={fieldErrors.current}
+                endAdornment={
                   <button
                     type="button"
                     aria-label={showPasswords.current ? 'Hide current password' : 'Show current password'}
                     aria-pressed={showPasswords.current}
                     onClick={() => setShowPasswords({ ...showPasswords, current: !showPasswords.current })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+                    className="text-ink-subtle hover:text-ink"
                   >
                     {showPasswords.current ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                </div>
-              </div>
+                }
+                className={`${fieldClass} pr-10`}
+              />
 
-              <div>
-                <label htmlFor="new-password" className="app-label block mb-2">New Password</label>
-                <div className="relative">
-                  <input
-                    id="new-password"
-                    type={showPasswords.new ? 'text' : 'password'}
-                    value={passwords.new}
-                    onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
-                    className={fieldClass}
-                  />
+              <FormField
+                ref={newPasswordRef}
+                id="new-password"
+                label="New Password"
+                type={showPasswords.new ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={passwords.new}
+                onChange={(e) => {
+                  setPasswords({ ...passwords, new: e.target.value })
+                  if (fieldErrors.new) setFieldErrors((prev) => ({ ...prev, new: '' }))
+                }}
+                error={fieldErrors.new}
+                endAdornment={
                   <button
                     type="button"
                     aria-label={showPasswords.new ? 'Hide new password' : 'Show new password'}
                     aria-pressed={showPasswords.new}
                     onClick={() => setShowPasswords({ ...showPasswords, new: !showPasswords.new })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+                    className="text-ink-subtle hover:text-ink"
                   >
                     {showPasswords.new ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                </div>
-              </div>
+                }
+                className={`${fieldClass} pr-10`}
+              />
 
-              <div>
-                <label htmlFor="confirm-password" className="app-label block mb-2">Confirm New Password</label>
-                <div className="relative">
-                  <input
-                    id="confirm-password"
-                    type={showPasswords.confirm ? 'text' : 'password'}
-                    value={passwords.confirm}
-                    onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
-                    className={fieldClass}
-                  />
+              <FormField
+                ref={confirmPasswordRef}
+                id="confirm-password"
+                label="Confirm New Password"
+                type={showPasswords.confirm ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={passwords.confirm}
+                onChange={(e) => {
+                  setPasswords({ ...passwords, confirm: e.target.value })
+                  if (fieldErrors.confirm) setFieldErrors((prev) => ({ ...prev, confirm: '' }))
+                }}
+                error={fieldErrors.confirm}
+                endAdornment={
                   <button
                     type="button"
                     aria-label={showPasswords.confirm ? 'Hide confirmation password' : 'Show confirmation password'}
                     aria-pressed={showPasswords.confirm}
                     onClick={() => setShowPasswords({ ...showPasswords, confirm: !showPasswords.confirm })}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+                    className="text-ink-subtle hover:text-ink"
                   >
                     {showPasswords.confirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                </div>
-              </div>
+                }
+                className={`${fieldClass} pr-10`}
+              />
 
               {passwordError && (
                 <p

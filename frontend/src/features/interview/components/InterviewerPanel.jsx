@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
@@ -130,7 +131,10 @@ export default function InterviewerPanel({ iv }) {
             iv.setDraft('');
           }}
         >
-          <input
+          <FormField
+            label="Interview response"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={iv.draft}
             onChange={(e) => {
@@ -138,7 +142,7 @@ export default function InterviewerPanel({ iv }) {
               iv.activity();
             }}
             placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
-            className="flex-1 rounded bg-canvas border border-hairline px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+            className="w-full rounded bg-canvas border border-hairline px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
           />
           <button
             type="submit"

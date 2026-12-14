@@ -11,6 +11,7 @@ import { tokenSubject } from '../../../shared/utils/sessionIdentity'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import FormField from '../../../shared/components/FormField'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getDashboardPath } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
@@ -464,50 +465,42 @@ export default function LoginPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label htmlFor="login-email" className="app-label block mb-2">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  placeholder="you@example.com"
-                  className="app-input pl-12"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                />
-              </div>
-            </div>
+            <FormField
+              id="login-email"
+              label="Email Address"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="you@example.com"
+              startIcon={<Mail className="w-5 h-5" />}
+              className="app-input pl-12"
+              value={formData.username}
+              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+            />
 
-            <div>
-              <label htmlFor="login-password" className="app-label block mb-2">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  placeholder="Enter your password"
-                  className="app-input pl-12 pr-12"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                />
+            <FormField
+              id="login-password"
+              label="Password"
+              type={showPassword ? "text" : "password"}
+              required
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              startIcon={<Lock className="w-5 h-5" />}
+              endAdornment={
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                   aria-pressed={showPassword}
-                  className="absolute right-4 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none transition-colors"
+                  className="text-ink-subtle hover:text-ink focus:outline-none transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
-              </div>
-            </div>
+              }
+              className="app-input pl-12 pr-12"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+            />
 
             <div className="flex items-center justify-between">
               <label className="flex items-center cursor-pointer">
