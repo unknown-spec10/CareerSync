@@ -338,6 +338,11 @@ export default function DashboardLayout({ children }) {
   const rawPct = limitCredits > 0 ? (currentCredits / limitCredits) * 100 : 0
   const creditPct = Math.min(Math.max(rawPct, 0), 100)
   const walletColor = creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
+  const notificationBellLabel = hasNewNotifications
+    ? (notifications.length > 0
+      ? `Notifications (${notifications.length} unread)`
+      : 'Notifications (unread)')
+    : 'Notifications'
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
@@ -360,9 +365,9 @@ export default function DashboardLayout({ children }) {
             aria-expanded={!collapsed}
  className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
           >
-            {collapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+            {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 Expand Sidebar
               </div>
             )}
@@ -385,7 +390,7 @@ export default function DashboardLayout({ children }) {
                   className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
+                <div aria-hidden="true" className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
                   {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
                 </div>
               )}
@@ -398,11 +403,12 @@ export default function DashboardLayout({ children }) {
           return user.role === 'student' ? (
             <Link
               to="/student/profile"
-              aria-label="Profile settings"
+              aria-label={collapsed ? 'Profile settings' : undefined}
               title={collapsed ? 'Profile settings' : undefined}
               className={`${cardClass} hover:border-hairline-strong`}
             >
               {cardBody}
+              {!collapsed && <span className="sr-only">, Profile settings</span>}
             </Link>
           ) : (
             <div className={cardClass}>{cardBody}</div>
@@ -436,12 +442,12 @@ export default function DashboardLayout({ children }) {
                           : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                       } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
                     >
-                      <Icon className="w-5 h-5 shrink-0" />
+                      <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
                       <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
                         {link.label}
                       </span>
                       {collapsed && (
-                        <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                           {link.label}
                         </div>
                       )}
@@ -460,12 +466,11 @@ export default function DashboardLayout({ children }) {
               type="button"
               onClick={() => setCreditsOpen(true)}
               aria-haspopup="dialog"
-              aria-label="View AI credits"
               className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
             >
               <div className="flex justify-between items-center mb-xs w-full">
-                {!collapsed && <span className="text-overline text-ink-subtle">AI Credits</span>}
-                <Coins className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
+                <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
+                <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
               </div>
               {credits ? (
                 collapsed ? (
@@ -491,7 +496,7 @@ export default function DashboardLayout({ children }) {
             </button>
 
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
               </div>
             )}
@@ -506,14 +511,14 @@ export default function DashboardLayout({ children }) {
           >
             {theme === 'light' ? (
               <>
-                <Moon className="w-5 h-5 shrink-0" />
+                <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
                 <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                   Dark Theme
                 </span>
               </>
             ) : (
               <>
-                <Sun className="w-5 h-5 shrink-0" />
+                <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
                 <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                   Light Theme
                 </span>
@@ -521,7 +526,7 @@ export default function DashboardLayout({ children }) {
             )}
             
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
               </div>
             )}
@@ -531,13 +536,13 @@ export default function DashboardLayout({ children }) {
             onClick={handleLogout}
  className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
-            <LogOut className="w-5 h-5 shrink-0" />
+            <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
             <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
               Logout
             </span>
             
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 Logout
               </div>
             )}
@@ -599,7 +604,7 @@ export default function DashboardLayout({ children }) {
                 <button
                   type="button"
                   popovertarget={supportsPopover ? 'notifications-panel' : undefined}
-                  aria-label="Notifications"
+                  aria-label={notificationBellLabel}
                   aria-expanded={notificationsOpen}
                   onClick={() => {
                     setHasNewNotifications(false)
@@ -607,9 +612,9 @@ export default function DashboardLayout({ children }) {
                   }}
  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
-                  <Bell className="w-5 h-5" />
+                  <Bell aria-hidden="true" className="w-5 h-5" />
                   {hasNewNotifications && (
-                    <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"></span>
+                    <span aria-hidden="true" className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"></span>
                   )}
                 </button>
 
