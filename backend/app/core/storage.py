@@ -80,16 +80,23 @@ class LocalFileStorage(FileStorage):
         path = self.base_path
         try:
             if not path.exists():
-                return False, f"missing path {path}"
+                logger.warning("Local storage healthcheck failed: missing path %s", path)
+                return False, "storage unavailable"
             probe = path / ".health-probe"
             probe.write_text("ok", encoding="utf-8")
             probe.unlink(missing_ok=True)
             mounted = os.path.ismount(path)
             # A path under the gcsfuse mount that is no longer a mountpoint is
             # container-local storage: writable, but everything is lost on restart.
-            return True, f"writable ({'mountpoint' if mounted else 'plain directory'})"
+            logger.debug(
+                "Local storage healthcheck ok: %s (%s)",
+                path,
+                "mountpoint" if mounted else "plain directory",
+            )
+            return True, "ok"
         except Exception as exc:  # noqa: BLE001
-            return False, f"{path}: {exc}"
+            logger.error("Local storage healthcheck failed for %s: %s", path, exc)
+            return False, "storage unavailable"
 
     def get_file_url(self, remote_path: str, expires_in: int = 900) -> str:
         # For local backend, return file URL or absolute path string
@@ -234,9 +241,15 @@ class GCSFileStorage(FileStorage):
         """
         try:
             next(iter(self.bucket.list_blobs(max_results=1)), None)
-            return True, f"bucket {self.bucket_name} readable"
+            logger.debug("GCS storage healthcheck ok: bucket %s readable", self.bucket_name)
+            return True, "ok"
         except Exception as exc:  # noqa: BLE001
-            return False, f"bucket {self.bucket_name}: {exc}"
+            logger.error(
+                "GCS storage healthcheck failed for bucket %s: %s",
+                self.bucket_name,
+                exc,
+            )
+            return False, "storage unavailable"
 
     def signed_url(self, remote_path: str, expires_in: int = 900):
         """Short-lived direct URL, or None when the object is missing or signing fails."""

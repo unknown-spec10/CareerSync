@@ -512,7 +512,101 @@ def test_deep_health_is_503_when_the_storage_probe_fails(monkeypatch):
     body = response.json()
     assert body["status"] == "degraded"
     assert body["checks"]["database"]["ok"] is True
-    assert body["checks"]["storage"] == {"ok": False, "detail": "boom"}
+    assert body["checks"]["storage"] == {"ok": False, "detail": "unavailable"}
+    assert "boom" not in response.text
+
+
+def test_deep_health_redacts_storage_paths_and_exceptions(monkeypatch, tmp_path, caplog):
+    import logging
+    import app.core.storage as storage_module
+
+    client = TestClient(app)
+    healthy_dir = tmp_path / "healthy_storage"
+    healthy_storage = storage_module.LocalFileStorage(base_path=str(healthy_dir))
+    monkeypatch.setattr(storage_module, "get_storage_client", lambda: healthy_storage)
+    _clear_deep_health_cache()
+    try:
+        healthy_resp = client.get("/health/deep")
+    finally:
+        _clear_deep_health_cache()
+
+    assert healthy_resp.status_code == 200, healthy_resp.text
+    assert healthy_resp.json() == {
+        "status": "ok",
+        "checks": {
+            "database": {"ok": True, "detail": "ok"},
+            "storage": {"ok": True, "detail": "ok"},
+            "schema": {"ok": True, "detail": "ok"},
+            "sqlite": {"ok": True, "detail": "ok"},
+        },
+    }
+    for forbidden in (str(healthy_dir), "mountpoint", "plain directory", "MiB", "CI_SKIP_DB_VALIDATION"):
+        assert forbidden not in healthy_resp.text
+
+    # Read-only storage directory must produce 503 without leaking path or PermissionError.
+    ro_dir = tmp_path / "readonly_storage"
+    ro_dir.mkdir()
+    ro_storage = storage_module.LocalFileStorage(base_path=str(ro_dir))
+    ro_dir.chmod(0o500)
+    monkeypatch.setattr(storage_module, "get_storage_client", lambda: ro_storage)
+    _clear_deep_health_cache()
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.core.storage"):
+            degraded_resp = client.get("/health/deep")
+    finally:
+        ro_dir.chmod(0o700)
+        _clear_deep_health_cache()
+
+    assert degraded_resp.status_code == 503
+    assert degraded_resp.json()["status"] == "degraded"
+    assert degraded_resp.json()["checks"]["storage"] == {"ok": False, "detail": "unavailable"}
+    for forbidden in (str(ro_dir), "Permission denied", "Errno", "PermissionError"):
+        assert forbidden not in degraded_resp.text
+    assert str(ro_dir) in caplog.text
+
+    # Missing directory after initialization must also fail cleanly without leaking the path.
+    missing_dir = tmp_path / "deleted_storage"
+    missing_storage = storage_module.LocalFileStorage(base_path=str(missing_dir))
+    missing_dir.rmdir()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="app.core.storage"):
+        ok, detail = missing_storage.healthcheck()
+    assert ok is False
+    assert detail == "storage unavailable"
+    assert str(missing_dir) not in detail
+    assert str(missing_dir) in caplog.text
+
+
+def test_gcs_healthcheck_redacts_bucket_name_and_exception(caplog):
+    import logging
+    from app.core.storage import GCSFileStorage
+
+    class _HealthyBucket:
+        def list_blobs(self, max_results=1):
+            return iter([])
+
+    class _FailingBucket:
+        def list_blobs(self, max_results=1):
+            raise RuntimeError("403 forbidden on gs://secret-prod-bucket")
+
+    gcs = object.__new__(GCSFileStorage)
+    gcs.bucket_name = "secret-prod-bucket"
+    gcs.bucket = _HealthyBucket()
+
+    ok, detail = gcs.healthcheck()
+    assert ok is True
+    assert detail == "ok"
+    assert "secret-prod-bucket" not in detail
+
+    gcs.bucket = _FailingBucket()
+    with caplog.at_level(logging.ERROR, logger="app.core.storage"):
+        ok, detail = gcs.healthcheck()
+    assert ok is False
+    assert detail == "storage unavailable"
+    assert "secret-prod-bucket" not in detail
+    assert "403 forbidden" not in detail
+    assert "secret-prod-bucket" in caplog.text
+    assert "403 forbidden" in caplog.text
 
 
 # ------------------------------------------- apply handler stays off the event loop

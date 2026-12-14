@@ -254,6 +254,129 @@ def test_api_health_deep_is_the_same_payload_as_health_deep(monkeypatch):
     assert body["checks"]["storage"] == {"ok": True, "detail": "ok"}
 
 
+def test_api_health_deep_redacts_sqlite_schema_and_db_diagnostics(monkeypatch, tmp_path, caplog):
+    import logging
+    import shutil
+    from collections import namedtuple
+    import app.db as db_module
+    import app.db.helpers as db_helpers
+    from app.db.schema_version import SCHEMA_HEAD
+
+    DiskUsage = namedtuple("DiskUsage", ["total", "used", "free"])
+    client = TestClient(app)
+    db_file = tmp_path / "private_dir" / "careersync.db"
+    db_file.parent.mkdir()
+
+    monkeypatch.setenv("CI_SKIP_DB_VALIDATION", "false")
+    monkeypatch.setattr(main_module.settings, "DB_BACKEND", "sqlite")
+    monkeypatch.setattr(main_module.settings, "SQLITE_PATH", str(db_file))
+    monkeypatch.setattr(main_module, "_probe_storage", lambda: (True, "ok"))
+
+    class _FakeScalarResult:
+        def __init__(self, value):
+            self._value = value
+
+        def scalar(self):
+            return self._value
+
+    class _FakeSession:
+        def __init__(self, journal_mode="wal", fail_db=False):
+            self._journal_mode = journal_mode
+            self._fail_db = fail_db
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, stmt):
+            sql = str(stmt)
+            if "SELECT 1" in sql and self._fail_db:
+                raise RuntimeError("sqlite3.OperationalError: unable to open /secret/db.sqlite")
+            return _FakeScalarResult(self._journal_mode)
+
+    # 1. Healthy: 200 with generic details; never leaks revision, MiB free, or path.
+    monkeypatch.setattr(db_module, "SessionLocal", lambda: _FakeSession(journal_mode="wal"))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: DiskUsage(1024**3, 0, 512 * 1024 * 1024))
+    monkeypatch.setattr(db_helpers, "current_schema_revision", lambda: SCHEMA_HEAD)
+    _clear_deep_health_cache()
+    try:
+        healthy = client.get("/api/health/deep")
+    finally:
+        _clear_deep_health_cache()
+
+    assert healthy.status_code == 200
+    assert healthy.json() == {
+        "status": "ok",
+        "checks": {
+            "database": {"ok": True, "detail": "ok"},
+            "storage": {"ok": True, "detail": "ok"},
+            "schema": {"ok": True, "detail": "ok"},
+            "sqlite": {"ok": True, "detail": "ok"},
+        },
+    }
+    for forbidden in (SCHEMA_HEAD, "MiB", "wal", str(db_file.parent)):
+        assert forbidden not in healthy.text
+
+    # 2. Degraded: DB exception + non-WAL SQLite + mismatched Alembic revision -> 503, redacted.
+    monkeypatch.setattr(
+        db_module, "SessionLocal", lambda: _FakeSession(journal_mode="delete", fail_db=True)
+    )
+    monkeypatch.setattr(db_helpers, "current_schema_revision", lambda: "20240101_stale_rev")
+    _clear_deep_health_cache()
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.main"):
+            degraded = client.get("/api/health/deep")
+    finally:
+        _clear_deep_health_cache()
+
+    assert degraded.status_code == 503
+    assert degraded.json() == {
+        "status": "degraded",
+        "checks": {
+            "database": {"ok": False, "detail": "unavailable"},
+            "storage": {"ok": True, "detail": "ok"},
+            "schema": {"ok": False, "detail": "unavailable"},
+            "sqlite": {"ok": False, "detail": "unavailable"},
+        },
+    }
+    for forbidden in (
+        "/secret/db.sqlite",
+        "OperationalError",
+        "journal_mode",
+        "delete",
+        "20240101_stale_rev",
+        SCHEMA_HEAD,
+        str(db_file.parent),
+    ):
+        assert forbidden not in degraded.text
+    assert "/secret/db.sqlite" in caplog.text
+    assert "journal_mode='delete'" in caplog.text
+    assert "20240101_stale_rev" in caplog.text
+
+    # 3. Low disk space on SQLite + missing alembic_version -> 503, redacted, logged.
+    caplog.clear()
+    monkeypatch.setattr(db_module, "SessionLocal", lambda: _FakeSession(journal_mode="wal"))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: DiskUsage(1024**3, 0, 12 * 1024 * 1024))
+    monkeypatch.setattr(db_helpers, "current_schema_revision", lambda: None)
+    _clear_deep_health_cache()
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.main"):
+            low_disk = client.get("/api/health/deep")
+    finally:
+        _clear_deep_health_cache()
+
+    assert low_disk.status_code == 503
+    assert low_disk.json()["checks"]["sqlite"] == {"ok": False, "detail": "unavailable"}
+    assert low_disk.json()["checks"]["schema"] == {"ok": False, "detail": "unavailable"}
+    for forbidden in ("12 MiB", "MiB", str(db_file.parent), "alembic_version", SCHEMA_HEAD):
+        assert forbidden not in low_disk.text
+    assert "only 12 MiB free" in caplog.text
+    assert str(db_file.parent) in caplog.text
+    assert "alembic_version missing" in caplog.text
+
+
 # ------------------------------------------------------------------ ATS scorecard
 
 

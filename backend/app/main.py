@@ -278,24 +278,27 @@ def _probe_database() -> tuple[bool, str]:
             session.execute(text("SELECT 1"))
         return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"database: {exc}"
+        logger.error("Deep health database probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_storage() -> tuple[bool, str]:
     try:
         from .core.storage import get_storage_client
 
-        return get_storage_client().healthcheck()
+        ok, _ = get_storage_client().healthcheck()
+        return (True, "ok") if ok else (False, "unavailable")
     except Exception as exc:  # noqa: BLE001
-        return False, f"storage: {exc}"
+        logger.error("Deep health storage probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_sqlite_runtime() -> tuple[bool, str]:
     """WAL mode and free space, the two SQLite failures /health cannot see."""
     if settings.DB_BACKEND.lower() != "sqlite":
-        return True, "skipped (not a SQLite profile)"
+        return True, "ok"
     if _ci_skip_db_validation():
-        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+        return True, "ok"
     try:
         import shutil
         from pathlib import Path
@@ -309,30 +312,52 @@ def _probe_sqlite_runtime() -> tuple[bool, str]:
         db_dir = Path(settings.SQLITE_PATH).resolve().parent
         free_mb = shutil.disk_usage(db_dir).free // (1024 * 1024)
         if str(mode).lower() != "wal":
-            return False, f"journal_mode={mode!r} (expected wal)"
+            logger.warning(
+                "Deep health SQLite probe failed: journal_mode=%r (expected wal) under %s",
+                mode,
+                db_dir,
+            )
+            return False, "unavailable"
         if free_mb < _MIN_FREE_DISK_MB:
-            return False, f"only {free_mb} MiB free under {db_dir}"
-        return True, f"wal; {free_mb} MiB free"
+            logger.warning(
+                "Deep health SQLite probe failed: only %d MiB free under %s (minimum %d MiB)",
+                free_mb,
+                db_dir,
+                _MIN_FREE_DISK_MB,
+            )
+            return False, "unavailable"
+        return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"sqlite: {exc}"
+        logger.error("Deep health SQLite probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_schema() -> tuple[bool, str]:
     """Confirm the database is stamped at the revision this code expects."""
     if _ci_skip_db_validation():
-        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+        return True, "ok"
     try:
         from .db.helpers import current_schema_revision
         from .db.schema_version import SCHEMA_HEAD
 
         current = current_schema_revision()
         if current is None:
-            return False, "alembic_version missing"
+            logger.warning(
+                "Deep health schema probe failed: alembic_version missing (expected %s)",
+                SCHEMA_HEAD,
+            )
+            return False, "unavailable"
         if current != SCHEMA_HEAD:
-            return False, f"{current} (expected {SCHEMA_HEAD})"
-        return True, current
+            logger.warning(
+                "Deep health schema probe failed: revision %s (expected %s)",
+                current,
+                SCHEMA_HEAD,
+            )
+            return False, "unavailable"
+        return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"schema: {exc}"
+        logger.error("Deep health schema probe failed: %s", exc)
+        return False, "unavailable"
 
 
 @app.get("/health/deep")
@@ -345,18 +370,18 @@ def health_deep():
     if _deep_health_cache["payload"] and now - _deep_health_cache["at"] < _DEEP_HEALTH_TTL_SECONDS:
         return JSONResponse(_deep_health_cache["payload"], status_code=_deep_health_cache["status"])
 
-    db_ok, db_detail = _probe_database()
-    storage_ok, storage_detail = _probe_storage()
-    schema_ok, schema_detail = _probe_schema()
-    sqlite_ok, sqlite_detail = _probe_sqlite_runtime()
+    db_ok, _ = _probe_database()
+    storage_ok, _ = _probe_storage()
+    schema_ok, _ = _probe_schema()
+    sqlite_ok, _ = _probe_sqlite_runtime()
     healthy = db_ok and storage_ok and schema_ok and sqlite_ok
     payload = {
         "status": "ok" if healthy else "degraded",
         "checks": {
-            "database": {"ok": db_ok, "detail": db_detail},
-            "storage": {"ok": storage_ok, "detail": storage_detail},
-            "schema": {"ok": schema_ok, "detail": schema_detail},
-            "sqlite": {"ok": sqlite_ok, "detail": sqlite_detail},
+            "database": {"ok": db_ok, "detail": "ok" if db_ok else "unavailable"},
+            "storage": {"ok": storage_ok, "detail": "ok" if storage_ok else "unavailable"},
+            "schema": {"ok": schema_ok, "detail": "ok" if schema_ok else "unavailable"},
+            "sqlite": {"ok": sqlite_ok, "detail": "ok" if sqlite_ok else "unavailable"},
         },
     }
     status_code = 200 if healthy else 503
