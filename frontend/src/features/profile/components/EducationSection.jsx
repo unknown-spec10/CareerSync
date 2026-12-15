@@ -5,8 +5,19 @@ const EMPTY_EDUCATION = {
   institution: '',
   degree: '',
   field: '',
+  cgpa: '',
   start_date: '',
   end_date: '',
+}
+
+const formatCgpaValue = (item) => {
+  if (item?.cgpa !== undefined && item?.cgpa !== null && String(item.cgpa).trim() !== '') {
+    return String(item.cgpa).trim()
+  }
+  if (item?.grade !== undefined && item?.grade !== null && String(item.grade).trim() !== '') {
+    return String(item.grade).trim()
+  }
+  return ''
 }
 
 /**
@@ -48,6 +59,7 @@ export default function EducationSection({
       institution: item.institution || '',
       degree: item.degree || '',
       field: item.field || '',
+      cgpa: formatCgpaValue(item),
       start_date: item.start_date || '',
       end_date: item.end_date || '',
     })
@@ -70,13 +82,18 @@ export default function EducationSection({
       return
     }
     const existing = editingIndex !== null ? education[editingIndex] || {} : {}
+    const trimmedCgpa = draft.cgpa.trim()
     const entry = {
       ...existing,
       institution,
       degree: draft.degree.trim(),
       field: draft.field.trim(),
+      cgpa: trimmedCgpa || null,
       start_date: draft.start_date.trim(),
       end_date: draft.end_date.trim(),
+    }
+    if (!trimmedCgpa && 'grade' in entry) {
+      entry.grade = null
     }
     if (editingIndex !== null) {
       onUpdate?.(editingIndex, entry)
@@ -112,6 +129,7 @@ export default function EducationSection({
           {education.map((edu, idx) => {
             const dates = [edu.start_date, edu.end_date].filter(Boolean).join(' - ')
             const degreeLine = [edu.degree, edu.field].filter(Boolean).join(' - ')
+            const cgpaDisplay = formatCgpaValue(edu)
             return (
               <div
                 key={edu.id || `edu-${edu.institution}-${edu.degree}-${idx}`}
@@ -121,7 +139,7 @@ export default function EducationSection({
                   <h4 className="font-bold text-ink">{edu.institution}</h4>
                   {dates && <p className="text-caption text-ink-muted">{dates}</p>}
                   {degreeLine && <p className="text-caption text-ink-muted">{degreeLine}</p>}
-                  {edu.cgpa && <p className="text-caption text-ink-muted">CGPA: {edu.cgpa}</p>}
+                  {cgpaDisplay && <p className="text-caption text-ink-muted">CGPA: {cgpaDisplay}</p>}
                 </div>
                 {editing && (
                   <div className="flex items-center gap-1 shrink-0">
@@ -162,7 +180,7 @@ export default function EducationSection({
           className="mt-4 rounded-card border border-hairline bg-surface-raised p-5 space-y-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
+            <div>
               <label htmlFor="edu-institution" className="app-label block mb-1.5">
                 Institution
               </label>
@@ -201,6 +219,19 @@ export default function EducationSection({
                 value={draft.field}
                 onChange={(e) => setDraft((prev) => ({ ...prev, field: e.target.value }))}
                 placeholder="e.g. Computer Science"
+                className="app-input"
+              />
+            </div>
+            <div>
+              <label htmlFor="edu-cgpa" className="app-label block mb-1.5">
+                CGPA
+              </label>
+              <input
+                id="edu-cgpa"
+                type="text"
+                value={draft.cgpa}
+                onChange={(e) => setDraft((prev) => ({ ...prev, cgpa: e.target.value }))}
+                placeholder="e.g. 8.9 / 10 or 3.8 / 4.0"
                 className="app-input"
               />
             </div>

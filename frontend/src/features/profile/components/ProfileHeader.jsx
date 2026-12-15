@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Camera, Edit2, Trash2, Upload, User } from 'lucide-react'
+import { AlertTriangle, Camera, Edit2, PlusCircle, Trash2, Upload, User } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -7,6 +7,22 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Spinner from '../../../shared/components/Spinner'
+
+const getCompletionGuidance = (completion, missingCount) => {
+  if (completion >= 100) {
+    return 'Profile complete! Your profile is ready for personalized AI career roadmaps and job matches.'
+  }
+  if (completion >= 80) {
+    if (missingCount > 0) {
+      return `Almost there. Complete the remaining ${missingCount} ${missingCount === 1 ? 'item' : 'items'} to reach 100%.`
+    }
+    return 'Almost there. Complete the remaining details to reach 100%.'
+  }
+  if (completion >= 40) {
+    return 'Good progress. Complete the remaining sections to improve your job matches and career roadmap.'
+  }
+  return 'Get started by adding your personal details, education, and key skills to unlock tailored matches.'
+}
 
 /**
  * Page header: identity avatar (upload/remove), the edit/save and upload-resume
@@ -28,6 +44,8 @@ export default function ProfileHeader({
   statusMessage = '',
   statusType = 'info',
   completion,
+  missingItems = [],
+  onJumpToSection,
   completionLoading,
   onProfilePictureChange,
   toast,
@@ -214,14 +232,38 @@ export default function ProfileHeader({
             <>
               <div className="flex items-center justify-between mb-2">
                 <span className="app-label">Profile Completeness</span>
-                <span className="text-title text-primary-600 dark:text-primary-400">{completion}%</span>
+                <span className="text-title text-primary-600 dark:text-primary-400 tabular-nums">{completion}%</span>
               </div>
               <div className="w-full bg-surface-sunken rounded-pill h-2 overflow-hidden">
-                <div className="h-full bg-primary-500 rounded-pill" style={{ width: `${completion}%` }} />
+                <div
+                  className="h-full bg-primary-500 rounded-pill transition-all duration-300"
+                  style={{ width: `${completion}%` }}
+                />
               </div>
               <p className="text-caption text-ink-muted mt-2">
-                Almost there! Complete the remaining sections to unlock personalized AI career roadmaps.
+                {getCompletionGuidance(completion, missingItems.length)}
               </p>
+              {completion < 100 && missingItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  {missingItems.slice(0, 3).map((item, idx) => (
+                    <button
+                      key={item.id || `${item.anchor}-${item.label}`}
+                      type="button"
+                      onClick={() => onJumpToSection?.(item.anchor, item)}
+                      className={`inline-flex items-center gap-1.5 rounded-card px-3 py-1.5 text-caption font-medium transition-colors ${
+                        idx === 0
+                          ? 'bg-primary-500/10 text-primary-700 hover:bg-primary-500/15 dark:text-primary-300'
+                          : 'border border-hairline bg-surface-sunken text-ink hover:border-primary-500/40 hover:text-primary-700 dark:hover:text-primary-300'
+                      }`}
+                    >
+                      <PlusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {item.section ? `${item.label} (${item.section})` : item.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
