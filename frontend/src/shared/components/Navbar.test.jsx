@@ -12,11 +12,21 @@ const renderNavbar = (path = '/jobs') =>
   )
 
 describe('Navbar entry points', () => {
-  it('offers no Log In or Sign Up on the landing page', () => {
+  it('shows Log In and Sign Up on the landing page in both desktop and mobile menus', async () => {
     renderNavbar('/')
-    expect(screen.queryAllByRole('link', { name: /^log in$/i })).toHaveLength(0)
-    expect(screen.queryAllByRole('link', { name: /^sign up$/i })).toHaveLength(0)
+    const logIn = screen.getAllByRole('link', { name: /^log in$/i })
+    const signUp = screen.getAllByRole('link', { name: /^sign up$/i })
+    expect(logIn).toHaveLength(2)
+    expect(signUp).toHaveLength(2)
+    expect(logIn.every((link) => link.getAttribute('href') === '/login')).toBe(true)
+    expect(signUp.every((link) => link.getAttribute('href') === '/register')).toBe(true)
     expect(screen.getAllByRole('button', { name: /toggle theme/i }).length).toBeGreaterThan(0)
+
+    const panel = document.getElementById('mobile-navigation')
+    await userEvent.click(screen.getByRole('button', { name: /open menu/i }))
+    expect(panel).not.toHaveAttribute('inert')
+    expect(panel.querySelector('a[href="/login"]')).toHaveTextContent(/^log in$/i)
+    expect(panel.querySelector('a[href="/register"]')).toHaveTextContent(/^sign up$/i)
   })
 
   it('keeps both links on other public pages', () => {

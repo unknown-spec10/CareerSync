@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Github, Linkedin } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
@@ -9,9 +9,6 @@ const footerLink = 'text-caption font-medium text-ink-muted transition-colors du
 
 export default function Footer() {
   const navigate = useNavigate()
-  const location = useLocation()
-  // The landing page has one entry point: the hero's Get Started Free CTA.
-  const isLandingPage = location.pathname === '/'
   const user = secureStorage.getItem('user')
   const signedIn = Boolean(user)
   const isEmployer = user?.role === 'employer'
@@ -63,9 +60,7 @@ export default function Footer() {
             </ul>
           </div>
 
-          {/* Account — no login/sign-up on the landing page; the hero CTA is
-              the only entry point there. */}
-          {!isLandingPage && (
+          {/* Account */}
           <div>
             <h3 className="eyebrow mb-4">Account</h3>
             <ul className="space-y-2.5">
@@ -83,7 +78,6 @@ export default function Footer() {
               <li><a href="mailto:support@careersync.com" className={footerLink}>support@careersync.com</a></li>
             </ul>
           </div>
-          )}
         </div>
 
         {/* Bottom Bar */}
