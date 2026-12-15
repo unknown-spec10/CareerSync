@@ -159,6 +159,37 @@ def test_retrieval_top_k_bounded():
     assert len(candidates) == RETRIEVAL_TOP_K
 
 
+def test_retrieval_uses_batch_score_many_and_matches_single_job_scores():
+    """retrieve_candidate_jobs scores all active jobs in one score_many call."""
+    applicant = make_applicant(["Python", "Django"])
+    jobs = make_jobs()
+
+    batch_calls = []
+    orig_score_many = TfidfScorer.score_many
+
+    def spy_score_many(self, user_skills, job_ids):
+        batch_calls.append(list(job_ids))
+        return orig_score_many(self, user_skills, job_ids)
+
+    with (
+        patch.object(TfidfScorer, "score_many", spy_score_many),
+        patch.object(
+            TfidfScorer,
+            "score",
+            side_effect=AssertionError("retrieve_candidate_jobs must use score_many, not score"),
+        ),
+    ):
+        candidates = retrieve_candidate_jobs(applicant, jobs, db=None, top_k=10)
+
+    assert batch_calls == [[1, 2, 3]]
+    assert [j.id for j, _ in candidates] == [1, 3, 2]
+
+    reference = TfidfScorer()
+    reference.build_corpus(jobs)
+    for job, score in candidates:
+        assert score == reference.score([{"name": "Python"}, {"name": "Django"}], job.id)
+
+
 def test_rerank_jobs_purpose_preserves_ranking_order():
     applicant = make_applicant(["Python", "Django"])
     jobs = make_jobs()
