@@ -12,15 +12,15 @@ const buildDownloadUrl = () => resumeDownloadUrl()
  * usePreviewToken — mint/refresh the short-lived resume preview token and drive
  * the preview toggle and the download anchor.
  *
- * `<iframe>`/`<a>` cannot send an Authorization header, and the backend rejects
- * session JWTs in the query string, so a purpose-bound token is minted with the
- * normal Bearer auth instead and refreshed before it expires.
+ * `<iframe>` cannot send an Authorization header, and the backend rejects
+ * session JWTs in the query string, so a purpose-bound token is minted on
+ * demand when the user opens the preview (with `{ invalidateCache: false }` so
+ * the stateless POST does not wipe the shared GET read cache) and reused inside
+ * the 4-minute freshness window. Downloads stay Bearer-authenticated via
+ * `download()` and never wait for a preview token.
  *
- * `enabled` is "there is something to preview"; the token is minted as soon as
- * that becomes true (so Download stays a plain anchor: no popup blocker, no
- * click-time wait) and re-minted only when `resumeToken` — the resume payload —
- * changes. Re-mints are free inside the freshness window: `refresh` returns the
- * cached token instead of POSTing again.
+ * When `enabled` becomes false or `resumeToken` advances (a new resume settles
+ * or profile edits save), any cached token is cleared and the preview closes.
  */
 export function usePreviewToken({ enabled, resumeToken, filename }) {
   const [token, setToken] = useState({ value: '', fetchedAt: 0 })
@@ -30,58 +30,54 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
   // The freshness check must read the newest token synchronously, including
   // from a mint that has not re-rendered yet.
   const tokenRef = useRef({ value: '', fetchedAt: 0 })
+  const generationRef = useRef(0)
 
   const refresh = useCallback(async ({ force = false } = {}) => {
     const cached = tokenRef.current
     const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
     if (!force && isFresh) return cached.value
 
-    const response = await api.post('/api/student/resume/preview-token')
+    const generation = generationRef.current
+    const response = await api.post('/api/student/resume/preview-token', null, {
+      invalidateCache: false,
+    })
     const value = response.data?.preview_token
     if (!value) throw new Error('The server did not return a preview token')
 
+    if (generation !== generationRef.current) return null
     tokenRef.current = { value, fetchedAt: Date.now() }
     setToken(tokenRef.current)
     return value
   }, [])
 
   useEffect(() => {
-    if (!enabled) {
-      setShowPreview(false)
-      return undefined
-    }
-
-    let active = true
-    refresh()
-      .then(() => {
-        if (active) setError('')
-      })
-      .catch((err) => {
-        if (active) setError(getApiError(err, 'Unable to prepare the resume preview'))
-      })
-
-    return () => {
-      active = false
-    }
-  }, [enabled, resumeToken, refresh])
+    generationRef.current += 1
+    tokenRef.current = { value: '', fetchedAt: 0 }
+    setToken(tokenRef.current)
+    setShowPreview(false)
+    setError('')
+  }, [enabled, resumeToken])
 
   const toggle = useCallback(async () => {
     if (showPreview) {
       setShowPreview(false)
       return
     }
+    if (!enabled) return
 
     setLoading(true)
     try {
-      await refresh()
-      setError('')
-      setShowPreview(true)
+      const value = await refresh()
+      if (value) {
+        setError('')
+        setShowPreview(true)
+      }
     } catch (err) {
       setError(getApiError(err, 'Unable to prepare the resume preview'))
     } finally {
       setLoading(false)
     }
-  }, [showPreview, refresh])
+  }, [enabled, showPreview, refresh])
 
   const previewUrl = buildPreviewUrl(token.value)
 

@@ -102,10 +102,10 @@ export default function ResumeSection({
                   <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                   {preview.data.showPreview ? 'Hide Preview' : preview.loading ? 'Preparing…' : 'View Preview'}
                 </button>
-                {preview.data.previewUrl ? (
+                {resumeData?.resume_filename && preview.data.downloadUrl ? (
                   <a
-                    href={preview.data.downloadUrl || preview.data.previewUrl}
-                    download={resumeData?.resume_filename || undefined}
+                    href={preview.data.downloadUrl}
+                    download={resumeData.resume_filename}
                     rel="noreferrer"
                     onClick={preview.download}
                     className="app-btn-secondary app-btn-sm flex items-center gap-1.5"

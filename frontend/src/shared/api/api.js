@@ -219,9 +219,13 @@ export const coalesceAdapter = (adapter) => async (config) => {
   const method = String(config.method || 'get').toLowerCase()
 
   // A write invalidates every cached read before it is sent, so a read issued
-  // after a mutation cannot observe pre-mutation data.
+  // after a mutation cannot observe pre-mutation data. Non-mutating POSTs
+  // (such as minting a stateless preview token) may opt out explicitly with
+  // `{ invalidateCache: false }`.
   if (method !== 'get') {
-    clearApiReadCache()
+    if (config.invalidateCache !== false) {
+      clearApiReadCache()
+    }
     return (async () => adapter(config))()
   }
 

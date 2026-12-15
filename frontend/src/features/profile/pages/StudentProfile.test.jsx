@@ -318,12 +318,18 @@ describe('StudentProfile', () => {
     expect(screen.queryByText('No resume uploaded yet')).not.toBeInTheDocument()
   })
 
-  it('keeps the download anchor Bearer-only and puts the minted token in the preview URL', async () => {
+  it('keeps the download anchor Bearer-only and mints the preview token on demand with invalidateCache: false', async () => {
     const user = userEvent.setup()
     renderPage()
 
     const download = await screen.findByRole('link', { name: /download/i })
-    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token')
+    // Preview token must NOT be minted eagerly on mount.
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+      expect.anything(),
+      expect.anything()
+    )
+    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
 
     // The anchor cannot send a header; its click handler downloads through the
     // authenticated client, so neither preview token nor session JWT is in href.
@@ -334,10 +340,155 @@ describe('StudentProfile', () => {
 
     await user.click(screen.getByRole('button', { name: /view preview/i }))
 
+    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token', null, {
+      invalidateCache: false,
+    })
+
     const iframe = await screen.findByTitle('Resume Preview')
     const src = iframe.getAttribute('src')
     expect(src).toContain(`token=${PREVIEW_TOKEN}`)
     expect(src).not.toContain(SESSION_JWT)
+  })
+
+  it('dispatches GET /api/student/resume/scorecard on mount before GET /api/student/profile resolves and fetches it once', async () => {
+    let resolveProfile
+    const profilePromise = new Promise((resolve) => {
+      resolveProfile = resolve
+    })
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: meResponse })
+      if (url === '/api/student/profile') return profilePromise
+      if (url === '/api/student/resume/scorecard') {
+        return Promise.resolve({ data: scorecardPayload })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_matches: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+
+    // Scorecard GET starts on mount even while /api/student/profile is still pending.
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(1)
+    })
+
+    // Resolving /api/student/profile transitions resumeData null -> parsedResume
+    // without triggering a duplicate scorecard fetch or an eager preview-token POST.
+    await act(async () => {
+      resolveProfile({ data: parsedResume })
+    })
+
+    expect(await screen.findByText('ATS Resume Grader')).toBeInTheDocument()
+    expect(screen.getByText('78%')).toBeInTheDocument()
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the empty state when there is no parsed resume and the speculative scorecard returns 404', async () => {
+    resumePayload = {}
+    scorecardQueue = [
+      () => Promise.reject({ response: { status: 404, data: { detail: 'No parsed resume found' } } }),
+    ]
+
+    renderPage()
+
+    expect(await screen.findByText('No resume uploaded yet')).toBeInTheDocument()
+    expect(screen.queryByText('No parsed resume found')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the scorecard once and invalidates a minted preview token after saving profile edits', async () => {
+    const user = userEvent.setup()
+    api.post
+      .mockResolvedValueOnce({ data: { preview_token: 'tok-before-save' } })
+      .mockResolvedValueOnce({ data: { preview_token: 'tok-after-save' } })
+    api.patch.mockResolvedValue({ data: { ...parsedResume, skills: ['Python', 'React', 'Go'] } })
+
+    renderPage()
+    await screen.findByText('ATS Resume Grader')
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+
+    // Mint a preview token before editing.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-before-save'
+    )
+
+    // Save profile edits -> scorecard refreshes once, preview closes & cached token invalidates.
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(2)
+    })
+    expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
+
+    // Reopening preview mints a fresh token rather than reusing tok-before-save.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-after-save'
+    )
+  })
+
+  it('refreshes the scorecard once and invalidates a minted preview token after a new resume parses', async () => {
+    const user = userEvent.setup()
+    let previewPostCount = 0
+    api.post.mockImplementation((url) => {
+      if (url === '/api/student/resume/preview-token') {
+        previewPostCount += 1
+        return Promise.resolve({ data: { preview_token: `tok-upload-${previewPostCount}` } })
+      }
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+      }
+      if (url.startsWith('/parse/')) {
+        return Promise.resolve({ data: { status: 'completed' } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+    await screen.findByText('ATS Resume Grader')
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+
+    // Open preview before uploading a new resume.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-upload-1'
+    )
+
+    // Upload a new resume -> scorecard refreshes once after parse settles & preview token resets.
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    fireEvent.change(input, {
+      target: { files: [new File(['resume'], 'updated.pdf', { type: 'application/pdf' })] },
+    })
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(2)
+    })
+    expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
+
+    // Reopening preview mints a new token.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-upload-2'
+    )
   })
 
   it('shows the ATS scorecard failure inline with Retry instead of hiding the grader', async () => {
