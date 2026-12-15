@@ -58,7 +58,6 @@ export const calculateProfileCompletion = (profileData) => {
   const academicFields = [
     education.length > 0,
     isFilled(data.cgpa),
-    isFilled(data.jee_rank),
   ]
   const academicScore = scoreFromPresence(academicFields, ACADEMIC_WEIGHT)
 
