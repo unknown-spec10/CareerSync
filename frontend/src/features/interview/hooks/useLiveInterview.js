@@ -106,7 +106,7 @@ export default function useLiveInterview() {
   const lastCompletedTurnIdRef = useRef(null)
   const playingTurnIdRef = useRef(null)
   const pendingBargeInRef = useRef(null)
-  const startListeningRef = useRef(null)
+  const startVoiceInputRef = useRef(null)
   const greetedRef = useRef(false)
 
   const notify = useCallback((text) => {
@@ -477,6 +477,16 @@ export default function useLiveInterview() {
     [activity]
   )
 
+  const voiceStatus = sttSupported ? (listening ? 'recording' : 'idle') : groqRecorder.status
+
+  useEffect(() => {
+    if (sttSupported) return
+    if (groqRecorder.status !== 'recording') {
+      setListening(false)
+      setMicOn(false)
+    }
+  }, [sttSupported, groqRecorder.status])
+
   const startListening = useCallback(() => {
     if (!sttRef.current) sttRef.current = new BrowserSTT()
     sttRef.current.start({
@@ -491,7 +501,6 @@ export default function useLiveInterview() {
     })
     activity()
   }, [activity, autoSendFinal, notify])
-  startListeningRef.current = startListening
 
   const stopListening = useCallback(() => {
     sttRef.current?.stop()
@@ -499,10 +508,37 @@ export default function useLiveInterview() {
 
   const startGroqListening = useCallback(async () => {
     const recorder = groqRecorderRef.current
-    await recorder.startRecording(() => {}, () => {})
+    if (!recorder || recorder.status === 'starting' || recorder.status === 'transcribing') {
+      return false
+    }
+    const started = await recorder.startRecording(
+      () => {},
+      (result) => {
+        setListening(false)
+        setMicOn(false)
+        if (result?.success && result.text?.trim()) {
+          autoSendFinal(result.text)
+          notify('55-second recording limit reached. Sending your transcribed answer.')
+        } else if (result?.error) {
+          notify(result.error)
+        } else {
+          notify('55-second recording limit reached.')
+        }
+      }
+    )
+    if (!started) {
+      setListening(false)
+      setMicOn(false)
+      const errMsg = groqRecorderRef.current?.errorRef?.current || groqRecorderRef.current?.error
+      if (errMsg) notify(errMsg)
+      return false
+    }
     setListening(true)
     setMicOn(true)
-  }, [])
+    notify('')
+    activity()
+    return true
+  }, [activity, autoSendFinal, notify])
 
   const stopGroqListening = useCallback(async () => {
     const recorder = groqRecorderRef.current
@@ -512,6 +548,15 @@ export default function useLiveInterview() {
     if (result?.success && result.text) autoSendFinal(result.text)
     else if (result?.error) notify(result.error)
   }, [autoSendFinal, notify])
+
+  const startVoiceInput = useCallback(() => {
+    if (sttSupported) {
+      startListening()
+    } else {
+      void startGroqListening()
+    }
+  }, [startGroqListening, startListening, sttSupported])
+  startVoiceInputRef.current = startVoiceInput
 
   const interrupt = useCallback(() => {
     const had = bargeIn()
@@ -524,17 +569,21 @@ export default function useLiveInterview() {
         void runTurnRef.current('USER_MESSAGE', next)
       })
     } else if (had) {
-      startListeningRef.current?.()
+      startVoiceInputRef.current?.()
     }
   }, [bargeIn])
 
   const toggleMic = useCallback(() => {
+    const recorderStatus = groqRecorderRef.current?.status
+    if (!sttSupported && (recorderStatus === 'starting' || recorderStatus === 'transcribing')) {
+      return
+    }
     if (streamingRef.current || isSpeaking()) {
       interrupt()
       return
     }
     const browserListening = sttRef.current?.isListening
-    const groqListening = groqRecorderRef.current?.status === 'recording'
+    const groqListening = recorderStatus === 'recording'
     if (browserListening) {
       stopListening()
       return
@@ -543,12 +592,8 @@ export default function useLiveInterview() {
       void stopGroqListening()
       return
     }
-    if (sttSupported) {
-      startListening()
-    } else {
-      void startGroqListening()
-    }
-  }, [interrupt, isSpeaking, startGroqListening, startListening, stopGroqListening, stopListening, sttSupported])
+    startVoiceInput()
+  }, [interrupt, isSpeaking, startVoiceInput, stopGroqListening, stopListening, sttSupported])
 
   const toggleSpeaker = useCallback(() => {
     setSpeakerOn((s) => {
@@ -704,6 +749,9 @@ export default function useLiveInterview() {
     setQueuedCount(0)
     copilotBusyRef.current = false
     sttRef.current?.abort()
+    groqRecorderRef.current?.clearRecorder()
+    setListening(false)
+    setMicOn(false)
     ensureTTS().stop()
     setPresence('listening')
     const sid = sessionRef.current
@@ -728,6 +776,7 @@ export default function useLiveInterview() {
     phaseRef.current = 'INTRO'
     modeRef.current = 'coding'
     sttRef.current?.abort()
+    groqRecorderRef.current?.clearRecorder()
     ensureTTS().stop()
     setSession(null)
     setMode('coding')
@@ -841,6 +890,7 @@ export default function useLiveInterview() {
     ended,
     queuedCount,
     listening,
+    voiceStatus,
     interim,
     sttSupported,
     draft,

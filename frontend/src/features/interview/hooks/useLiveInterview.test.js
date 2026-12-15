@@ -10,18 +10,35 @@ vi.mock('../../../shared/hooks/useCachedQuery', () => ({
   CACHE_KEYS: { credits: 'credits', user: 'user', applications: 'applications' },
   invalidate: vi.fn(),
 }))
+const { mockUseAudioRecorder } = vi.hoisted(() => ({
+  mockUseAudioRecorder: vi.fn(),
+}))
+
 vi.mock('./useAudioRecorder', () => ({
-  default: () => ({
-    status: 'idle', error: null, recordStartedAt: null, recordLimit: 55,
-    recordLimitHit: false, micStream: null, isSpeechSupported: false,
-    startRecording: vi.fn(), stopRecording: vi.fn(), clearRecorder: vi.fn(),
-  }),
+  default: (...args) => mockUseAudioRecorder(...args),
 }))
 
 import api from '../../../shared/api/api'
 import { invalidate } from '../../../shared/hooks/useCachedQuery'
 import { streamNamedSse } from '../../../shared/api/streamNamedSse'
 import useLiveInterview from './useLiveInterview'
+
+function makeRecorderMock(overrides = {}) {
+  return {
+    status: 'idle',
+    error: null,
+    errorRef: { current: null },
+    recordStartedAt: null,
+    recordLimit: 55,
+    recordLimitHit: false,
+    micStream: null,
+    isSpeechSupported: false,
+    startRecording: vi.fn().mockResolvedValue(true),
+    stopRecording: vi.fn().mockResolvedValue(null),
+    clearRecorder: vi.fn(),
+    ...overrides,
+  }
+}
 
 const activeState = (status) => ({
   status,
@@ -39,6 +56,7 @@ const activeState = (status) => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockUseAudioRecorder.mockReturnValue(makeRecorderMock())
 })
 
 describe('useLiveInterview resume/join', () => {
@@ -446,5 +464,192 @@ describe('useLiveInterview clock store and hidden-tab timer pause', () => {
       setVisibilityState('visible')
       vi.useRealTimers()
     }
+  })
+})
+
+describe('useLiveInterview fallback voice state and transcribing feedback', () => {
+  it('keeps listening and micOn false and surfaces error notice when fallback mic start fails', async () => {
+    const recorder = makeRecorderMock()
+    recorder.startRecording.mockImplementation(async () => {
+      recorder.errorRef.current = 'Microphone access denied or unavailable.'
+      return false
+    })
+    mockUseAudioRecorder.mockReturnValue(recorder)
+
+    const { result } = renderHook(() => useLiveInterview())
+    expect(result.current.sttSupported).toBe(false)
+
+    await act(async () => {
+      result.current.toggleMic()
+      await Promise.resolve()
+    })
+
+    expect(recorder.startRecording).toHaveBeenCalledTimes(1)
+    expect(result.current.listening).toBe(false)
+    expect(result.current.micOn).toBe(false)
+    expect(result.current.voiceStatus).toBe('idle')
+    expect(result.current.notice).toBe('Microphone access denied or unavailable.')
+
+    // Retrying toggleMic is not trapped and invokes startRecording again
+    await act(async () => {
+      result.current.toggleMic()
+      await Promise.resolve()
+    })
+    expect(recorder.startRecording).toHaveBeenCalledTimes(2)
+  })
+
+  it('submits the transcript and shows a 55-second notice when onLimit fires', async () => {
+    let capturedOnLimit
+    const recorder = makeRecorderMock()
+    recorder.startRecording.mockImplementation(async (_onLive, onLimit) => {
+      capturedOnLimit = onLimit
+      return true
+    })
+    mockUseAudioRecorder.mockReturnValue(recorder)
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    await act(async () => {
+      result.current.toggleMic()
+      await Promise.resolve()
+    })
+    expect(result.current.listening).toBe(true)
+    expect(result.current.micOn).toBe(true)
+
+    await act(async () => {
+      capturedOnLimit({ success: true, text: 'I store seen values in a hash map.' })
+      await Promise.resolve()
+    })
+
+    expect(result.current.listening).toBe(false)
+    expect(result.current.micOn).toBe(false)
+    expect(result.current.notice).toBe(
+      '55-second recording limit reached. Sending your transcribed answer.'
+    )
+    expect(streamNamedSse).toHaveBeenCalledWith(
+      'liveTurn',
+      { sessionId: 'sess-9' },
+      expect.objectContaining({
+        trigger: 'USER_MESSAGE',
+        text: 'I store seen values in a hash map.',
+      }),
+      expect.any(Object)
+    )
+  })
+
+  it('surfaces transcription error when onLimit fails', async () => {
+    let capturedOnLimit
+    const recorder = makeRecorderMock()
+    recorder.startRecording.mockImplementation(async (_onLive, onLimit) => {
+      capturedOnLimit = onLimit
+      return true
+    })
+    mockUseAudioRecorder.mockReturnValue(recorder)
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      result.current.toggleMic()
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      capturedOnLimit({
+        success: false,
+        error: 'Voice transcription is not configured right now. Please type your response instead.',
+      })
+    })
+
+    expect(result.current.listening).toBe(false)
+    expect(result.current.micOn).toBe(false)
+    expect(result.current.notice).toBe(
+      'Voice transcription is not configured right now. Please type your response instead.'
+    )
+  })
+
+  it('routes barge-in interrupt to fallback recorder instead of BrowserSTT when SpeechRecognition is absent', async () => {
+    const recorder = makeRecorderMock()
+    mockUseAudioRecorder.mockReturnValue(recorder)
+
+    let resolveStream
+    streamNamedSse.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStream = resolve })
+    )
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    // Start an interviewer turn so streamingRef is true (presence === 'thinking')
+    act(() => {
+      result.current.send('Hello')
+    })
+    expect(result.current.presence).toBe('thinking')
+
+    // Interrupt via toggleMic on a fallback browser
+    await act(async () => {
+      result.current.toggleMic()
+      await Promise.resolve()
+    })
+
+    expect(recorder.startRecording).toHaveBeenCalledTimes(1)
+    expect(result.current.notice).not.toMatch(/not supported in this browser/i)
+    expect(result.current.listening).toBe(true)
+    expect(result.current.micOn).toBe(true)
+
+    await act(async () => {
+      resolveStream?.()
+      await Promise.resolve()
+    })
+  })
+
+  it('exposes voiceStatus from groqRecorder and ignores toggleMic during starting and transcribing', async () => {
+    let currentRecorder = makeRecorderMock({ status: 'starting' })
+    mockUseAudioRecorder.mockImplementation(() => currentRecorder)
+
+    const { result, rerender } = renderHook(() => useLiveInterview())
+    expect(result.current.voiceStatus).toBe('starting')
+
+    act(() => {
+      result.current.toggleMic()
+    })
+    expect(currentRecorder.startRecording).not.toHaveBeenCalled()
+    expect(currentRecorder.stopRecording).not.toHaveBeenCalled()
+
+    currentRecorder = makeRecorderMock({ status: 'transcribing' })
+    rerender()
+    expect(result.current.voiceStatus).toBe('transcribing')
+    expect(result.current.listening).toBe(false)
+    expect(result.current.micOn).toBe(false)
+
+    act(() => {
+      result.current.toggleMic()
+    })
+    expect(currentRecorder.startRecording).not.toHaveBeenCalled()
+    expect(currentRecorder.stopRecording).not.toHaveBeenCalled()
+  })
+
+  it('calls clearRecorder on endInterview and reset', async () => {
+    const recorder = makeRecorderMock()
+    mockUseAudioRecorder.mockReturnValue(recorder)
+    api.post.mockResolvedValue({ data: { session_id: 'sess-9', status: 'evaluating' } })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    await act(async () => {
+      await result.current.endInterview()
+    })
+    expect(recorder.clearRecorder).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.reset()
+    })
+    expect(recorder.clearRecorder).toHaveBeenCalledTimes(2)
   })
 })

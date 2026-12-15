@@ -207,4 +207,73 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
     expect(endInterview).toHaveBeenCalledTimes(2)
   })
+
+  it('disables mic controls with accessible busy labels during starting and transcribing while keeping typing enabled', async () => {
+    const user = userEvent.setup()
+    const toggleMic = vi.fn()
+    const send = vi.fn()
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        voiceStatus: 'starting',
+        micOn: false,
+        listening: false,
+        toggleMic,
+        send,
+      })
+    )
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const startingButtons = await screen.findAllByRole('button', { name: /Requesting mic…/i })
+    expect(startingButtons.length).toBeGreaterThanOrEqual(2)
+    for (const btn of startingButtons) {
+      expect(btn).toBeDisabled()
+      expect(btn).toHaveAttribute('aria-busy', 'true')
+    }
+    expect(screen.getAllByRole('status').some((el) => /Requesting mic…/i.test(el.textContent))).toBe(true)
+
+    // Switch to transcribing state
+    useLiveInterview.mockReturnValue(
+      liveState({
+        voiceStatus: 'transcribing',
+        micOn: false,
+        listening: false,
+        notice: '55-second recording limit reached. Sending your transcribed answer.',
+        toggleMic,
+        send,
+      })
+    )
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const transcribingButtons = screen.getAllByRole('button', { name: /Transcribing…/i })
+    expect(transcribingButtons.length).toBeGreaterThanOrEqual(2)
+    for (const btn of transcribingButtons) {
+      expect(btn).toBeDisabled()
+      expect(btn).toHaveAttribute('aria-busy', 'true')
+    }
+    expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
+    expect(
+      screen.getByText('55-second recording limit reached. Sending your transcribed answer.')
+    ).toBeInTheDocument()
+
+    // Text composer stays active while transcribing
+    const input = screen.getByLabelText('Interview response')
+    expect(input).not.toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(toggleMic).not.toHaveBeenCalled()
+  })
 })
