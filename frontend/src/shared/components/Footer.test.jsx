@@ -11,11 +11,11 @@ const renderFooter = (path) =>
   )
 
 describe('Footer entry points', () => {
-  it('has no Log In or Create Account links on the landing page', () => {
+  it('shows the Account column with Log In and Create Account links on the landing page', () => {
     renderFooter('/')
-    expect(screen.queryByRole('link', { name: /log in/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument()
-    expect(screen.queryByText('Account')).not.toBeInTheDocument()
+    expect(screen.getByText('Account')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /log in/i })).toHaveAttribute('href', '/login')
+    expect(screen.getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
   })
 
   it('keeps Log In and Create Account on other public pages', () => {

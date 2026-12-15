@@ -665,4 +665,12 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
     expect(screen.queryByText('ADMIN_USERS')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
+
+  it('describes the student workflow in the left panel without employer-alignment claims', () => {
+    renderLogin()
+    expect(
+      screen.getByText(/parse your resume, match against approved job listings, and practise interviews with structured feedback\./i)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/candidates and employers/i)).not.toBeInTheDocument()
+  })
 })

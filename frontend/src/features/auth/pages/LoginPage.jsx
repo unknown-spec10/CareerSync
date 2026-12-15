@@ -305,7 +305,7 @@ export default function LoginPage() {
               <span className="text-primary-300">Sync Your Future.</span>
             </h1>
             <p className="text-white/70 text-body-lg">
-              Unlock a premium suite of intelligent career tools designed to accelerate alignment between candidates and employers.
+              Parse your resume, match against approved job listings, and practise interviews with structured feedback.
             </p>
           </div>
 
