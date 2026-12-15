@@ -703,11 +703,13 @@ def admin_list_credit_transactions(
     skip: int = 0,
     limit: int = 20,
     search: str | None = Query(default=None, description="Filter by user email"),
+    applicant_id: int | None = Query(default=None, description="Filter by exact applicant ID"),
+    user_id: int | None = Query(default=None, description="Filter by exact user ID"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
-    """Paginated credit transactions, newest first, with optional user-email
-    search filter."""
+    """Paginated credit transactions, newest first, with optional exact
+    applicant/user ID or user-email search filter."""
     skip, limit = _clamp_pagination(skip, limit)
     query = (
         db.query(
@@ -717,12 +719,18 @@ def admin_list_credit_transactions(
         .join(Applicant, CreditAccount.applicant_id == Applicant.id)
         .join(User, Applicant.user_id == User.id)
     )
-    if search:
-        query = query.filter(User.email.ilike(f"%{search.strip()}%"))
+    if applicant_id is not None:
+        query = query.filter(Applicant.id == applicant_id)
+    if user_id is not None:
+        query = query.filter(User.id == user_id)
+    if search and search.strip():
+        pattern = f"%{_escape_like(search.strip())}%"
+        # Explicit escape char: the search text is data, not a wildcard pattern.
+        query = query.filter(User.email.ilike(pattern, escape="\\"))
     total = query.count()
     rows = query.order_by(desc(CreditTransaction.id)).offset(skip).limit(limit).all()
     transactions = []
-    for tx, user_email, applicant_id in rows:
+    for tx, user_email, row_applicant_id in rows:
         created = getattr(tx, "created_at", None)
         transactions.append(
             {
@@ -733,12 +741,36 @@ def admin_list_credit_transactions(
                 "activity_type": getattr(tx, "activity_type", None),
                 "description": getattr(tx, "description", None),
                 "account_id": getattr(tx, "account_id", None),
-                "applicant_id": applicant_id,
+                "applicant_id": row_applicant_id,
                 "user_email": user_email,
                 "created_at": created.isoformat() if created else None,
             }
         )
-    return {"transactions": transactions, "total": total}
+    response: dict = {"transactions": transactions, "total": total}
+    if applicant_id is not None or user_id is not None:
+        resolved_applicant_id = applicant_id
+        if resolved_applicant_id is not None and user_id is not None:
+            match = (
+                db.query(Applicant.id)
+                .filter(Applicant.id == resolved_applicant_id, Applicant.user_id == user_id)
+                .first()
+            )
+            resolved_applicant_id = match[0] if match is not None else None
+        elif resolved_applicant_id is None and user_id is not None:
+            applicant = latest_applicant_for_user(db, user_id)
+            resolved_applicant_id = applicant.id if applicant is not None else None
+
+        current_credits = None
+        if resolved_applicant_id is not None:
+            account = (
+                db.query(CreditAccount)
+                .filter(CreditAccount.applicant_id == resolved_applicant_id)
+                .first()
+            )
+            if account is not None:
+                current_credits = account.current_credits
+        response["current_credits"] = current_credits
+    return response
 
 
 @router.post("/api/admin/credits/adjust")

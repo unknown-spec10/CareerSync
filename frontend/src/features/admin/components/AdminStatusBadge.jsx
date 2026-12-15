@@ -12,6 +12,7 @@ const STATUS = {
   bonus: { tone: 'success', label: 'Bonus' },
   spend: { tone: 'danger', label: 'Spend' },
   refill: { tone: 'info', label: 'Refill' },
+  refund: { tone: 'info', label: 'Refund' },
 }
 
 export default function AdminStatusBadge({ status, label }) {
