@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react'
+import { Fragment, memo, useMemo } from 'react'
 import { parseBlocks, tokenizeInline } from '../../../shared/utils/markdownLite'
 
 const PARSE_OPTIONS = {
@@ -9,12 +9,12 @@ const PARSE_OPTIONS = {
 
 const INLINE_OPTIONS = { links: true }
 
-function renderInlineTokens(tokens) {
+function renderInlineTokens(tokens, { allowLinks = true } = {}) {
   return tokens.map((token, i) => {
     if (token.type === 'bold') {
       return (
         <strong key={i} className="font-semibold text-ink">
-          {renderInlineTokens(token.children)}
+          {renderInlineTokens(token.children, { allowLinks })}
         </strong>
       )
     }
@@ -26,6 +26,9 @@ function renderInlineTokens(tokens) {
       )
     }
     if (token.type === 'link') {
+      if (!allowLinks) {
+        return <Fragment key={i}>{renderInlineTokens(token.children, { allowLinks: false })}</Fragment>
+      }
       return (
         <a
           key={i}
@@ -34,7 +37,7 @@ function renderInlineTokens(tokens) {
           rel="noopener noreferrer"
           className="underline underline-offset-2 hover:text-ink"
         >
-          {renderInlineTokens(token.children)}
+          {renderInlineTokens(token.children, { allowLinks })}
         </a>
       )
     }
@@ -42,9 +45,37 @@ function renderInlineTokens(tokens) {
   })
 }
 
-const JobDescription = memo(function JobDescription({ children }) {
+const JobDescription = memo(function JobDescription({ children, preview = false }) {
   const blocks = useMemo(() => parseBlocks(children, PARSE_OPTIONS), [children])
-  const renderText = (text) => renderInlineTokens(tokenizeInline(text, INLINE_OPTIONS))
+  const renderText = (text, options) => renderInlineTokens(tokenizeInline(text, INLINE_OPTIONS), options)
+
+  if (preview) {
+    if (blocks.length === 0) return null
+    const firstIsHeading = blocks[0].type === 'heading'
+    const headingText = firstIsHeading ? blocks[0].text : null
+    const bodyBlocks = firstIsHeading ? blocks.slice(1) : blocks
+    const bodyText = bodyBlocks
+      .map((block) => (block.type === 'list' ? block.items.join(' ') : block.text))
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    return (
+      <>
+        {headingText && (
+          <h4 className="text-xs sm:text-sm font-semibold text-ink mb-1 truncate">
+            {renderText(headingText, { allowLinks: false })}
+          </h4>
+        )}
+        {bodyText && (
+          <p className={`${headingText ? 'line-clamp-3' : 'line-clamp-4'} leading-relaxed text-inherit`}>
+            {renderText(bodyText, { allowLinks: false })}
+          </p>
+        )}
+      </>
+    )
+  }
 
   return (
     <>

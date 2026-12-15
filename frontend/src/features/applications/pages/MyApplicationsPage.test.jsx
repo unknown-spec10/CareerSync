@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -10,12 +10,22 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
+function InterviewCoachProbe() {
+  const location = useLocation()
+  return (
+    <div>
+      INTERVIEW_COACH
+      <span data-testid="interview-location">{`${location.pathname}${location.search}`}</span>
+    </div>
+  )
+}
+
 const renderApplications = (initialEntries = ['/apps']) =>
   render(
     <MemoryRouter initialEntries={initialEntries}>
       <Routes>
         <Route path="/apps" element={<MyApplicationsPage />} />
-        <Route path="/dashboard/interview" element={<div>INTERVIEW_COACH</div>} />
+        <Route path="/dashboard/interview" element={<InterviewCoachProbe />} />
         <Route path="/job/:jobId" element={<div>JOB_DETAILS</div>} />
       </Routes>
     </MemoryRouter>
@@ -189,5 +199,152 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(screen.queryByText('Upcoming Interviews')).not.toBeInTheDocument()
     expect(screen.queryByText('Recent Activity')).not.toBeInTheDocument()
     expect(screen.queryByText('Application Summary')).not.toBeInTheDocument()
+  })
+
+  it('passes ?job=<job_id> to AI Coach from both the interviewing card and Upcoming Interviews', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'interview' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { unmount } = renderApplications()
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /prepare with ai coach/i }))
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview?job=42')
+    unmount()
+
+    clearQueryCache()
+    renderApplications()
+    await screen.findByText('Upcoming Interviews')
+    const aside = screen.getByText('Upcoming Interviews').closest('aside')
+    fireEvent.click(within(aside).getByRole('button', { name: /prepare with ai coach/i }))
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview?job=42')
+  })
+
+  it('falls back to /dashboard/interview when job_id is missing on Prepare with AI Coach', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_title: 'Orphan Interview', company: 'Acme', status: 'interview' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderApplications()
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /prepare with ai coach/i }))
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview')
+    expect(screen.getByTestId('interview-location').textContent).toBe('/dashboard/interview')
+  })
+
+  it('confirms withdrawal via ConfirmDialog, patches withdrawn, moves card to Closed, and updates summary', async () => {
+    let withdrawn = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: withdrawn ? 'withdrawn' : 'applied',
+                applied_at: '2026-08-05',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockImplementation(() => {
+      withdrawn = true
+      return Promise.resolve({ data: { success: true } })
+    })
+
+    renderApplications()
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    fireEvent.click(within(appliedLane).getByRole('button', { name: 'Withdraw' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Backend Dev')
+    expect(dialog).toHaveTextContent('Acme')
+
+    // Canceling closes without writing.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
+
+    // Re-open and confirm withdrawal.
+    fireEvent.click(within(appliedLane).getByRole('button', { name: 'Withdraw' }))
+    const confirmDialog = await screen.findByRole('dialog')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Withdraw' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'withdrawn')
+    )
+
+    const closedLane = screen.getByRole('region', { name: 'Closed' })
+    expect(await within(closedLane).findByText('Backend Dev')).toBeInTheDocument()
+    expect(within(closedLane).queryByRole('button', { name: 'Withdraw' })).toBeNull()
+    expect(screen.getByText('Application to Acme withdrawn')).toBeInTheDocument()
+
+    const withdrawnTile = screen.getByText('Withdrawn', { selector: 'p' }).parentElement
+    expect(within(withdrawnTile).getByText('1')).toBeInTheDocument()
+  })
+
+  it('locks ConfirmDialog dismissal and disables Withdraw while withdrawal is in flight', async () => {
+    let resolvePatch
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'applied' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockImplementation(
+      () => new Promise((resolve) => { resolvePatch = resolve })
+    )
+
+    renderApplications()
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    const cardWithdrawBtn = within(appliedLane).getByRole('button', { name: 'Withdraw' })
+    fireEvent.click(cardWithdrawBtn)
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw' }))
+
+    await waitFor(() => {
+      expect(cardWithdrawBtn).toBeDisabled()
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      expect(within(dialog).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+    })
+
+    // Escape cannot dismiss while loading.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    resolvePatch({ data: { success: true } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })

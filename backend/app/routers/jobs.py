@@ -187,6 +187,7 @@ def get_job_details(
         "job": {
             "id": job.id,
             "title": job.title,
+            "company": employer.company_name if employer else "Unknown",
             "description": job.description,
             "location_city": job.location_city,
             "location_state": job.location_state,
