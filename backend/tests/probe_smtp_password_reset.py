@@ -75,7 +75,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Test Gmail SMTP + password reset email send")
     parser.add_argument("--to", dest="to_email", default=None, help="Recipient email")
     parser.add_argument("--code", dest="code", default="123456", help="Reset code to send")
-    parser.add_argument("--name", dest="user_name", default="SMTP Test User", help="Name for email template")
+    parser.add_argument(
+        "--name", dest="user_name", default="SMTP Test User", help="Name for email template"
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -102,10 +104,7 @@ def main() -> int:
         code=args.code,
         user_name=args.user_name,
     )
-    print(
-        "Password-reset template send: "
-        f"{'PASS' if ok_reset else 'FAIL'}"
-    )
+    print(f"Password-reset template send: {'PASS' if ok_reset else 'FAIL'}")
 
     if ok_login and ok_direct and ok_reset:
         print("Result: SMTP and password-reset email flow are working.")

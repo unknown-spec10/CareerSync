@@ -47,10 +47,6 @@ export const authHeaders = () => {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-/** Raw streaming `fetch` for an SSE registry endpoint, authenticated like axios. */
-export const fetchEndpoint = (name, params = {}, { signal } = {}) =>
-  fetch(endpointUrl(name, params), { headers: authHeaders(), signal })
-
 /** Google OAuth entry point. Same absolute/relative rules as the old call site. */
 export const oauthRedirectUrl = (provider) => {
   const base = api.defaults?.baseURL || window.location.origin

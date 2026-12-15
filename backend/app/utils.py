@@ -1,9 +1,9 @@
-import os
-import re
 import html
 import logging
+import os
+import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 from .config import AI_INPUT_CONFIG
 
@@ -23,27 +23,29 @@ def sanitize_text(text: str, max_length: int = 10000) -> str:
     """
     if not isinstance(text, str):
         return ""
-    
+
     # Limit length
     text = text[:max_length]
-    
+
     # Remove control characters except newlines and tabs
-    text = re.sub(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]', '', text)
-    
+    text = re.sub(r"[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]", "", text)
+
     # Escape HTML entities
     text = html.escape(text, quote=True)
-    
+
     return text.strip()
 
 
-def sanitize_dict(data: Dict[str, Any], fields: List[str] = None, max_length: int = 10000) -> Dict[str, Any]:
+def sanitize_dict(
+    data: dict[str, Any], fields: list[str] = None, max_length: int = 10000
+) -> dict[str, Any]:
     """
     Sanitize text fields in a dictionary
     If fields is None, sanitize all string values
     """
     if not isinstance(data, dict):
         return data
-    
+
     sanitized = {}
     for key, value in data.items():
         # Only sanitize specified fields or all strings if fields=None
@@ -61,7 +63,7 @@ def sanitize_dict(data: Dict[str, Any], fields: List[str] = None, max_length: in
                 sanitized[key] = value
         else:
             sanitized[key] = value
-    
+
     return sanitized
 
 
@@ -69,9 +71,9 @@ def validate_email(email: str) -> bool:
     """Validate email format"""
     if not isinstance(email, str):
         return False
-    
+
     email = email.strip().lower()
-    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+    pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
     return bool(re.match(pattern, email)) and len(email) <= 254
 
 
@@ -79,21 +81,21 @@ def sanitize_filename(filename: str) -> str:
     """Sanitize filename to prevent path traversal attacks"""
     if not isinstance(filename, str):
         return "file"
-    
+
     # Remove path separators
     filename = os.path.basename(filename)
-    
+
     # Remove or replace dangerous characters
-    filename = re.sub(r'[^\w\s.-]', '_', filename)
-    
+    filename = re.sub(r"[^\w\s.-]", "_", filename)
+
     # Remove leading dots
-    filename = filename.lstrip('.')
-    
+    filename = filename.lstrip(".")
+
     # Limit length
     if len(filename) > 255:
         name, ext = os.path.splitext(filename)
-        filename = name[:255-len(ext)] + ext
-    
+        filename = name[: 255 - len(ext)] + ext
+
     return filename or "file"
 
 
@@ -126,7 +128,7 @@ def truncate_for_llm(text: str, limit_key: str) -> str:
     else:
         truncated = text[:max_chars]
 
-    original_tokens_approx  = len(text) // 4
+    original_tokens_approx = len(text) // 4
     truncated_tokens_approx = len(truncated) // 4
 
     logger.warning(

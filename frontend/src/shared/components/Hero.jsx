@@ -63,7 +63,7 @@ export default function Hero() {
           <div className="flex flex-col items-stretch gap-3 pt-2 sm:flex-row sm:items-center">
             <button type="button"
               onClick={handleGetStarted}
-              className="group inline-flex items-center justify-center gap-2 rounded-pill bg-primary-600 px-6 py-3.5 text-sm font-semibold text-white shadow-soft-sm transition-[transform,background-color,box-shadow] duration-300 hover:-translate-y-0.5 hover:bg-primary-700 hover:shadow-glow-primary dark:bg-primary-500 dark:hover:bg-primary-400"
+              className="group inline-flex items-center justify-center gap-2 rounded-pill bg-primary-600 px-6 py-3.5 text-sm font-semibold text-white shadow-soft-sm transition-[transform,background-color,box-shadow] duration-300 hover:-translate-y-0.5 hover:bg-primary-700 hover:shadow-glow-primary dark:bg-primary-500 dark:hover:bg-primary-600"
             >
               <span>Get Started Free</span>
               <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
@@ -267,7 +267,7 @@ export default function Hero() {
             ].map((st, sIdx) => (
               <Reveal key={sIdx} delay={sIdx * 0.06}>
                 <div className="space-y-3 border-t border-hairline pt-6">
-                  <span className="block font-display text-4xl font-extrabold leading-none text-primary-200 dark:text-primary-500/25">{st.step}</span>
+                  <span className="block font-display text-4xl font-extrabold leading-none text-primary-500 dark:text-primary-400">{st.step}</span>
                   <h3 className="font-display text-title text-ink">{st.title}</h3>
                   <p className="text-body text-ink-muted">{st.desc}</p>
                 </div>

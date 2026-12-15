@@ -5,8 +5,8 @@ lenient location / experience fit) then TF-IDF skill overlap only.
 No embeddings, no network calls. Output is a ranked list of ~100 job IDs
 with their TF-IDF scores, consumed by ranking.py.
 """
+
 import logging
-from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -42,7 +42,7 @@ def get_tfidf_scorer(db: Session, active_jobs: list) -> TfidfScorer:
     return _tfidf_scorer_cache
 
 
-def passes_hard_filters(profile: Dict, job: Job) -> bool:
+def passes_hard_filters(profile: dict, job: Job) -> bool:
     """Lenient location + experience gate.
 
     Remote jobs always pass. On-site/hybrid jobs pass unless the applicant has
@@ -83,9 +83,9 @@ def passes_hard_filters(profile: Dict, job: Job) -> bool:
 def retrieve_candidate_jobs(
     applicant: Applicant,
     active_jobs: list,
-    db: Optional[Session] = None,
+    db: Session | None = None,
     top_k: int = RETRIEVAL_TOP_K,
-) -> List[Tuple[Job, float]]:
+) -> list[tuple[Job, float]]:
     """Rank active jobs by TF-IDF skill overlap after hard-filter gating.
 
     Returns up to top_k (job, tfidf_score) pairs sorted by score descending.

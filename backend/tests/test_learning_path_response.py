@@ -10,14 +10,13 @@ These tests pin the contract from both ends: the model accepts a UUID string, an
 still declares its model. The list route now answers ``LearningPathSummary`` (C11) while the
 four document routes keep ``LearningPathResponse``, so the route guard distinguishes them.
 """
+
 from __future__ import annotations
 
 import uuid
 
-import pytest
-
-from app.schemas import LearningPathResponse
 from app.core.time import utcnow
+from app.schemas import LearningPathResponse
 
 SESSION_ID = str(uuid.uuid4())
 
@@ -74,11 +73,13 @@ def test_generation_source_defaults_and_round_trips():
 
 def test_soft_delete_bookkeeping_is_top_level_not_in_skill_gaps():
     """The list page splits on these fields, and ``skill_gaps`` stays a pure map."""
-    model = LearningPathResponse(**_payload(
-        skill_gaps={"python": 0.4},
-        is_deleted=True,
-        deleted_at=utcnow(),
-    ))
+    model = LearningPathResponse(
+        **_payload(
+            skill_gaps={"python": 0.4},
+            is_deleted=True,
+            deleted_at=utcnow(),
+        )
+    )
 
     assert model.is_deleted is True
     assert model.deleted_at is not None
@@ -105,10 +106,12 @@ def test_roadmap_stage_accepts_the_prompt_shape_and_legacy_rows():
     assert stage.week == "Week 3"
     assert stage.video["video_id"] == "abc123"
 
-    legacy = RoadmapStage.model_validate({
-        "topic": "DBMS",
-        "subtopics": [{"title": "Indexing", "details": "B-trees"}],
-    })
+    legacy = RoadmapStage.model_validate(
+        {
+            "topic": "DBMS",
+            "subtopics": [{"title": "Indexing", "details": "B-trees"}],
+        }
+    )
     assert legacy.week is None
     assert legacy.model_dump()["topic"] == "DBMS"
 
@@ -135,6 +138,7 @@ def test_every_learning_path_route_declares_its_model():
 
     assert set(full_documents) == {
         "/api/learning-paths/{path_id}",
+        "/api/learning-paths/{path_id}/progress",
         "/api/learning-paths/{path_id}/complete",
         "/api/learning-paths/{path_id}/delete",
         "/api/learning-paths/{path_id}/restore",

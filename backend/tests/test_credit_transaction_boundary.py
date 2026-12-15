@@ -17,9 +17,9 @@ Pinned here:
 The database is a private in-memory engine; sessions never come from ``SessionLocal``,
 and no client or app startup event is involved.
 """
+
 from __future__ import annotations
 
-import asyncio
 import datetime
 import sys
 from pathlib import Path
@@ -33,6 +33,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.core.credit_service import CreditService  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     AuditLog,
@@ -43,7 +44,6 @@ from app.db import (  # noqa: E402
 )
 from app.routers import admin as admin_module  # noqa: E402
 from app.schemas import AdminCreditAdjustment  # noqa: E402
-from app.core.time import utcnow
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -109,13 +109,15 @@ def test_a_failing_write_after_a_spend_rolls_the_spend_back(db):
     CreditService(db).spend_credits(applicant.id, "micro_session", 5)
 
     # A second account for the same applicant violates the unique applicant_id.
-    db.add(CreditAccount(
-        applicant_id=applicant.id,
-        current_credits=1,
-        total_earned=1,
-        total_spent=0,
-        next_refill_at=utcnow() + datetime.timedelta(days=7),
-    ))
+    db.add(
+        CreditAccount(
+            applicant_id=applicant.id,
+            current_credits=1,
+            total_earned=1,
+            total_spent=0,
+            next_refill_at=utcnow() + datetime.timedelta(days=7),
+        )
+    )
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
@@ -130,11 +132,13 @@ def test_a_caller_can_commit_a_spend_and_its_own_write_together(db):
     service = CreditService(db)
 
     service.spend_credits(applicant.id, "micro_session", 5)
-    db.add(AuditLog(
-        action="spend_recorded",
-        target_type="CreditAccount",
-        target_id=account.id,
-    ))
+    db.add(
+        AuditLog(
+            action="spend_recorded",
+            target_type="CreditAccount",
+            target_id=account.id,
+        )
+    )
     db.commit()
 
     balance, rows = _persisted(account.id)
@@ -200,7 +204,7 @@ def _admin(db, applicant) -> User:
 
 
 def _adjust(applicant, admin, db, amount: int):
-    return asyncio.run(admin_module.admin_adjust_credits(
+    return admin_module.admin_adjust_credits(
         AdminCreditAdjustment(
             applicant_id=applicant.id,
             amount=amount,
@@ -208,7 +212,7 @@ def _adjust(applicant, admin, db, amount: int):
         ),
         current_user=admin,
         db=db,
-    ))
+    )
 
 
 def test_an_admin_adjustment_and_its_audit_row_commit_together(db):

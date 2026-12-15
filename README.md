@@ -106,27 +106,44 @@ docs/               architecture, operations, reference
 
 ## Tests
 
-There is no CI here, so these commands *are* the release check. Run the backend suite in a
-venv built from `requirements-dev.txt` — it pins `bcrypt` and installs the optional runtime
-deps the suites need; a bare interpreter reports environment failures that look like
-regressions.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the backend pytest suite on Python `3.11`
+and `3.12`, verifies both container builds plus `/health` probes, and runs frontend lint,
+Vitest, and the production build on every pull request targeting `master` and every push to
+`master`. Locally, run the backend suite in a venv built from `backend/requirements-dev.txt`
+(Windows) or `backend/requirements-dev.lock` (Linux, matching CI) - it pins `bcrypt` and installs
+the optional runtime deps the suites need; a bare interpreter reports environment failures that
+look like regressions.
 
 ```powershell
 # from backend/, with the venv active
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.lock
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 
 # from frontend/
-npm test
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1"
+npm ci
 npm run lint
+npm test
+npm run build
 ```
 
+Verify both container images locally from the repository root:
+
+```bash
+docker build -t careersync-backend backend/
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
+```
+
+When updating `backend/requirements.txt` or `backend/requirements-dev.txt`, recompile
+`backend/requirements.lock` and `backend/requirements-dev.lock` for Linux Python 3.11 with
+`pip-compile` (see `AGENTS.md`).
+
 `tests/test_api.py` needs a live provider key and is excluded on purpose. The
-documentation has its own suite: `pytest tests/test_docs.py` fails when a doc references a
-file that no longer exists, when a link dies, or when the API reference drifts from the
-routers. Details: [docs/operations/testing.md](docs/operations/testing.md).
+documentation has its own suite (included in the backend CI run): `pytest tests/test_docs.py`
+fails when a doc references a file that no longer exists, when a link dies, or when the API
+reference drifts from the routers. Details: [docs/operations/testing.md](docs/operations/testing.md).
 
 ## Documentation
 

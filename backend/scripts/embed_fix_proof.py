@@ -120,7 +120,7 @@ check("coerce-nan", coerce_embedding_vector([float("nan")] * 4) is None)
 # --- Part 1: the exact production crash no longer raises at the ORM layer ---
 from app.db import _vector_column  # noqa: E402
 
-proc = _vector_column().type.result_processor("default", None)
+proc = _vector_column().column.type.result_processor("default", None)
 try:
     out = proc(legacy_list)  # pre-fix: AttributeError: 'list' ... 'split'
     check("tolerant-read-list", list(out) == legacy_list)

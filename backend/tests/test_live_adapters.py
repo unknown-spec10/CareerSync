@@ -1,6 +1,7 @@
 """Live downstream adapters (coexistence): new helpers land and are tested
 now; call sites in recommendation/learning switch at Phase 5 cutover.
 """
+
 import datetime
 
 from sqlalchemy import create_engine
@@ -30,13 +31,27 @@ def _payload():
     return {
         "executive_summary": "Mixed.",
         "rubric": {
-            "problem_solving": {"score": 2, "max": 5, "summary": "Jumped to code without clarifying."},
+            "problem_solving": {
+                "score": 2,
+                "max": 5,
+                "summary": "Jumped to code without clarifying.",
+            },
             "code_quality": {"score": 4.5, "max": 5, "summary": "Clean structure."},
             "communication": {"score": 3, "max": 5, "summary": "Explained trade-offs when probed."},
-            "ai_collaboration": {"score": 1, "max": 5, "summary": "Pasted a helper and could not explain it."},
+            "ai_collaboration": {
+                "score": 1,
+                "max": 5,
+                "summary": "Pasted a helper and could not explain it.",
+            },
         },
         "key_moments": [
-            {"id": "m1", "timestamp": "05:00", "headline": "Pasted eviction helper unverified", "code_diff": "", "note": "Audit failed."}
+            {
+                "id": "m1",
+                "timestamp": "05:00",
+                "headline": "Pasted eviction helper unverified",
+                "code_diff": "",
+                "note": "Audit failed.",
+            }
         ],
         "study_plan": [
             {"title": "State complexity before pasting", "detail": "Say the Big-O aloud first."},
@@ -81,13 +96,20 @@ def test_debrief_skill_gaps_grades_every_rubric_deterministically():
 def test_debrief_objective_digest_carries_detail_weakest_first():
     digest = debrief_objective_digest(
         _payload(),
-        problem_attempted={"id": "lru-cache", "title": "Design an LRU Cache", "difficulty": "medium"},
+        problem_attempted={
+            "id": "lru-cache",
+            "title": "Design an LRU Cache",
+            "difficulty": "medium",
+        },
         overall_score=0.42,
     )
     assert digest["overall_score"] == 0.42
     assert digest["problem_attempted"]["id"] == "lru-cache"
     assert [row["label"] for row in digest["rubric"]] == [
-        "AI Collaboration", "Problem Solving", "Communication", "Code Quality",
+        "AI Collaboration",
+        "Problem Solving",
+        "Communication",
+        "Code Quality",
     ]
     assert digest["rubric"][0]["summary"] == "Pasted a helper and could not explain it."
     assert digest["study_plan"][0]["title"] == "State complexity before pasting"
@@ -99,23 +121,37 @@ def test_fetch_live_score_skips_unscored_ready_sessions():
     db = TestingSessionLocal()
     try:
         base = datetime.datetime(2026, 1, 1, 12, 0, 0)
-        db.add_all([
-            LiveSession(
-                id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", applicant_id=7, problem_id="lru-cache",
-                status="ready", overall_score=0.5, created_at=base,
-                completed_at=base,
-            ),
-            LiveSession(
-                id="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", applicant_id=7, problem_id="lru-cache",
-                status="ready", overall_score=None, created_at=base + datetime.timedelta(days=1),
-                completed_at=base + datetime.timedelta(days=1),
-            ),
-            LiveSession(
-                id="cccccccc-cccc-cccc-cccc-cccccccccccc", applicant_id=7, problem_id="lru-cache",
-                status="evaluating", overall_score=0.99, created_at=base + datetime.timedelta(days=2),
-                completed_at=base + datetime.timedelta(days=2),
-            ),
-        ])
+        db.add_all(
+            [
+                LiveSession(
+                    id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    applicant_id=7,
+                    problem_id="lru-cache",
+                    status="ready",
+                    overall_score=0.5,
+                    created_at=base,
+                    completed_at=base,
+                ),
+                LiveSession(
+                    id="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    applicant_id=7,
+                    problem_id="lru-cache",
+                    status="ready",
+                    overall_score=None,
+                    created_at=base + datetime.timedelta(days=1),
+                    completed_at=base + datetime.timedelta(days=1),
+                ),
+                LiveSession(
+                    id="cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    applicant_id=7,
+                    problem_id="lru-cache",
+                    status="evaluating",
+                    overall_score=0.99,
+                    created_at=base + datetime.timedelta(days=2),
+                    completed_at=base + datetime.timedelta(days=2),
+                ),
+            ]
+        )
         db.commit()
 
         # Newer unscored READY must not shadow the older scored one; the

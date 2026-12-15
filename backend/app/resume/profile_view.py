@@ -20,11 +20,12 @@ Accepts the normalized dict itself, an ``LLMParsedRecord`` (anything with a ``.n
 attribute) or an ORM ``Applicant`` (anything with a ``.parsed_record``), so no caller has to
 unwrap the record by hand.
 """
+
 from __future__ import annotations
 
 import datetime
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from ..core.role_taxonomy import DEFAULT_ROLE, resolve_role
 
@@ -34,13 +35,24 @@ _JUNIOR_MAX_YEARS = 2.0
 _MID_MAX_YEARS = 5.0
 
 _MONTHS = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
 }
 _OPEN_ENDED = {"present", "current", "now", "ongoing", "today", ""}
 
 
-def normalized_of(record: Any) -> Dict[str, Any]:
+def normalized_of(record: Any) -> dict[str, Any]:
     """Return the normalized dict from a record, an applicant row or a dict; never None."""
     if record is None:
         return {}
@@ -53,7 +65,7 @@ def normalized_of(record: Any) -> Dict[str, Any]:
     return normalized if isinstance(normalized, dict) else {}
 
 
-def personal(record: Any) -> Dict[str, Any]:
+def personal(record: Any) -> dict[str, Any]:
     """The ``personal`` block, tolerating the legacy ``personal_info`` key.
 
     The rule-based parser writes ``personal``; older rows wrote ``personal_info``. Preferring
@@ -67,14 +79,14 @@ def personal(record: Any) -> Dict[str, Any]:
     return {}
 
 
-def _entries(record: Any, key: str) -> List[dict]:
+def _entries(record: Any, key: str) -> list[dict]:
     value = normalized_of(record).get(key)
     if not isinstance(value, list):
         return []
     return [entry for entry in value if isinstance(entry, dict)]
 
 
-def skill_entries(record: Any) -> List[Any]:
+def skill_entries(record: Any) -> list[Any]:
     """The raw ``skills`` list: dicts, strings and junk preserved; always a list.
 
     The single place that knows the key name. Consumers that need the original entries (the
@@ -85,13 +97,13 @@ def skill_entries(record: Any) -> List[Any]:
     return list(value) if isinstance(value, list) else []
 
 
-def skill_names(entries: Any) -> List[str]:
+def skill_names(entries: Any) -> list[str]:
     """Skill names from a raw skill list, in resume order; unusable entries are dropped.
 
     The single place that knows a skill entry is either ``{"name": ...}`` or a bare string.
     De-duplication is a policy of :func:`skills`, not of this helper.
     """
-    names: List[str] = []
+    names: list[str] = []
     for entry in entries or []:
         if entry is None:
             continue
@@ -102,9 +114,9 @@ def skill_names(entries: Any) -> List[str]:
     return names
 
 
-def skills(record: Any) -> List[str]:
+def skills(record: Any) -> list[str]:
     """Skill names, in resume order, deduplicated (case-insensitive)."""
-    names: List[str] = []
+    names: list[str] = []
     seen = set()
     for name in skill_names(skill_entries(record)):
         if name.lower() not in seen:
@@ -113,7 +125,7 @@ def skills(record: Any) -> List[str]:
     return names
 
 
-def location(record: Any) -> Optional[str]:
+def location(record: Any) -> str | None:
     """Where the candidate is: ``personal.location``, else the applicant row's city/state."""
     value = personal(record).get("location")
     if isinstance(value, str) and value.strip():
@@ -123,25 +135,24 @@ def location(record: Any) -> Optional[str]:
     return ", ".join(part for part in (city, state) if part) or None
 
 
-def experience(record: Any) -> List[dict]:
+def experience(record: Any) -> list[dict]:
     """Experience entries (``company``, ``title``, ``responsibilities``, dates)."""
     return _entries(record, "experience")
 
 
-def projects(record: Any) -> List[dict]:
+def projects(record: Any) -> list[dict]:
     return _entries(record, "projects")
 
 
-def education(record: Any) -> List[dict]:
+def education(record: Any) -> list[dict]:
     return _entries(record, "education")
 
 
-def project_names(record: Any) -> List[str]:
-    return [str(entry.get("name")).strip() for entry in projects(record)
-            if entry.get("name")]
+def project_names(record: Any) -> list[str]:
+    return [str(entry.get("name")).strip() for entry in projects(record) if entry.get("name")]
 
 
-def work_history(record: Any, limit: int = 4) -> List[str]:
+def work_history(record: Any, limit: int = 4) -> list[str]:
     """``"Company — Title"`` lines for the most recent roles the parser found."""
     lines = []
     for entry in experience(record)[:limit]:
@@ -167,7 +178,7 @@ def target_role(record: Any) -> str:
     interpolated into a prompt by any consumer of this accessor.
     """
     normalized = normalized_of(record)
-    candidates: List[str] = []
+    candidates: list[str] = []
 
     explicit = normalized.get("target_role")
     if isinstance(explicit, str) and explicit.strip():
@@ -196,7 +207,7 @@ def target_role(record: Any) -> str:
     return DEFAULT_ROLE
 
 
-def _parse_year_month(text: Any) -> Optional[Tuple[int, Optional[int]]]:
+def _parse_year_month(text: Any) -> tuple[int, int | None] | None:
     """Parse a date fragment into ``(year, month)``.
 
     ``month`` is ``None`` when the text carries no month, so callers can decide what a bare
@@ -216,19 +227,18 @@ def _parse_year_month(text: Any) -> Optional[Tuple[int, Optional[int]]]:
     year = int(year_match.group(1))
 
     # Only accept a month number that is a separate token, so "2020" yields month=None.
-    month_match = (
-        re.search(r"\b(1[0-2]|0?[1-9])[/-](?:19|20)\d{2}\b", value)
-        or re.search(r"\b(?:19|20)\d{2}[/-](1[0-2]|0?[1-9])\b", value)
+    month_match = re.search(r"\b(1[0-2]|0?[1-9])[/-](?:19|20)\d{2}\b", value) or re.search(
+        r"\b(?:19|20)\d{2}[/-](1[0-2]|0?[1-9])\b", value
     )
     month = int(month_match.group(1)) if month_match else None
     return year, month
 
 
-def _months_between(start: Tuple[int, int], end: Tuple[int, int]) -> int:
+def _months_between(start: tuple[int, int], end: tuple[int, int]) -> int:
     return max(0, (end[0] - start[0]) * 12 + (end[1] - start[1]))
 
 
-def years_experience(record: Any, now: Optional[datetime.date] = None) -> float:
+def years_experience(record: Any, now: datetime.date | None = None) -> float:
     """Total professional experience in years.
 
     Prefers an explicit numeric field if the record carries one; otherwise derives it from
@@ -266,7 +276,7 @@ def years_experience(record: Any, now: Optional[datetime.date] = None) -> float:
     return round(total_months / 12.0, 1)
 
 
-def effective_experience_years(record: Any, now: Optional[datetime.date] = None) -> float:
+def effective_experience_years(record: Any, now: datetime.date | None = None) -> float:
     """Years to gate and score with: dated duration, else one year per role.
 
     ``years_experience`` is the honest number and is preferred whenever at least one
@@ -284,7 +294,7 @@ def effective_experience_years(record: Any, now: Optional[datetime.date] = None)
     return float(len(experience(record)))
 
 
-def experience_level(record: Any, now: Optional[datetime.date] = None) -> str:
+def experience_level(record: Any, now: datetime.date | None = None) -> str:
     """``"junior"`` (<2y), ``"mid-level"`` (<5y) or ``"senior"``, from dated experience.
 
     Deliberately keeps ``years_experience`` (dated only) rather than the scoring
@@ -300,7 +310,7 @@ def experience_level(record: Any, now: Optional[datetime.date] = None) -> str:
     return "senior"
 
 
-def summary_fields(record: Any) -> Dict[str, Any]:
+def summary_fields(record: Any) -> dict[str, Any]:
     """Convenience bundle for prompt builders and the retrieval/ranking gates."""
     parsed_personal = personal(record)
     return {

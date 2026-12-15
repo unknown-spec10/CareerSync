@@ -4,7 +4,9 @@
 - Adds index on job_id
 - Idempotent: skips if column already present
 """
+
 from sqlalchemy import create_engine, text
+
 from app.config import settings
 
 

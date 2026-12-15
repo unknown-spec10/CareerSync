@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { AlertTriangle } from 'lucide-react'
 
 /**
@@ -10,6 +11,8 @@ import { AlertTriangle } from 'lucide-react'
  * `title` is optional: pages that already have a heading pass only the message.
  * `onRetry` is optional; omit it when the failure can only repeat (the retry
  * would be a dead end) and the banner renders without a button.
+ * `action` is an optional link object `{ to, label, onClick }` for contextual
+ * recovery paths (e.g. "See plans" on HTTP 402 credit failures).
  */
 export default function ErrorNotice({
   title,
@@ -17,6 +20,7 @@ export default function ErrorNotice({
   message,
   onRetry,
   retryLabel = 'Retry',
+  action,
   className = '',
 }) {
   const body = children ?? message
@@ -32,10 +36,23 @@ export default function ErrorNotice({
           <span className={title ? 'mt-1 block' : undefined}>{body}</span>
         </span>
       </span>
-      {onRetry && (
-        <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm shrink-0 self-start">
-          {retryLabel}
-        </button>
+      {(action || onRetry) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start">
+          {action && (
+            <Link
+              to={action.to}
+              onClick={action.onClick}
+              className="app-btn-secondary app-btn-sm shrink-0"
+            >
+              {action.label}
+            </Link>
+          )}
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm shrink-0">
+              {retryLabel}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

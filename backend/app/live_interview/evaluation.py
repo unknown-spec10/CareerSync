@@ -15,10 +15,11 @@ evaluation.py:
 - ``overall_score`` — maps the 0–5 rubric onto the 0.0–1.0 scale the
   recommendation pipeline reads (mean of score/max fractions).
 """
-import json
+
 import re
 from typing import Any
 
+from ..core import llm_json
 from .schemas import DebriefPayload
 
 REQUIRED_RUBRIC = ("problem_solving", "code_quality", "communication", "ai_collaboration")
@@ -82,15 +83,21 @@ def check_hard_facts(
 
     # --- execution grounding (skipped while the runner is disabled) ---
     if coding and execution_enabled:
+
         def _frac(name: str) -> float:
             item = payload.rubric.get(name)
             return item.score / item.max if item and item.max > 0 else 0.0
 
         claims_all_passed = bool(
-            re.search(r"all (tests|test cases) passed|passed all|every test passed|all-pass", text_all)
+            re.search(
+                r"all (tests|test cases) passed|passed all|every test passed|all-pass", text_all
+            )
         )
         claims_never_ran = bool(
-            re.search(r"never ran|did not run|didn't run|never executed|no code was (run|executed)", text_all)
+            re.search(
+                r"never ran|did not run|didn't run|never executed|no code was (run|executed)",
+                text_all,
+            )
         )
         high_execution_score = max(_frac("code_quality"), _frac("problem_solving")) >= 0.8
         if (total_runs == 0 or best_passed == 0) and (high_execution_score or claims_all_passed):
@@ -136,10 +143,18 @@ def check_hard_facts(
     # --- verdict vs category average ---
     if fractions:
         avg = sum(fractions) / len(fractions)
-        if avg >= 0.8 and re.search(r"\b(failed|poor|weak|unable to|hard to recommend)\b", text_all):
-            issues.append("rubric sanity: high average score contradicts a negative overall verdict in the text")
-        if avg <= 0.4 and re.search(r"\b(excellent|outstanding|exceptional|strong hire)\b", text_all):
-            issues.append("rubric sanity: low average score contradicts a glowing overall verdict in the text")
+        if avg >= 0.8 and re.search(
+            r"\b(failed|poor|weak|unable to|hard to recommend)\b", text_all
+        ):
+            issues.append(
+                "rubric sanity: high average score contradicts a negative overall verdict in the text"
+            )
+        if avg <= 0.4 and re.search(
+            r"\b(excellent|outstanding|exceptional|strong hire)\b", text_all
+        ):
+            issues.append(
+                "rubric sanity: low average score contradicts a glowing overall verdict in the text"
+            )
 
     return issues
 
@@ -163,30 +178,8 @@ def overall_score(payload: DebriefPayload, mode: str = "coding") -> float | None
 def parse_json_object(content: str) -> dict[str, Any]:
     """Parse a JSON object out of provider output, defensively.
 
-    Strips markdown code fences, then falls back to the outermost {...} span
-    if stray prose wraps the payload. Raises ValueError on any failure
-    (including valid JSON that is not an object). A truncated object (the
-    reasoning/length-cap failure mode) fails the outermost-span parse and
-    surfaces here, where the caller's corrective retry handles it.
+    Delegates to :func:`app.core.llm_json.parse_json_object` so markdown code
+    fences and stray prose are stripped consistently while raising ValueError
+    on truncated or non-object replies.
     """
-    text = (content or "").strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].strip().startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        parsed: Any = json.loads(text)
-    except (json.JSONDecodeError, ValueError):
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end <= start:
-            raise ValueError(f"LLM returned invalid JSON: {text[:200]}") from None
-        try:
-            parsed = json.loads(text[start : end + 1])
-        except (json.JSONDecodeError, ValueError):
-            raise ValueError(f"LLM returned invalid JSON: {text[:200]}") from None
-    if not isinstance(parsed, dict):
-        raise ValueError(f"LLM returned invalid JSON: {text[:200]}")
-    return parsed
+    return llm_json.parse_json_object(content)

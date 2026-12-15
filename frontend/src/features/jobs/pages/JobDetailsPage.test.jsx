@@ -5,7 +5,7 @@ import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react
 import JobDetailsPage from './JobDetailsPage'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -459,5 +459,51 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(
       screen.queryByRole('button', { name: /practice interview for this role/i })
     ).not.toBeInTheDocument()
+  })
+
+  it('lets a student save and dismiss a job from /job/:jobId with persisted initial state', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') {
+        return Promise.resolve({
+          data: {
+            ...jobPayload,
+            recommendation_state: { is_saved: false, is_dismissed: false, status: null },
+          },
+        })
+      }
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+      })
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: false, status: 'dismissed', is_dismissed: true, saved_count: 0 },
+      })
+
+    renderDetails()
+
+    const saveBtn = await screen.findByRole('button', { name: /save job/i })
+    await userEvent.click(saveBtn)
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/save',
+        { is_saved: true }
+      )
+    })
+    expect(await screen.findByRole('button', { name: /^saved$/i })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(screen.getByRole('button', { name: /not interested/i }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/dismiss',
+        { dismissed: true }
+      )
+    })
+    expect(await screen.findByRole('button', { name: /restore recommendation/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^undo$/i, hidden: true })).toBeInTheDocument()
   })
 })

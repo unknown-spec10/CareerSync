@@ -179,4 +179,181 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reload the page/i)).not.toBeInTheDocument()
   })
+
+  it('reports failed lobby reads inline instead of claiming an empty problem bank or history', async () => {
+    useLiveInterview.mockReturnValue(
+      baseState({
+        role: null,
+        ranked: [],
+        problems: [],
+        history: [],
+        problemsError: 'Live interview service unavailable',
+        historyError: 'Live interview service unavailable',
+      })
+    )
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Live interview service unavailable')
+    expect(screen.getAllByText('Live interview service unavailable')).toHaveLength(1)
+    expect(screen.queryByText('No interviews yet')).not.toBeInTheDocument()
+    expect(screen.queryByText(/bank is empty/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
+  it('renders an inline See plans link on HTTP 402 without a duplicate notice', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: { status: 402, data: { detail: 'Daily usage limit reached (20/20 credits used today).' } },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Daily usage limit reached (20/20 credits used today).')
+    expect(screen.getAllByText('Daily usage limit reached (20/20 credits used today).')).toHaveLength(1)
+    const link = within(alert).getByRole('link', { name: 'See plans' })
+    expect(link).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('omits the See plans link on non-402 join errors', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: { status: 500, data: { detail: 'Interview engine temporarily unavailable' } },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Interview engine temporarily unavailable')
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+  })
+
+  it('pre-selects problem, mode, language, and role from retry query params', async () => {
+    const user = userEvent.setup()
+    const state = baseState()
+    useLiveInterview.mockReturnValue(state)
+
+    renderPage('/dashboard/interview?problem=rate-limiter&mode=coding&lang=javascript&role=Backend+Engineer')
+
+    expect(await screen.findByDisplayValue('JavaScript')).toBeInTheDocument()
+    expect(state.loadProblems).toHaveBeenCalledWith({ roleTitle: 'Backend Engineer' })
+
+    await user.click(screen.getByRole('button', { name: 'Start the interview' }))
+    expect(state.join).toHaveBeenCalledWith({
+      problemSlug: 'rate-limiter',
+      language: 'javascript',
+      jobId: null,
+      roleTitle: 'Backend Engineer',
+      roleSkills: ['Redis'],
+    })
+  })
+
+  it('safely ignores invalid retry query params and keeps normal defaults', async () => {
+    const user = userEvent.setup()
+    const state = baseState()
+    useLiveInterview.mockReturnValue(state)
+
+    renderPage('/dashboard/interview?problem=nonexistent&mode=invalid&lang=rust&job=notanumber')
+
+    expect(await screen.findByDisplayValue('Python 3')).toBeInTheDocument()
+    expect(state.loadProblems).toHaveBeenCalledWith({})
+
+    await user.click(screen.getByRole('button', { name: 'Start the interview' }))
+    expect(state.join).toHaveBeenCalledWith(
+      expect.objectContaining({
+        problemSlug: 'lru-cache',
+        language: 'python',
+      })
+    )
+  })
+
+  it('shows View all when history exceeds five rows and filters sessions in the native modal', async () => {
+    const user = userEvent.setup()
+    const history = Array.from({ length: 7 }, (_, idx) => ({
+      session_id: `sess-${idx + 1}`,
+      status: idx === 6 ? 'abandoned' : 'ready',
+      problem_id: idx === 5 ? 'rag-pipeline-architecture' : 'rate-limiter',
+      problem_title: idx === 5 ? 'Design a RAG Pipeline' : `Problem #${idx + 1}`,
+      difficulty: 'medium',
+      mode: idx === 5 ? 'discussion' : 'coding',
+      role_title: 'Backend Engineer',
+      overall_score: idx === 6 ? null : 0.8,
+      created_at: '2026-12-10T10:00:00Z',
+    }))
+    useLiveInterview.mockReturnValue(baseState({ history }))
+    renderPage()
+
+    const viewAllBtn = await screen.findByRole('button', { name: /View all \(7\)/i })
+    await user.click(viewAllBtn)
+
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    expect(within(dialog).getByText('All interviews')).toBeInTheDocument()
+    expect(within(dialog).getByText('Showing 7 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /Problem #7/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/results/sess-7'
+    )
+
+    // Filter by discussion mode
+    await user.selectOptions(within(dialog).getByLabelText('Filter by mode'), 'discussion')
+    expect(within(dialog).getByText('Showing 1 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByText('Design a RAG Pipeline')).toBeInTheDocument()
+
+    // Reset mode and filter by abandoned status
+    await user.selectOptions(within(dialog).getByLabelText('Filter by mode'), 'all')
+    await user.selectOptions(within(dialog).getByLabelText('Filter by status'), 'abandoned')
+    expect(within(dialog).getByText('Showing 1 of 7')).toBeInTheDocument()
+    expect(within(dialog).getByText('Problem #7')).toBeInTheDocument()
+  })
+
+  it('routes Recent interviews by status, keeps abandoned rows static, and places history above What to expect', async () => {
+    const state = baseState({
+      history: [
+        { session_id: 's-active', problem_title: 'LRU Cache', role_title: 'Backend Engineer', status: 'active', overall_score: null },
+        { session_id: 's-created', problem_title: 'Merge Intervals', role_title: 'General', status: 'created', overall_score: null },
+        { session_id: 's-ready', problem_title: 'Two Sum', role_title: 'General', status: 'ready', overall_score: 0.84 },
+        { session_id: 's-eval', problem_title: 'Design URL Shortener', role_title: 'Backend Engineer', status: 'evaluating', overall_score: null },
+        { session_id: 's-abandoned', problem_title: 'Rate Limiter', role_title: 'General', status: 'abandoned', overall_score: null },
+      ],
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const historyHeading = await screen.findByRole('heading', { name: 'Recent interviews' })
+    const expectHeading = screen.getByRole('heading', { name: 'What to expect' })
+    expect(
+      Boolean(historyHeading.compareDocumentPosition(expectHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true)
+
+    const historyCard = historyHeading.closest('section')
+    expect(within(historyCard).getByText('5 sessions')).toBeInTheDocument()
+
+    const activeLink = within(historyCard).getByRole('link', { name: /LRU Cache/i })
+    expect(activeLink).toHaveAttribute('href', '/dashboard/interview/s-active')
+    expect(within(activeLink).getByText(/Resume/i)).toBeInTheDocument()
+
+    const createdLink = within(historyCard).getByRole('link', { name: /Merge Intervals/i })
+    expect(createdLink).toHaveAttribute('href', '/dashboard/interview/s-created')
+    expect(within(createdLink).getByText(/Resume/i)).toBeInTheDocument()
+
+    const readyLink = within(historyCard).getByRole('link', { name: /Two Sum/i })
+    expect(readyLink).toHaveAttribute('href', '/dashboard/interview/results/s-ready')
+    expect(within(readyLink).getByText('84%')).toBeInTheDocument()
+
+    const evalLink = within(historyCard).getByRole('link', { name: /Design URL Shortener/i })
+    expect(evalLink).toHaveAttribute('href', '/dashboard/interview/results/s-eval')
+
+    const abandonedTitle = within(historyCard).getByText('Rate Limiter')
+    expect(abandonedTitle.closest('a')).toBeNull()
+    expect(within(historyCard).getByText('Abandoned')).toBeInTheDocument()
+  })
 })

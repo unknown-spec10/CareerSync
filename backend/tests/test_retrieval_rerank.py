@@ -1,4 +1,5 @@
 """Staged pipeline tests: retrieval, reranking, and the purpose parameter."""
+
 import datetime
 import os
 import sys
@@ -6,11 +7,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from app.core.time import utcnow
 from app.db import Applicant, LLMParsedRecord
-from app.recommendation.service import (
-    RecommendationService,
-    get_recommendations as facade_get_recommendations,
-)
 from app.recommendation import service as service_module
 from app.recommendation.reranking import (
     PURPOSE_WEIGHTS,
@@ -26,13 +24,24 @@ from app.recommendation.retrieval import (
     retrieve_candidate_jobs,
 )
 from app.recommendation.scorers.tfidf_scorer import TfidfScorer
-from app.core.time import utcnow
+from app.recommendation.service import RecommendationService
+from app.recommendation.service import get_recommendations as facade_get_recommendations
 
 
 class MockJob:
-    def __init__(self, id, title, description, required_skills, location_city=None,
-                 location_state=None, work_type="on-site", min_experience_years=0.0,
-                 created_at=None, employer_id=1):
+    def __init__(
+        self,
+        id,
+        title,
+        description,
+        required_skills,
+        location_city=None,
+        location_state=None,
+        work_type="on-site",
+        min_experience_years=0.0,
+        created_at=None,
+        employer_id=1,
+    ):
         self.id = id
         self.title = title
         self.description = description
@@ -70,14 +79,39 @@ def make_applicant(skills, location="Bengaluru, Karnataka", n_exp=2):
 
 def make_jobs():
     return [
-        MockJob(1, "Python Backend Developer", "Python Django APIs",
-                [{"name": "Python"}, {"name": "Django"}], "Bengaluru", "Karnataka",
-                "on-site", 2.0, employer_id=10),
-        MockJob(2, "Frontend React Engineer", "React javascript css",
-                [{"name": "React"}], "Mumbai", "Maharashtra", "on-site", 5.0,
-                employer_id=20),
-        MockJob(3, "Remote Python Scribe", "Python writing docs",
-                [{"name": "Python"}], None, None, "remote", 0.0, employer_id=30),
+        MockJob(
+            1,
+            "Python Backend Developer",
+            "Python Django APIs",
+            [{"name": "Python"}, {"name": "Django"}],
+            "Bengaluru",
+            "Karnataka",
+            "on-site",
+            2.0,
+            employer_id=10,
+        ),
+        MockJob(
+            2,
+            "Frontend React Engineer",
+            "React javascript css",
+            [{"name": "React"}],
+            "Mumbai",
+            "Maharashtra",
+            "on-site",
+            5.0,
+            employer_id=20,
+        ),
+        MockJob(
+            3,
+            "Remote Python Scribe",
+            "Python writing docs",
+            [{"name": "Python"}],
+            None,
+            None,
+            "remote",
+            0.0,
+            employer_id=30,
+        ),
     ]
 
 
@@ -117,8 +151,10 @@ def test_retrieval_hard_filters_drop_obvious_mismatch_but_top_up():
 
 def test_retrieval_top_k_bounded():
     applicant = make_applicant(["Python"])
-    jobs = [MockJob(i, f"Python Job {i}", "Python code",
-                    [{"name": "Python"}], work_type="remote") for i in range(1, 150)]
+    jobs = [
+        MockJob(i, f"Python Job {i}", "Python code", [{"name": "Python"}], work_type="remote")
+        for i in range(1, 150)
+    ]
     candidates = retrieve_candidate_jobs(applicant, jobs, db=None)
     assert len(candidates) == RETRIEVAL_TOP_K
 
@@ -128,8 +164,10 @@ def test_rerank_jobs_purpose_preserves_ranking_order():
     jobs = make_jobs()
     for j in jobs:
         j.created_at = utcnow() - datetime.timedelta(days=60)
-    scored = [(jobs[0], {"final_score": 0.9, "combined_skill_score": 0.9}, 90.0),
-              (jobs[2], {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0)]
+    scored = [
+        (jobs[0], {"final_score": 0.9, "combined_skill_score": 0.9}, 90.0),
+        (jobs[2], {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0),
+    ]
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
     out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
@@ -139,12 +177,19 @@ def test_rerank_jobs_purpose_preserves_ranking_order():
 
 def test_rerank_diversity_cap_defers_same_employer_overflow():
     applicant = make_applicant(["Python"])
-    jobs = [MockJob(i, f"Python Job {i}", "Python", [{"name": "Python"}],
-                    work_type="remote", employer_id=7) for i in range(1, 6)]
-    other = MockJob(99, "Other Python Job", "Python", [{"name": "Python"}],
-                    work_type="remote", employer_id=8)
-    scored = [ (j, {"final_score": 0.9 - i * 0.01, "combined_skill_score": 0.8}, 90.0 - i)
-               for i, j in enumerate(jobs) ]
+    jobs = [
+        MockJob(
+            i, f"Python Job {i}", "Python", [{"name": "Python"}], work_type="remote", employer_id=7
+        )
+        for i in range(1, 6)
+    ]
+    other = MockJob(
+        99, "Other Python Job", "Python", [{"name": "Python"}], work_type="remote", employer_id=8
+    )
+    scored = [
+        (j, {"final_score": 0.9 - i * 0.01, "combined_skill_score": 0.8}, 90.0 - i)
+        for i, j in enumerate(jobs)
+    ]
     scored.append((other, {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0))
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
@@ -156,9 +201,13 @@ def test_rerank_diversity_cap_defers_same_employer_overflow():
 
 def test_rerank_skill_gaps_purpose_surfaces_missing_skills():
     applicant = make_applicant(["Python"])
-    job = MockJob(1, "Python ML Role", "Python Machine Learning TensorFlow",
-                  [{"name": "Python"}, {"name": "TensorFlow"}, {"name": "Kubernetes"}],
-                  work_type="remote")
+    job = MockJob(
+        1,
+        "Python ML Role",
+        "Python Machine Learning TensorFlow",
+        [{"name": "Python"}, {"name": "TensorFlow"}, {"name": "Kubernetes"}],
+        work_type="remote",
+    )
     scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.4}, 60.0)]
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
@@ -197,15 +246,23 @@ def test_facade_delegates_to_staged_pipeline():
     mock_db = MagicMock()
     applicant = make_applicant(["Python"])
     job = make_jobs()[0]
-    ranked = [(job, {"final_score": 0.8, "combined_skill_score": 0.7,
-                     "explanation_source": None}, 80.0)]
-    with patch.object(service_module, "compute_ranked_for_applicant",
-                      return_value=(applicant, ranked)), \
-         patch.object(service_module, "fetch_interview_score", return_value=None), \
-         patch.object(service_module, "attach_explanations",
-                      side_effect=lambda a, r, db, top_n, lightweight: r), \
-         patch.object(service_module, "persist_recommendations",
-                      return_value=[{"job_id": 1, "score": 80.0}]):
+    ranked = [
+        (job, {"final_score": 0.8, "combined_skill_score": 0.7, "explanation_source": None}, 80.0)
+    ]
+    with (
+        patch.object(
+            service_module, "compute_ranked_for_applicant", return_value=(applicant, ranked)
+        ),
+        patch.object(service_module, "fetch_interview_score", return_value=None),
+        patch.object(
+            service_module,
+            "attach_explanations",
+            side_effect=lambda a, r, db, top_n, lightweight: r,
+        ),
+        patch.object(
+            service_module, "persist_recommendations", return_value=[{"job_id": 1, "score": 80.0}]
+        ),
+    ):
         result = service_module.get_recommendations(1, mock_db, purpose="digest")
     assert len(result["recommended"]) == 1
     assert result["recommended"][0]["job_id"] == 1
@@ -216,8 +273,7 @@ def test_legacy_service_name_still_works():
     mock_db = MagicMock()
     svc = RecommendationService(mock_db)
     assert isinstance(svc, service_module.RecommendationFacade)
-    with patch.object(service_module, "compute_ranked_for_applicant",
-                      return_value=(None, [])):
+    with patch.object(service_module, "compute_ranked_for_applicant", return_value=(None, [])):
         assert facade_get_recommendations(1, mock_db)["recommended"] == []
         assert svc.get_recommendations(1)["recommended"] == []
 
@@ -253,19 +309,30 @@ def _dated_applicant(experience):
 
 def test_experience_gate_uses_duration_not_entry_count():
     """One six-year role must pass a five-year gate; four 3-month internships must not."""
-    senior = _dated_applicant([
-        {"title": "Backend Engineer", "start_date": "Jan 2018", "end_date": "Jan 2024"},
-    ])
-    intern = _dated_applicant([
-        {"title": "Intern", "start_date": "Jan 2024", "end_date": "Apr 2024"},
-        {"title": "Intern", "start_date": "May 2024", "end_date": "Aug 2024"},
-        {"title": "Intern", "start_date": "Sep 2024", "end_date": "Dec 2024"},
-        {"title": "Intern", "start_date": "Jan 2025", "end_date": "Apr 2025"},
-    ])
-    job = MockJob(50, "Senior Python Engineer", "Python", [{"name": "Python"}],
-                  work_type="remote", min_experience_years=5.0)
+    senior = _dated_applicant(
+        [
+            {"title": "Backend Engineer", "start_date": "Jan 2018", "end_date": "Jan 2024"},
+        ]
+    )
+    intern = _dated_applicant(
+        [
+            {"title": "Intern", "start_date": "Jan 2024", "end_date": "Apr 2024"},
+            {"title": "Intern", "start_date": "May 2024", "end_date": "Aug 2024"},
+            {"title": "Intern", "start_date": "Sep 2024", "end_date": "Dec 2024"},
+            {"title": "Intern", "start_date": "Jan 2025", "end_date": "Apr 2025"},
+        ]
+    )
+    job = MockJob(
+        50,
+        "Senior Python Engineer",
+        "Python",
+        [{"name": "Python"}],
+        work_type="remote",
+        min_experience_years=5.0,
+    )
 
     from app.resume.profile_view import summary_fields
+
     assert summary_fields(senior)["effective_experience_years"] == 6.0
     assert summary_fields(intern)["effective_experience_years"] == 1.0
     assert passes_hard_filters(summary_fields(senior), job) is True
@@ -292,8 +359,10 @@ def test_rerank_has_no_stage_three_freshness_boost():
     stale = MockJob(2, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
     fresh.created_at = utcnow()
     stale.created_at = utcnow() - datetime.timedelta(days=90)
-    scored = [(fresh, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
-              (stale, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0)]
+    scored = [
+        (fresh, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
+        (stale, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
+    ]
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
 
@@ -322,13 +391,16 @@ def test_digest_and_skill_gaps_never_persist(monkeypatch):
     calls = []
     applicant = make_applicant(["Python"])
     ranked = [(make_jobs()[0], {"final_score": 0.8, "combined_skill_score": 0.7}, 80.0)]
-    monkeypatch.setattr(service_module, "compute_ranked_for_applicant",
-                        lambda *a, **k: (applicant, ranked))
+    monkeypatch.setattr(
+        service_module, "compute_ranked_for_applicant", lambda *a, **k: (applicant, ranked)
+    )
     monkeypatch.setattr(service_module, "fetch_interview_score", lambda *a, **k: None)
-    monkeypatch.setattr(service_module, "attach_explanations",
-                        lambda a, r, db, top_n, lightweight: r)
-    monkeypatch.setattr(service_module, "persist_recommendations",
-                        lambda *a, **k: calls.append("persist"))
+    monkeypatch.setattr(
+        service_module, "attach_explanations", lambda a, r, db, top_n, lightweight: r
+    )
+    monkeypatch.setattr(
+        service_module, "persist_recommendations", lambda *a, **k: calls.append("persist")
+    )
 
     service_module.get_recommendations(1, MagicMock(), purpose="digest")
     service_module.get_recommendations(1, MagicMock(), purpose="skill_gaps")
@@ -383,7 +455,8 @@ def test_attach_explanations_never_buys_employer_analysis(monkeypatch):
     from app.recommendation import reranking as reranking_module
 
     monkeypatch.setattr(
-        reranking_module, "generate_explanation",
+        reranking_module,
+        "generate_explanation",
         lambda *a, **k: ("LLM sentence", "opencode"),
     )
     # If the module tried to call it, this attribute would not exist after the import change.
@@ -401,14 +474,18 @@ def test_digest_makes_no_llm_calls(monkeypatch):
 
     calls = []
     monkeypatch.setattr(
-        reranking_module, "generate_explanation",
+        reranking_module,
+        "generate_explanation",
         lambda *a, **k: calls.append("call") or ("LLM", "opencode"),
     )
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.all.return_value = []
     out = reranking_module.attach_explanations(
-        make_applicant(["Python"]), [_explanation_entry(1)], mock_db,
-        top_n=5, lightweight=True,
+        make_applicant(["Python"]),
+        [_explanation_entry(1)],
+        mock_db,
+        top_n=5,
+        lightweight=True,
     )
     assert calls == []
     assert out[0]["explanation"]

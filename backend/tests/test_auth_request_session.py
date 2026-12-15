@@ -18,6 +18,7 @@ overridden — against a private in-memory engine and count what it costs:
 it declares no ``db`` parameter, so every session and statement below belongs to the
 auth dependency.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -65,10 +66,17 @@ def _bearer(token: str) -> dict:
 def env(monkeypatch):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=USER_ID, email=EMAIL, password_hash="x", role="student",
-        name="Session Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=USER_ID,
+            email=EMAIL,
+            password_hash="x",
+            role="student",
+            name="Session Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     monkeypatch.setattr(settings, "SECRET_KEY", SECRET)
@@ -137,14 +145,20 @@ def test_the_auth_lookup_releases_the_request_session_before_returning(env):
     """An SSE route takes no ``db``: a session held by auth would pin the stream."""
     from starlette.requests import Request
 
-    request = Request({
-        "type": "http", "method": "GET", "path": "/api/auth/me",
-        "headers": [], "client": ("testclient", 1), "scheme": "http",
-        "server": ("testserver", 80), "query_string": b"", "root_path": "",
-    })
-    user = asyncio.run(
-        get_current_user(request=request, token=_token(), db=env["db"])
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/auth/me",
+            "headers": [],
+            "client": ("testclient", 1),
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "query_string": b"",
+            "root_path": "",
+        }
     )
+    user = asyncio.run(get_current_user(request=request, token=_token(), db=env["db"]))
 
     assert user.email == EMAIL
     assert env["db"].in_transaction() is False, "the auth read left a transaction open"

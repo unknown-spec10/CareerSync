@@ -21,42 +21,48 @@ Layout:
 """
 
 from .base import (
+    _PGVECTOR_AVAILABLE,
+    LOCAL_EMBEDDING_DIM,
     Base,
     _TolerantVector,
-    _PGVECTOR_AVAILABLE,
     _vector_column,
-    LOCAL_EMBEDDING_DIM,
 )
 from .core import (
-    User,
     Applicant,
-    Upload,
-    Employer,
     AuditLog,
+    Employer,
     SecurityAttempt,
     SystemConfiguration,
+    Upload,
+    User,
+)
+from .credits import (
+    CreditAccount,
+    CreditTransaction,
+    CreditUsageStats,
+)
+from .helpers import (
+    SessionLocal,
+    active_job_criteria,
+    engine,
+    init_db,
+    setup_ci_schema,
+)
+from .interview import (
+    InterviewAnswer,
+    InterviewQuestion,
+    InterviewSession,
+    LearningPath,
 )
 from .jobs import (
+    HumanReview,
     Job,
-    JobMetadata,
-    JobRecommendation,
     JobApplication,
     JobEmbedding,
     JobEmbeddingsCache,
+    JobMetadata,
+    JobRecommendation,
     UserFeedback,
-    HumanReview,
-)
-from .resume_models import (
-    LLMParsedRecord,
-    ApplicantEmbedding,
-    CanonicalSkill,
-    UnrecognizedSkillQueue,
-)
-from .interview import (
-    InterviewSession,
-    InterviewQuestion,
-    InterviewAnswer,
-    LearningPath,
 )
 from .live_interview import (
     LiveDebrief,
@@ -65,18 +71,16 @@ from .live_interview import (
     LiveSessionEvent,
     LiveTurn,
 )
-from .credits import (
-    CreditAccount,
-    CreditTransaction,
-    CreditUsageStats,
-)
-from .helpers import (
-    engine,
-    SessionLocal,
-    init_db,
-    active_job_criteria,
-)
 from .rate_limit import LlmCallBudget, RateLimitState
+from .resume_models import (
+    ApplicantEmbedding,
+    CanonicalSkill,
+    LLMParsedRecord,
+    UnrecognizedSkillQueue,
+)
+
+# Every model module above is imported and registered on Base.metadata now.
+setup_ci_schema()
 
 __all__ = [
     # base

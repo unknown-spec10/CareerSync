@@ -7,6 +7,7 @@ Assumes the schema is already migrated (the container entrypoint / alembic
 bootstrap owns DDL; this script only upserts rows). Idempotent: safe to run
 on every deploy and after editing problems.py or a harness file.
 """
+
 import os
 import sys
 

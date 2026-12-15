@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useParams, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useParams, useLocation, useNavigate } from 'react-router-dom'
 import { 
   ArrowLeft, User, Mail, Phone, GraduationCap, Briefcase, 
   Award, TrendingUp, AlertTriangle, CheckCircle
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import { translateParseFlags } from '../utils/parseFlags'
 
 export default function ResultsPage() {
   const { applicantId } = useParams()
@@ -52,15 +53,28 @@ export default function ResultsPage() {
   if (error) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div role="alert" className="surface-card p-6 max-w-md">
+        <div role="alert" className="surface-card p-6 max-w-md w-full">
           <div className="flex items-center space-x-3 text-error-ink mb-4">
-            <AlertTriangle className="w-8 h-8" aria-hidden="true" />
+            <AlertTriangle className="w-8 h-8 shrink-0" aria-hidden="true" />
             <h2 className="font-display text-title font-semibold text-error-ink">Error Loading Results</h2>
           </div>
-          <p className="text-ink-muted mb-4">{error}</p>
-          <button type="button" onClick={() => navigate('/')} className="app-btn-primary w-full">
-            Back to Home
-          </button>
+          <p className="text-ink-muted mb-5">{error}</p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={fetchResults}
+              className="app-btn-primary app-btn-sm"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/student/dashboard')}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Back to Dashboard
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -75,7 +89,8 @@ export default function ResultsPage() {
   const experience = parsed.experience || []
   const projects = parsed.projects || []
   // Flags may be returned at top-level or inside parsed_data depending on backend.
-  const flags = data?.flags || parsed.flags || data?.parse_flags || []
+  const rawFlags = data?.flags || parsed.flags || data?.parse_flags || []
+  const parseNotices = translateParseFlags(rawFlags)
   const needsReview = data?.needs_review || parsed.needs_review || false
   // The applicant read reports `overall_confidence` inside `parsed_data` (and
   // `per_section_confidence` at the top level); it has no `llm_confidence`.
@@ -100,39 +115,56 @@ export default function ResultsPage() {
           className="mb-8"
         >
           <button type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/student/dashboard')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
-            <ArrowLeft className="h-4 w-4 shrink-0" />
-            <span>Back to Home</span>
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Back to Dashboard</span>
           </button>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="app-page-title">Resume Analysis Results</h1>
+            <Link
+              to="/student/profile#resume"
+              className="app-btn-primary app-btn-sm inline-flex items-center gap-2"
+            >
+              <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>View ATS Scorecard</span>
+            </Link>
           </div>
         </div>
 
-        {/* Parse Flags Display */}
-        {flags && flags.length > 0 && (
+        {/* Parse Notices Display */}
+        {(parseNotices.length > 0 || needsReview) && (
           <div
             className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
           >
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" />
+              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" aria-hidden="true" />
               <div className="flex-1">
-                <h3 className="font-semibold text-warning-ink mb-2">Parse Issues Detected</h3>
-                <ul className="space-y-1">
-                  {flags.map((flag, idx) => (
-                    <li key={idx} className="text-caption text-ink-muted flex items-start space-x-2">
-                      <span className="text-warning-ink mt-0.5">•</span>
-                      <span>{flag}</span>
-                    </li>
-                  ))}
-                </ul>
+                <h3 className="font-semibold text-warning-ink mb-2">Resume Parse Notices</h3>
+                {parseNotices.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {parseNotices.map((notice, idx) => (
+                      <li key={idx} className="text-caption text-ink-muted flex items-start space-x-2">
+                        <span className="text-warning-ink mt-0.5">•</span>
+                        <span>{notice}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {needsReview && (
-                  <p className="text-caption text-ink-muted mt-3 italic">
+                  <p className={`text-caption text-ink-muted italic ${parseNotices.length > 0 ? 'mt-3' : ''}`}>
                     Manual review recommended for accuracy
                   </p>
                 )}
+                <div className="mt-4">
+                  <Link
+                    to="/student/profile?edit=true"
+                    className="app-btn-primary app-btn-sm inline-flex items-center"
+                  >
+                    Fix Issues in Profile
+                  </Link>
+                </div>
               </div>
             </div>
           </div>

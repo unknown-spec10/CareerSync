@@ -10,10 +10,10 @@ Three defects are pinned here:
    so `total_earned` and `sum(credit_transactions.amount)` disagreed permanently. It now
    records the applied delta and writes no row when nothing moved.
 """
+
 from __future__ import annotations
 
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
@@ -24,6 +24,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.core.credit_service import CreditService  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -32,10 +33,10 @@ from app.db import (  # noqa: E402
     LearningPath,
 )
 from app.learning.generator import CreditChargeFailed, _charge_for_path  # noqa: E402
-from app.core.time import utcnow
 
-engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                       poolclass=StaticPool)
+engine = create_engine(
+    "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -79,8 +80,9 @@ def _account(db, applicant: Applicant, credits: int, limit: int = 60, **fields) 
 
 def test_a_failed_charge_removes_the_learning_path(db, monkeypatch):
     applicant = _applicant(db)
-    path = LearningPath(applicant_id=applicant.id, generated_from="interview",
-                        skill_gaps={}, status="active")
+    path = LearningPath(
+        applicant_id=applicant.id, generated_from="interview", skill_gaps={}, status="active"
+    )
     db.add(path)
     db.commit()
     db.refresh(path)
@@ -100,8 +102,9 @@ def test_a_failed_charge_removes_the_learning_path(db, monkeypatch):
 
 def test_a_successful_charge_keeps_the_learning_path(db, monkeypatch):
     applicant = _applicant(db, "chargeok")
-    path = LearningPath(applicant_id=applicant.id, generated_from="interview",
-                        skill_gaps={}, status="active")
+    path = LearningPath(
+        applicant_id=applicant.id, generated_from="interview", skill_gaps={}, status="active"
+    )
     db.add(path)
     db.commit()
     db.refresh(path)
@@ -130,8 +133,9 @@ def test_refill_at_the_cap_writes_no_transaction(db):
     import datetime
 
     applicant = _applicant(db, "cap")
-    account = _account(db, applicant, credits=120, next_refill_at=utcnow()
-                       - datetime.timedelta(days=1))
+    account = _account(
+        db, applicant, credits=120, next_refill_at=utcnow() - datetime.timedelta(days=1)
+    )
 
     service = CreditService(db)
     assert service.check_and_refill(account) is True
@@ -139,9 +143,7 @@ def test_refill_at_the_cap_writes_no_transaction(db):
     db.refresh(account)
     assert account.current_credits == 120
     assert account.total_earned == 120, "capped refill must not inflate total_earned"
-    rows = db.query(CreditTransaction).filter(
-        CreditTransaction.account_id == account.id
-    ).all()
+    rows = db.query(CreditTransaction).filter(CreditTransaction.account_id == account.id).all()
     assert rows == [], "no credits moved, so there is nothing to record"
     assert account.next_refill_at > utcnow()
 
@@ -151,18 +153,23 @@ def test_refill_records_the_applied_delta(db):
     import datetime
 
     applicant = _applicant(db, "partial")
-    account = _account(db, applicant, credits=90, next_refill_at=utcnow()
-                       - datetime.timedelta(days=1))
+    account = _account(
+        db, applicant, credits=90, next_refill_at=utcnow() - datetime.timedelta(days=1)
+    )
 
     service = CreditService(db)
     assert service.check_and_refill(account) is True
 
     db.refresh(account)
     assert account.current_credits == 120  # capped at 2× the weekly limit
-    rows = db.query(CreditTransaction).filter(
-        CreditTransaction.account_id == account.id,
-        CreditTransaction.transaction_type == "refill",
-    ).all()
+    rows = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.account_id == account.id,
+            CreditTransaction.transaction_type == "refill",
+        )
+        .all()
+    )
     assert len(rows) == 1
     assert rows[0].amount == 30, "only 30 credits were applied"
     assert rows[0].balance_after == 120
@@ -173,15 +180,20 @@ def test_refill_below_the_cap_records_the_full_allowance(db):
     import datetime
 
     applicant = _applicant(db, "below")
-    account = _account(db, applicant, credits=10, next_refill_at=utcnow()
-                       - datetime.timedelta(days=1))
+    account = _account(
+        db, applicant, credits=10, next_refill_at=utcnow() - datetime.timedelta(days=1)
+    )
 
     CreditService(db).check_and_refill(account)
 
     db.refresh(account)
     assert account.current_credits == 70
-    rows = db.query(CreditTransaction).filter(
-        CreditTransaction.account_id == account.id,
-        CreditTransaction.transaction_type == "refill",
-    ).all()
+    rows = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.account_id == account.id,
+            CreditTransaction.transaction_type == "refill",
+        )
+        .all()
+    )
     assert len(rows) == 1 and rows[0].amount == 60

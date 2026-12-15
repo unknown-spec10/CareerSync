@@ -1,11 +1,13 @@
 import re
+
 from ..core.interfaces import NumericValidator
+
 
 class SimpleNumericValidator(NumericValidator):
     def parse_numeric(self, s: str):
         try:
-            s = s.replace(',', '')
-            if '.' in s:
+            s = s.replace(",", "")
+            if "." in s:
                 return float(s)
             return int(s)
         except Exception:
@@ -30,18 +32,18 @@ class SimpleNumericValidator(NumericValidator):
                 num = None
             denom = None
         if num is None:
-            flags.append('parse_error')
+            flags.append("parse_error")
             return {"normalized": None, "flags": flags}
         if denom:
-            normalized = num/denom*10.0
+            normalized = num / denom * 10.0
         else:
             if num <= 10:
                 normalized = num
             elif num <= 100:
-                normalized = num/10.0
+                normalized = num / 10.0
             else:
                 normalized = None
-                flags.append('unusual_scale')
+                flags.append("unusual_scale")
         return {"normalized": normalized, "flags": flags}
 
     def validate_dates(self, start, end):
@@ -49,11 +51,11 @@ class SimpleNumericValidator(NumericValidator):
         if not start or not end:
             return {"ok": True, "flags": flags}
         try:
-            s = str(start).split('T')[0]
-            e = str(end).split('T')[0]
+            s = str(start).split("T")[0]
+            e = str(end).split("T")[0]
             if s > e:
-                flags.append('date_inconsistent')
+                flags.append("date_inconsistent")
                 return {"ok": False, "flags": flags}
         except Exception:
-            flags.append('date_parse_error')
+            flags.append("date_parse_error")
         return {"ok": True, "flags": flags}

@@ -41,6 +41,4 @@ class ResumeParserService(RuleBasedParserService, ParserService):
         session: the parser is offline and ``run_parse`` owns no writes. It is
         deliberately not forwarded — the engine's ``run_parse`` takes no session.
         """
-        return await asyncio.to_thread(
-            self.run_parse, applicant_root, applicant_id
-        )
+        return await asyncio.to_thread(self.run_parse, applicant_root, applicant_id)

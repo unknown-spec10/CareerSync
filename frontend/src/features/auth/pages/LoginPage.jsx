@@ -1,18 +1,19 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Eye, EyeOff, Sparkles, Sun, Moon } from 'lucide-react'
+import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Sparkles, Sun, Moon } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { loadCurrentUser } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { setAuthToken } from '../../../shared/utils/authToken'
 import { endSession } from '../../../shared/utils/session'
-import { tokenSubject } from '../../../shared/utils/sessionIdentity'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import PasswordInput from '../../../shared/components/PasswordInput'
+import FormField from '../../../shared/components/FormField'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
-import { getDashboardPath } from '../../../shared/utils/navigation'
+import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -62,9 +63,9 @@ export default function LoginPage() {
     () => typeof window !== 'undefined' && !!localStorage.getItem('remembered_email')
   )
   const [error, setError] = useState('')
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [unverifiedEmail, setUnverifiedEmail] = useState('')
   const [loading, setLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
   // Student-only signup/login — Google OAuth always uses the student role.
   const googleRole = 'student'
   const message = location.state?.message
@@ -75,21 +76,7 @@ export default function LoginPage() {
   // The same shared `user` entry the dashboard layout renders. `enabled: false`
   // keeps the login page from reading /api/auth/me before a session exists; the
   // post-login paths below refresh the entry once the token is stored.
-  //
-  // The request itself is the shared one from `shared/api/queries.js`. This
-  // adapter only remembers the raw failure: `useCachedQuery` resolves
-  // `undefined` on a failed read instead of rejecting, and the token flow below
-  // renders the backend detail the same standalone read used to produce.
-  const userReadErrorRef = useRef(null)
-  const loadUserForLogin = useCallback(async () => {
-    try {
-      return await loadCurrentUser()
-    } catch (err) {
-      userReadErrorRef.current = err
-      throw err
-    }
-  }, [])
-  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadUserForLogin, {
+  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser, {
     enabled: false,
   })
 
@@ -98,7 +85,6 @@ export default function LoginPage() {
   // re-runs whenever location.search changes — without this guard the same
   // code would be redeemed twice and the second attempt would fail.
   const redeemedExchangeRef = useRef(null)
-  const redeemedTokenRef = useRef(null)
 
   /**
    * The auth boundary for a sign-in: end whatever session was live before this
@@ -133,11 +119,10 @@ export default function LoginPage() {
     // refreshed from /api/auth/me rather than seeded with that partial object.
     if (refreshUser) refetchUser()
 
-    // Navigate based on role — or back to the preserved location
-    // (e.g. an interview interrupted by a 401) when present.
-    const postLoginRedirect = sessionStorage.getItem('post_login_redirect')
-    if (postLoginRedirect && postLoginRedirect.startsWith('/dashboard/interview/')) {
-      sessionStorage.removeItem('post_login_redirect')
+    // Navigate back to the preserved safe return URL when allowed for this
+    // role, otherwise fall back to the role's dashboard (or no-portal screen).
+    const postLoginRedirect = consumePostLoginRedirect(user.role)
+    if (postLoginRedirect) {
       navigate(postLoginRedirect, { replace: true })
     } else {
       // An unsupported role (e.g. employer) has no portal: `getDashboardPath`
@@ -161,14 +146,15 @@ export default function LoginPage() {
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const exchangeCode = params.get('exchange')
-    const token = params.get('token')
     const errorParam = params.get('error')
+    const reasonParam = params.get('reason')
 
     if (exchangeCode) {
       if (redeemedExchangeRef.current === exchangeCode) return
       redeemedExchangeRef.current = exchangeCode
 
       setError('')
+      setSessionExpired(false)
       setLoading(true)
       const redeemExchangeCode = async () => {
         try {
@@ -213,6 +199,7 @@ export default function LoginPage() {
     } else if (errorParam) {
       const decodedError = decodeURIComponent(errorParam)
       // Inline banner only: no second copy of the same message.
+      setSessionExpired(false)
       setError(decodedError)
       // The Google callback redirect carries the same stable code beside the
       // prose. It is authoritative when it is one we know; otherwise the prose
@@ -228,59 +215,16 @@ export default function LoginPage() {
       )
       // Clear error query param from URL
       navigate('/login', { replace: true })
-    } else if (token) {
-      // One-shot: a bare session token in the URL must be redeemed exactly once.
-      // The token is stripped before the request so a refresh/replay cannot
-      // trigger a second /api/auth/me call with the same credential.
-      if (redeemedTokenRef.current === token) return
-      redeemedTokenRef.current = token
+    } else if (params.has('token')) {
+      // Bare ?token= sign-in is disabled to prevent login CSRF / session
+      // fixation (CWE-384). Strip the parameter without adopting it or
+      // disturbing any active session.
       navigate('/login', { replace: true })
-
-      setLoading(true)
-      const fetchUserData = async () => {
-        try {
-          // Cross the session boundary before reading: the token is stored only
-          // after both caches are dropped, so the read below cannot be answered
-          // by an entry belonging to the account that was signed in before.
-          openSession(token)
-
-          // Read the session user through the shared cache — the same `user`
-          // entry the layout renders — instead of a standalone /api/auth/me.
-          const user = await refetchUser()
-          if (!user) {
-            // The cache records the failure; render the same inline message the
-            // direct read produced by reading it back from the stored error.
-            setError(getApiError(userReadErrorRef.current, 'Authentication failed'))
-            endSession()
-            return
-          }
-
-          // Adopt the read only when it answers for this credential's own
-          // subject. A response that names another identity is dropped and no
-          // session is created (fail closed) — painting the wrong account is
-          // worse than asking the user to sign in again.
-          const subject = tokenSubject(token)
-          if (subject && String(user.id) !== subject) {
-            console.error('Session read answered for a different identity:', subject)
-            setError('Authentication failed')
-            endSession()
-            return
-          }
-
-          commitLogin(user, { replace: true, refreshUser: false })
-        } catch (err) {
-          console.error('Failed to login via Google token:', err)
-          setError(getApiError(err, 'Authentication failed'))
-          // Clear the credential the failed read was issued under, and the
-          // caches it may have written.
-          endSession()
-        } finally {
-          setLoading(false)
-        }
-      }
-      fetchUserData()
+    } else if (reasonParam === 'session_expired') {
+      setSessionExpired(true)
+      navigate('/login', { replace: true })
     }
-  }, [location.search, navigate, completeLogin, openSession, commitLogin, refetchUser])
+  }, [location.search, navigate, completeLogin])
 
   const handleGoogleLogin = () => {
     window.location.href = oauthRedirectUrl(googleRole)
@@ -289,6 +233,7 @@ export default function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setSessionExpired(false)
     setLoading(true)
 
     try {
@@ -443,6 +388,16 @@ export default function LoginPage() {
             </div>
           )}
 
+          {sessionExpired && !error && !message && (
+            <div
+              role="alert"
+              className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
+            >
+              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+              <span>Your session expired. Sign in again to return to where you left off.</span>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -464,50 +419,30 @@ export default function LoginPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label htmlFor="login-email" className="app-label block mb-2">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  placeholder="you@example.com"
-                  className="app-input pl-12"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                />
-              </div>
-            </div>
+            <FormField
+              id="login-email"
+              label="Email Address"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="you@example.com"
+              startIcon={<Mail className="w-5 h-5" />}
+              className="app-input pl-12"
+              value={formData.username}
+              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+            />
 
-            <div>
-              <label htmlFor="login-password" className="app-label block mb-2">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                <input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  placeholder="Enter your password"
-                  className="app-input pl-12 pr-12"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  className="absolute right-4 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-            </div>
+            <PasswordInput
+              id="login-password"
+              label="Password"
+              required
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              leadingIcon={<Lock className="w-5 h-5" />}
+              className="pl-12"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+            />
 
             <div className="flex items-center justify-between">
               <label className="flex items-center cursor-pointer">

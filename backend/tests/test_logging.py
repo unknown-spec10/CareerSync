@@ -5,6 +5,7 @@ The middleware must log a request even when the downstream call raises (status
 serialize headers. The formatter must emit one JSON object with the Cloud
 Logging fields and an allowlisted set of extras.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -33,17 +34,19 @@ def _request(headers=None) -> Request:
         (name.lower().encode("latin-1"), value.encode("latin-1"))
         for name, value in (headers or {}).items()
     ]
-    return Request({
-        "type": "http",
-        "method": "GET",
-        "path": "/api/jobs",
-        "headers": raw_headers,
-        "client": ("10.0.0.1", 1234),
-        "scheme": "http",
-        "server": ("testserver", 80),
-        "query_string": b"",
-        "root_path": "",
-    })
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/jobs",
+            "headers": raw_headers,
+            "client": ("10.0.0.1", 1234),
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "query_string": b"",
+            "root_path": "",
+        }
+    )
 
 
 @contextmanager
@@ -135,10 +138,12 @@ def test_middleware_logs_a_request_and_resets_both_contexts():
         return Response(content=b"ok", status_code=201)
 
     with _captured_main_log() as stream:
-        response = asyncio.run(add_cache_control_header(
-            _request({"x-request-id": "req-abc"}),
-            call_next,
-        ))
+        response = asyncio.run(
+            add_cache_control_header(
+                _request({"x-request-id": "req-abc"}),
+                call_next,
+            )
+        )
         payload = json.loads(stream.getvalue().strip())
 
     assert response.status_code == 201
@@ -189,10 +194,12 @@ def test_authorization_header_is_never_serialized():
         return Response(status_code=200)
 
     with _captured_main_log() as stream:
-        asyncio.run(add_cache_control_header(
-            _request({"authorization": "Bearer top-secret-token"}),
-            call_next,
-        ))
+        asyncio.run(
+            add_cache_control_header(
+                _request({"authorization": "Bearer top-secret-token"}),
+                call_next,
+            )
+        )
 
     assert "top-secret-token" not in stream.getvalue()
 
@@ -241,4 +248,3 @@ def test_a_json_line_is_ascii_so_an_ansi_code_page_cannot_break_the_handler():
     # The failure mode is the encode step, so assert on bytes.
     line.encode("cp1252")
     assert json.loads(line)["message"].startswith("✓ Environment validation passed")
-

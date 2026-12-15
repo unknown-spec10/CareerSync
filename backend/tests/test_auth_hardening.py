@@ -14,14 +14,15 @@ Covers the defects that let a URL-exposed credential become a login:
 
 Each test fails against the pre-fix code and pins the new behaviour.
 """
+
 from __future__ import annotations
 
 import datetime as dt
 import logging
 import sys
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -41,7 +42,6 @@ from app.api_deps import get_db  # noqa: E402
 from app.auth import (  # noqa: E402
     create_access_token,
     decode_access_token,
-    get_current_user,
     get_current_user_allow_preview,
     get_current_user_optional,
 )
@@ -72,18 +72,30 @@ def fixture_env(monkeypatch):
     db = TestingSessionLocal()
     try:
         now = utcnow()
-        db.add_all([
-            User(
-                id=ALICE_ID, email=ALICE_EMAIL, password_hash="x", role="student",
-                name="Alice", is_active=True, is_verified=True,
-                password_reset_token="123456-deadbeef",
-                password_reset_expires=now + dt.timedelta(minutes=10),
-            ),
-            User(
-                id=BOB_ID, email=BOB_EMAIL, password_hash="x", role="student",
-                name="Bob", is_active=True, is_verified=True,
-            ),
-        ])
+        db.add_all(
+            [
+                User(
+                    id=ALICE_ID,
+                    email=ALICE_EMAIL,
+                    password_hash="x",
+                    role="student",
+                    name="Alice",
+                    is_active=True,
+                    is_verified=True,
+                    password_reset_token="123456-deadbeef",
+                    password_reset_expires=now + dt.timedelta(minutes=10),
+                ),
+                User(
+                    id=BOB_ID,
+                    email=BOB_EMAIL,
+                    password_hash="x",
+                    role="student",
+                    name="Bob",
+                    is_active=True,
+                    is_verified=True,
+                ),
+            ]
+        )
         db.commit()
 
         monkeypatch.setattr(settings, "SECRET_KEY", SECRET)
@@ -119,8 +131,9 @@ def _client(env) -> TestClient:
     return TestClient(app)
 
 
-def _mock_google(monkeypatch, *, email="oauth.user@example.com", name="OAuth User",
-                 post_error=None):
+def _mock_google(
+    monkeypatch, *, email="oauth.user@example.com", name="OAuth User", post_error=None
+):
     """Stub the Google token and userinfo calls; ``post_error`` forces a crash."""
 
     class FakeResponse:
@@ -150,9 +163,7 @@ def _mock_google(monkeypatch, *, email="oauth.user@example.com", name="OAuth Use
 
 
 def _start_login(client: TestClient, role: str = "student") -> None:
-    resp = client.get(
-        "/api/auth/google/login", params={"role": role}, follow_redirects=False
-    )
+    resp = client.get("/api/auth/google/login", params={"role": role}, follow_redirects=False)
     assert resp.status_code in (302, 303, 307)
 
 
@@ -169,9 +180,7 @@ def _exchange_code(client: TestClient) -> str:
 
 def _signed_state(client: TestClient) -> str:
     """The state nonce from the login redirect that set this client's cookies."""
-    resp = client.get(
-        "/api/auth/google/login", params={"role": "student"}, follow_redirects=False
-    )
+    resp = client.get("/api/auth/google/login", params={"role": "student"}, follow_redirects=False)
     return parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
 
 
@@ -179,10 +188,9 @@ def _signed_state(client: TestClient) -> str:
 # H1: the exchange code is only half a credential
 # ---------------------------------------------------------------------------
 
+
 def test_login_sets_an_httponly_exchange_cookie(env):
-    resp = env["client"].get(
-        "/api/auth/google/login", follow_redirects=False
-    )
+    resp = env["client"].get("/api/auth/google/login", follow_redirects=False)
     cookies = resp.headers.get_list("set-cookie")
     binding = [c for c in cookies if c.lower().startswith("careersync_oauth_exchange=")]
     assert len(binding) == 1, cookies
@@ -198,7 +206,8 @@ def test_https_exchange_cookie_is_samenone_secure(env, monkeypatch):
     monkeypatch.setattr(oauth.settings, "BACKEND_URL", "https://api.example.com")
     resp = env["client"].get("/api/auth/google/login", follow_redirects=False)
     binding = [
-        c for c in resp.headers.get_list("set-cookie")
+        c
+        for c in resp.headers.get_list("set-cookie")
         if c.lower().startswith("careersync_oauth_exchange=")
     ]
     assert len(binding) == 1, resp.headers.get_list("set-cookie")
@@ -265,6 +274,7 @@ def test_oauth_minted_token_authenticates_without_an_auth_override(env, monkeypa
 # H2: exception text never reaches auth logs
 # ---------------------------------------------------------------------------
 
+
 def test_forgot_password_exception_text_is_not_logged(env, monkeypatch, caplog):
     secret = "reset-code-123456-bcrypt__rounds=12"
 
@@ -273,9 +283,7 @@ def test_forgot_password_exception_text_is_not_logged(env, monkeypatch, caplog):
 
     monkeypatch.setattr(email_verification, "send_password_reset_code_email", boom)
     with caplog.at_level(logging.ERROR, logger="app.routers.auth.password_reset"):
-        resp = env["client"].post(
-            "/api/auth/forgot-password", json={"email": ALICE_EMAIL}
-        )
+        resp = env["client"].post("/api/auth/forgot-password", json={"email": ALICE_EMAIL})
     assert resp.status_code == 500
     assert secret not in caplog.text
     assert "123456" not in caplog.text
@@ -312,8 +320,10 @@ def test_registration_exception_text_is_not_logged(env, monkeypatch, caplog):
         resp = env["client"].post(
             "/api/auth/register",
             json={
-                "email": "new@example.com", "password": "password123",
-                "name": "New", "role": "student",
+                "email": "new@example.com",
+                "password": "password123",
+                "name": "New",
+                "role": "student",
             },
         )
     assert resp.status_code == 500
@@ -326,12 +336,21 @@ def test_registration_exception_text_is_not_logged(env, monkeypatch, caplog):
 # H3: preview tokens are not session credentials
 # ---------------------------------------------------------------------------
 
+
 def _request() -> Request:
-    return Request({
-        "type": "http", "method": "GET", "path": "/api/auth/me",
-        "headers": [], "client": ("testclient", 1), "scheme": "http",
-        "server": ("testserver", 80), "query_string": b"", "root_path": "",
-    })
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/auth/me",
+            "headers": [],
+            "client": ("testclient", 1),
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "query_string": b"",
+            "root_path": "",
+        }
+    )
 
 
 def _creds(token: str) -> HTTPAuthorizationCredentials:
@@ -339,30 +358,20 @@ def _creds(token: str) -> HTTPAuthorizationCredentials:
 
 
 def test_preview_token_cannot_call_a_bearer_route(env):
-    preview = create_access_token(
-        {"sub": str(ALICE_ID), "purpose": "resume_preview"}
-    )
-    resp = env["client"].get(
-        "/api/auth/me", headers={"Authorization": f"Bearer {preview}"}
-    )
+    preview = create_access_token({"sub": str(ALICE_ID), "purpose": "resume_preview"})
+    resp = env["client"].get("/api/auth/me", headers={"Authorization": f"Bearer {preview}"})
     assert resp.status_code == 401
 
     # The generic optional-user dependency rejects it too.
     import asyncio
 
-    assert asyncio.run(
-        get_current_user_optional(_request(), _creds(preview), env["db"])
-    ) is None
+    assert asyncio.run(get_current_user_optional(_request(), _creds(preview), env["db"])) is None
 
 
 def test_expired_token_cannot_call_a_bearer_route(env):
     """An expired JWT is unauthenticated, not merely stale metadata."""
-    expired = create_access_token(
-        {"sub": str(ALICE_ID)}, expires_delta=dt.timedelta(seconds=-1)
-    )
-    resp = env["client"].get(
-        "/api/auth/me", headers={"Authorization": f"Bearer {expired}"}
-    )
+    expired = create_access_token({"sub": str(ALICE_ID)}, expires_delta=dt.timedelta(seconds=-1))
+    resp = env["client"].get("/api/auth/me", headers={"Authorization": f"Bearer {expired}"})
     assert resp.status_code == 401, resp.text
 
 
@@ -379,25 +388,20 @@ def test_expired_preview_url_token_is_401(env):
 def test_preview_dependency_accepts_only_the_preview_purpose(env):
     import asyncio
 
-    preview = create_access_token(
-        {"sub": str(ALICE_ID), "purpose": "resume_preview"}
-    )
-    user = asyncio.run(
-        get_current_user_allow_preview(_request(), _creds(preview), env["db"])
-    )
+    preview = create_access_token({"sub": str(ALICE_ID), "purpose": "resume_preview"})
+    user = asyncio.run(get_current_user_allow_preview(_request(), _creds(preview), env["db"]))
     assert user is not None and user.id == ALICE_ID
 
     # A purpose-bearing token for a different feature is still refused.
     other = create_access_token({"sub": str(ALICE_ID), "purpose": "something_else"})
-    assert asyncio.run(
-        get_current_user_allow_preview(_request(), _creds(other), env["db"])
-    ) is None
+    assert asyncio.run(get_current_user_allow_preview(_request(), _creds(other), env["db"])) is None
 
     # A normal session token remains valid on the preview dependency.
     session_token = create_access_token({"sub": str(ALICE_ID)})
-    assert asyncio.run(
-        get_current_user_allow_preview(_request(), _creds(session_token), env["db"])
-    ) is not None
+    assert (
+        asyncio.run(get_current_user_allow_preview(_request(), _creds(session_token), env["db"]))
+        is not None
+    )
 
 
 def test_optional_user_never_exposes_allow_purpose_to_query_params():
@@ -428,19 +432,18 @@ def test_optional_user_does_not_open_a_second_session(env, monkeypatch):
 
     monkeypatch.setattr(app_db, "SessionLocal", forbidden)
     token = create_access_token({"sub": str(ALICE_ID)})
-    assert asyncio.run(
-        get_current_user_optional(_request(), _creds(token), env["db"])
-    ).id == ALICE_ID
+    assert (
+        asyncio.run(get_current_user_optional(_request(), _creds(token), env["db"])).id == ALICE_ID
+    )
 
 
 # ---------------------------------------------------------------------------
 # M4: reset codes must not collide on the UNIQUE column
 # ---------------------------------------------------------------------------
 
+
 def test_two_accounts_can_draw_the_same_reset_code(env, monkeypatch):
-    monkeypatch.setattr(
-        email_verification, "generate_verification_code", lambda **_: "123456"
-    )
+    monkeypatch.setattr(email_verification, "generate_verification_code", lambda **_: "123456")
     client = env["client"]
     assert client.post("/api/auth/forgot-password", json={"email": ALICE_EMAIL}).status_code == 200
     assert client.post("/api/auth/forgot-password", json={"email": BOB_EMAIL}).status_code == 200
@@ -465,6 +468,7 @@ def test_two_accounts_can_draw_the_same_reset_code(env, monkeypatch):
 # #7 #8 #9 #10: remaining follow-ups
 # ---------------------------------------------------------------------------
 
+
 def test_reset_email_states_the_actual_reset_ttl(env, monkeypatch):
     captured = {}
 
@@ -488,9 +492,7 @@ def test_reset_email_states_the_actual_reset_ttl(env, monkeypatch):
         seen.update(kwargs)
         return True
 
-    monkeypatch.setattr(
-        email_verification, "send_password_reset_code_email", record
-    )
+    monkeypatch.setattr(email_verification, "send_password_reset_code_email", record)
     env["client"].post("/api/auth/forgot-password", json={"email": ALICE_EMAIL})
     assert seen["ttl_minutes"] == settings.PASSWORD_RESET_CODE_TTL_MINUTES == 10
 
@@ -532,14 +534,18 @@ def test_verified_and_unknown_addresses_do_not_burn_the_mail_cap(env):
     # attempts must not spend its hourly resend budget.
     for address in (ALICE_EMAIL, "ghost@example.com"):
         for _ in range(2):
-            assert client.post(
-                "/api/auth/resend-verification", json={"email": address}
-            ).status_code == 200
+            assert (
+                client.post("/api/auth/resend-verification", json={"email": address}).status_code
+                == 200
+            )
     # An unknown address cannot receive a reset code either.
     for _ in range(2):
-        assert client.post(
-            "/api/auth/forgot-password", json={"email": "ghost@example.com"}
-        ).status_code == 200
+        assert (
+            client.post(
+                "/api/auth/forgot-password", json={"email": "ghost@example.com"}
+            ).status_code
+            == 200
+        )
     assert env["db"].query(SecurityAttempt).count() == 0
 
     # Alice is verified: make her unverified and confirm a real first resend
@@ -552,9 +558,7 @@ def test_verified_and_unknown_addresses_do_not_burn_the_mail_cap(env):
     assert env["db"].query(User).filter(User.id == ALICE_ID).one().verification_token
 
     # Likewise, unknown-address forgot attempts cannot block a real reset.
-    assert client.post(
-        "/api/auth/forgot-password", json={"email": ALICE_EMAIL}
-    ).status_code == 200
+    assert client.post("/api/auth/forgot-password", json={"email": ALICE_EMAIL}).status_code == 200
 
 
 def test_registration_is_throttled_per_ip(env):
@@ -563,16 +567,20 @@ def test_registration_is_throttled_per_ip(env):
         resp = client.post(
             "/api/auth/register",
             json={
-                "email": f"new{index}@example.com", "password": "password123",
-                "name": "New", "role": "student",
+                "email": f"new{index}@example.com",
+                "password": "password123",
+                "name": "New",
+                "role": "student",
             },
         )
         assert resp.status_code == 200, resp.text
     throttled = client.post(
         "/api/auth/register",
         json={
-            "email": "last@example.com", "password": "password123",
-            "name": "New", "role": "student",
+            "email": "last@example.com",
+            "password": "password123",
+            "name": "New",
+            "role": "student",
         },
     )
     assert throttled.status_code == 429

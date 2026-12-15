@@ -10,9 +10,15 @@ export const LoadingTransition = ({ isLoading }) => {
   if (!isLoading) return null
 
   return (
-    <div className="app-loading-overlay fixed inset-0 z-50 flex items-center justify-center bg-canvas backdrop-blur-sm">
+    <div
+      role="status"
+      className="app-loading-overlay fixed inset-0 z-50 flex items-center justify-center bg-canvas backdrop-blur-sm"
+    >
       <div className="text-center">
-        <div className="mx-auto mb-4 h-16 w-16 animate-spin rounded-pill border-4 border-hairline border-t-primary-600" />
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-4 h-16 w-16 animate-spin rounded-pill border-4 border-hairline border-t-primary-600"
+        />
         <p className="app-loading-label text-ink-muted font-medium">
           Loading...
         </p>

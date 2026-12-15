@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+
 from sqlalchemy import text
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.db import engine  # noqa: E402
-
 
 DDL_STATEMENTS = [
     # Alter users table to add profile_picture_url

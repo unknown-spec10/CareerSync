@@ -5,6 +5,7 @@ the parsing path itself had no coverage. These tests pin the comma-formatted
 ``totalResults`` case, the category/related-skills extraction, the in-memory
 cache and the rate-limit fallback without ever reaching the network.
 """
+
 from __future__ import annotations
 
 import sys
@@ -31,8 +32,7 @@ SEARCH_PAYLOAD = {
     "items": [
         {
             "snippet": (
-                "Machine learning and data science jobs: analytics and data "
-                "analysis with Python."
+                "Machine learning and data science jobs: analytics and data analysis with Python."
             )
         },
         {"snippet": "Hiring: AWS, SQL, and deep learning engineers."},
@@ -68,7 +68,11 @@ def test_comma_formatted_total_results_yields_real_score_and_is_cached():
     assert first["total_results"] == 2_500_000
     assert first["category"] == "data_science"
     assert set(first["related"]) == {
-        "python", "aws", "sql", "machine learning", "deep learning",
+        "python",
+        "aws",
+        "sql",
+        "machine learning",
+        "deep learning",
     }
     assert len(first["related"]) <= 5
     assert second == first

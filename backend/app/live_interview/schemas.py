@@ -1,7 +1,6 @@
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
-
 
 # --- Session lifecycle -----------------------------------------------------
 
@@ -66,17 +65,8 @@ class AiAssistUsedEvent(BaseModel):
     ts: str = Field(default="", max_length=64)
 
 
-class CodeRunEvent(BaseModel):
-    type: Literal["CODE_RUN"]
-    passed: int = Field(ge=0, le=100_000)
-    failed: int = Field(ge=0, le=100_000)
-    exec_time_ms: int | None = Field(default=None, ge=0)
-    error_summary: str = Field(default="", max_length=1_000)
-    stdout: str = Field(default="", max_length=4_000)
-
-
 SessionEventPayload = Annotated[
-    Union[CodeSnapshotEvent, AiAssistUsedEvent, CodeRunEvent],
+    CodeSnapshotEvent | AiAssistUsedEvent,
     Field(discriminator="type"),
 ]
 

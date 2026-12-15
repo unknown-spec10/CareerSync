@@ -15,6 +15,7 @@ All database access goes through a private in-memory engine handed to the task b
 patching ``app.embedding_tasks.SessionLocal``; the task imports it by module attribute,
 so the patch is what it sees.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -253,9 +254,7 @@ def test_parse_resume_task_persists_an_accepted_record(parse_env):
     db = TestingSessionLocal()
     try:
         record = (
-            db.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == db_applicant_id)
-            .one()
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == db_applicant_id).one()
         )
         assert record.parse_status == "accepted"
         assert record.needs_review is False
@@ -316,10 +315,17 @@ class _FakeStorage:
 def upload_env(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=1, email="uploader@example.com", password_hash="x", role="student",
-        name="Uploader", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=1,
+            email="uploader@example.com",
+            password_hash="x",
+            role="student",
+            name="Uploader",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     fake_storage = _FakeStorage()

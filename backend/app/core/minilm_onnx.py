@@ -20,12 +20,13 @@ embeddings weighted by the attention mask, 256-token truncation, then L2
 normalization — the same ``Pooling`` + ``Normalize`` stages the tensor build
 applied, so vectors are identical within fp32 noise.
 """
+
 from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -47,7 +48,7 @@ except ImportError as exc:  # pragma: no cover - dependency guard
     ort = None  # type: ignore[assignment]
     hf_hub_download = None  # type: ignore[assignment]
     Tokenizer = None  # type: ignore[assignment]
-    _IMPORT_ERROR: Optional[str] = str(exc)
+    _IMPORT_ERROR: str | None = str(exc)
 else:
     _IMPORT_ERROR = None
 
@@ -65,9 +66,7 @@ class MiniLMEncoder:
     """Sentence encoder over the pre-exported MiniLM ONNX graph."""
 
     def __init__(self, model_path: Path, tokenizer_path: Path) -> None:
-        session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"]
-        )
+        session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
         output_dim = session.get_outputs()[0].shape[-1]
         if output_dim != EMBEDDING_DIM:
             raise EmbeddingModelUnavailable(
@@ -77,7 +76,7 @@ class MiniLMEncoder:
         tokenizer.enable_truncation(max_length=MAX_SEQ_LENGTH)
         tokenizer.enable_padding()  # batch inputs to the longest sequence
         self._session = session
-        self._input_names: List[str] = [i.name for i in session.get_inputs()]
+        self._input_names: list[str] = [i.name for i in session.get_inputs()]
         self._tokenizer = tokenizer
 
     def encode(self, text: str) -> np.ndarray:
@@ -89,7 +88,7 @@ class MiniLMEncoder:
         encodings = self._tokenizer.encode_batch(list(texts))
         input_ids = np.array([e.ids for e in encodings], dtype=np.int64)
         attention_mask = np.array([e.attention_mask for e in encodings], dtype=np.int64)
-        feeds: Dict[str, np.ndarray] = {
+        feeds: dict[str, np.ndarray] = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
         }
@@ -103,7 +102,7 @@ class MiniLMEncoder:
         return (pooled / np.clip(norms, 1e-12, None)).astype(np.float32)
 
 
-_encoder: Optional[MiniLMEncoder] = None
+_encoder: MiniLMEncoder | None = None
 _encoder_lock = threading.Lock()
 
 

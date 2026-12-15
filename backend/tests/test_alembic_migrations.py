@@ -13,6 +13,7 @@ important as the migration itself:
 The migration is exercised in a subprocess so the app's module-level engine and
 the test process's ``CI_SKIP_DB_VALIDATION`` stub cannot leak into it.
 """
+
 from __future__ import annotations
 
 import os
@@ -21,7 +22,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
@@ -36,13 +36,15 @@ SECRET = "test_secret_key_at_least_32_characters_long_for_signing_jwt"
 
 def _env(db_path: Path) -> dict[str, str]:
     env = dict(os.environ)
-    env.update({
-        "DB_BACKEND": "sqlite",
-        "SQLITE_PATH": str(db_path),
-        "CI_SKIP_DB_VALIDATION": "true",
-        "SECRET_KEY": SECRET,
-        "PYTHONPATH": str(BACKEND),
-    })
+    env.update(
+        {
+            "DB_BACKEND": "sqlite",
+            "SQLITE_PATH": str(db_path),
+            "CI_SKIP_DB_VALIDATION": "true",
+            "SECRET_KEY": SECRET,
+            "PYTHONPATH": str(BACKEND),
+        }
+    )
     # A caller's Postgres DSN must not win over the explicit SQLite path.
     env.pop("PG_DSN", None)
     env.pop("DATABASE_URL", None)
@@ -67,7 +69,12 @@ def _bootstrap(db_path: Path) -> subprocess.CompletedProcess[str]:
 def _upgrade(db_path: Path) -> subprocess.CompletedProcess[str]:
     return _run(
         db_path,
-        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "head",
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "head",
     )
 
 
@@ -96,9 +103,7 @@ def _version(engine) -> str | None:
     with engine.connect() as connection:
         if not inspect(engine).has_table("alembic_version"):
             return None
-        return connection.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar()
+        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
 
 
 def test_schema_head_matches_the_latest_revision_file():
@@ -163,15 +168,20 @@ def test_upgrade_backfills_learning_path_generation_source(tmp_path):
     db_path = tmp_path / "provenance.db"
     before = _run(
         db_path,
-        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "0004",
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0004",
     )
     assert before.returncode == 0, before.stderr
 
     engine = create_engine(f"sqlite:///{db_path}")
     with engine.begin() as connection:
-        connection.execute(text(
-            "INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')"
-        ))
+        connection.execute(
+            text("INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')")
+        )
     engine.dispose()
 
     result = _upgrade(db_path)
@@ -186,9 +196,52 @@ def test_upgrade_backfills_learning_path_generation_source(tmp_path):
         assert column["nullable"] is False
         assert "llm_generated" in str(column["default"])
         with engine.connect() as connection:
-            assert connection.execute(
-                text("SELECT generation_source FROM learning_paths")
-            ).scalar() == "llm_generated"
+            assert (
+                connection.execute(text("SELECT generation_source FROM learning_paths")).scalar()
+                == "llm_generated"
+            )
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_0008_adds_learning_path_title_and_backfills_completed_items(tmp_path):
+    """A row written before 0008 gets nullable title and [] completed_items on upgrade."""
+    db_path = tmp_path / "progress_0008.db"
+    before = _run(
+        db_path,
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0007",
+    )
+    assert before.returncode == 0, before.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')")
+        )
+    engine.dispose()
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        columns = {c["name"]: c for c in inspect(engine).get_columns("learning_paths")}
+        assert str(columns["title"]["type"]) == "VARCHAR(160)"
+        assert columns["title"]["nullable"] is True
+        assert str(columns["completed_items"]["type"]) == "JSON"
+        assert columns["completed_items"]["nullable"] is False
+        with engine.connect() as connection:
+            row = connection.execute(
+                text("SELECT title, completed_items FROM learning_paths")
+            ).first()
+            assert row[0] is None
+            assert row[1] == "[]"
     finally:
         engine.dispose()
 
@@ -198,22 +251,29 @@ def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
     db_path = tmp_path / "baseline.db"
     result = _run(
         db_path,
-        "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "0001",
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0001",
     )
     assert result.returncode == 0, result.stderr
 
     engine = create_engine(f"sqlite:///{db_path}")
     Session = sessionmaker(bind=engine)
     with Session() as db:
-        db.add(User(
-            id=2,
-            email="baseline@example.com",
-            password_hash="x",
-            role="student",
-            name="Baseline",
-            is_active=True,
-            is_verified=True,
-        ))
+        db.add(
+            User(
+                id=2,
+                email="baseline@example.com",
+                password_hash="x",
+                role="student",
+                name="Baseline",
+                is_active=True,
+                is_verified=True,
+            )
+        )
         db.commit()
     engine.dispose()
 
@@ -225,9 +285,10 @@ def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
         assert _version(engine) == SCHEMA_HEAD
         assert "unrecognized_skills_queue" in inspect(engine).get_table_names()
         with engine.connect() as connection:
-            assert connection.execute(
-                text("SELECT email FROM users WHERE id = 2")
-            ).scalar() == "baseline@example.com"
+            assert (
+                connection.execute(text("SELECT email FROM users WHERE id = 2")).scalar()
+                == "baseline@example.com"
+            )
     finally:
         engine.dispose()
 
@@ -238,15 +299,17 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path):
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
     with Session() as db:
-        db.add(User(
-            id=1,
-            email="legacy@example.com",
-            password_hash="x",
-            role="student",
-            name="Legacy",
-            is_active=True,
-            is_verified=True,
-        ))
+        db.add(
+            User(
+                id=1,
+                email="legacy@example.com",
+                password_hash="x",
+                role="student",
+                name="Legacy",
+                is_active=True,
+                is_verified=True,
+            )
+        )
         db.commit()
     engine.dispose()
 
@@ -259,9 +322,10 @@ def test_legacy_database_is_stamped_without_losing_rows(tmp_path):
     try:
         assert _version(engine) == SCHEMA_HEAD
         with engine.connect() as connection:
-            assert connection.execute(
-                text("SELECT email FROM users WHERE id = 1")
-            ).scalar() == "legacy@example.com"
+            assert (
+                connection.execute(text("SELECT email FROM users WHERE id = 1")).scalar()
+                == "legacy@example.com"
+            )
     finally:
         engine.dispose()
 

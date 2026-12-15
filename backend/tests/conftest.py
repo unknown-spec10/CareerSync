@@ -11,6 +11,7 @@ This used to be masked by `app/recommendation/__init__.py` eagerly importing the
 cold-start reasons — exposed it, which is why the fix is explicit rather than incidental.
 Dropping the eager imports is still right; the dependency just needs declaring.
 """
+
 import onnxruntime  # noqa: F401  isort:skip  — must precede every sklearn import
 
 import os

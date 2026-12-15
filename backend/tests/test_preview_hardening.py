@@ -8,6 +8,7 @@ behaviour, that a valid grant still works, and that the route binds the
 auth module's preview-specific dependency rather than the generic optional
 one.
 """
+
 from __future__ import annotations
 
 import sys
@@ -31,7 +32,8 @@ USER_ID = 71
 PREVIEW_PATH = "/api/student/resume/preview"
 
 engine = create_engine(
-    "sqlite:///:memory:", connect_args={"check_same_thread": False},
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -41,10 +43,17 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def env(tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=USER_ID, email="preview@example.com", password_hash="x", role="student",
-        name="Preview Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=USER_ID,
+            email="preview@example.com",
+            password_hash="x",
+            role="student",
+            name="Preview Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
     applicant = Applicant(
         user_id=USER_ID, applicant_id="app_" + "e" * 32, display_name="Preview Student"
@@ -55,10 +64,15 @@ def env(tmp_path):
 
     resume = tmp_path / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4 local preview fixture")
-    db.add(Upload(
-        applicant_id=applicant.id, file_name="resume.pdf", file_type="resume",
-        storage_path=str(resume), file_hash="a" * 64,
-    ))
+    db.add(
+        Upload(
+            applicant_id=applicant.id,
+            file_name="resume.pdf",
+            file_type="resume",
+            storage_path=str(resume),
+            file_hash="a" * 64,
+        )
+    )
     db.commit()
 
     def override_db():
@@ -86,9 +100,7 @@ def env(tmp_path):
 
 
 def test_signed_but_malformed_preview_grant_is_401(env):
-    bad = create_access_token(
-        {"sub": "not-an-integer", "purpose": "resume_preview"}
-    )
+    bad = create_access_token({"sub": "not-an-integer", "purpose": "resume_preview"})
     response = env["client"].get(PREVIEW_PATH, params={"token": bad})
     assert response.status_code == 401, response.text
 
@@ -131,15 +143,17 @@ def test_download_is_bearer_only_and_uses_attachment(env):
         resolved["token"] = None
         with_url_grant = env["client"].get(
             PREVIEW_PATH,
-            params={"token": create_access_token(
-                {"sub": str(USER_ID), "purpose": "resume_preview"}
-            ), "download": "1"},
+            params={
+                "token": create_access_token({"sub": str(USER_ID), "purpose": "resume_preview"}),
+                "download": "1",
+            },
         )
         assert with_url_grant.status_code == 401, with_url_grant.text
 
         resolved["token"] = token
         response = env["client"].get(
-            PREVIEW_PATH, params={"download": "1"},
+            PREVIEW_PATH,
+            params={"download": "1"},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 200, response.text
@@ -161,7 +175,8 @@ def test_preview_remains_inline(env):
 def test_preview_route_binds_the_preview_specific_dependency():
     """The generic optional Bearer dependency must not own this route."""
     route = next(
-        route for route in profile_router.router.routes
+        route
+        for route in profile_router.router.routes
         if getattr(route, "path", None) == PREVIEW_PATH
         and "GET" in getattr(route, "methods", set())
     )

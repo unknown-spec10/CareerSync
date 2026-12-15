@@ -1,4 +1,5 @@
 """PATCH /api/auth/profile persists name/phone/location (no silent discards)."""
+
 import sys
 from pathlib import Path
 
@@ -10,8 +11,8 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from app.db import Applicant, Base, User
 from app.main import app, get_current_user, get_current_user_optional, get_db
-from app.db import Base, User, Applicant
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -114,9 +115,7 @@ def test_update_profile_omitted_fields_untouched(client, db_session):
     assert user.name == "Old Name"
 
 
-def test_update_profile_is_committed_not_just_visible_in_the_request_session(
-    client, db_session
-):
+def test_update_profile_is_committed_not_just_visible_in_the_request_session(client, db_session):
     """A handler with ``db.commit()`` removed must fail this test.
 
     Closing the request session is what production ``get_db`` does after the

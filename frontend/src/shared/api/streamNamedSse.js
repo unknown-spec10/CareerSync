@@ -2,6 +2,7 @@ import { apiUrl } from './api'
 import { authHeaders, endpointUrl } from './endpoints'
 import { setAuthToken } from '../utils/authToken'
 import { endSession } from '../utils/session'
+import { savePostLoginRedirect } from '../utils/navigation'
 
 /**
  * POST + named-event SSE via fetch/ReadableStream (EventSource cannot POST,
@@ -37,19 +38,13 @@ export async function tryRefreshAccessToken() {
 }
 
 function handleUnauthorized() {
-  // Mirror api.js's 401 interceptor: preserve the interview location so a
-  // re-login can resume the paid session instead of stranding it.
-  try {
-    const path = window.location.pathname + window.location.search
-    if (path.startsWith('/dashboard/interview/')) {
-      sessionStorage.setItem('post_login_redirect', path)
-    }
-  } catch {
-    // storage may be unavailable — still redirect to login
-  }
+  // Mirror api.js's 401 interceptor: preserve the current route so re-login
+  // can return the user to where they left off.
+  const path = `${window.location.pathname || ''}${window.location.search || ''}${window.location.hash || ''}`
+  savePostLoginRedirect(path)
   endSession()
   if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
-    window.location.href = '/login'
+    window.location.href = '/login?reason=session_expired'
   }
 }
 
