@@ -238,4 +238,177 @@ describe('TransactionHistoryPage', () => {
     const bonuses = screen.getByText('Total Bonuses').parentElement
     expect(within(bonuses).getByText('-91')).toBeInTheDocument()
   })
+
+  it('renders transaction descriptions and omits null, empty, or whitespace descriptions', async () => {
+    api.get.mockResolvedValue({
+      data: [
+        {
+          id: 10,
+          transaction_type: 'refund',
+          amount: 10,
+          balance_after: 300,
+          activity_type: 'refund',
+          description: 'Refund: Full interview failed after being charged',
+          created_at: '2026-12-14T14:15:00Z',
+        },
+        {
+          id: 11,
+          transaction_type: 'bonus',
+          amount: 240,
+          balance_after: 290,
+          activity_type: 'bonus_credits',
+          description: null,
+          created_at: '2026-12-13T16:40:00Z',
+        },
+        {
+          id: 12,
+          transaction_type: 'spend',
+          amount: -5,
+          balance_after: 50,
+          activity_type: 'recommendation_refresh',
+          description: '   ',
+          created_at: '2026-12-12T11:05:00Z',
+        },
+      ],
+    })
+
+    const { container } = renderPage()
+    await screen.findByText('Credit Refund')
+
+    expect(
+      screen.getByText('Refund: Full interview failed after being charged')
+    ).toBeInTheDocument()
+
+    // Only the first row should render a description element (.mt-1)
+    const descriptionNodes = container.querySelectorAll('.app-reveal .mt-1')
+    expect(descriptionNodes).toHaveLength(1)
+    expect(descriptionNodes[0]).toHaveTextContent(
+      'Refund: Full interview failed after being charged'
+    )
+  })
+
+  it('filters by Refund and resets via Clear filter when no matching rows exist', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValue({
+      data: [
+        ...transactions,
+        {
+          id: 20,
+          transaction_type: 'refund',
+          amount: 10,
+          balance_after: 95,
+          activity_type: 'refund',
+          description: 'Refund: Full interview failed after being charged',
+          created_at: '2026-10-04T10:00:00Z',
+        },
+      ],
+    })
+
+    renderPage()
+    await screen.findByText('Credit Refund')
+
+    const refundPill = screen.getByRole('button', { name: /^refund$/i })
+    await user.click(refundPill)
+
+    expect(screen.getByText('Credit Refund')).toBeInTheDocument()
+    expect(screen.queryByText('Full Interview')).not.toBeInTheDocument()
+    expect(screen.queryByText('Weekly Refill')).not.toBeInTheDocument()
+
+    // Clicking All restores all rows
+    await user.click(screen.getByRole('button', { name: /^all$/i }))
+    expect(screen.getByText('Full Interview')).toBeInTheDocument()
+    expect(screen.getByText('Credit Refund')).toBeInTheDocument()
+  })
+
+  it('shows Clear filter when filtering by Refund with no refunds and resets to All', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValue({ data: transactions })
+
+    renderPage()
+    await screen.findByText('Full Interview')
+
+    await user.click(screen.getByRole('button', { name: /^refund$/i }))
+
+    expect(screen.getByText('No transactions found')).toBeInTheDocument()
+    const clearButton = screen.getByRole('button', { name: /^clear filter$/i })
+    expect(clearButton).toBeInTheDocument()
+
+    await user.click(clearButton)
+
+    expect(screen.getByText('Full Interview')).toBeInTheDocument()
+    expect(screen.queryByText('No transactions found')).not.toBeInTheDocument()
+  })
+
+  it('maps live activity keys, unknown snake-case keys, and null activity types to readable labels', async () => {
+    api.get.mockResolvedValue({
+      data: [
+        {
+          id: 30,
+          transaction_type: 'bonus',
+          amount: 240,
+          balance_after: 300,
+          activity_type: 'bonus_credits',
+          description: 'Upgraded to Pro: Instantly refilled to 300 credits',
+          created_at: '2026-12-13T16:40:00Z',
+        },
+        {
+          id: 31,
+          transaction_type: 'spend',
+          amount: -5,
+          balance_after: 60,
+          activity_type: 'recommendation_refresh',
+          description: 'Bypassed recommendations cooldown (charged 5 credits)',
+          created_at: '2026-12-12T11:05:00Z',
+        },
+        {
+          id: 32,
+          transaction_type: 'refund',
+          amount: 10,
+          balance_after: 70,
+          activity_type: 'refund',
+          description: 'Refund: Full interview failed after being charged',
+          created_at: '2026-12-14T14:15:00Z',
+        },
+        {
+          id: 33,
+          transaction_type: 'bonus',
+          amount: 15,
+          balance_after: 85,
+          activity_type: 'custom_promo_grant',
+          description: null,
+          created_at: '2026-12-15T10:00:00Z',
+        },
+        {
+          id: 34,
+          transaction_type: 'bonus',
+          amount: 5,
+          balance_after: 90,
+          activity_type: null,
+          description: null,
+          created_at: '2026-12-15T11:00:00Z',
+        },
+      ],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Bonus Credits')).toBeInTheDocument()
+    expect(screen.getByText('Recommendation Refresh')).toBeInTheDocument()
+    expect(screen.getByText('Credit Refund')).toBeInTheDocument()
+    expect(screen.getByText('Custom Promo Grant')).toBeInTheDocument()
+    expect(screen.getByText('Activity')).toBeInTheDocument()
+
+    expect(
+      screen.getByText('Upgraded to Pro: Instantly refilled to 300 credits')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Bypassed recommendations cooldown (charged 5 credits)')
+    ).toBeInTheDocument()
+
+    // Refund row icon badge uses success token styling
+    const refundRow = screen.getByText('Credit Refund').closest('.app-reveal')
+    const refundBadge = refundRow.querySelector('.rounded-card')
+    expect(refundBadge.className).toContain('text-success-ink')
+    expect(refundBadge.className).toContain('bg-success/10')
+  })
 })

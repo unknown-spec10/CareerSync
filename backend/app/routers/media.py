@@ -16,9 +16,7 @@ bucket migration can never break an existing row.
 
 import hashlib
 import hmac
-import mimetypes
 from pathlib import Path
-from typing import Optional
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Response
@@ -41,7 +39,7 @@ def _avatar_signature(user_id: int) -> str:
     return hmac.new(key, f"avatar:{user_id}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _verify_avatar_signature(user_id: int, sig: Optional[str]) -> bool:
+def _verify_avatar_signature(user_id: int, sig: str | None) -> bool:
     """Constant-time verification of the ``sig`` query parameter."""
     if not sig:
         return False
@@ -60,10 +58,22 @@ _AVATAR_MARKER = "avatars/"
 # The upload gate accepts these types. The same allowlist is applied on the read
 # side because a legacy row (or a direct bucket write) may point at any object.
 _AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-_AVATAR_MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+_AVATAR_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 _DEFAULT_COLOURS = (
-    "#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444",
-    "#8b5cf6", "#14b8a6", "#f472b6",
+    "#4f46e5",
+    "#0ea5e9",
+    "#10b981",
+    "#f59e0b",
+    "#ef4444",
+    "#8b5cf6",
+    "#14b8a6",
+    "#f472b6",
 )
 
 
@@ -147,7 +157,7 @@ def _neutral_placeholder_response() -> Response:
 @router.get("/api/media/avatar/{user_id}")
 def get_avatar(
     user_id: int,
-    sig: Optional[str] = None,
+    sig: str | None = None,
     db: Session = Depends(get_db),
 ):
     """Stream a user's avatar (HMAC-gated; only this user's avatar key is reachable)."""
@@ -158,10 +168,7 @@ def get_avatar(
     if user is None:
         return _neutral_placeholder_response()
 
-    key = (
-        avatar_object_key(user.profile_picture_url, user.id)
-        or avatar_key(user.id, "me.jpg")
-    )
+    key = avatar_object_key(user.profile_picture_url, user.id) or avatar_key(user.id, "me.jpg")
     # Prefer a short-lived signed URL: the browser fetches straight from the
     # bucket, so no image bytes pass through the API. Falls back to streaming
     # when signing is not permitted (no SignBlob role) or the backend is local.
@@ -179,7 +186,7 @@ def get_avatar(
             },
         )
 
-    data: Optional[bytes] = None
+    data: bytes | None = None
     try:
         data = get_storage_client().read_bytes(key)
     except Exception:
@@ -195,8 +202,8 @@ def get_avatar(
             },
         )
 
-    media_type = mimetypes.guess_type(key)[0] or ""
-    if media_type not in _AVATAR_MEDIA_TYPES:
+    media_type = _AVATAR_MEDIA_TYPES.get(Path(key).suffix.lower(), "")
+    if not media_type:
         # A legacy row or direct bucket write bypassed the upload gate; serve the
         # generated placeholder rather than an unexpected (possibly active) type.
         return Response(

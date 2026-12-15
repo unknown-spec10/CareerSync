@@ -8,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.db import Job, SessionLocal  # noqa: E402
 
-
 DESCRIPTION_SNIPPETS = {
     "Backend": "Build APIs, improve system reliability, and ship production-grade services.",
     "Frontend": "Design responsive interfaces, improve UX, and ship polished product flows.",

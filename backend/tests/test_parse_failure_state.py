@@ -12,6 +12,7 @@ chain, whose failures must not rewrite a committed `accepted` parse.
 The test uses a private in-memory database and patches the task's session factory: running
 against the shared application engine would leave rows behind for later suites.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -68,8 +69,9 @@ ACCEPTED_RESULT = {
     "llm_provenance": {"engine": "rule_based"},
 }
 
-engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                       poolclass=StaticPool)
+engine = create_engine(
+    "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -95,8 +97,8 @@ def applicant(monkeypatch):
 
 def test_a_parser_exception_marks_the_parse_failed(applicant, monkeypatch):
     from app import embedding_tasks
-    from app.resume import parse_service
     from app.core import storage
+    from app.resume import parse_service
 
     def explode(*_args, **_kwargs):
         raise RuntimeError("simulated parser failure")
@@ -113,9 +115,9 @@ def test_a_parser_exception_marks_the_parse_failed(applicant, monkeypatch):
 
     db = TestingSessionLocal()
     try:
-        record = db.query(LLMParsedRecord).filter(
-            LLMParsedRecord.applicant_id == applicant.id
-        ).first()
+        record = (
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+        )
         assert record is not None, "the processing placeholder should still exist"
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
@@ -160,9 +162,9 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
 
     db = TestingSessionLocal()
     try:
-        record = db.query(LLMParsedRecord).filter(
-            LLMParsedRecord.applicant_id == applicant.id
-        ).one()
+        record = (
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
+        )
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
     finally:
@@ -174,9 +176,7 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
     async def fake_run_parse_async(self, *_args, **_kwargs):
         return dict(REVIEW_RESULT)
 
-    monkeypatch.setattr(
-        parse_service.ResumeParserService, "run_parse_async", fake_run_parse_async
-    )
+    monkeypatch.setattr(parse_service.ResumeParserService, "run_parse_async", fake_run_parse_async)
 
     retried = embedding_tasks.parse_resume_task(APPLICANT_ID, str(resume_dir))
     assert retried["ok"] is True, retried
@@ -184,18 +184,16 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
 
     db = TestingSessionLocal()
     try:
-        record = db.query(LLMParsedRecord).filter(
-            LLMParsedRecord.applicant_id == applicant.id
-        ).one()
+        record = (
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
+        )
         assert record.parse_status == PARSE_STATUS_PENDING_REVIEW
         assert record.normalized["personal"]["name"] == "Ada Lovelace"
     finally:
         db.close()
 
 
-def test_a_failing_recommendation_chain_keeps_the_accepted_parse(
-    applicant, monkeypatch, tmp_path
-):
+def test_a_failing_recommendation_chain_keeps_the_accepted_parse(applicant, monkeypatch, tmp_path):
     """The optional post-parse chain must not rewrite a committed `accepted` parse.
 
     `persist_recommendations` re-raises when the write is rejected; that exception used to
@@ -212,9 +210,7 @@ def test_a_failing_recommendation_chain_keeps_the_accepted_parse(
     def explode(*_args, **_kwargs):
         raise RuntimeError("simulated recommendation write rejected")
 
-    monkeypatch.setattr(
-        parse_service.ResumeParserService, "run_parse_async", fake_run_parse_async
-    )
+    monkeypatch.setattr(parse_service.ResumeParserService, "run_parse_async", fake_run_parse_async)
     monkeypatch.setattr(
         storage,
         "get_local_directory",
@@ -238,9 +234,9 @@ def test_a_failing_recommendation_chain_keeps_the_accepted_parse(
 
     db = TestingSessionLocal()
     try:
-        record = db.query(LLMParsedRecord).filter(
-            LLMParsedRecord.applicant_id == applicant.id
-        ).one()
+        record = (
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
+        )
         assert record.parse_status == PARSE_STATUS_ACCEPTED
         assert record.needs_review is False
         assert record.normalized["personal"]["name"] == "Grace Hopper"

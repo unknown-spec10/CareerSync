@@ -23,6 +23,7 @@ Run standalone::
 
     cd backend && pytest tests/test_env_template.py -q
 """
+
 from __future__ import annotations
 
 import os
@@ -30,7 +31,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict
 
 from app.config import Settings
 
@@ -39,28 +39,54 @@ TEMPLATE = BACKEND_ROOT.parent / ".env.example"
 
 # The repo-root .env is loaded with override=False by app.config (exported shell values win);
 # the child process masks it so the template's own values are what get tested.
-_MASKED = {"CI_SKIP_DB_VALIDATION", "RENDER", "PYTHONPATH", "DB_BACKEND", "SQLITE_PATH",
-           "APP_ENV", "DATABASE_URL"}
+_MASKED = {
+    "CI_SKIP_DB_VALIDATION",
+    "RENDER",
+    "PYTHONPATH",
+    "DB_BACKEND",
+    "SQLITE_PATH",
+    "APP_ENV",
+    "DATABASE_URL",
+}
 
 # Active template keys allowed to stay empty. Everything else is commented out with the
 # backend/app/config.py default beside it, because pydantic reads "" as a value rather than
 # as "unset" (see test_no_empty_override_of_a_non_empty_default).
-_BLANK_ALLOWED = frozenset({
-    # Optional secrets: empty disables one feature, and the code default is empty too.
-    "SECRET_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD", "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET", "GMAIL_USER", "GMAIL_APP_PASSWORD", "OPENCODE_API_KEY",
-    "GROQ_API_KEY", "GOOGLE_API_KEY", "YOUTUBE_DATA_API_KEY",
-    # Postgres connection fields: ignored while DB_BACKEND=sqlite, the template default.
-    "PG_HOST", "PG_USER", "PG_PASSWORD", "PG_DB", "PG_DSN", "DATABASE_URL",
-    # No Settings field: read by the frontend build or by the container entrypoint.
-    "GOOGLE_SEARCH_API_KEY", "GOOGLE_CSE_ID", "DOCKER_HUB_USERNAME", "GCP_PROJECT",
-    "VITE_API_URL", "VITE_API_BASE_URL",
-})
+_BLANK_ALLOWED = frozenset(
+    {
+        # Optional secrets: empty disables one feature, and the code default is empty too.
+        "SECRET_KEY",
+        "ADMIN_EMAIL",
+        "ADMIN_PASSWORD",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "GMAIL_USER",
+        "GMAIL_APP_PASSWORD",
+        "OPENCODE_API_KEY",
+        "GROQ_API_KEY",
+        "GOOGLE_API_KEY",
+        "YOUTUBE_DATA_API_KEY",
+        # Postgres connection fields: ignored while DB_BACKEND=sqlite, the template default.
+        "PG_HOST",
+        "PG_USER",
+        "PG_PASSWORD",
+        "PG_DB",
+        "PG_DSN",
+        "DATABASE_URL",
+        # No Settings field: read by the frontend build or by the container entrypoint.
+        "GOOGLE_SEARCH_API_KEY",
+        "GOOGLE_CSE_ID",
+        "DOCKER_HUB_USERNAME",
+        "GCP_PROJECT",
+        "VITE_API_URL",
+        "VITE_API_BASE_URL",
+    }
+)
 
 
-def _template_values() -> Dict[str, str]:
+def _template_values() -> dict[str, str]:
     """Active assignments in the template, last one wins (dotenv semantics)."""
-    values: Dict[str, str] = {}
+    values: dict[str, str] = {}
     for line in TEMPLATE.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or "=" not in stripped:
@@ -70,9 +96,10 @@ def _template_values() -> Dict[str, str]:
     return values
 
 
-def _template_env() -> Dict[str, str]:
+def _template_env() -> dict[str, str]:
     env = {
-        key: value for key, value in os.environ.items()
+        key: value
+        for key, value in os.environ.items()
         if key.upper() not in _MASKED and not key.upper().startswith("PG_")
     }
     env.update(_template_values())
@@ -90,7 +117,7 @@ def test_no_empty_override_of_a_non_empty_default() -> None:
     the explicit allow-list above may be blank; every other key with a non-empty default is
     commented out with that default beside it.
     """
-    wrong: Dict[str, object] = {}
+    wrong: dict[str, object] = {}
     for key, value in _template_values().items():
         if value or key in _BLANK_ALLOWED:
             continue
@@ -152,8 +179,8 @@ def test_template_boots_and_signs_with_no_postgres() -> None:
         text=True,
         timeout=240,
     )
-    assert result.returncode == 0, (
-        "a copied .env.example does not boot:\n" + (result.stderr or result.stdout)
+    assert result.returncode == 0, "a copied .env.example does not boot:\n" + (
+        result.stderr or result.stdout
     )
     assert "data/local.db" in result.stdout.replace("\\", "/")
 

@@ -17,15 +17,16 @@ This runs in the container entrypoint before uvicorn starts, never in
 ``app.main``'s lifespan. For a Postgres target, the same function can be called
 from a release job; the actual DDL lives in ``alembic/versions``.
 """
+
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
+
+from alembic import command
 
 from ..config import settings
 from .schema_version import SCHEMA_BASELINE, SCHEMA_BASELINE_TABLES, SCHEMA_HEAD
@@ -34,8 +35,6 @@ logger = logging.getLogger(__name__)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
-
-
 
 
 def alembic_config() -> Config:
@@ -50,14 +49,12 @@ def alembic_config() -> Config:
     return config
 
 
-def _current_revision(engine) -> Optional[str]:
+def _current_revision(engine) -> str | None:
     """The single version row, or None when the database predates Alembic."""
     if not inspect(engine).has_table("alembic_version"):
         return None
     with engine.connect() as connection:
-        return connection.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar()
+        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
 
 
 def _require_head(engine) -> str:

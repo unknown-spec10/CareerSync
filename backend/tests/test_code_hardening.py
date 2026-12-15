@@ -7,9 +7,11 @@ Covers:
 - uniform responses on /api/auth/forgot-password
 - reset-password brute-force lockout
 """
+
 import sys
-import pytest
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -17,9 +19,9 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_db, _clear_code_attempts, _record_failed_code_attempt
-from app.db import Base, User
 from app.core.time import utcnow
+from app.db import Base, User
+from app.main import app, get_db
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -37,8 +39,12 @@ def fixture_env():
     db = TestingSessionLocal()
     try:
         user = User(
-            id=41, email="codes@example.com", password_hash="x",
-            role="student", name="Codes", is_active=True,
+            id=41,
+            email="codes@example.com",
+            password_hash="x",
+            role="student",
+            name="Codes",
+            is_active=True,
             is_verified=False,
             verification_token="123456-deadbeef",
             verification_token_created_at=utcnow(),
@@ -77,7 +83,9 @@ def test_verify_code_success(env):
 def test_verify_code_lockout_after_five_failures(env):
     client = TestClient(app)
     for i in range(5):
-        r = client.post("/api/auth/verify-code", json={"email": "codes@example.com", "code": "000000"})
+        r = client.post(
+            "/api/auth/verify-code", json={"email": "codes@example.com", "code": "000000"}
+        )
         if i < 4:
             assert r.status_code == 400
         else:
@@ -115,16 +123,20 @@ def test_forgot_password_no_enumeration(env):
 
 def test_reset_password_lockout_after_five_failures(env):
     from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     client = TestClient(app)
     # A different address each time keeps the per-IP counter (not the
     # per-account one) as the gate under test.
     for i in range(6):
-        r = client.post("/api/auth/reset-password", json={
-            "code": "999999",
-            "new_password": "newpassword1",
-            "email": f"ghost{i}@example.com",
-        })
+        r = client.post(
+            "/api/auth/reset-password",
+            json={
+                "code": "999999",
+                "new_password": "newpassword1",
+                "email": f"ghost{i}@example.com",
+            },
+        )
         if i >= 5:
             assert r.status_code == 429  # per-IP lockout
         else:
@@ -135,21 +147,30 @@ def test_reset_password_per_account_lockout_invalidates_code(env):
     """Guesses bound to an account (via email) trip a per-account lockout that
     invalidates the live code — a resend is required even with the right code."""
     from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     client = TestClient(app)
 
     for i in range(5):
-        r = client.post("/api/auth/reset-password", json={
-            "code": "000000", "new_password": "newpassword1",
-            "email": "codes@example.com",
-        })
+        r = client.post(
+            "/api/auth/reset-password",
+            json={
+                "code": "000000",
+                "new_password": "newpassword1",
+                "email": "codes@example.com",
+            },
+        )
         assert r.status_code == 400
 
     # 6th attempt hits the per-account lockout and the code is invalidated.
-    r = client.post("/api/auth/reset-password", json={
-        "code": "000000", "new_password": "newpassword1",
-        "email": "codes@example.com",
-    })
+    r = client.post(
+        "/api/auth/reset-password",
+        json={
+            "code": "000000",
+            "new_password": "newpassword1",
+            "email": "codes@example.com",
+        },
+    )
     assert r.status_code == 429
 
     user = env["db"].query(User).filter(User.email == "codes@example.com").first()
@@ -157,25 +178,34 @@ def test_reset_password_per_account_lockout_invalidates_code(env):
     assert user.password_reset_token is None
 
     # Even the previously-correct code is now dead.
-    r = client.post("/api/auth/reset-password", json={
-        "code": "654321", "new_password": "newpassword1",
-        "email": "codes@example.com",
-    })
+    r = client.post(
+        "/api/auth/reset-password",
+        json={
+            "code": "654321",
+            "new_password": "newpassword1",
+            "email": "codes@example.com",
+        },
+    )
     assert r.status_code in (400, 429)
 
 
 def test_reset_password_success_with_email(env):
     """The documented account-bound flow still resets the password and clears
     the code (invalidate-on-success)."""
-    from app.routers.deps import rate_limiting_storage
     from app.auth import verify_password
+    from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     client = TestClient(app)
 
-    r = client.post("/api/auth/reset-password", json={
-        "code": "654321", "new_password": "newpassword1",
-        "email": "codes@example.com",
-    })
+    r = client.post(
+        "/api/auth/reset-password",
+        json={
+            "code": "654321",
+            "new_password": "newpassword1",
+            "email": "codes@example.com",
+        },
+    )
     assert r.status_code == 200
 
     user = env["db"].query(User).filter(User.email == "codes@example.com").first()
@@ -189,13 +219,18 @@ def test_reset_password_unknown_email_uniform(env):
     """Account-bound guesses for unknown emails return the same uniform 400
     (no enumeration oracle)."""
     from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     client = TestClient(app)
 
-    r = client.post("/api/auth/reset-password", json={
-        "code": "000000", "new_password": "newpassword1",
-        "email": "ghost@example.com",
-    })
+    r = client.post(
+        "/api/auth/reset-password",
+        json={
+            "code": "000000",
+            "new_password": "newpassword1",
+            "email": "ghost@example.com",
+        },
+    )
     assert r.status_code == 400
     assert r.json()["detail"] == "Invalid or expired reset code"
 
@@ -203,7 +238,9 @@ def test_reset_password_unknown_email_uniform(env):
 def test_forgot_password_short_reset_ttl(env):
     """Reset codes carry the shortened TTL (10 min), not the 30-min default."""
     import datetime as dt
+
     from app.routers.deps import rate_limiting_storage
+
     rate_limiting_storage.clear()
     client = TestClient(app)
 

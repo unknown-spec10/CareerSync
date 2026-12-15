@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import {
   Mail, Lock, User, Phone, AlertTriangle,
-  CheckCircle, KeyRound, Eye, EyeOff, Sparkles, Sun, Moon, ArrowRight
+  CheckCircle, KeyRound, Sparkles, Sun, Moon, ArrowRight
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
+import PasswordInput from '../../../shared/components/PasswordInput'
+import FormField from '../../../shared/components/FormField'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useTheme } from '../../../shared/hooks/useTheme'
 
@@ -29,7 +31,6 @@ export default function RegisterPage() {
   const [success, setSuccess] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
 
   // Local Theme Sync (shared hook)
   const { theme, toggleTheme } = useTheme()
@@ -219,24 +220,19 @@ export default function RegisterPage() {
               </div>
 
               <form onSubmit={handleVerifyCode} className="space-y-4">
-                <div>
-                  <label htmlFor="verify-code" className="app-label mb-2 block">
-                    Verification Code
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                    <input
-                      id="verify-code"
-                      type="text"
-                      required
-                      maxLength="6"
-                      placeholder="Enter 6-digit code"
-                      className="app-input pl-12 text-center text-lg font-bold tracking-widest"
-                      value={verificationCode}
-                      onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
-                    />
-                  </div>
-                </div>
+                <FormField
+                  id="verify-code"
+                  label="Verification Code"
+                  type="text"
+                  required
+                  maxLength="6"
+                  autoComplete="one-time-code"
+                  placeholder="Enter 6-digit code"
+                  startIcon={<KeyRound className="w-5 h-5" />}
+                  className="app-input pl-12 text-center text-lg font-bold tracking-widest"
+                  value={verificationCode}
+                  onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
+                />
 
                 <button
                   type="submit"
@@ -275,83 +271,63 @@ export default function RegisterPage() {
             <form onSubmit={handleSubmit} className="space-y-5">
 
               {/* Full Name */}
-              <div>
-                <label htmlFor="register-name" className="app-label mb-2 block">Full Name</label>
-                <div className="relative">
-                  <User className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                  <input
-                    id="register-name"
-                    type="text"
-                    required
-                    placeholder="Jane Smith"
-                    className="app-input pl-12"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  />
-                </div>
-              </div>
+              <FormField
+                id="register-name"
+                label="Full Name"
+                type="text"
+                required
+                autoComplete="name"
+                placeholder="Jane Smith"
+                startIcon={<User className="w-5 h-5" />}
+                className="app-input pl-12"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              />
 
               {/* Email */}
-              <div>
-                <label htmlFor="register-email" className="app-label mb-2 block">Email Address</label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                  <input
-                    id="register-email"
-                    type="email"
-                    required
-                    placeholder="you@example.com"
-                    className="app-input pl-12"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  />
-                </div>
-              </div>
+              <FormField
+                id="register-email"
+                label="Email Address"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="you@example.com"
+                startIcon={<Mail className="w-5 h-5" />}
+                className="app-input pl-12"
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              />
 
               {/* Password */}
-              <div>
-                <label htmlFor="register-password" className="app-label mb-2 block">Password</label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                  <input
-                    id="register-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength="8"
-                    placeholder="Min. 8 characters"
-                    className="app-input pl-12 pr-12"
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    aria-pressed={showPassword}
-                    className="absolute right-4 top-1/2 transform -translate-y-1/2 text-ink-subtle hover:text-ink focus:outline-none transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
-                </div>
-              </div>
+              <PasswordInput
+                id="register-password"
+                label="Password"
+                required
+                minLength="8"
+                autoComplete="new-password"
+                placeholder="Min. 8 characters"
+                leadingIcon={<Lock className="w-5 h-5" />}
+                className="pl-12"
+                value={formData.password}
+                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              />
 
               {/* Phone (Optional) */}
-              <div>
-                <label htmlFor="register-phone" className="app-label mb-2 block">
-                  Phone <span className="text-ink-subtle font-normal">(Optional)</span>
-                </label>
-                <div className="relative">
-                  <Phone className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-ink-subtle" />
-                  <input
-                    id="register-phone"
-                    type="tel"
-                    placeholder="+91 99999 00000"
-                    className="app-input pl-12"
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  />
-                </div>
-              </div>
+              <FormField
+                id="register-phone"
+                label={
+                  <>
+                    Phone <span className="text-ink-subtle font-normal">(Optional)</span>
+                  </>
+                }
+                type="tel"
+                autoComplete="tel"
+                placeholder="+91 99999 00000"
+                startIcon={<Phone className="w-5 h-5" />}
+                className="app-input pl-12"
+                value={formData.phone}
+                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              />
 
               {/* Student-only signup — role is fixed to 'student'. */}
 

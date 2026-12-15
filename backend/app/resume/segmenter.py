@@ -14,63 +14,117 @@ Public API:
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
 
 # Canonical section → header synonyms (lowercased, punctuation stripped).
-SECTION_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+SECTION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "education": (
-        "education", "academic background", "academics", "academic qualifications",
-        "qualifications", "educational qualifications", "scholastic record",
+        "education",
+        "academic background",
+        "academics",
+        "academic qualifications",
+        "qualifications",
+        "educational qualifications",
+        "scholastic record",
     ),
     "experience": (
-        "experience", "work experience", "professional experience",
-        "relevant experience", "related experience", "employment",
-        "employment history", "work history", "career history",
-        "internships", "internship", "internship experience",
-        "experience and internships", "internships and experience",
-        "freelance experience", "consulting experience",
-        "research experience", "teaching experience",
-        "leadership experience", "professional background",
+        "experience",
+        "work experience",
+        "professional experience",
+        "relevant experience",
+        "related experience",
+        "employment",
+        "employment history",
+        "work history",
+        "career history",
+        "internships",
+        "internship",
+        "internship experience",
+        "experience and internships",
+        "internships and experience",
+        "freelance experience",
+        "consulting experience",
+        "research experience",
+        "teaching experience",
+        "leadership experience",
+        "professional background",
         "professional journey",
     ),
     "skills": (
-        "skills", "technical skills", "key skills", "core skills",
-        "tech stack", "technologies", "technical expertise", "competencies",
-        "core competencies", "areas of expertise", "expertise",
-        "programming skills", "computer skills",
+        "skills",
+        "technical skills",
+        "key skills",
+        "core skills",
+        "tech stack",
+        "technologies",
+        "technical expertise",
+        "competencies",
+        "core competencies",
+        "areas of expertise",
+        "expertise",
+        "programming skills",
+        "computer skills",
     ),
     "projects": (
-        "projects", "personal projects", "academic projects", "key projects",
-        "major projects", "project experience", "selected projects",
+        "projects",
+        "personal projects",
+        "academic projects",
+        "key projects",
+        "major projects",
+        "project experience",
+        "selected projects",
     ),
     "certifications": (
-        "certifications", "certification", "certificates", "licenses",
-        "courses", "training", "coursework", "relevant coursework",
+        "certifications",
+        "certification",
+        "certificates",
+        "licenses",
+        "courses",
+        "training",
+        "coursework",
+        "relevant coursework",
         "certifications and courses",
     ),
     "extras": (
-        "achievements", "accomplishments", "awards", "honors", "honours",
-        "publications", "research", "volunteer", "volunteering",
-        "languages", "languages known", "interests", "hobbies",
-        "extracurricular", "extracurricular activities", "objective",
-        "career objective", "summary", "profile", "professional summary",
-        "declaration", "references", "activities",
+        "achievements",
+        "accomplishments",
+        "awards",
+        "honors",
+        "honours",
+        "publications",
+        "research",
+        "volunteer",
+        "volunteering",
+        "languages",
+        "languages known",
+        "interests",
+        "hobbies",
+        "extracurricular",
+        "extracurricular activities",
+        "objective",
+        "career objective",
+        "summary",
+        "profile",
+        "professional summary",
+        "declaration",
+        "references",
+        "activities",
     ),
 }
 
-_ALL_HEADERS: Dict[str, str] = {
-    synonym: section for section, synonyms in SECTION_SYNONYMS.items()
-    for synonym in synonyms
+_ALL_HEADERS: dict[str, str] = {
+    synonym: section for section, synonyms in SECTION_SYNONYMS.items() for synonym in synonyms
 }
 
 # A header line: optional numbering/bullet, the title, optional trailing
 # colon/dashes. Matched case-insensitively against a short line only.
-_HEADER_RE = re.compile(r"^[\s#*\-\u2022\d.)]*([A-Za-z][A-Za-z &/+,.'()-]*?)"
-                        r"[\s:._\-–—|]*$")
+_HEADER_RE = re.compile(
+    r"^[\s#*\-\u2022\d.)]*([A-Za-z][A-Za-z &/+,.'()-]*?)"
+    r"[\s:._\-–—|]*$"
+)
 _MAX_HEADER_LEN = 60
 
 
-def _header_title(line: str) -> Optional[str]:
+def _header_title(line: str) -> str | None:
     """Normalized header title for a short single line, else None."""
     stripped = line.strip().strip("#*-•").strip()
     if not stripped or len(stripped) > _MAX_HEADER_LEN:
@@ -81,7 +135,7 @@ def _header_title(line: str) -> Optional[str]:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z &/]", "", match.group(1).strip().lower())).strip()
 
 
-def _normalize_header(line: str) -> Optional[str]:
+def _normalize_header(line: str) -> str | None:
     """Return the canonical section for a header line, else None."""
     if re.search(r"[@]", line):  # contact lines are never headers
         return None
@@ -106,16 +160,23 @@ def _is_known_header(line: str) -> bool:
 
 
 def _is_underline(line: str) -> bool:
-    return bool(line.strip()) and len(set(line.strip())) == 1 \
-        and line.strip()[0] in "-=~_"
+    return bool(line.strip()) and len(set(line.strip())) == 1 and line.strip()[0] in "-=~_"
 
 
-def split_sections(raw_text: str) -> Dict[str, str]:
+def split_sections(raw_text: str) -> dict[str, str]:
     """Split raw text into the seven canonical sections (missing → "")."""
-    sections: Dict[str, List[str]] = {name: [] for name in
-                                      ("contact", "education", "experience",
-                                       "skills", "projects", "certifications",
-                                       "extras")}
+    sections: dict[str, list[str]] = {
+        name: []
+        for name in (
+            "contact",
+            "education",
+            "experience",
+            "skills",
+            "projects",
+            "certifications",
+            "extras",
+        )
+    }
     if not raw_text or not raw_text.strip():
         return {k: "" for k in sections}
 
@@ -129,8 +190,7 @@ def split_sections(raw_text: str) -> Dict[str, str]:
             # Unknown ALL-CAPS headers fold into extras — but only after the
             # first real header. Leading ALL-CAPS lines are the contact
             # block (name, location), not sections.
-            if section == "extras" and not seen_header \
-                    and not _is_known_header(line):
+            if section == "extras" and not seen_header and not _is_known_header(line):
                 sections[current].append(line)
                 continue
             current = section

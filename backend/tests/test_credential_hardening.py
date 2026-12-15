@@ -13,6 +13,7 @@ Pins the six defects in one place:
   address and a 400 for an unknown one;
 * the "3 per hour" per-address email cap actually counted a 15-minute window.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -27,7 +28,7 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.auth import get_current_user, get_password_hash  # noqa: E402
+from app.auth import OAUTH_PASSWORD_SENTINEL, get_current_user, get_password_hash  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
 from app.db import Base, SecurityAttempt, User  # noqa: E402
 from app.main import app, get_db  # noqa: E402
@@ -105,12 +106,8 @@ def _no_smtp(monkeypatch):
     Gmail credentials; the code paths under test do not depend on delivery."""
     import app.email_verification as email_verification
 
-    monkeypatch.setattr(
-        email_verification, "send_verification_code_email", lambda **_: True
-    )
-    monkeypatch.setattr(
-        email_verification, "send_password_reset_code_email", lambda **_: True
-    )
+    monkeypatch.setattr(email_verification, "send_verification_code_email", lambda **_: True)
+    monkeypatch.setattr(email_verification, "send_password_reset_code_email", lambda **_: True)
 
 
 @pytest.fixture(autouse=True)
@@ -133,6 +130,7 @@ def _login(client, email: str = EMAIL, password: str = PASSWORD):
 # 1. Login lockout
 # ---------------------------------------------------------------------------
 
+
 def test_login_locks_out_after_five_failed_passwords(client):
     for _ in range(5):
         response = _login(client, password="not-the-password")
@@ -147,10 +145,16 @@ def test_login_locks_out_after_five_failed_passwords(client):
 def test_login_lockout_does_not_reveal_whether_the_email_exists(client, env):
     """An unknown address and a known one hit the same lockout, so the
     counter is not an account-existence oracle."""
+    from app.routers.deps import rate_limiting_storage
+
     for _ in range(5):
         assert _login(client, email="ghost@example.com", password="nope").status_code == 401
     unknown = _login(client, email="ghost@example.com", password="nope")
     assert unknown.status_code == 429
+
+    # Reset the per-IP bucket between the two 6-request probes so this test
+    # exercises the per-email lockout rather than the 10 req/min IP cap.
+    rate_limiting_storage.clear()
 
     for _ in range(5):
         assert _login(client, password="nope").status_code == 401
@@ -170,9 +174,58 @@ def test_login_success_clears_failed_attempts(client):
         assert _login(client, password="nope").status_code == 401
 
 
+def test_login_ip_rate_limit_blocks_password_spraying(client, env):
+    """More than 10 rapid logins across distinct emails from one IP hit 429
+    before touching the database or password verification."""
+    for i in range(1, 11):
+        response = _login(client, email=f"spray-{i}@example.com", password="wrong-pass-123")
+        assert response.status_code == 401
+
+    throttled = _login(client, email="spray-11@example.com", password="wrong-pass-123")
+    assert throttled.status_code == 429
+    assert "Rate limit exceeded" in throttled.json()["detail"]
+
+    # The 11th request was rejected before any DB lookup or attempt recording.
+    recorded = (
+        env["db"]
+        .query(SecurityAttempt)
+        .filter(SecurityAttempt.attempt_key == "login:spray-11@example.com")
+        .count()
+    )
+    assert recorded == 0
+
+
+def test_login_oauth_only_account_locks_out_after_five_probes(client, env):
+    """Five password-login probes against an OAuth-only account return 400
+    login_method_mismatch, and the sixth hits 429 login_locked."""
+    oauth_email = "oauth-probe@example.com"
+    env["db"].add(
+        User(
+            id=82,
+            email=oauth_email,
+            password_hash=OAUTH_PASSWORD_SENTINEL,
+            role="student",
+            name="OAuth Probe",
+            is_active=True,
+            is_verified=True,
+        )
+    )
+    env["db"].commit()
+
+    for _ in range(5):
+        response = _login(client, email=oauth_email, password="wrong-pass-123")
+        assert response.status_code == 400
+        assert response.json()["code"] == "login_method_mismatch"
+
+    locked = _login(client, email=oauth_email, password="wrong-pass-123")
+    assert locked.status_code == 429
+    assert locked.json()["code"] == "login_locked"
+
+
 # ---------------------------------------------------------------------------
 # 2. Reset must be account-bound (email required)
 # ---------------------------------------------------------------------------
+
 
 def test_reset_password_code_only_request_is_rejected(client, env):
     response = client.post(
@@ -219,15 +272,14 @@ def test_reset_password_attempt_budget_invalidates_the_code(client, env):
 # 3. Mixed-case email lookups
 # ---------------------------------------------------------------------------
 
+
 def test_forgot_password_accepts_mixed_case_email(client, env):
     user = env["user"]
     user.password_reset_token = None
     user.password_reset_expires = None
     env["db"].commit()
 
-    response = client.post(
-        "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 200
 
     env["db"].refresh(user)
@@ -242,9 +294,7 @@ def test_resend_verification_accepts_mixed_case_email(client, env):
     user.verification_token_created_at = utcnow() - dt.timedelta(hours=1)
     env["db"].commit()
 
-    response = client.post(
-        "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 200
 
     env["db"].refresh(user)
@@ -270,6 +320,7 @@ def test_verify_code_accepts_mixed_case_email(client, env):
 # ---------------------------------------------------------------------------
 # 4. Change-password minimum and throttle
 # ---------------------------------------------------------------------------
+
 
 def test_change_password_rejects_a_one_character_password(authed_client, env):
     response = authed_client.patch(
@@ -312,6 +363,7 @@ def test_change_password_without_a_token_is_still_401(client):
 # 5. verify-code is uniform on an already-verified account
 # ---------------------------------------------------------------------------
 
+
 def test_verify_code_on_a_verified_account_is_a_generic_400(client, env):
     user = env["user"]
     user.is_verified = True
@@ -329,16 +381,13 @@ def test_verify_code_on_a_verified_account_is_a_generic_400(client, env):
 # 6. The per-address email cap is 3 sends per HOUR, not 3 per 15 minutes
 # ---------------------------------------------------------------------------
 
+
 def test_forgot_password_fourth_send_within_the_hour_is_throttled(client):
     for _ in range(3):
-        response = client.post(
-            "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-        )
+        response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
-    response = client.post(
-        "/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 429
 
 
@@ -363,12 +412,8 @@ def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, en
     env["db"].commit()
 
     for _ in range(3):
-        response = client.post(
-            "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-        )
+        response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
-    response = client.post(
-        "/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL}
-    )
+    response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 429

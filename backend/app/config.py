@@ -1,9 +1,10 @@
-from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from dotenv import load_dotenv
+import os
 from pathlib import Path
 from urllib.parse import quote_plus
-import os
+
+from dotenv import load_dotenv
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # OS environment variables always win over the local .env file. On Cloud Run
 # (K_SERVICE) and Render the image never ships a .env, so this block is local-dev
@@ -15,17 +16,18 @@ if not (os.environ.get("RENDER") or os.environ.get("K_SERVICE")):
     load_dotenv(dotenv_path=_env_file, override=False)
 
 
-def _get_repo_root() -> Path:
+def get_repo_root() -> Path:
     """Get the repository root directory (project root)."""
     return Path(__file__).resolve().parents[2]
 
 
-def _resolve_storage_path(path: str) -> str:
-    """Resolve storage path relative to repo root if relative; absolute paths pass through unchanged."""
+def resolve_storage_path(path: str | Path) -> Path:
+    """Resolve storage path relative to repo root if relative; absolute paths resolve cleanly."""
     p = Path(path)
     if p.is_absolute():
-        return str(p)
-    return str((_get_repo_root() / p).resolve())
+        return p.resolve()
+    return (get_repo_root() / p).resolve()
+
 
 class Settings(BaseSettings):
     # Pydantic-settings: only read from OS environment, never from .env files.
@@ -69,10 +71,10 @@ class Settings(BaseSettings):
     # Support for standard DATABASE_URL (Render/Supabase style)
     DATABASE_URL: str | None = None
     FILE_STORAGE_PATH: str = "./data/raw_files"
-    
+
     # Storage Integration (local, gcs)
     STORAGE_BACKEND: str = "local"  # "local" or "gcs"
-    
+
     # GCP Storage Integration
     GCS_BUCKET_NAME: str = "careersync-demo-uploads"
     GCS_PROJECT_ID: str | None = None
@@ -157,7 +159,7 @@ class Settings(BaseSettings):
     # Runtime environment: "development" | "production".
     # In production a strong SECRET_KEY (>= 32 chars) is REQUIRED at startup.
     APP_ENV: str = "development"
-    
+
     # Skill taxonomy JSON file paths
     # Default: kept inside the resume sub-package with the parser; the curator
     # that writes them lives in app/tasks/skill_taxonomy.py.
@@ -186,20 +188,20 @@ class Settings(BaseSettings):
     # --threshold default of the manual probe tests/probe_semantic_indexing_strategy.py,
     # which now carries its own module constant. Nothing here is a semantic knob.
     # ============================================================================
-    EMBEDDING_CACHE_MAX_ITEMS: int = 2000               # In-memory embedding cache cap
-    
+    EMBEDDING_CACHE_MAX_ITEMS: int = 2000  # In-memory embedding cache cap
+
     # Google Search API for skill taxonomy builder
     GOOGLE_API_KEY: str | None = None
     GOOGLE_SEARCH_ENGINE_ID: str | None = None
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     BACKEND_URL: str = "http://localhost:8000"
-    
+
     # Gmail SMTP for email verification
     GMAIL_USER: str | None = None
     GMAIL_APP_PASSWORD: str | None = None
     FRONTEND_URL: str = "http://localhost:5173"
-    
+
     # Groq API for RAG Q&A system
     GROQ_API_KEY: str | None = None
 
@@ -258,24 +260,22 @@ class Settings(BaseSettings):
     # literals — and were deleted in the constants.py merge. Only
     # MAX_RECOMMENDATIONS is read from the environment.
     # ============================================================================
-    MAX_RECOMMENDATIONS: int = 10           # Maximum recommendations to return
-    
+    MAX_RECOMMENDATIONS: int = 10  # Maximum recommendations to return
+
     # Async parsing pipeline
     ASYNC_PARSE_ENABLED: bool = True
+
 
 # ── AI Input Limits ───────────────────────────────────────────────
 AI_INPUT_CONFIG = {
     # Max characters sent to any LLM for resume structuring
     # ~3000 chars ≈ 750 tokens ≈ roughly 1.5 pages — enough for all key info
     "resume_max_chars": 3000,
-
     # Max characters for job matching / recommendation prompts
     # Job descriptions are shorter, 1500 chars is plenty
     "recommendation_max_chars": 1500,
-
     # Max characters for interview evaluation
     "interview_answer_max_chars": 1000,
-
     # If resume exceeds limit, take first N chars (top of resume)
     # and last N chars (summary/skills usually at bottom too)
     "resume_truncation_strategy": "top_and_tail",  # or "top_only"
@@ -310,12 +310,12 @@ AI_INPUT_CONFIG = {
 # Weighted average of per-section heuristic scores.
 # Weights reflect importance to downstream recommendation quality.
 CONFIDENCE_WEIGHTS = {
-    'contact':   0.10,
-    'education': 0.35,   # Highest: CGPA feeds recommendation scoring directly
-    'experience': 0.25,
-    'skills':    0.20,
-    'projects':  0.05,
-    'extras':    0.05,
+    "contact": 0.10,
+    "education": 0.35,  # Highest: CGPA feeds recommendation scoring directly
+    "experience": 0.25,
+    "skills": 0.20,
+    "projects": 0.05,
+    "extras": 0.05,
 }
 
 # ── Parse status: state machine outcomes ────────────────────────────────────
@@ -324,15 +324,15 @@ CONFIDENCE_WEIGHTS = {
 # had no readers and were deleted, so nobody tunes a value that changes nothing.
 # These four values are the whole status vocabulary: rule_parser writes three of them, and
 # embedding_tasks writes PARSE_STATUS_PROCESSING before it starts.
-PARSE_STATUS_PROCESSING    = 'processing'     # Background task running
-PARSE_STATUS_ACCEPTED      = 'accepted'       # rule_parser auto-accept (≥ 0.75)
-PARSE_STATUS_PENDING_REVIEW = 'pending_review' # Needs review (0.50–0.74)
-PARSE_STATUS_FAILED        = 'failed'         # Extraction failed
+PARSE_STATUS_PROCESSING = "processing"  # Background task running
+PARSE_STATUS_ACCEPTED = "accepted"  # rule_parser auto-accept (≥ 0.75)
+PARSE_STATUS_PENDING_REVIEW = "pending_review"  # Needs review (0.50–0.74)
+PARSE_STATUS_FAILED = "failed"  # Extraction failed
 
 # ── File type router: detection heuristics ──────────────────────────────────
 ROUTER_THRESHOLDS = {
-    'min_chars_per_page': 200,      # Below this → Type C (scanned)
-    'whitespace_ratio_limit': 0.40,  # Above this → Type B (designed/columnar)
+    "min_chars_per_page": 200,  # Below this → Type C (scanned)
+    "whitespace_ratio_limit": 0.40,  # Above this → Type B (designed/columnar)
 }
 
 # ── Interview configuration ─────────────────────────────────────────────────
@@ -343,47 +343,48 @@ ROUTER_THRESHOLDS = {
 # Interview System v2 — configuration (provider-agnostic; models come from
 # MODEL_CHAT_* slots resolved by core/llm_router.py)
 INTERVIEW_CONFIG_V2 = {
-    'RESERVE_POOL_SIZE': 3,           # Extra questions generated for adaptive difficulty
-    'ADAPTIVE_CHECK_EVERY': 3,        # Check running score every N answered questions
-    'ADAPTIVE_HIGH_THRESHOLD': 80,    # Swap in harder (reserve) question if score >= this %
-    'ADAPTIVE_LOW_THRESHOLD': 40,     # Show hint if answer score below this % (0.0-100 scale)
-    'WEAK_SKILL_THRESHOLD': 0.60,     # Skills with avg score below this go into study plan
-    'POLLING_MAX_WAIT_SECONDS': 30,   # Frontend max polling window
-    'SESSION_ACTIVE_HOURS': 24,       # Hours before an active session is considered stale
+    "RESERVE_POOL_SIZE": 3,  # Extra questions generated for adaptive difficulty
+    "ADAPTIVE_CHECK_EVERY": 3,  # Check running score every N answered questions
+    "ADAPTIVE_HIGH_THRESHOLD": 80,  # Swap in harder (reserve) question if score >= this %
+    "ADAPTIVE_LOW_THRESHOLD": 40,  # Show hint if answer score below this % (0.0-100 scale)
+    "WEAK_SKILL_THRESHOLD": 0.60,  # Skills with avg score below this go into study plan
+    "POLLING_MAX_WAIT_SECONDS": 30,  # Frontend max polling window
+    "SESSION_ACTIVE_HOURS": 24,  # Hours before an active session is considered stale
     # --- Scalability guards (audit 4.1-4.2; no behavior change under normal load) ---
-    'MAX_CONCURRENT_EVALS': 8,        # Cap on concurrent background run_evaluation tasks
-    'EVAL_BACKOFF_BASE_SECONDS': 1.0,  # Base for exp backoff+jitter on Groq 429/timeout
-    'EVAL_BACKOFF_MAX_SECONDS': 8.0,  # Cap for a single backoff sleep (inside 3-retry budget)
-    'SSE_STREAM_TIMEOUT_SECONDS': 120,  # Max lifetime of one hint/feedback/skill-gap stream
-    'SSE_HEARTBEAT_INTERVAL_SECONDS': 15,  # Idle interval after which a `: ping` comment is sent
-    'SSE_PRODUCER_STOP_SECONDS': 1.0,  # Max wait for a stream producer thread to stop on disconnect
-    'YOUTUBE_CACHE_TTL_DAYS': 7,      # TTL for cached search_youtube results
+    "MAX_CONCURRENT_EVALS": 8,  # Cap on concurrent background run_evaluation tasks
+    "EVAL_BACKOFF_BASE_SECONDS": 1.0,  # Base for exp backoff+jitter on Groq 429/timeout
+    "EVAL_BACKOFF_MAX_SECONDS": 8.0,  # Cap for a single backoff sleep (inside 3-retry budget)
+    "SSE_STREAM_TIMEOUT_SECONDS": 120,  # Max lifetime of one hint/feedback/skill-gap stream
+    "SSE_HEARTBEAT_INTERVAL_SECONDS": 15,  # Idle interval after which a `: ping` comment is sent
+    "SSE_PRODUCER_STOP_SECONDS": 1.0,  # Max wait for a stream producer thread to stop on disconnect
+    "YOUTUBE_CACHE_TTL_DAYS": 7,  # TTL for cached search_youtube results
     # A quota-exhausted key must not be retried on every request. The negative
     # entry is short-lived: YouTube quota resets at midnight Pacific, but an
     # hour is enough to stop a request storm without hiding a recovered key.
-    'YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES': 60,
+    "YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES": 60,
 }
 
 # Live (Cadence-engine) interview tuning. Session/turn pacing lives here;
 # the per-day start cap reuses INTERVIEW_LIMITS below (SESSION_START_*).
 LIVE_INTERVIEW_CONFIG = {
-    'DEFAULT_DURATION_SEC': 2700,       # 45-minute live session
-    'TURN_MIN_INTERVAL_SECONDS': 2,     # min gap between interviewer turns (barge-in safe)
-    'COPILOT_MIN_INTERVAL_SECONDS': 2,  # min gap between copilot calls
-    'MAX_TURNS_PER_SESSION': 200,       # hard cap on transcript turns per session
-    'DEBRIEF_MAX_TOKENS': 4000,         # reasoning headroom + full rubric JSON
-    'DEBRIEF_TIMEOUT_SECONDS': 120,     # one grading call inside a GET /debrief poll
-    'SSE_STREAM_TIMEOUT_SECONDS': 120,  # max lifetime of one turn/copilot stream
-    'SSE_HEARTBEAT_INTERVAL_SECONDS': 15,
-    'SSE_PRODUCER_STOP_SECONDS': 1.0,   # bounded wait for the stream producer after abort
+    "DEFAULT_DURATION_SEC": 2700,  # 45-minute live session
+    "TURN_MIN_INTERVAL_SECONDS": 2,  # min gap between interviewer turns (barge-in safe)
+    "COPILOT_MIN_INTERVAL_SECONDS": 2,  # min gap between copilot calls
+    "MAX_TURNS_PER_SESSION": 200,  # hard cap on transcript turns per session
+    "MAX_COPILOT_CALLS_PER_SESSION": 50,  # hard cap on copilot calls per session
+    "DEBRIEF_MAX_TOKENS": 4000,  # reasoning headroom + full rubric JSON
+    "DEBRIEF_TIMEOUT_SECONDS": 120,  # one grading call inside a GET /debrief poll
+    "SSE_STREAM_TIMEOUT_SECONDS": 120,  # max lifetime of one turn/copilot stream
+    "SSE_HEARTBEAT_INTERVAL_SECONDS": 15,
+    "SSE_PRODUCER_STOP_SECONDS": 1.0,  # bounded wait for the stream producer after abort
 }
 
 # Rate limiting & cost safeguards for mock interview system
 INTERVIEW_LIMITS = {
-    'SESSION_START_WINDOW_SECONDS': 300,  # 5 minutes
-    'SESSION_START_MAX_DAILY': 3,         # 3 sessions per day
-    'ANSWER_SUBMIT_WINDOW_SECONDS': 10,   # 10 seconds
-    'ANSWER_SUBMIT_MAX_DAILY': 30,        # 30 answer evaluations per day
+    "SESSION_START_WINDOW_SECONDS": 300,  # 5 minutes
+    "SESSION_START_MAX_DAILY": 3,  # 3 sessions per day
+    "ANSWER_SUBMIT_WINDOW_SECONDS": 10,  # 10 seconds
+    "ANSWER_SUBMIT_MAX_DAILY": 30,  # 30 answer evaluations per day
 }
 
 # ── Credit-based quota system ───────────────────────────────────────────────
@@ -391,26 +392,26 @@ CREDIT_CONFIG = {
     # Credit costs. Only the features that actually exist are priced here: a full
     # mock interview (charged as the requested question count, with this as the
     # default), learning-path generation, and the recommendation refresh bypass.
-    'FULL_MOCK_INTERVIEW_COST': 10,  # 1 full interview = 10 credits
-    'LIVE_INTERVIEW_COST': 10,  # 1 live (Cadence-engine) session = 10 credits, flat
-    'LEARNING_PATH_GENERATION_COST': 10,  # 1 learning path generation = 10 credits
-    'RECOMMENDATION_REFRESH_COST': 5,  # Refreshing recommendations within cooldown = 5 credits
-    'RECOMMENDATION_REFRESH_COOLDOWN_HOURS': 24,  # Cooldown between free refreshes
-
-    # Credit limits (free tier)
-    'DEFAULT_WEEKLY_CREDITS': 60,  # 60 credits per week
-    'MAX_DAILY_CREDITS_USAGE': 20,  # Daily cap that bounds per-account LLM spend; <= 0 disables it
-    'CREDITS_REFILL_DAYS': 7,  # Refill every 7 days from last refill
-
+    "FULL_MOCK_INTERVIEW_COST": 10,  # 1 full interview = 10 credits
+    "LIVE_INTERVIEW_COST": 10,  # 1 live (Cadence-engine) session = 10 credits, flat
+    "LEARNING_PATH_GENERATION_COST": 10,  # 1 learning path generation = 10 credits
+    "RECOMMENDATION_REFRESH_COST": 5,  # Refreshing recommendations within cooldown = 5 credits
+    "RECOMMENDATION_REFRESH_COOLDOWN_HOURS": 24,  # Cooldown between free refreshes
+    # Credit limits
+    "DEFAULT_WEEKLY_CREDITS": 60,  # 60 credits per week
+    "MAX_DAILY_CREDITS_USAGE": 20,  # Daily cap for every account; <= 0 disables it
+    "CREDITS_REFILL_DAYS": 7,  # Refill every 7 days from last refill
     # Session limits
-    'MAX_FULL_INTERVIEWS_PER_WEEK': 4,  # 4 full interviews per week
-
+    "MAX_FULL_INTERVIEWS_PER_WEEK": 4,  # 4 full interviews per week
     # Token budgets (for optimization)
-    'FULL_MOCK_TOKEN_BUDGET': 5000,  # Target 5k tokens per full interview
+    "FULL_MOCK_TOKEN_BUDGET": 5000,  # Target 5k tokens per full interview
 }
 
 # ── File upload limits ──────────────────────────────────────────────────────
 MAX_FILE_SIZE_MB = 10
+# Cap how many marksheet attachments a single upload request can include so a
+# caller cannot fan out unbounded storage writes in one request.
+MAX_MARKSHEETS_PER_UPLOAD = 5
 # A DOCX is a ZIP; the compressed upload cap alone does not bound what the XML
 # reader expands. 20 MB of uncompressed parts is far above a real resume and
 # small enough that a zip bomb cannot exhaust the 2 GiB Cloud Run instance.
@@ -428,24 +429,24 @@ MAX_OCR_PAGES = 5
 # `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
 # the OCR-capable image formats are deliberately not offered until the OCR stack ships with
 # the image, so an upload can never be accepted and then silently produce nothing.
-ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.txt'}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 # ── API response messages ───────────────────────────────────────────────────
 API_MESSAGES = {
-    'APPLICANT_NOT_FOUND': 'Applicant not found',
-    'NO_PARSED_DATA': 'No parsed resume data found. Please parse resume first.',
-    'INVALID_FILE_TYPE': 'Invalid file type. Supported: PDF, DOCX, TXT',
-    'INVALID_FILE_CONTENT': 'Invalid file content for the given file type',
-    'JOB_NOT_FOUND': 'Job not found',
-    'UPLOAD_SUCCESS': 'File uploaded successfully',
-    'PARSE_SUCCESS': 'Resume parsed successfully',
+    "APPLICANT_NOT_FOUND": "Applicant not found",
+    "NO_PARSED_DATA": "No parsed resume data found. Please parse resume first.",
+    "INVALID_FILE_TYPE": "Invalid file type. Supported: PDF, DOCX, TXT",
+    "INVALID_FILE_CONTENT": "Invalid file content for the given file type",
+    "JOB_NOT_FOUND": "Job not found",
+    "UPLOAD_SUCCESS": "File uploaded successfully",
+    "PARSE_SUCCESS": "Resume parsed successfully",
 }
 
 settings = Settings()
 
 # Resolve FILE_STORAGE_PATH relative to repo root if relative
 try:
-    settings.FILE_STORAGE_PATH = _resolve_storage_path(settings.FILE_STORAGE_PATH)
+    settings.FILE_STORAGE_PATH = str(resolve_storage_path(settings.FILE_STORAGE_PATH))
 except Exception:
     pass
 
@@ -477,10 +478,10 @@ if settings.PG_DSN:
 _pg_host = settings.PG_HOST or ""
 _pg_dsn = settings.PG_DSN or ""
 IS_SUPABASE: bool = (
-    "supabase.co" in _pg_host or 
-    "supabase.com" in _pg_host or 
-    "supabase.co" in _pg_dsn or 
-    "supabase.com" in _pg_dsn
+    "supabase.co" in _pg_host
+    or "supabase.com" in _pg_host
+    or "supabase.co" in _pg_dsn
+    or "supabase.com" in _pg_dsn
 )
 
 # ============================================================================
@@ -488,7 +489,11 @@ IS_SUPABASE: bool = (
 # This allows unit tests to import the package without a live database.
 # NEVER set this in production — the app will fail to start with no DB.
 # ============================================================================
-_skip_db_validation: bool = os.environ.get("CI_SKIP_DB_VALIDATION", "").lower() in ("1", "true", "yes")
+_skip_db_validation: bool = os.environ.get("CI_SKIP_DB_VALIDATION", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 # ============================================================================
 # Database backend selection.
@@ -540,10 +545,7 @@ elif not _skip_db_validation:
                 f"?sslmode=require&gssencmode=disable"
             )
         else:
-            settings.PG_DSN = (
-                f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
-            )
+            settings.PG_DSN = f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{dbname}"
     else:
         # If an explicit PG_DSN was provided, still detect Supabase from it
         IS_SUPABASE = "supabase.co" in settings.PG_DSN or "supabase.com" in settings.PG_DSN
-

@@ -5,6 +5,7 @@ admin-guard matrix (student 403 / admin 200), audit-log filters/ordering/total,
 deactivate/reactivate flow, job approve/reject from pending, credit adjust +
 transaction list, audit rows.
 """
+
 import sys
 from pathlib import Path
 
@@ -16,12 +17,12 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_db
 from app.auth import get_current_user
+from app.core.time import utcnow
 from app.db import (
-    Base,
     Applicant,
     AuditLog,
+    Base,
     CreditAccount,
     CreditTransaction,
     Employer,
@@ -29,7 +30,7 @@ from app.db import (
     SystemConfiguration,
     User,
 )
-from app.core.time import utcnow
+from app.main import app, get_db
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -90,9 +91,7 @@ def _seed_base(db):
     db.add_all([job_approve, job_reject])
     db.flush()
     db.add(
-        SystemConfiguration(
-            key="test_key", value={"v": 1}, description="test", category="general"
-        )
+        SystemConfiguration(key="test_key", value={"v": 1}, description="test", category="general")
     )
     db.commit()
     return {
@@ -271,15 +270,11 @@ def test_student_forbidden_on_admin_gets_admin_allowed(auth_client):
 def test_student_forbidden_on_admin_writes(auth_client, db_session):
     login_as(auth_client, STUDENT_ID)
     assert (
-        auth_client.patch(
-            f"/api/admin/users/{STUDENT_ID}", json={"is_active": True}
-        ).status_code
+        auth_client.patch(f"/api/admin/users/{STUDENT_ID}", json={"is_active": True}).status_code
         == 403
     )
     assert (
-        auth_client.post(
-            f"/api/admin/jobs/{db_session['job_approve_id']}/approve"
-        ).status_code
+        auth_client.post(f"/api/admin/jobs/{db_session['job_approve_id']}/approve").status_code
         == 403
     )
     assert (
@@ -489,9 +484,7 @@ def test_user_search_wildcards_are_literal_text(auth_client, db_session):
 
     underscore = auth_client.get("/api/admin/users", params={"search": "_"})
     assert underscore.status_code == 200
-    assert [u["email"] for u in underscore.json()["users"]] == [
-        "under_score@example.com"
-    ]
+    assert [u["email"] for u in underscore.json()["users"]] == ["under_score@example.com"]
 
 
 def test_self_deactivation_rejected(auth_client):
@@ -542,7 +535,7 @@ def test_job_approve_from_pending(auth_client, db_session):
 def test_job_reject_from_pending(auth_client, db_session):
     login_as(auth_client, ADMIN_ID)
     job_id = db_session["job_reject_id"]
-    resp = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "no budget"})
+    resp = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "  no budget  "})
     assert resp.status_code == 200
     assert resp.json()["status"] == "rejected"
 
@@ -550,6 +543,7 @@ def test_job_reject_from_pending(auth_client, db_session):
     db.expire_all()
     job = db.query(Job).filter(Job.id == job_id).first()
     assert job.status == "rejected"
+    assert job.rejection_reason == "no budget"
 
     audit = (
         db.query(AuditLog)
@@ -557,6 +551,120 @@ def test_job_reject_from_pending(auth_client, db_session):
         .first()
     )
     assert audit is not None
+    assert audit.details["reason"] == "no budget"
+
+
+def test_job_reject_trims_whitespace_and_enforces_max_length(auth_client, db_session):
+    login_as(auth_client, ADMIN_ID)
+    job_id = db_session["job_reject_id"]
+
+    too_long = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "x" * 501})
+    assert too_long.status_code == 422
+
+    blank = auth_client.post(f"/api/admin/jobs/{job_id}/reject", json={"reason": "   "})
+    assert blank.status_code == 200
+
+    db = db_session["db"]
+    db.expire_all()
+    job = db.query(Job).filter(Job.id == job_id).first()
+    assert job.status == "rejected"
+    assert job.rejection_reason is None
+
+
+def test_job_detail_returns_full_fields_for_all_statuses(auth_client, db_session):
+    import datetime as _dt
+
+    db = db_session["db"]
+    employer = Employer(
+        user_id=None,
+        company_name="Verified Labs",
+        website="https://verifiedlabs.example.com",
+        is_verified=True,
+        location_city="Bangalore",
+        location_state="Karnataka",
+    )
+    db.add(employer)
+    db.flush()
+
+    now = utcnow()
+    statuses = ("pending", "approved", "rejected", "expired")
+    created_jobs = {}
+    for st in statuses:
+        job = Job(
+            employer_id=employer.id,
+            title=f"{st.title()} Backend Engineer",
+            description=f"Full description for {st} role.",
+            location_city="Bangalore",
+            location_state="Karnataka",
+            work_type="hybrid",
+            min_experience_years=3.0,
+            min_cgpa=7.5,
+            required_skills=[{"name": "Python", "level": "advanced"}, "FastAPI"],
+            optional_skills=[{"name": "Redis"}],
+            status=st,
+            rejection_reason="Incomplete description" if st == "rejected" else None,
+            reviewed_by=ADMIN_ID if st in ("approved", "rejected") else None,
+            reviewed_at=now if st in ("approved", "rejected") else None,
+            expires_at=now + _dt.timedelta(days=30),
+        )
+        db.add(job)
+        db.flush()
+        created_jobs[st] = job.id
+    db.commit()
+
+    # Student must receive 403
+    login_as(auth_client, STUDENT_ID)
+    forbidden = auth_client.get(f"/api/admin/jobs/{created_jobs['pending']}")
+    assert forbidden.status_code == 403
+
+    # Admin receives 200 for every status
+    login_as(auth_client, ADMIN_ID)
+    for st, jid in created_jobs.items():
+        resp = auth_client.get(f"/api/admin/jobs/{jid}")
+        assert resp.status_code == 200
+        body = resp.json()
+        job_data = body["job"]
+        employer_data = body["employer"]
+
+        assert job_data["id"] == jid
+        assert job_data["title"] == f"{st.title()} Backend Engineer"
+        assert job_data["description"] == f"Full description for {st} role."
+        assert job_data["location_city"] == "Bangalore"
+        assert job_data["location_state"] == "Karnataka"
+        assert job_data["work_type"] == "hybrid"
+        assert job_data["min_experience_years"] == 3.0
+        assert job_data["min_cgpa"] == 7.5
+        assert job_data["required_skills"] == [{"name": "Python", "level": "advanced"}, "FastAPI"]
+        assert job_data["optional_skills"] == [{"name": "Redis"}]
+        assert job_data["status"] == st
+        assert job_data["created_at"] is not None
+        assert job_data["expires_at"] is not None
+
+        if st == "rejected":
+            assert job_data["rejection_reason"] == "Incomplete description"
+        else:
+            assert job_data["rejection_reason"] is None
+
+        if st in ("approved", "rejected"):
+            assert job_data["reviewed_at"] is not None
+            assert job_data["reviewed_by_email"] == "admin@example.com"
+        else:
+            assert job_data["reviewed_at"] is None
+            assert job_data["reviewed_by_email"] is None
+
+        assert employer_data == {
+            "id": employer.id,
+            "company_name": "Verified Labs",
+            "website": "https://verifiedlabs.example.com",
+            "is_verified": True,
+            "location_city": "Bangalore",
+            "location_state": "Karnataka",
+        }
+
+    # Unknown ID returns 404
+    missing = auth_client.get("/api/admin/jobs/999999")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "Job not found"
 
 
 # ------------------------------------------------------------------
@@ -568,9 +676,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    before = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    before = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     before_balance = before.current_credits
 
     resp = auth_client.post(
@@ -584,9 +690,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     assert resp.status_code == 200
     assert resp.json()["current_credits"] == before_balance + 15
 
-    tx_list = auth_client.get(
-        "/api/admin/credits/transactions?search=student@example.com"
-    )
+    tx_list = auth_client.get("/api/admin/credits/transactions?search=student@example.com")
     assert tx_list.status_code == 200
     transactions = tx_list.json()["transactions"]
     # The seeded student has no other ledger rows: the adjustment is the one row.
@@ -597,9 +701,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     assert newest["transaction_type"] == "bonus"
     assert newest["account_id"] == before.id
 
-    audit = (
-        db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
-    )
+    audit = db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
     assert audit is not None
 
     # Negative adjustment that would overdraw must fail.
@@ -632,9 +734,7 @@ def test_first_grant_uses_applicant_id_resolved_from_user(auth_client, db_sessio
         )
     )
     db.flush()
-    applicant = Applicant(
-        user_id=603, applicant_id="app_firstgrant", display_name="First Grant"
-    )
+    applicant = Applicant(user_id=603, applicant_id="app_firstgrant", display_name="First Grant")
     db.add(applicant)
     db.commit()
     assert (
@@ -670,9 +770,7 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     earned_before = account.total_earned
     spent_before = account.total_spent
     balance_before = account.current_credits
@@ -689,9 +787,7 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     assert resp.json()["current_credits"] == balance_before - 10
 
     db.expire_all()
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-    )
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
     assert account.current_credits == balance_before - 10
     assert account.total_earned == earned_before
     assert account.total_spent == spent_before + 10

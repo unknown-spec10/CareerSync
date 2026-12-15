@@ -3,22 +3,24 @@
 Part of the former ``routers/auth.py`` monolith, split for separation of
 concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 """
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy.orm import Session
-from typing import Dict, Optional, Tuple
+
+import asyncio
 import hashlib
 import hmac
 import logging
 import secrets
 import time
 
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
 from ...api_deps import get_db
-from .refusals import CodedRefusalRoute, refuse_login
+from ...auth import create_access_token
 from ...config import settings
-from ...auth import get_password_hash, create_access_token
-from ..deps import rate_limit
 from ...core.time import utcnow
+from ..deps import rate_limit
+from .refusals import CodedRefusalRoute, refuse_login
 
 logger = logging.getLogger(__name__)
 
@@ -58,16 +60,17 @@ OAUTH_CALLBACK_FAILURE = "Authentication error. Please try signing in again."
 # Single-use OAuth exchange codes: {code: (user_id, expires_at_epoch, cookie_binding)}.
 # In-memory like the existing per-process rate limiter; entries are short-lived
 # (10 min) and single-use (popped on redeem), bounding replay exposure.
-_OAUTH_EXCHANGE_CODES: Dict[str, Tuple[int, float, str]] = {}
+_OAUTH_EXCHANGE_CODES: dict[str, tuple[int, float, str]] = {}
 
 
 def _oauth_hmac_key() -> bytes:
     """HMAC key for OAuth state/exchange signing (fails closed, never "")."""
     from ...auth import _active_secret_key
+
     return _active_secret_key().encode("utf-8")
 
 
-def sign_oauth_state(role: str, nonce: Optional[str] = None) -> str:
+def sign_oauth_state(role: str, nonce: str | None = None) -> str:
     """Mint a timestamped HMAC-signed OAuth state token for `role`.
 
     Format: ``role:unix_ts:nonce:hex_hmac``. The role is server-derived on
@@ -82,7 +85,7 @@ def sign_oauth_state(role: str, nonce: Optional[str] = None) -> str:
     return f"{body}:{sig}"
 
 
-def _parse_oauth_state(state: str) -> Tuple[str, str]:
+def _parse_oauth_state(state: str) -> tuple[str, str]:
     """Verify a signed state token; return ``(role, nonce)`` or raise ValueError."""
     parts = (state or "").split(":")
     if len(parts) != 4:
@@ -118,9 +121,7 @@ def _oauth_state_refusal() -> JSONResponse:
     return response
 
 
-def _callback_redirect(
-    url: str, *, exchange_binding: Optional[str] = None
-) -> RedirectResponse:
+def _callback_redirect(url: str, *, exchange_binding: str | None = None) -> RedirectResponse:
     """Redirect from the callback, consuming the state cookie.
 
     When the callback had to mint a fresh exchange binding (the login cookie was
@@ -149,9 +150,7 @@ def _mint_oauth_exchange(user_id: int, binding: str) -> str:
         if exp < now:
             _OAUTH_EXCHANGE_CODES.pop(code, None)
     code = secrets.token_urlsafe(32)
-    _OAUTH_EXCHANGE_CODES[code] = (
-        user_id, now + OAUTH_EXCHANGE_TTL_SECONDS, binding
-    )
+    _OAUTH_EXCHANGE_CODES[code] = (user_id, now + OAUTH_EXCHANGE_TTL_SECONDS, binding)
     return code
 
 
@@ -188,7 +187,7 @@ def _login_error_url(code: str, message: str) -> str:
 
 
 @router.get("/api/auth/google/login")
-async def google_login(
+def google_login(
     role: str = Query("student", pattern="^(student|employer)$"),
 ):
     """
@@ -200,7 +199,7 @@ async def google_login(
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Google OAuth is not configured on this server."
+            detail="Google OAuth is not configured on this server.",
         )
 
     # State parameter preserves the user's role choice with HMAC-signed,
@@ -223,7 +222,7 @@ async def google_login(
         "scope": "openid email profile",
         "state": state_payload,
         "access_type": "online",
-        "prompt": "consent"
+        "prompt": "consent",
     }
 
     auth_uri = f"{google_auth_url}?{urllib.parse.urlencode(params)}"
@@ -328,15 +327,13 @@ def _resolve_oauth_user(db, *, email, subject, name, role, provider):
 async def google_callback(
     request: Request,
     code: str = Query(...),
-    state: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    state: str | None = Query(None),
+    db: Session = Depends(get_db),
 ):
     """
     Callback URI where Google redirects the user.
     """
-    import urllib.parse
     import httpx
-    from ...db import User, Employer
 
     # The callback only proceeds for a state that is signed, unexpired, and
     # bound to this browser by the nonce cookie set at /google/login. A
@@ -373,7 +370,7 @@ async def google_callback(
         "client_id": settings.GOOGLE_CLIENT_ID,
         "client_secret": settings.GOOGLE_CLIENT_SECRET,
         "redirect_uri": redirect_uri,
-        "grant_type": "authorization_code"
+        "grant_type": "authorization_code",
     }
 
     try:
@@ -413,9 +410,7 @@ async def google_callback(
             # Check the required claim before deriving the display name from it:
             # email.split() on None raised here and turned this refusal into a 500.
             if not email:
-                error_url = _login_error_url(
-                    "oauth_no_email", "Google account email is required."
-                )
+                error_url = _login_error_url("oauth_no_email", "Google account email is required.")
                 return _callback_redirect(error_url)
 
             name = user_info.get("name") or user_info.get("given_name") or email.split("@")[0]
@@ -425,7 +420,8 @@ async def google_callback(
             # Identity resolution lives in one helper so every provider
             # (google today, github/apple later) follows the same rules.
             try:
-                user = _resolve_oauth_user(
+                user = await asyncio.to_thread(
+                    _resolve_oauth_user,
                     db,
                     email=email,
                     subject=user_info.get("sub"),
@@ -435,6 +431,7 @@ async def google_callback(
                 )
             except LoginMethodMismatch:
                 from ...auth import LOGIN_METHOD_MISMATCH_MESSAGE
+
                 mismatch_url = _login_error_url(
                     "login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE
                 )
@@ -454,15 +451,13 @@ async def google_callback(
     except Exception as exc:
         # Never put provider/exception text in a URL or a log line: both are
         # observable by the browser and by anyone holding the redirect link.
-        logger.error(
-            "Google OAuth callback processing failed: %s", type(exc).__name__
-        )
+        logger.error("Google OAuth callback processing failed: %s", type(exc).__name__)
         error_url = _login_error_url("oauth_callback_failed", OAUTH_CALLBACK_FAILURE)
         return _callback_redirect(error_url)
 
 
 @router.post("/api/auth/google/exchange")
-async def google_exchange(
+def google_exchange(
     request: Request,
     code: str = Body(..., embed=True),
     db: Session = Depends(get_db),
@@ -503,16 +498,18 @@ async def google_exchange(
         )
 
     access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
-    response = JSONResponse({
-        "access_token": access_token,
-        "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "name": user.name,
-            "role": user.role,
-        },
-    })
+    response = JSONResponse(
+        {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "role": user.role,
+            },
+        }
+    )
     # Rotate on use: the cookie half of the credential cannot be replayed with
     # another code from the same flow (and is gone from the browser immediately).
     security = _exchange_cookie_security()

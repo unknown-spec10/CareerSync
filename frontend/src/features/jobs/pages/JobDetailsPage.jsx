@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -29,6 +29,9 @@ export default function JobDetailsPage() {
   const [skillsError, setSkillsError] = useState('')
   const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
+  const [isSaved, setIsSaved] = useState(false)
+  const [isDismissed, setIsDismissed] = useState(false)
+  const [triageBusy, setTriageBusy] = useState(false)
   // The job the server has confirmed as applied (a 2xx apply, or a 409) while
   // the shared list read is failing. It lives in state so the button flips even
   // when the re-read fails; a successful read clears it. Keying it by job id
@@ -75,10 +78,16 @@ export default function JobDetailsPage() {
   const jobAbortRef = useRef(null)
   const skillsReadSeq = useRef(0)
   const skillsAbortRef = useRef(null)
-  // Synchronous double-submit guard: the `applying` state drives the disabled
-  // button, but a second click arriving before React re-renders would still
-  // reach this handler. The ref closes that gap (same pattern as JobsPage).
+  // Synchronous double-submit guards: the `applying`/`triageBusy` state drives
+  // disabled buttons, but a second click arriving before React re-renders would
+  // still reach the handler. The refs close that gap (same pattern as JobsPage).
   const applyingRef = useRef(false)
+  const triageInFlightRef = useRef(false)
+
+  useEffect(() => {
+    setIsSaved(Boolean(data?.recommendation_state?.is_saved))
+    setIsDismissed(Boolean(data?.recommendation_state?.is_dismissed))
+  }, [data, jobId])
 
   // One loader per job: the mount read and the failure card's Retry.
   const fetchJob = useCallback(async () => {
@@ -218,6 +227,117 @@ export default function JobDetailsPage() {
     // what renders the button) and is cleared when a read succeeds.
     invalidate(CACHE_KEYS.applications)
     await refetchApplications()
+  }
+
+  const resolveApplicantDbId = async () => {
+    const cached = secureStorage.getItem('db_applicant_id')
+    if (cached) return cached
+    try {
+      const res = await api.get('/api/student/applicant')
+      const resolved = res.data?.id ?? null
+      if (resolved) {
+        secureStorage.setItem('db_applicant_id', String(resolved))
+      }
+      return resolved
+    } catch {
+      return null
+    }
+  }
+
+  const handleToggleSave = async () => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can save jobs.')
+      return
+    }
+    if (triageInFlightRef.current) return
+
+    const appDbId = await resolveApplicantDbId()
+    if (!appDbId) {
+      toast.error('Please upload your resume first to save jobs.')
+      return
+    }
+
+    const prevSaved = isSaved
+    const prevDismissed = isDismissed
+    const nextSaved = !prevSaved
+
+    triageInFlightRef.current = true
+    setTriageBusy(true)
+    setIsSaved(nextSaved)
+    if (nextSaved) setIsDismissed(false)
+
+    try {
+      const res = await api.patch(
+        `/api/recommendations/${appDbId}/jobs/${jobId}/save`,
+        { is_saved: nextSaved }
+      )
+      setIsSaved(Boolean(res.data?.is_saved ?? nextSaved))
+      setIsDismissed(Boolean(res.data?.is_dismissed ?? false))
+      toast.success(nextSaved ? 'Job saved to your shortlist.' : 'Removed from saved jobs.')
+    } catch (error) {
+      setIsSaved(prevSaved)
+      setIsDismissed(prevDismissed)
+      toast.error(getApiError(error, 'Failed to update saved job.'))
+    } finally {
+      triageInFlightRef.current = false
+      setTriageBusy(false)
+    }
+  }
+
+  const handleToggleDismiss = async (nextDismissed) => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can dismiss recommendations.')
+      return
+    }
+    if (triageInFlightRef.current) return
+
+    const appDbId = await resolveApplicantDbId()
+    if (!appDbId) {
+      toast.error('Please upload your resume first.')
+      return
+    }
+
+    const prevSaved = isSaved
+    const prevDismissed = isDismissed
+
+    triageInFlightRef.current = true
+    setTriageBusy(true)
+    setIsDismissed(nextDismissed)
+    if (nextDismissed) setIsSaved(false)
+
+    try {
+      const res = await api.patch(
+        `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
+        { dismissed: nextDismissed }
+      )
+      setIsDismissed(Boolean(res.data?.is_dismissed ?? nextDismissed))
+      setIsSaved(Boolean(res.data?.is_saved ?? false))
+      if (nextDismissed) {
+        toast.info('Role hidden from recommendations', 5000, {
+          label: 'Undo',
+          onClick: () => handleToggleDismiss(false),
+        })
+      } else {
+        toast.success('Recommendation restored.')
+      }
+    } catch (error) {
+      setIsSaved(prevSaved)
+      setIsDismissed(prevDismissed)
+      toast.error(getApiError(error, 'Failed to update recommendation status.'))
+    } finally {
+      triageInFlightRef.current = false
+      setTriageBusy(false)
+    }
   }
 
   if (loading || applicationsPending) {
@@ -510,7 +630,7 @@ export default function JobDetailsPage() {
                   {metadata.tags.map((tag, idx) => (
                     <span
                       key={idx}
-                      className="px-3 py-1 bg-success/10 border border-success/20 rounded-pill text-sm text-success"
+                      className="px-3 py-1 bg-success/10 border border-success/20 rounded-pill text-sm text-success-ink"
                     >
                       #{tag}
                     </span>
@@ -561,6 +681,48 @@ export default function JobDetailsPage() {
                   {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
                   <span>Apply for this Position</span>
                 </button>
+              )}
+              {/* Student triage actions: Save Job + Not Interested */}
+              {isStudent && (
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={handleToggleSave}
+                    disabled={triageBusy}
+                    aria-pressed={isSaved}
+                    className={`app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isSaved
+                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                        : ''
+                    }`}
+                  >
+                    <Bookmark
+                      className="h-4 w-4 shrink-0"
+                      fill={isSaved ? 'currentColor' : 'none'}
+                      aria-hidden="true"
+                    />
+                    <span>{isSaved ? 'Saved' : 'Save Job'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDismiss(!isDismissed)}
+                    disabled={triageBusy}
+                    aria-pressed={isDismissed}
+                    className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isDismissed ? (
+                      <>
+                        <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Restore Recommendation</span>
+                      </>
+                    ) : (
+                      <>
+                        <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Not Interested</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
               {/* Job→interview bridge: the interview engine is job-blind at
                   create time, so this link is a *suggestion* — the lobby

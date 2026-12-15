@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { getAuthToken } from '../utils/authToken'
 import { endSession } from '../utils/session'
+import { savePostLoginRedirect } from '../utils/navigation'
 import { makeRetryable, isRequestAborted } from '../utils/apiRetry'
 
 // API Base URL configuration
@@ -87,20 +88,14 @@ api.interceptors.response.use(
           '/api/auth/change-password'
         )
         if (!credentialCheck) {
-          try {
-            const path = window.location.pathname + window.location.search
-            if (path.startsWith('/dashboard/interview/')) {
-              sessionStorage.setItem('post_login_redirect', path)
-            }
-          } catch {
-            // storage may be unavailable — still redirect to login
-          }
+          const path = `${window.location.pathname || ''}${window.location.search || ''}${window.location.hash || ''}`
+          savePostLoginRedirect(path)
           endSession()
 
           // Only redirect if not already on login/register pages
           if (window.location.pathname !== '/login' &&
             window.location.pathname !== '/register') {
-            window.location.href = '/login'
+            window.location.href = '/login?reason=session_expired'
           }
         }
       } else if (status === 404) {

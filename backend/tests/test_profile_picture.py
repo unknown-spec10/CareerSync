@@ -1,10 +1,10 @@
-import sys
 import io
-import pytest
-from unittest.mock import MagicMock, patch
+import sys
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -12,17 +12,16 @@ from sqlalchemy.orm import sessionmaker
 # Ensure package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_current_user, get_current_user_optional, get_db
-from app.db import Base, User
-from app.config import settings
-
 # Create memory SQLite database for testing the profile picture state
 from sqlalchemy.pool import StaticPool
+
+from app.config import settings
+from app.db import Base, User
+from app.main import app, get_current_user, get_current_user_optional, get_db
+
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool
+    DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -40,7 +39,7 @@ def fixture_db_session():
             role="student",
             name="Test User",
             is_active=True,
-            is_verified=True
+            is_verified=True,
         )
         db.add(test_user)
         db.commit()
@@ -80,8 +79,7 @@ def test_upload_profile_picture_success(mock_get_storage, client, db_session):
 
     with patch.object(settings, "STORAGE_BACKEND", "local"):
         response = client.post(
-            "/api/auth/profile/picture",
-            files={"file": (file_name, file_io, "image/png")}
+            "/api/auth/profile/picture", files={"file": (file_name, file_io, "image/png")}
         )
 
         assert response.status_code == 200
@@ -113,8 +111,7 @@ def test_upload_profile_picture_invalid_extension(client):
     file_io = io.BytesIO(file_content)
 
     response = client.post(
-        "/api/auth/profile/picture",
-        files={"file": (file_name, file_io, "text/plain")}
+        "/api/auth/profile/picture", files={"file": (file_name, file_io, "text/plain")}
     )
 
     assert response.status_code == 400
@@ -122,13 +119,12 @@ def test_upload_profile_picture_invalid_extension(client):
 
 
 def test_upload_profile_picture_too_large(client):
-    large_content = b"x" * (3 * 1024 * 1024) # 3MB (Limit is 2MB)
+    large_content = b"x" * (3 * 1024 * 1024)  # 3MB (Limit is 2MB)
     file_name = "large.png"
     file_io = io.BytesIO(large_content)
 
     response = client.post(
-        "/api/auth/profile/picture",
-        files={"file": (file_name, file_io, "image/png")}
+        "/api/auth/profile/picture", files={"file": (file_name, file_io, "image/png")}
     )
 
     assert response.status_code == 400
@@ -136,9 +132,7 @@ def test_upload_profile_picture_too_large(client):
 
 
 @patch("app.core.storage.get_storage_client")
-def test_upload_replaces_old_avatar_after_a_successful_upload(
-    mock_get_storage, client, db_session
-):
+def test_upload_replaces_old_avatar_after_a_successful_upload(mock_get_storage, client, db_session):
     """The old object is deleted last: a failed delete is only a warning."""
     storage = MagicMock()
     mock_get_storage.return_value = storage

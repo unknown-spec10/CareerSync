@@ -18,6 +18,7 @@ with the written flow; the debrief page links only ids the trigger actually retu
 Every test owns a private in-memory database; the shared application engine would leave rows
 behind for later suites.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -64,14 +65,22 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add(User(
-        id=STUDENT_ID, email="regenerate.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="regenerate.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "f" * 32, display_name="Regenerate Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "f" * 32,
+        display_name="Regenerate Student",
     )
     db.add(applicant)
     db.commit()
@@ -93,8 +102,10 @@ def env():
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.commit()
     session = LiveSession(
-        applicant_id=applicant.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.8,
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.8,
     )
     db.add(session)
     db.commit()
@@ -162,13 +173,12 @@ def test_regenerating_a_trashed_path_restores_it_for_the_detail_get(env, monkeyp
     _keep_generation_offline(monkeypatch)
     db = env["db"]
 
-    response = env["client"].post(
-        f"/api/interview/generate-learning-path/{env['session'].id}"
-    )
+    response = env["client"].post(f"/api/interview/generate-learning-path/{env['session'].id}")
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "path_id": env["path"].id, "already_exists": True,
+        "path_id": env["path"].id,
+        "already_exists": True,
         "generation_source": "llm_generated",
     }
 
@@ -187,5 +197,3 @@ def test_regenerating_a_trashed_path_restores_it_for_the_detail_get(env, monkeyp
     assert db.query(CreditTransaction).filter_by(transaction_type="spend").count() == 0
     db.refresh(env["account"])
     assert env["account"].current_credits == 50
-
-

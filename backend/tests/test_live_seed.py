@@ -5,6 +5,7 @@ default, plain-String status) and proves the code-sourced dual-mode bank seeds
 idempotently: a starter + harness + case IDs for every coding language, and a
 statement-only scenario for every discussion slug.
 """
+
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.types import Enum as SAEnum
@@ -42,8 +43,8 @@ def test_seed_is_idempotent_and_complete():
             row = db.get(LiveProblem, slug)
             assert row is not None
             assert row.title == spec["title"]
-            assert row.mode == spec["mode"] == (
-                "discussion" if slug in DISCUSSION_SLUGS else "coding"
+            assert (
+                row.mode == spec["mode"] == ("discussion" if slug in DISCUSSION_SLUGS else "coding")
             )
             assert row.statement.strip(), slug
             if spec["mode"] == "discussion":

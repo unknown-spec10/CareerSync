@@ -23,13 +23,13 @@ from pathlib import Path
 # Ensure resume_pipeline package is importable when run as a script
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import logging
+
 import psycopg2
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
 # Load settings via the package (handles .env loading)
 from app.config import settings
-
-import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("migrate_pgvector")
@@ -105,8 +105,7 @@ def run_migration() -> None:
     if not index_exists(cur, idx_name):
         logger.info("Creating HNSW index on canonical_skills.embedding...")
         cur.execute(
-            f"CREATE INDEX {idx_name} ON canonical_skills "
-            "USING hnsw (embedding vector_cosine_ops);"
+            f"CREATE INDEX {idx_name} ON canonical_skills USING hnsw (embedding vector_cosine_ops);"
         )
         logger.info("✓ HNSW index created")
     else:
@@ -131,8 +130,7 @@ def run_migration() -> None:
     if not column_exists(cur, "llm_parsed_records", "parse_status"):
         logger.info("Adding parse_status to llm_parsed_records...")
         cur.execute(
-            "ALTER TABLE llm_parsed_records "
-            "ADD COLUMN parse_status VARCHAR(32) DEFAULT 'accepted';"
+            "ALTER TABLE llm_parsed_records ADD COLUMN parse_status VARCHAR(32) DEFAULT 'accepted';"
         )
         logger.info("✓ llm_parsed_records.parse_status added")
     else:

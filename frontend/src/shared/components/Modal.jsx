@@ -1,6 +1,7 @@
 import React from 'react'
 import { X } from 'lucide-react'
 import { useDialog } from '../hooks/useDialog'
+import ScrollableRegion from './ScrollableRegion'
 
 const SIZES = {
   sm: 'max-w-md',
@@ -92,7 +93,13 @@ export default function Modal({
         </div>
       )}
 
-      <div className="max-h-[70vh] overflow-y-auto">{children}</div>
+      <ScrollableRegion
+        labelledBy={labelledBy || title ? headingId : undefined}
+        label={labelledBy || title ? undefined : 'Dialog content'}
+        className="max-h-[70vh] overflow-y-auto"
+      >
+        {children}
+      </ScrollableRegion>
 
       {footer && <div className="mt-4 border-t border-hairline pt-4">{footer}</div>}
     </dialog>

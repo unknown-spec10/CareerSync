@@ -103,7 +103,8 @@ describe('response interceptor — 401 handling', () => {
     vi.restoreAllMocks()
   })
 
-  it('clears the session and redirects to /login on 401', async () => {
+  it('clears the session, saves return URL, and redirects to /login?reason=session_expired on 401', async () => {
+    window.location = { pathname: '/student/applications', search: '?status=applied', hash: '', href: '' }
     sessionStorage.setItem('_secure_token', btoa('"tok"'))
     const errorHandler = api.interceptors.response.handlers[0].rejected
     const error = { response: { status: 401, data: { detail: 'Token expired' } }, message: 'Unauthorized' }
@@ -112,15 +113,17 @@ describe('response interceptor — 401 handling', () => {
     expect(sessionStorage.getItem('_secure_token')).toBeNull()
     // H7: the 401 path must also drain the in-memory holder, not just storage
     expect(getAuthToken()).toBeNull()
-    expect(window.location.href).toBe('/login')
+    expect(sessionStorage.getItem('post_login_redirect')).toBe('/student/applications?status=applied')
+    expect(window.location.href).toBe('/login?reason=session_expired')
   })
 
-  it('does not trigger a redirect loop when already on /login', async () => {
+  it('does not trigger a redirect loop or overwrite post_login_redirect when already on /login', async () => {
     window.location.pathname = '/login'
     const errorHandler = api.interceptors.response.handlers[0].rejected
     const error = { response: { status: 401, data: {} }, message: 'Unauthorized' }
 
     await expect(errorHandler(error)).rejects.toBe(error)
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
     expect(window.location.href).toBe('')
   })
 

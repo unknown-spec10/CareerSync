@@ -9,6 +9,7 @@ scanned uploads multiplied that. The bounds under test:
   next, so peak memory is one frame rather than the whole document;
 * ``OCR_CONCURRENCY`` scans may run at once; a third waits on the module semaphore.
 """
+
 from __future__ import annotations
 
 import sys
@@ -56,7 +57,9 @@ def rendered(monkeypatch):
 
     monkeypatch.setattr(preprocess_ocr, "convert_from_path", fake_convert)
     monkeypatch.setattr(
-        preprocess_ocr, "ocr_image_file", lambda path: ("page text", 0.9, "rapidocr"),
+        preprocess_ocr,
+        "ocr_image_file",
+        lambda path: ("page text", 0.9, "rapidocr"),
     )
     return {"calls": calls, "images": images}
 
@@ -119,8 +122,7 @@ def test_concurrent_scans_queue_on_the_semaphore(monkeypatch):
     monkeypatch.setattr(preprocess_ocr, "ocr_image_file", fake_ocr)
 
     threads = [
-        threading.Thread(target=ocr_scanned_pages, args=(f"scan-{i}.pdf",))
-        for i in range(4)
+        threading.Thread(target=ocr_scanned_pages, args=(f"scan-{i}.pdf",)) for i in range(4)
     ]
     for thread in threads:
         thread.start()

@@ -11,6 +11,7 @@ live knobs, so the next reader tuned a value that changed nothing. Two guards ke
 2. `embedding_tasks` writes the shared `PARSE_STATUS_PROCESSING` value rather than a literal,
    so `processing` is spelled once and `failed`/`accepted`/`pending_review` keep their owner.
 """
+
 from __future__ import annotations
 
 import re
@@ -21,8 +22,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / "scripts"))
 
-from app.config import PARSE_STATUS_PROCESSING  # noqa: E402
 from code_health import unused_constants, unused_settings  # noqa: E402
+
+from app.config import PARSE_STATUS_PROCESSING  # noqa: E402
 
 
 def test_config_has_no_module_constant_without_a_reader():

@@ -2,6 +2,7 @@
 
 Skips when OPENCODE_API_KEY is unset. Never runs in CI (see pytest ignore).
 """
+
 import os
 
 import pytest

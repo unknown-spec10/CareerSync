@@ -8,7 +8,8 @@ against live debrief payloads).
 - Learning paths: weak skills / missing concepts derived from a debrief
   rubric + study plan replace per-answer aggregation.
 """
-from typing import Any, Dict, List, Optional
+
+from typing import Any
 
 from sqlalchemy.orm import Session as DBSession
 
@@ -34,7 +35,7 @@ WEAK_RUBRIC_FRACTION = 0.6
 STRONG_RUBRIC_FRACTION = 0.85
 
 
-def _as_payload(payload: Any) -> Optional[DebriefPayload]:
+def _as_payload(payload: Any) -> DebriefPayload | None:
     if isinstance(payload, DebriefPayload):
         return payload
     if isinstance(payload, dict) and "rubric" in payload:
@@ -45,7 +46,7 @@ def _as_payload(payload: Any) -> Optional[DebriefPayload]:
     return None
 
 
-def fetch_live_interview_score(db: DBSession, applicant_id: int) -> Optional[float]:
+def fetch_live_interview_score(db: DBSession, applicant_id: int) -> float | None:
     """Latest READY live session's overall_score (0.0–1.0), or None.
 
     Mirrors the old fetch_interview_score contract: an unscored session is
@@ -67,7 +68,7 @@ def fetch_live_interview_score(db: DBSession, applicant_id: int) -> Optional[flo
     return None
 
 
-def debrief_weak_skills(payload: Any) -> List[str]:
+def debrief_weak_skills(payload: Any) -> list[str]:
     """Weak-area labels from a debrief: rubric categories below the bar only.
 
     Key-moment headlines deliberately do NOT join this list: they are
@@ -79,7 +80,7 @@ def debrief_weak_skills(payload: Any) -> List[str]:
     parsed = _as_payload(payload)
     if parsed is None:
         return []
-    skills: List[str] = []
+    skills: list[str] = []
     for name, item in parsed.rubric.items():
         if item.max > 0 and item.score / item.max < WEAK_RUBRIC_FRACTION:
             label = RUBRIC_LABELS.get(name, name.replace("_", " ").title())
@@ -94,7 +95,7 @@ def _rubric_fraction(item: Any) -> float:
     return item.score / item.max
 
 
-def debrief_skill_gaps(payload: Any) -> Dict[str, str]:
+def debrief_skill_gaps(payload: Any) -> dict[str, str]:
     """Deterministic skill -> level map for learning-path persistence.
 
     Every scored rubric category is graded — ``weak`` below
@@ -107,7 +108,7 @@ def debrief_skill_gaps(payload: Any) -> Dict[str, str]:
     parsed = _as_payload(payload)
     if parsed is None:
         return {}
-    gaps: Dict[str, str] = {}
+    gaps: dict[str, str] = {}
     for name, item in parsed.rubric.items():
         if item.max <= 0:
             continue
@@ -129,9 +130,9 @@ def _truncate(text: Any, limit: int) -> str:
 def debrief_objective_digest(
     payload: Any,
     *,
-    problem_attempted: Optional[Dict[str, Any]] = None,
-    overall_score: Optional[float] = None,
-) -> Dict[str, Any]:
+    problem_attempted: dict[str, Any] | None = None,
+    overall_score: float | None = None,
+) -> dict[str, Any]:
     """Compact, prompt-ready digest of a debrief for objective diagnosis.
 
     Carries *all* rubric scores/summaries (weakest first), key moments, the
@@ -191,7 +192,7 @@ def debrief_missing_concepts(payload: Any) -> str:
     parsed = _as_payload(payload)
     if parsed is None:
         return ""
-    parts: List[str] = []
+    parts: list[str] = []
     for name, item in parsed.rubric.items():
         if item.max > 0 and item.score / item.max < WEAK_RUBRIC_FRACTION and item.summary.strip():
             parts.append(item.summary.strip())

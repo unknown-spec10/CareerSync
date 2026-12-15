@@ -1,5 +1,6 @@
 import logging
 import re
+
 import numpy as np
 
 from ...resume.profile_view import skill_names
@@ -9,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class TfidfScorer:
     """Tier 1: TF-IDF Weighted Skill Matching.
-    
+
     Scores how important matched skills are in the job text compared to the general corpus of jobs.
     Always runs locally without external API dependencies.
     """
@@ -49,7 +50,9 @@ class TfidfScorer:
             self.vectorizer = TfidfVectorizer(stop_words="english")
             self.tfidf_matrix = self.vectorizer.fit_transform(documents).toarray()
             self.feature_names = self.vectorizer.get_feature_names_out()
-            logger.info(f"Built TF-IDF corpus: {len(jobs)} jobs, {len(self.feature_names)} features.")
+            logger.info(
+                f"Built TF-IDF corpus: {len(jobs)} jobs, {len(self.feature_names)} features."
+            )
         except Exception as e:
             logger.error(f"Failed to build TF-IDF corpus: {e}", exc_info=True)
             self.vectorizer = None

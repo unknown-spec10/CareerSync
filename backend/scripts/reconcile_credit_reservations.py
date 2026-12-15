@@ -20,6 +20,7 @@ Usage, from ``backend/``:
     python scripts/reconcile_credit_reservations.py --apply         # refund
     python scripts/reconcile_credit_reservations.py --apply --older-than-minutes 60
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +28,6 @@ import logging
 import sys
 from datetime import timedelta
 from pathlib import Path
-from typing import Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -49,7 +49,7 @@ logger = logging.getLogger("reconcile_credit_reservations")
 DEFAULT_OLDER_THAN_MINUTES = 30
 
 
-def _reservation_state(row: CreditTransaction) -> Optional[str]:
+def _reservation_state(row: CreditTransaction) -> str | None:
     metadata = row.transaction_metadata or {}
     state = metadata.get(RESERVATION_STATE_KEY) if isinstance(metadata, dict) else None
     return state if isinstance(state, str) else None
@@ -58,8 +58,8 @@ def _reservation_state(row: CreditTransaction) -> Optional[str]:
 def find_reserved_spends(
     db: Session,
     older_than_minutes: int = DEFAULT_OLDER_THAN_MINUTES,
-    limit: Optional[int] = None,
-) -> List[CreditTransaction]:
+    limit: int | None = None,
+) -> list[CreditTransaction]:
     """Spend rows still marked reserved and older than the grace period."""
     cutoff = utcnow() - timedelta(minutes=max(0, older_than_minutes))
     rows = (
@@ -75,7 +75,7 @@ def find_reserved_spends(
     return reserved[:limit] if limit else reserved
 
 
-def _existing_release(db: Session, spend_id: int) -> Optional[CreditTransaction]:
+def _existing_release(db: Session, spend_id: int) -> CreditTransaction | None:
     return (
         db.query(CreditTransaction)
         .filter(
@@ -91,10 +91,10 @@ def reconcile(
     db: Session,
     older_than_minutes: int = DEFAULT_OLDER_THAN_MINUTES,
     apply: bool = False,
-    limit: Optional[int] = None,
-) -> List[Dict]:
+    limit: int | None = None,
+) -> list[dict]:
     """Refund (or list, when ``apply`` is false) orphaned reserved charges."""
-    outcomes: List[Dict] = []
+    outcomes: list[dict] = []
     for spend in find_reserved_spends(db, older_than_minutes=older_than_minutes, limit=limit):
         account = db.query(CreditAccount).filter(CreditAccount.id == spend.account_id).first()
         if account is None:
@@ -147,7 +147,7 @@ def reconcile(
     return outcomes
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="write the refunds (default: dry run)")
     parser.add_argument(
@@ -178,9 +178,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(outcome)
     if not args.apply:
         print(f"\nDry run: {len(outcomes)} row(s). Re-run with --apply to release them.")
-    return 0 if all(item["status"] in {
-        "would_refund", "would_mark_released", "refunded", "marked_released"
-    } for item in outcomes) else 1
+    return (
+        0
+        if all(
+            item["status"] in {"would_refund", "would_mark_released", "refunded", "marked_released"}
+            for item in outcomes
+        )
+        else 1
+    )
 
 
 if __name__ == "__main__":

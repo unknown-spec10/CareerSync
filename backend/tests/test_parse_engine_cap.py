@@ -5,6 +5,7 @@ and other offline callers invoke ``RuleBasedParserService.run_parse`` directly.
 These tests pin the in-engine cap and assert that no extraction/scoring stage is
 reached for an oversized file.
 """
+
 from __future__ import annotations
 
 import sys
@@ -38,13 +39,15 @@ def test_engine_refuses_oversized_text_before_extraction(tmp_path, monkeypatch, 
     def forbidden(*args, **kwargs):
         raise AssertionError("extraction/scoring ran on an oversized resume")
 
-    for stage in ("split_sections", "extract_contact", "extract_skills",
-                  "extract_numeric_snippets_ext"):
+    for stage in (
+        "split_sections",
+        "extract_contact",
+        "extract_skills",
+        "extract_numeric_snippets_ext",
+    ):
         monkeypatch.setattr(rule_parser, stage, forbidden)
 
-    result = rule_parser.RuleBasedParserService().run_parse(
-        str(tmp_path), "app_oversized"
-    )
+    result = rule_parser.RuleBasedParserService().run_parse(str(tmp_path), "app_oversized")
 
     assert result["parse_status"] == "failed"
     assert result["needs_review"] is False
@@ -97,9 +100,7 @@ def test_engine_still_parses_a_normal_resume(tmp_path):
     sample = Path(__file__).parent / "sample_resume_1.txt"
     (tmp_path / "resume.txt").write_bytes(sample.read_bytes())
 
-    result = rule_parser.RuleBasedParserService().run_parse(
-        str(tmp_path), "app_normal"
-    )
+    result = rule_parser.RuleBasedParserService().run_parse(str(tmp_path), "app_normal")
 
     assert result["parse_status"] == "accepted"
     assert not any(f.startswith("text_resume_too_large") for f in result["flags"])
