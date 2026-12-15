@@ -38,7 +38,7 @@ from ..db import (
     User,
     UserFeedback,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import latest_applicant_for_user, latest_applicant_ids_for_users
 from ..schemas import AdminCreditAdjustment
 
 logger = logging.getLogger(__name__)
@@ -208,17 +208,22 @@ def _write_audit(
             pass
 
 
-def _user_dict(user: User, db: Session | None = None) -> dict:
+def _user_dict(
+    user: User,
+    db: Session | None = None,
+    *,
+    applicant_id: int | None = None,
+) -> dict:
     created = getattr(user, "created_at", None)
     # The admin drawer needs the integer applicant id to grant a first balance
     # to a user who has no credit transaction yet. There is no ledger row to
     # derive it from in that case, so expose the same resolved id every other
     # "this user's applicant" caller uses. Only the current page (<=100 rows)
     # is resolved, and the resolver is the single source of truth for duplicates.
-    applicant_id = None
-    if db is not None:
+    resolved_applicant_id = applicant_id
+    if resolved_applicant_id is None and db is not None:
         applicant = latest_applicant_for_user(db, user.id)
-        applicant_id = applicant.id if applicant is not None else None
+        resolved_applicant_id = applicant.id if applicant is not None else None
     return {
         "id": user.id,
         "email": user.email,
@@ -226,7 +231,7 @@ def _user_dict(user: User, db: Session | None = None) -> dict:
         "role": user.role,
         "is_active": getattr(user, "is_active", True),
         "is_verified": getattr(user, "is_verified", False),
-        "applicant_id": applicant_id,
+        "applicant_id": resolved_applicant_id,
         "created_at": created.isoformat() if created else None,
     }
 
@@ -358,7 +363,11 @@ def admin_list_users(
         )
     total = query.count()
     users = query.order_by(desc(User.id)).offset(skip).limit(limit).all()
-    return {"users": [_user_dict(u, db) for u in users], "total": total}
+    applicant_ids = latest_applicant_ids_for_users(db, [u.id for u in users])
+    return {
+        "users": [_user_dict(u, applicant_id=applicant_ids.get(u.id)) for u in users],
+        "total": total,
+    }
 
 
 @router.patch("/api/admin/users/{user_id}")
