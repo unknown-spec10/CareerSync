@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   Briefcase, Clock, CheckCircle, Upload, MapPin,
-  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle
+  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
 } from 'lucide-react'
 
 import api from '../../../shared/api/api'
@@ -49,6 +49,7 @@ export default function StudentDashboard() {
   // Upload State
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
+  const [refreshingRecommendations, setRefreshingRecommendations] = useState(false)
 
   // Interview history rows. The readiness card derives its count and the
   // latest scored debrief from the same read — `null` means the read
@@ -188,6 +189,15 @@ export default function StudentDashboard() {
     setShowUploadForm(false)
   }
 
+  const handleRefreshRecommendations = async () => {
+    setRefreshingRecommendations(true)
+    try {
+      await fetchAll({ showLoader: false })
+    } finally {
+      setRefreshingRecommendations(false)
+    }
+  }
+
   const handleFileUpload = async (e) => {
     e.preventDefault()
     setError(null)
@@ -202,9 +212,7 @@ export default function StudentDashboard() {
     const form = e.currentTarget
     const fields = {}
     const location = form.querySelector('input[name="location"]')?.value
-    const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
     if (location) fields.location = location
-    if (jeeRank) fields.jee_rank = jeeRank
 
     // The hook closes the modal through `onParsed` only after the parse has
     // settled; closing on the parse POST would claim success for a queued job.
@@ -225,7 +233,6 @@ export default function StudentDashboard() {
   // A successful response with no body means "no profile yet"; a failed read
   // means we do not know, so the onboarding prompt stays hidden.
   const hasProfile = !!applicantData && Object.keys(applicantData).length > 0
-  const showCreateProfile = applicantLoaded && !hasProfile
   const totalRecommendations = recommendations.length + moreTotal
   const greetingName = (
     studentProfile?.personal_info?.name ||
@@ -364,15 +371,18 @@ export default function StudentDashboard() {
                 : 'Your profile could not be loaded right now. Retry below.'}
           </p>
         </div>
-        <div>
-          <button type="button" 
-            onClick={openUploadForm}
-            className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
-          >
-            <Upload className="h-4 w-4 shrink-0" />
-            <span>Upload New Resume</span>
-          </button>
-        </div>
+        {hasProfile && (
+          <div>
+            <button
+              type="button"
+              onClick={openUploadForm}
+              className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Upload className="h-4 w-4 shrink-0" />
+              <span>Upload New Resume</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Reads that failed: say so instead of rendering an empty-looking account */}
@@ -391,14 +401,19 @@ export default function StudentDashboard() {
         </div>
       )}
 
-      {/* First-run checklist: only rendered while something is still missing. */}
+      {/* First-run checklist: single onboarding surface while something is still missing. */}
       {!loading && applicantLoaded && onboardingSteps.some((step) => !step.done) && (
         <section aria-labelledby="onboarding-heading" className="surface-card mb-xl p-lg">
-          <div className="mb-md">
-            <h2 id="onboarding-heading" className="app-section-title">Get set up</h2>
-            <p className="mt-1 text-caption text-ink-muted">
-              Three steps, then this dashboard is built from your own data.
-            </p>
+          <div className="mb-md flex items-start justify-between gap-4">
+            <div>
+              <h2 id="onboarding-heading" className="app-section-title">Get set up</h2>
+              <p className="mt-1 text-caption text-ink-muted">
+                Three steps, then this dashboard is built from your own data.
+              </p>
+            </div>
+            <span className="text-caption font-medium text-ink-muted shrink-0">
+              {onboardingSteps.filter((step) => step.done).length} of {onboardingSteps.length} completed
+            </span>
           </div>
           <ul className="flex flex-col divide-y divide-hairline">
             {onboardingSteps.map((step, index) => (
@@ -433,7 +448,11 @@ export default function StudentDashboard() {
                         {step.actionLabel}
                       </Link>
                     ) : (
-                      <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
+                      <button
+                        type="button"
+                        onClick={step.onClick}
+                        className={`${step.key === 'resume' ? 'app-btn-primary' : 'app-btn-secondary'} app-btn-sm shrink-0`}
+                      >
                         {step.actionLabel}
                       </button>
                     )}
@@ -445,36 +464,8 @@ export default function StudentDashboard() {
         </section>
       )}
 
-      {/* Bento Grid Layout. The onboarding prompt is only for a successful,
-          genuinely empty applicant read — a failed read shows the alert above
-          and never contradicts it with "Create Your Profile". */}
-      {!hasProfile ? (
-        showCreateProfile && (
-          <div className="app-reveal my-8 p-12 rounded-panel border border-dashed border-hairline-strong bg-surface-raised text-center shadow-soft-sm">
-            <div className="w-16 h-16 rounded-panel border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4">
-              <Upload className="w-8 h-8 text-primary-600 dark:text-primary-400" />
-            </div>
-            <h3 className="font-display text-title font-bold text-ink mb-2">Create Your Profile</h3>
-            <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
-              Upload your resume or build your profile manually so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button type="button"
-                onClick={openUploadForm}
-                className="app-btn-primary"
-              >
-                Get Started
-              </button>
-              <Link
-                to="/student/profile?setup=manual"
-                className="app-btn-secondary"
-              >
-                Build Profile Manually
-              </Link>
-            </div>
-          </div>
-        )
-      ) : (
+      {/* Bento Grid Layout: rendered once the student has a profile. */}
+      {hasProfile && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg mb-xl items-start">
           
           {/* Main Pane (8/12 width) */}
@@ -563,8 +554,36 @@ export default function StudentDashboard() {
               </div>
 
               {recommendations.length === 0 ? (
-                <div className="surface-card p-lg text-center text-body text-ink-muted">
-                  No match recommendations generated yet. Try refreshing or upload a different resume.
+                <div className="surface-card p-lg flex flex-col items-center justify-center text-center gap-md">
+                  <div className="w-12 h-12 rounded-pill bg-surface-sunken border border-hairline flex items-center justify-center text-ink-muted">
+                    <Briefcase className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <p className="text-body text-ink-muted max-w-md">
+                    No match recommendations generated yet. Refresh matches or upload an updated resume.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleRefreshRecommendations}
+                      disabled={refreshingRecommendations}
+                      aria-busy={refreshingRecommendations}
+                      className="app-btn-secondary app-btn-sm inline-flex items-center justify-center gap-2"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 shrink-0 ${refreshingRecommendations ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{refreshingRecommendations ? 'Refreshing…' : 'Refresh Recommendations'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openUploadForm}
+                      className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2"
+                    >
+                      <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Upload Resume</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col gap-sm">
@@ -631,7 +650,7 @@ export default function StudentDashboard() {
               {jobApplications.length === 0 ? (
                 <div className="text-center py-6 text-caption text-ink-muted">No active applications. Explore jobs to apply.</div>
               ) : (
-                <div className="flex flex-col gap-sm">
+                <div className="divide-y divide-hairline">
                   {jobApplications.slice(0, 3).map((app, index) => {
                     const status = app.status || 'applied'
                     let tone = 'info'
@@ -647,8 +666,9 @@ export default function StudentDashboard() {
                       dotColor = 'bg-ink-subtle'
                     }
 
-                    return (
-                      <div key={app.id || index} className="flex items-center justify-between gap-3 py-2 border-b border-hairline pb-sm last:border-0 last:pb-0">
+                    const hasJobId = app.job_id != null && app.job_id !== ''
+                    const rowContent = (
+                      <>
                         <div className="flex min-w-0 items-center gap-sm">
                           <div className={`h-2 w-2 shrink-0 rounded-pill ${dotColor}`}></div>
                           <div className="min-w-0">
@@ -660,15 +680,49 @@ export default function StudentDashboard() {
                             </p>
                           </div>
                         </div>
-                        <StatusBadge size="xs" tone={tone} label={status} className="shrink-0" />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <StatusBadge size="xs" tone={tone} label={status} className="shrink-0" />
+                          {hasJobId && (
+                            <ChevronRight
+                              className="w-4 h-4 text-ink-subtle group-hover:text-ink transition-colors shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      </>
+                    )
+
+                    return (
+                      <div key={app.application_id || app.id || index} className="py-1 first:pt-0 last:pb-0">
+                        {hasJobId ? (
+                          <Link
+                            to={`/job/${app.job_id}`}
+                            className="flex items-center justify-between gap-3 py-2 -mx-2 px-2 rounded-card hover:bg-surface-sunken/70 transition-colors group"
+                          >
+                            {rowContent}
+                          </Link>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3 py-2">
+                            {rowContent}
+                          </div>
+                        )}
                       </div>
                     )
                   })}
                 </div>
               )}
               
-              <div className="mt-md pt-sm border-t border-hairline text-center">
-                <Link to="/jobs" className="font-body text-caption text-primary-600 dark:text-primary-400 hover:underline font-semibold">
+              <div className="mt-md pt-sm border-t border-hairline flex items-center justify-between gap-3">
+                <Link
+                  to="/student/applications"
+                  className="font-body text-caption text-primary-600 dark:text-primary-400 hover:underline font-semibold"
+                >
+                  View All Applications
+                </Link>
+                <Link
+                  to="/jobs"
+                  className="font-body text-caption text-ink-muted hover:text-ink hover:underline font-medium"
+                >
                   Browse Job Board
                 </Link>
               </div>
@@ -727,21 +781,12 @@ export default function StudentDashboard() {
               <span>Selected: {selectedResume.name}</span>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-4">
-            <FormField
-              label="Preferred Location"
-              name="location"
-              placeholder="Preferred Location"
-              className="app-input"
-            />
-            <FormField
-              label="JEE Rank (Optional)"
-              name="jee_rank"
-              type="number"
-              placeholder="JEE Rank (Optional)"
-              className="app-input"
-            />
-          </div>
+          <FormField
+            label="Preferred Location"
+            name="location"
+            placeholder="Preferred Location"
+            className="app-input"
+          />
           <button 
             type="submit" 
             className="app-btn-primary w-full" 
