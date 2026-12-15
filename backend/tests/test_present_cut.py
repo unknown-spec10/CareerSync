@@ -728,3 +728,28 @@ def test_route_tied_scores_paginate_deterministically():
     assert len(all_ids) == 30
     assert len(set(all_ids)) == 30
     assert all_ids == [j.id for j in jobs]
+
+
+def test_route_serializes_job_timestamps_as_iso():
+    db, applicant, user, jobs = _seed_route_db(22)
+    created_top = datetime.datetime(2026, 4, 10, 9, 30, 0)
+    expires_top = utcnow() + datetime.timedelta(days=30)
+    created_more = datetime.datetime(2026, 4, 15, 14, 45, 0)
+
+    jobs[0].created_at = created_top
+    jobs[0].expires_at = expires_top
+    jobs[20].created_at = created_more
+    jobs[20].expires_at = None
+    db.commit()
+    db.expire_all()
+
+    payload = _get_route(db, applicant, user, purpose="browse")
+    rec_by_job_id = {
+        entry["job"]["id"]: entry["job"]
+        for entry in payload["recommended"] + payload["more_matches"]
+    }
+
+    assert rec_by_job_id[jobs[0].id]["created_at"] == created_top.isoformat()
+    assert rec_by_job_id[jobs[0].id]["expires_at"] == expires_top.isoformat()
+    assert rec_by_job_id[jobs[20].id]["created_at"] == created_more.isoformat()
+    assert rec_by_job_id[jobs[20].id]["expires_at"] is None

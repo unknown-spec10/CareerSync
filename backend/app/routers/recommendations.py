@@ -161,6 +161,8 @@ def _serialize_recommendation(
             "min_cgpa": job.min_cgpa if hasattr(job, "min_cgpa") else None,
             "min_salary": job.min_salary if hasattr(job, "min_salary") else None,
             "max_salary": job.max_salary if hasattr(job, "max_salary") else None,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "expires_at": job.expires_at.isoformat() if job.expires_at else None,
         },
         "match_score": float(rec.score) if rec.score else 0,
         "score": float(rec.score) if rec.score else 0,
