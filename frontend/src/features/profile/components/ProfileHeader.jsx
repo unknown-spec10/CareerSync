@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Camera, Edit2, PlusCircle, Trash2, Upload, User } from 'lucide-react'
+import { AlertTriangle, Camera, Edit2, MapPin, PlusCircle, Trash2, Upload, User } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -40,9 +40,11 @@ export default function ProfileHeader({
   onSaveProfile,
   uploadingResume,
   parsingResume,
+  parseStatus = null,
   onResumeUpload,
   statusMessage = '',
   statusType = 'info',
+  hasActiveUploadStatus = false,
   completion,
   missingItems = [],
   onJumpToSection,
@@ -114,6 +116,36 @@ export default function ProfileHeader({
   }
 
   const buttonClass = 'app-btn-primary'
+  const isServerProcessing = parseStatus === 'processing'
+  const isServerFailed = parseStatus === 'failed'
+  const uploadBusy = uploadingResume || parsingResume || isServerProcessing
+
+  const headerBanner = (() => {
+    if (statusMessage) {
+      return {
+        tone: statusType || 'info',
+        message: statusMessage,
+        spinning: (uploadingResume || parsingResume) && statusType !== 'error',
+      }
+    }
+    if (!hasActiveUploadStatus && isServerProcessing) {
+      return {
+        tone: 'info',
+        message:
+          'Resume parsing is in progress. Your existing profile remains visible until the update finishes.',
+        spinning: true,
+      }
+    }
+    if (!hasActiveUploadStatus && isServerFailed) {
+      return {
+        tone: 'error',
+        message:
+          'Your latest resume upload failed to parse. Previous profile data remains visible — upload a replacement file to try again.',
+        spinning: false,
+      }
+    }
+    return null
+  })()
 
   return (
     <>
@@ -168,52 +200,65 @@ export default function ProfileHeader({
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap gap-3 mt-6">
-          <button
-            type="button"
-            onClick={onToggleEdit}
-            className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
-          >
-            <Edit2 className="h-4 w-4 shrink-0" />
-            {editing ? 'Cancel' : 'Edit Profile'}
-          </button>
-          <FileUploadButton
-            accept=".pdf,.docx,.txt"
-            onChange={onResumeUpload}
-            disabled={uploadingResume || parsingResume}
-            aria-label="Upload Resume"
-            className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
-          >
-            {uploadingResume || parsingResume ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
-            <span>Upload Resume</span>
-          </FileUploadButton>
-          {editing && (
+        {/* Action Buttons & Saved Location */}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={onSaveProfile}
-              disabled={savingProfile}
-              aria-busy={savingProfile}
-              className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+              onClick={onToggleEdit}
+              className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
             >
-              Save Changes
+              <Edit2 className="h-4 w-4 shrink-0" />
+              {editing ? 'Cancel' : 'Edit Profile'}
             </button>
+            <FileUploadButton
+              accept=".pdf,.docx,.txt"
+              onChange={onResumeUpload}
+              disabled={uploadBusy}
+              aria-label="Upload Resume"
+              className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
+            >
+              {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
+              <span>Upload Resume</span>
+            </FileUploadButton>
+            {editing && (
+              <button
+                type="button"
+                onClick={onSaveProfile}
+                disabled={savingProfile}
+                aria-busy={savingProfile}
+                className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+              >
+                Save Changes
+              </button>
+            )}
+          </div>
+          {profile.location && (
+            <div className="inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted">
+              <MapPin className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+              <span>{profile.location}</span>
+            </div>
           )}
         </div>
 
-        {/* Result of the header upload. The hook owns the message; this is the
-            only surface rendering it for an attempt started here. */}
-        {statusMessage && (
+        {/* Result of the header upload or active server parse state. */}
+        {headerBanner && (
           <p
-            role={statusType === 'error' ? 'alert' : 'status'}
+            role={headerBanner.tone === 'error' ? 'alert' : 'status'}
             className={`mt-4 flex items-start gap-2 rounded-card border px-3 py-2 text-caption ${
-              statusType === 'error'
+              headerBanner.tone === 'error'
                 ? 'border-error/25 bg-error/10 text-error-ink'
-                : 'border-hairline bg-surface-sunken text-ink-muted'
+                : headerBanner.tone === 'success'
+                  ? 'border-success/25 bg-success/10 text-success-ink'
+                  : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
             }`}
           >
-            {statusType === 'error' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <span>{statusMessage}</span>
+            {headerBanner.tone === 'error' ? (
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : headerBanner.spinning ? (
+              <Spinner className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : null}
+            <span>{headerBanner.message}</span>
           </p>
         )}
 

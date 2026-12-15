@@ -127,6 +127,7 @@ def _build_student_profile_response(
             "resume_filename": resume_filename,
             "llm_provenance": None,
             "parse_status": None,
+            "parse_updated_at": None,
             "needs_review": False,
         }
 
@@ -200,6 +201,7 @@ def _build_student_profile_response(
         if isinstance(parsed.llm_provenance, dict)
         else None,
         "parse_status": parsed.parse_status,
+        "parse_updated_at": parsed.updated_at.isoformat() if parsed.updated_at else None,
         "needs_review": bool(parsed.needs_review),
     }
 
@@ -230,6 +232,7 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
             "jee_rank": None,
             "llm_provenance": None,
             "parse_status": None,
+            "parse_updated_at": None,
             "needs_review": False,
         }
 

@@ -331,6 +331,7 @@ class StudentProfileResponse(BaseModel):
     profile_picture_url: str | None = None
     llm_provenance: dict[str, Any] | None = None
     parse_status: str | None = None
+    parse_updated_at: str | None = None
     needs_review: bool = False
 
 

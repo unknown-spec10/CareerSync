@@ -138,8 +138,11 @@ export default function StudentProfile() {
   const resumeUpload = useResumeUpload({
     refreshResume: refreshResumeAfterUpload,
     refreshRecommendations,
+    currentParseUpdatedAt: resumeData?.parse_updated_at ?? null,
   })
   const { clearStatus } = resumeUpload
+  const parseStatus = resumeData?.parse_status ?? null
+  const hasActiveUploadStatus = Boolean(resumeUpload.data.statusMessage)
 
   const hasManualEdits = Boolean(
     resumeData?.llm_provenance?.manual_edit ||
@@ -447,9 +450,11 @@ export default function StudentProfile() {
           onSaveProfile={handleUpdateProfile}
           uploadingResume={resumeUpload.uploading}
           parsingResume={resumeUpload.parsing}
+          parseStatus={parseStatus}
           onResumeUpload={uploadFromHeader}
           statusMessage={uploadSurface === 'header' ? resumeUpload.data.statusMessage : ''}
           statusType={resumeUpload.data.statusType}
+          hasActiveUploadStatus={hasActiveUploadStatus}
           completion={profileCompletion}
           missingItems={missingItems}
           onJumpToSection={handleJumpToSection}
@@ -511,8 +516,10 @@ export default function StudentProfile() {
               loadingResumeData={loadingResumeData}
               uploading={resumeUpload.uploading}
               parsing={resumeUpload.parsing}
+              parseStatus={parseStatus}
               statusMessage={uploadSurface === 'resume' ? resumeUpload.data.statusMessage : ''}
               statusType={resumeUpload.data.statusType}
+              hasActiveUploadStatus={hasActiveUploadStatus}
               onUpload={uploadFromResume}
               scorecard={scorecard}
               selectedJobId={selectedJobId}

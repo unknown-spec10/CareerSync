@@ -48,11 +48,13 @@ from sqlalchemy.orm import Session
 from ..config import (
     PARSE_STATUS_ACCEPTED,
     PARSE_STATUS_PENDING_REVIEW,
+    PARSE_STATUS_PROCESSING,
     settings,
 )
 from ..core import storage
 from ..core.credit_service import CreditService
 from ..core.interfaces import FileStorage
+from ..core.time import utcnow
 from ..db import Applicant, HumanReview, LLMParsedRecord, Upload
 from ..db.helpers import latest_applicant_for_user
 from ..utils import sanitize_filename
@@ -487,10 +489,11 @@ def _location_fields(location: Any) -> tuple[str | None, str | None]:
 
     Only the first two comma-separated parts are kept — the upload form asks for a
     city and a state, and a third part was always ignored. An omitted or empty
-    location has always been stored as ``("", None)``; that is preserved here so this
-    stays a pure refactor. A non-string (unreachable from the route, which types the
-    field as ``Optional[str]``) is logged and treated as not supplied rather than
-    raising halfway through a write.
+    location has always been stored as ``("", None)``; that is preserved here so
+    new applicants keep their historical defaults, while :func:`_apply_contact_fields`
+    skips blank values on re-upload. A non-string (unreachable from the route, which
+    types the field as ``Optional[str]``) is logged and treated as not supplied rather
+    than raising halfway through a write.
     """
     if location is None:
         return "", None
@@ -507,17 +510,22 @@ def _preferred_locations(preferences: Any) -> Any:
     """Parse ``preferences``: a JSON value first, else a comma-separated string.
 
     The form accepts both shapes (the frontend has sent each), so ``'["Pune"]'``
-    and ``"Pune, Mumbai"`` must both work. Falsy input means "not supplied".
+    and ``"Pune, Mumbai"`` must both work. Falsy or blank input means "not supplied".
     """
     if not preferences:
         return None
     if not isinstance(preferences, str):
         logger.warning("Ignoring non-string upload preferences %r", preferences)
         return None
+    stripped = preferences.strip()
+    if not stripped:
+        return None
     try:
-        return json.loads(preferences)
+        parsed = json.loads(stripped)
+        return parsed if parsed else None
     except (json.JSONDecodeError, TypeError):
-        return [loc.strip() for loc in preferences.split(",") if loc.strip()]
+        values = [loc.strip() for loc in stripped.split(",") if loc.strip()]
+        return values or None
 
 
 def _contact_fields(location: str | None = None, preferences: str | None = None) -> dict[str, Any]:
@@ -528,6 +536,17 @@ def _contact_fields(location: str | None = None, preferences: str | None = None)
         "location_state": state,
         "preferred_locations": _preferred_locations(preferences),
     }
+
+
+def _apply_contact_fields(applicant: Applicant, contact: dict[str, Any]) -> None:
+    """Update only non-empty contact fields so omitted upload inputs never clear saved values."""
+    city = (contact["location_city"] or "").strip()
+    state = (contact["location_state"] or "").strip()
+    if city or state:
+        applicant.location_city = city
+        applicant.location_state = state or None
+    if contact["preferred_locations"]:
+        applicant.preferred_locations = contact["preferred_locations"]
 
 
 def _write_applicant(
@@ -541,9 +560,7 @@ def _write_applicant(
     """Apply the contact columns to the applicant row (creating it) and flush for its id."""
     if existing_applicant is not None:
         applicant = existing_applicant
-        applicant.location_city = contact["location_city"]
-        applicant.location_state = contact["location_state"]
-        applicant.preferred_locations = contact["preferred_locations"]
+        _apply_contact_fields(applicant, contact)
     else:
         applicant = Applicant(
             user_id=user_id,
@@ -556,6 +573,34 @@ def _write_applicant(
     db.add(applicant)
     db.flush()  # Get the ID
     return applicant
+
+
+def _mark_parse_processing(db: Session, applicant: Applicant) -> None:
+    """Mark the applicant's parse record as ``processing`` before the upload response returns.
+
+    Existing normalized resume sections remain intact so the UI can keep displaying
+    prior profile data while the new parse runs. For brand-new uploads without a
+    record, a placeholder row is created when async parsing is enabled so immediate
+    polls observe ``processing`` rather than ``None``.
+    """
+    now = utcnow()
+    record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    if record is not None:
+        record.parse_status = PARSE_STATUS_PROCESSING
+        record.updated_at = now
+        return
+
+    if settings.ASYNC_PARSE_ENABLED:
+        db.add(
+            LLMParsedRecord(
+                applicant_id=applicant.id,
+                raw_llm_output={},
+                normalized={},
+                parse_status=PARSE_STATUS_PROCESSING,
+                needs_review=False,
+                updated_at=now,
+            )
+        )
 
 
 def _upsert_upload_row(
@@ -637,6 +682,7 @@ def _upsert_applicant(
         # The service uses the configured weekly allowance and refill window, and
         # creates the CreditUsageStats row an inline version omitted.
         CreditService(db).get_or_create_account(applicant.id)
+        _mark_parse_processing(db, applicant)
         db.commit()
         return applicant, upload, superseded
     except IntegrityError as exc:
@@ -655,6 +701,7 @@ def _upsert_applicant(
             winner.applicant_id,
         )
         try:
+            _apply_contact_fields(winner, contact)
             upload, superseded = _upsert_upload_row(
                 db=db,
                 applicant=winner,
@@ -662,6 +709,7 @@ def _upsert_applicant(
                 replace_existing=True,
             )
             CreditService(db).get_or_create_account(winner.id)
+            _mark_parse_processing(db, winner)
             db.commit()
             return winner, upload, superseded
         except Exception as recovery_exc:
@@ -837,11 +885,14 @@ def persist_parse_result(
     personal = profile_view.personal(normalized)
     if personal.get("name"):
         applicant.display_name = personal["name"]
-    if personal.get("location"):
-        location_parts = str(personal["location"]).split(",")
-        applicant.location_city = location_parts[0].strip() if location_parts else None
-        applicant.location_state = location_parts[1].strip() if len(location_parts) > 1 else None
+    parsed_city, parsed_state = _location_fields(personal.get("location"))
+    cleaned_city = (parsed_city or "").strip()
+    cleaned_state = (parsed_state or "").strip()
+    if cleaned_city or cleaned_state:
+        applicant.location_city = cleaned_city
+        applicant.location_state = cleaned_state or None
 
+    now = utcnow()
     record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
     if record is not None:
         record.raw_llm_output = parsed_result
@@ -851,6 +902,7 @@ def persist_parse_result(
         record.parse_status = parse_status
         record.unrecognized_skills = parsed_result.get("unrecognized_skills", [])
         record.per_section_confidence = per_section_confidence
+        record.updated_at = now
     else:
         db.add(
             LLMParsedRecord(
@@ -862,6 +914,7 @@ def persist_parse_result(
                 parse_status=parse_status,
                 unrecognized_skills=parsed_result.get("unrecognized_skills", []),
                 per_section_confidence=per_section_confidence,
+                updated_at=now,
             )
         )
 

@@ -169,6 +169,7 @@ export default function StudentDashboard() {
   const resumeUpload = useResumeUpload({
     refreshResume: async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
     refreshRecommendations: () => fetchAll({ showLoader: false }),
+    currentParseUpdatedAt: studentProfile?.parse_updated_at ?? null,
   })
   const { statusMessage, statusType } = resumeUpload.data
   const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
