@@ -38,14 +38,20 @@ export const getAdminJobs = async ({ status = 'pending', skip = 0, limit = 20 } 
   return response.data
 }
 
+export const getAdminJobDetail = async (jobId) => {
+  const response = await api.get(`/api/admin/jobs/${jobId}`)
+  return response.data
+}
+
 export const approveAdminJob = async (jobId) => {
   const response = await api.post(`/api/admin/jobs/${jobId}/approve`)
   return response.data
 }
 
 export const rejectAdminJob = async (jobId, reason) => {
-  const response = reason
-    ? await api.post(`/api/admin/jobs/${jobId}/reject`, { reason })
+  const trimmed = typeof reason === 'string' ? reason.trim() : ''
+  const response = trimmed
+    ? await api.post(`/api/admin/jobs/${jobId}/reject`, { reason: trimmed })
     : await api.post(`/api/admin/jobs/${jobId}/reject`)
   return response.data
 }

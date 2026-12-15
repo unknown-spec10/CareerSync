@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDown, Gift, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
+import ErrorNotice from './ErrorNotice'
 import Modal from './Modal'
 import api from '../api/api'
 import { getApiError } from '../utils/apiError'
@@ -68,6 +69,16 @@ export default function CreditsDrawer({
   const carriesOver = weeklyLimit > 0 && balance > weeklyLimit
   const fillPercent = weeklyLimit > 0 ? Math.min(100, Math.max(0, (balance / weeklyLimit) * 100)) : 0
   const barTone = fillPercent >= 50 ? 'bg-success' : fillPercent >= 25 ? 'bg-warning' : 'bg-error'
+
+  const dailyUsed = credits?.usage_today?.credits
+  const dailyLimit = credits?.limits?.max_daily_credits
+  const hasDailyLimit = typeof dailyLimit === 'number' && dailyLimit > 0
+  const dailyUsedSafe = typeof dailyUsed === 'number' ? dailyUsed : 0
+  const dailyPercent = hasDailyLimit
+    ? Math.min(100, Math.max(0, (dailyUsedSafe / dailyLimit) * 100))
+    : 0
+  const dailyBarTone =
+    dailyPercent >= 100 ? 'bg-error' : dailyPercent >= 75 ? 'bg-warning' : 'bg-primary'
 
   // Only quote prices the backend actually returns; never invent a cost.
   const costs = [
@@ -147,6 +158,22 @@ export default function CreditsDrawer({
               Above the weekly allowance — this includes credits carried over from earlier weeks.
             </p>
           )}
+          {hasDailyLimit && (
+            <div className="mt-4 rounded-card border border-hairline bg-surface-sunken px-3.5 py-3">
+              <div className="flex items-center justify-between gap-2 text-caption">
+                <span className="font-semibold text-ink">Daily usage</span>
+                <span className="tabular-nums text-ink-muted">
+                  {dailyUsedSafe} / {dailyLimit} credits today
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-surface-raised">
+                <div
+                  className={`h-full rounded-pill ${dailyBarTone}`}
+                  style={{ width: `${dailyPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-3 rounded-card border border-hairline px-4 py-3">
@@ -174,17 +201,16 @@ export default function CreditsDrawer({
           </div>
 
           {historyError ? (
-            <div className="flex items-start gap-2 rounded-card border border-error/25 bg-error/10 p-3 text-caption text-error-ink">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1">{historyError}</span>
-              <button type="button" onClick={retryHistory} className="shrink-0 font-semibold underline">
-                Retry
-              </button>
-            </div>
+            <ErrorNotice
+              message={historyError}
+              onRetry={retryHistory}
+              className="p-3"
+            />
           ) : transactions === null ? (
-            <div className="flex flex-col gap-3" aria-hidden="true">
+            <div role="status" className="flex flex-col gap-3">
+              <span className="sr-only">Loading recent credit activity...</span>
               {[0, 1, 2].map((row) => (
-                <div key={row} className="h-9 animate-pulse rounded-card bg-surface-sunken" />
+                <div key={row} aria-hidden="true" className="h-9 animate-pulse rounded-card bg-surface-sunken" />
               ))}
             </div>
           ) : transactions.length === 0 ? (
@@ -194,7 +220,14 @@ export default function CreditsDrawer({
               {transactions.slice(0, PREVIEW_ROWS).map((tx, index) => {
                 const debit = isCreditDebit(tx)
                 const amount = Math.abs(creditAmount(tx))
-                const Icon = tx.transaction_type === 'refill' ? RefreshCw : tx.transaction_type === 'bonus' ? Gift : ArrowDown
+                const Icon =
+                  tx.transaction_type === 'refill'
+                    ? RefreshCw
+                    : tx.transaction_type === 'bonus'
+                      ? Gift
+                      : tx.transaction_type === 'refund'
+                        ? RotateCcw
+                        : ArrowDown
                 const createdAt = tx.created_at ? new Date(tx.created_at) : null
                 return (
                   <li

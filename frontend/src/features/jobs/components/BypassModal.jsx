@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
   Zap,
@@ -6,6 +7,7 @@ import {
   Loader2
 } from 'lucide-react'
 import Modal from '../../../shared/components/Modal'
+import StatusBanner from '../../../shared/components/StatusBanner'
 
 // Cooldown countdown shared by the header refresh button and the bypass modal.
 export const CooldownTimer = React.memo(({ expiresAt, onCooldownEnd, className }) => {
@@ -63,14 +65,15 @@ export default function BypassModal({
   bypassCost,
   recalcLoading,
   onConfirmBypass,
-  error = ''
+  error = '',
+  isCreditError = false
 }) {
   return (
     <Modal
       isOpen={open}
       onClose={onClose}
       size="md"
-      title="Instant AI Refresh"
+      title="Refresh Job Matches"
       footer={(
         <div className="flex flex-col gap-2 sm:flex-row">
           <button
@@ -78,7 +81,7 @@ export default function BypassModal({
             onClick={onClose}
             className="app-btn-secondary flex-1"
           >
-            Wait for Cooldown
+            Wait for Free Refresh
           </button>
           <button
             type="button"
@@ -101,23 +104,23 @@ export default function BypassModal({
         <div className="rounded-card border border-warning/25 bg-warning/10 p-2.5 text-warning-ink shadow-soft-xs">
           <Zap className="w-6 h-6 animate-pulse" aria-hidden="true" />
         </div>
-        <p className="text-caption text-ink-muted">Bypass active recommendation cooldown</p>
+        <p className="text-caption text-ink-muted">Refresh your matches before the 24-hour wait ends</p>
       </div>
 
       <div className="space-y-4">
         <div className="p-4 bg-surface-sunken border border-hairline rounded-card">
           <p className="text-caption text-ink-muted leading-relaxed">
-            AI recommendations utilize complex multi-tiered matching pipelines. Refreshes are <strong className="text-ink font-bold">free once every 24 hours</strong>.
+            You can refresh your job matches for <strong className="text-ink font-bold">free once every 24 hours</strong>. Wait for the timer to finish, or spend credits to update them now.
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-surface-sunken border border-hairline rounded-card p-3 flex flex-col justify-between">
-            <span className="text-overline uppercase text-ink-subtle">Cooldown Left</span>
+            <span className="text-overline uppercase text-ink-subtle">Free Refresh In</span>
             <CooldownTimer
               expiresAt={cooldownExpiresAt}
               onCooldownEnd={onCooldownEnd}
-              className="text-base font-extrabold text-warning mt-1 font-mono"
+              className="text-base font-extrabold text-warning-ink mt-1 font-mono"
             />
           </div>
           <div className="bg-surface-sunken border border-hairline rounded-card p-3 flex flex-col justify-between">
@@ -130,13 +133,13 @@ export default function BypassModal({
 
         <div className="p-4 bg-warning/10 border border-warning/20 rounded-card flex items-center justify-between shadow-soft-xs">
           <div className="flex items-center gap-2">
-            <Coins className="w-5 h-5 shrink-0 text-warning" aria-hidden="true" />
+            <Coins className="w-5 h-5 shrink-0 text-warning-ink" aria-hidden="true" />
             <div>
-              <div className="text-caption font-bold text-ink">Bypass Refresh Cost</div>
-              <div className="text-[10px] text-ink-subtle font-semibold">Instant recomputation</div>
+              <div className="text-caption font-bold text-ink">Early Refresh Cost</div>
+              <div className="text-[10px] text-ink-subtle font-semibold">Updates your job matches right away</div>
             </div>
           </div>
-          <div className="text-title font-bold text-warning">
+          <div className="text-title font-bold text-warning-ink">
             -{bypassCost} Credits
           </div>
         </div>
@@ -146,21 +149,43 @@ export default function BypassModal({
             before the user dismisses it. */}
         {error && (
           <div role="alert" className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-error mt-0.5 shrink-0" aria-hidden="true" />
-            <p className="text-caption font-semibold text-error">{error}</p>
+            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-caption font-semibold text-error-ink">{error}</p>
+              {isCreditError && (
+                <Link
+                  to="/dashboard/upgrade"
+                  onClick={onClose}
+                  className="app-btn-secondary app-btn-sm mt-2 inline-flex"
+                >
+                  See plans
+                </Link>
+              )}
+            </div>
           </div>
         )}
 
         {creditsBalance !== null && creditsBalance < bypassCost && (
-          <div className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-error mt-0.5 shrink-0" aria-hidden="true" />
-            <div>
-              <h4 className="text-caption font-bold text-error">Insufficient Credits</h4>
+          <StatusBanner
+            tone="error"
+            unstyled
+            className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <h4 className="text-caption font-bold text-error-ink">Insufficient Credits</h4>
               <p className="text-[11px] text-ink-muted mt-0.5 leading-normal">
-                You need at least {bypassCost} credits to bypass this cooldown. Please wait for the cooldown or weekly refill to refresh.
+                You need at least {bypassCost} credits to refresh early. Wait for your free refresh or weekly credit refill.
               </p>
+              <Link
+                to="/dashboard/upgrade"
+                onClick={onClose}
+                className="app-btn-secondary app-btn-sm mt-2 inline-flex"
+              >
+                See plans
+              </Link>
             </div>
-          </div>
+          </StatusBanner>
         )}
       </div>
     </Modal>

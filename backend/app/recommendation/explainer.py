@@ -10,10 +10,10 @@ MODEL_EXPLAIN_PRIMARY_PROVIDER / MODEL_EXPLAIN_PRIMARY_NAME.
 The offline path fires IMMEDIATELY after the single LLM failure.
 The provider is attempted at most once.
 """
-import json
-import logging
-from typing import Optional, Tuple
 
+import logging
+
+from ..core import llm_json
 from ..core.llm_router import AdapterClientError, llm_router
 from ..resume import profile_view
 
@@ -31,6 +31,7 @@ _PARTIAL_MATCH_THRESHOLD = 0.50
 # Prompt builder (shared by both LLM paths)
 # ---------------------------------------------------------------------------
 
+
 def build_explanation_prompt(applicant, job, breakdown) -> str:
     """Build the prompt for explanation generation."""
     candidate_skills = profile_view.skill_names(profile_view.skill_entries(applicant))
@@ -46,17 +47,17 @@ def build_explanation_prompt(applicant, job, breakdown) -> str:
 Be specific about strengths and one gap if any. Do not mention specific scores, weights, or percentages.
 
 Candidate profile:
-- Skills: {candidate_skills_str or 'None listed'}
+- Skills: {candidate_skills_str or "None listed"}
 
 Job posting:
 - Title: {job.title}
-- Required Skills: {job_skills_str or 'None listed'}
+- Required Skills: {job_skills_str or "None listed"}
 - Min Experience Required: {exp_years} years
 
 Score breakdown:
-- Technical Skills Fit: {breakdown.get('combined_skill_score', breakdown.get('skills_score', 0.0))}
-- Experience Fit: {breakdown.get('experience_fit', breakdown.get('experience_score', 0.0))}
-- Location Fit: {breakdown.get('location_score', 0.0)}
+- Technical Skills Fit: {breakdown.get("combined_skill_score", breakdown.get("skills_score", 0.0))}
+- Experience Fit: {breakdown.get("experience_fit", breakdown.get("experience_score", 0.0))}
+- Location Fit: {breakdown.get("location_score", 0.0)}
 
 Speak directly to the candidate using "your" and "you". Write exactly 1 or 2 concise, encouraging sentences.
 """
@@ -66,7 +67,8 @@ Speak directly to the candidate using "your" and "you". Write exactly 1 or 2 con
 # Direct LLM callers (single-shot adapter calls to guarantee exactly-once semantics)
 # ---------------------------------------------------------------------------
 
-def _try_opencode_once(prompt: str) -> Optional[str]:
+
+def _try_opencode_once(prompt: str) -> str | None:
     """One explanation attempt through the router's shared adapter-call seam.
 
     Going through the router (rather than calling ``adapter.chat`` directly) is
@@ -102,6 +104,7 @@ def _try_opencode_once(prompt: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # Offline fallback
 # ---------------------------------------------------------------------------
+
 
 def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
     """Build an offline explanation from the skill overlap.
@@ -144,7 +147,8 @@ def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
 # Public API
 # ---------------------------------------------------------------------------
 
-def generate_explanation(applicant, job, breakdown, db=None) -> Tuple[Optional[str], Optional[str]]:
+
+def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None, str | None]:
     """Generate a recommendation explanation. The LLM is tried EXACTLY ONCE.
 
     Execution order (fail-fast, no retries) follows the MODEL_EXPLAIN_*
@@ -182,7 +186,10 @@ def generate_explanation(applicant, job, breakdown, db=None) -> Tuple[Optional[s
         return explanation, "offline_fallback"
     except Exception as e:
         logger.error(f"Offline fallback explainer crashed: {e}")
-        return "Your profile matches the required skills and experience for this role.", "offline_fallback"
+        return (
+            "Your profile matches the required skills and experience for this role.",
+            "offline_fallback",
+        )
 
 
 def generate_employer_match_analysis(applicant, job, breakdown, db=None) -> dict:
@@ -201,16 +208,16 @@ Analyze the candidate's profile against the job posting and provide a structured
 
 Candidate profile:
 - Display Name: {applicant.display_name}
-- Skills: {candidate_skills_str or 'None listed'}
+- Skills: {candidate_skills_str or "None listed"}
 
 Job posting:
 - Title: {job.title}
-- Required Skills: {job_skills_str or 'None listed'}
+- Required Skills: {job_skills_str or "None listed"}
 - Min Experience: {job.min_experience_years if job.min_experience_years is not None else 0} years
 
 Score breakdown:
-- Skills Score: {breakdown.get('combined_skill_score', breakdown.get('skills_score', 0.0))}
-- Experience Fit: {breakdown.get('experience_fit', breakdown.get('experience_score', 0.0))}
+- Skills Score: {breakdown.get("combined_skill_score", breakdown.get("skills_score", 0.0))}
+- Experience Fit: {breakdown.get("experience_fit", breakdown.get("experience_score", 0.0))}
 
 Based on this, generate a JSON object with exactly two fields:
 1. "reasons": A 2-sentence AI-generated summary of why this candidate matches the job. Use "The candidate has..." perspective. 40-50 words.
@@ -223,18 +230,6 @@ Respond ONLY with a valid JSON object:
 }}
 """
 
-    def _parse_employer_json(text: str) -> Optional[dict]:
-        try:
-            import re
-            # Strip markdown fences
-            clean = re.sub(r"```(?:json)?\s*|\s*```", "", text).strip()
-            parsed = json.loads(clean)
-            if "reasons" in parsed and "gaps" in parsed:
-                return parsed
-        except Exception:
-            pass
-        return None
-
     # Explanation provider (single configured primary) — tried exactly once.
     for adapter, _model in llm_router.ordered_adapters("explanation"):
         if adapter.name == "opencode":
@@ -242,8 +237,11 @@ Respond ONLY with a valid JSON object:
         else:
             continue
         if llm_result:
-            parsed = _parse_employer_json(llm_result)
-            if parsed:
+            try:
+                parsed = llm_json.parse_json_object(llm_result)
+            except ValueError:
+                parsed = None
+            if parsed and "reasons" in parsed and "gaps" in parsed:
                 parsed["source"] = "opencode"
                 logger.info(f"Employer analysis generated via {adapter.name} (direct, 1 attempt)")
                 return parsed

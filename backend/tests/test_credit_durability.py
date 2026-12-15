@@ -8,10 +8,12 @@ Covers:
 - refund_credits restores the balance
 - recommendation-bypass refund on generation failure (API level)
 """
+
 import sys
 import threading
-import pytest
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -19,15 +21,20 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_db
 from app.auth import get_current_user
-from app.db import (
-    Base, User, Applicant, CreditAccount, CreditTransaction, CreditUsageStats,
-)
 from app.core.credit_service import (
-    CreditService, InsufficientCreditsError,
+    CreditService,
+    InsufficientCreditsError,
 )
 from app.core.time import utcnow
+from app.db import (
+    Applicant,
+    Base,
+    CreditAccount,
+    CreditUsageStats,
+    User,
+)
+from app.main import app, get_db
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -45,8 +52,13 @@ def fixture_env():
     db = TestingSessionLocal()
     try:
         user = User(
-            id=STUDENT_ID, email="credits@example.com", password_hash="x",
-            role="student", name="Credit Test", is_active=True, is_verified=True,
+            id=STUDENT_ID,
+            email="credits@example.com",
+            password_hash="x",
+            role="student",
+            name="Credit Test",
+            is_active=True,
+            is_verified=True,
         )
         applicant = Applicant(
             user_id=STUDENT_ID, applicant_id="app_credittest", display_name="Credit Test"
@@ -55,11 +67,13 @@ def fixture_env():
         db.flush()
         # Parsed record required by several credit-gated endpoints.
         from app.db import LLMParsedRecord
+
         db.add(LLMParsedRecord(applicant_id=applicant.id, raw_llm_output={}, normalized={}))
         account = CreditAccount(
-            applicant_id=applicant.id, current_credits=10, total_earned=10,
-            next_refill_at=utcnow()
-            + __import__("datetime").timedelta(days=7),
+            applicant_id=applicant.id,
+            current_credits=10,
+            total_earned=10,
+            next_refill_at=utcnow() + __import__("datetime").timedelta(days=7),
         )
         db.add(account)
         db.commit()
@@ -95,6 +109,7 @@ def test_concurrent_double_spend_is_prevented():
     """
     import tempfile
     import uuid as _uuid
+
     from app.db import Base as _Base
 
     tmp = Path(tempfile.gettempdir()) / f"cg_credits_{_uuid.uuid4().hex}.db"
@@ -105,17 +120,27 @@ def test_concurrent_double_spend_is_prevented():
     try:
         setup_db = FileSession()
         user = User(
-            id=31, email="race@example.com", password_hash="x",
-            role="student", name="Race", is_active=True, is_verified=True,
+            id=31,
+            email="race@example.com",
+            password_hash="x",
+            role="student",
+            name="Race",
+            is_active=True,
+            is_verified=True,
         )
         applicant = Applicant(user_id=31, applicant_id="app_race", display_name="Race")
         setup_db.add_all([user, applicant])
         setup_db.flush()
         import datetime as _dt
-        setup_db.add(CreditAccount(
-            applicant_id=applicant.id, current_credits=10, total_earned=10,
-            next_refill_at=utcnow() + _dt.timedelta(days=7),
-        ))
+
+        setup_db.add(
+            CreditAccount(
+                applicant_id=applicant.id,
+                current_credits=10,
+                total_earned=10,
+                next_refill_at=utcnow() + _dt.timedelta(days=7),
+            )
+        )
         setup_db.commit()
         applicant_id = applicant.id
         setup_db.close()
@@ -154,6 +179,7 @@ def test_concurrent_double_spend_is_prevented():
     finally:
         file_engine.dispose()
         import gc
+
         gc.collect()
         for _ in range(3):
             try:
@@ -161,6 +187,7 @@ def test_concurrent_double_spend_is_prevented():
                 break
             except PermissionError:
                 import time
+
                 time.sleep(0.2)
 
 
@@ -284,6 +311,7 @@ def test_a_refunded_recommendation_leaves_the_interview_counter_alone(env):
 # API-level: bypass cooldown refunds on failure
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(name="authed_client")
 def fixture_authed_client(env):
     def override_get_db():
@@ -304,17 +332,23 @@ def fixture_authed_client(env):
 def test_bypass_cooldown_refunds_on_generation_failure(authed_client, env, monkeypatch):
 
     # Put the applicant into cooldown so the bypass path activates.
-    from app.db import JobRecommendation, Employer, Job
+    from app.db import Employer, Job, JobRecommendation
+
     employer = Employer(company_name="Refund Co")
     env["db"].add(employer)
     env["db"].flush()
     job = Job(employer_id=employer.id, title="Dev", status="approved")
     env["db"].add(job)
     env["db"].flush()
-    env["db"].add(JobRecommendation(
-        applicant_id=env["applicant"].id, job_id=job.id, score=0.5,
-        computed_at=utcnow(), status="recommended",
-    ))
+    env["db"].add(
+        JobRecommendation(
+            applicant_id=env["applicant"].id,
+            job_id=job.id,
+            score=0.5,
+            computed_at=utcnow(),
+            status="recommended",
+        )
+    )
     env["db"].commit()
 
     class FakeService:
@@ -325,6 +359,7 @@ def test_bypass_cooldown_refunds_on_generation_failure(authed_client, env, monke
             raise RuntimeError("LLM provider down")
 
     import app.recommendation.service as rec_service_module
+
     monkeypatch.setattr(rec_service_module, "RecommendationService", FakeService)
 
     resp = authed_client.post(

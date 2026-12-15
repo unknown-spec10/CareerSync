@@ -4,6 +4,7 @@
 pipeline succeeds. The route must never pre-delete: a provider/service failure
 would then answer 500 with an empty list that a credit refund cannot restore.
 """
+
 import asyncio
 import datetime
 import sys
@@ -55,11 +56,18 @@ def db():
 
 def _seed_two_rows(db):
     user = User(
-        id=1, email="owner@example.com", password_hash="x", role="student",
-        name="Owner", is_active=True, is_verified=True,
+        id=1,
+        email="owner@example.com",
+        password_hash="x",
+        role="student",
+        name="Owner",
+        is_active=True,
+        is_verified=True,
     )
     applicant = Applicant(
-        user_id=1, applicant_id="app_failedgen", display_name="Owner",
+        user_id=1,
+        applicant_id="app_failedgen",
+        display_name="Owner",
     )
     db.add_all([user, applicant])
     db.flush()
@@ -69,7 +77,9 @@ def _seed_two_rows(db):
     db.flush()
     jobs = [
         Job(
-            employer_id=employer.id, title=f"Role {i}", status="approved",
+            employer_id=employer.id,
+            title=f"Role {i}",
+            status="approved",
             expires_at=utcnow() + datetime.timedelta(days=30),
         )
         for i in range(2)
@@ -77,13 +87,17 @@ def _seed_two_rows(db):
     db.add_all(jobs)
     db.flush()
     for job, score in zip(jobs, (88.0, 66.0)):
-        db.add(JobRecommendation(
-            applicant_id=applicant.id, job_id=job.id, score=score,
-            # Older than the refresh cooldown: no charge/bypass is needed for
-            # this test, so the failing generation is the only thing exercised.
-            computed_at=utcnow() - datetime.timedelta(days=2),
-            engine_version="v2",
-        ))
+        db.add(
+            JobRecommendation(
+                applicant_id=applicant.id,
+                job_id=job.id,
+                score=score,
+                # Older than the refresh cooldown: no charge/bypass is needed for
+                # this test, so the failing generation is the only thing exercised.
+                computed_at=utcnow() - datetime.timedelta(days=2),
+                engine_version="v2",
+            )
+        )
     db.commit()
     db.refresh(applicant)
     rows = (
@@ -106,14 +120,14 @@ def test_failed_generation_answers_500_and_keeps_the_existing_rows(db, monkeypat
         def get_recommendations(self, applicant_id):
             raise RuntimeError("generation exploded")
 
-    monkeypatch.setattr(
-        recommendation_service_module, "RecommendationService", FailingService
-    )
+    monkeypatch.setattr(recommendation_service_module, "RecommendationService", FailingService)
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(reco_router.generate_recommendations_for_applicant(
-            applicant.id, False, db=db, current_user=user
-        ))
+        asyncio.run(
+            reco_router.generate_recommendations_for_applicant(
+                applicant.id, False, db=db, current_user=user
+            )
+        )
 
     assert exc.value.status_code == 500
     assert exc.value.detail == "Failed to generate recommendations"

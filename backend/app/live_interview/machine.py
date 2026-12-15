@@ -40,7 +40,10 @@ def current_phase(elapsed_sec: int, duration_sec: int, notepad: Notepad) -> Phas
     """Clock-driven phase, never going backwards; accelerated by early-exit
     turn counts, and by the low-time warning."""
     phase = max((phase_for(elapsed_sec, duration_sec), notepad.phase), key=PHASE_ORDER.index)
-    if duration_sec - elapsed_sec <= LOW_TIME_FRACTION * duration_sec and phase is not Phase.WRAP_UP:
+    if (
+        duration_sec - elapsed_sec <= LOW_TIME_FRACTION * duration_sec
+        and phase is not Phase.WRAP_UP
+    ):
         phase = Phase.WRAP_UP
     if phase == notepad.phase and notepad.turns_in_phase >= MIN_TURNS.get(phase, float("inf")):
         phase = PHASE_ORDER[PHASE_ORDER.index(phase) + 1]

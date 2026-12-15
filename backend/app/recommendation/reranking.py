@@ -12,16 +12,17 @@ Only the ``jobs`` purpose is persisted (``service.get_recommendations`` enforces
 it): digest/skill_gaps are served in memory and must not rewrite the applicant's
 job rows or reset the refresh cooldown.
 """
-import logging
-from typing import Dict, List, Optional, Tuple
 
+import logging
+
+from sqlalchemy import null, or_
 from sqlalchemy.orm import Session
 
-from ..db import Applicant, Job, JobRecommendation
+from ..core.time import utcnow
+from ..db import Applicant, Job, JobRecommendation, active_job_criteria
 from ..resume import profile_view
 from .explainer import generate_explanation
 from .scoring import display_score
-from ..core.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ PURPOSE_WEIGHTS = {
 }
 
 
-def missing_skills_for(applicant: Applicant, job: Job) -> List[str]:
+def missing_skills_for(applicant: Applicant, job: Job) -> list[str]:
     """Job-required skills absent from the applicant profile (case-insensitive)."""
     have = {name.lower() for name in profile_view.skills(applicant)}
     return [s for s in profile_view.skill_names(job.required_skills) if s.lower() not in have]
@@ -57,7 +58,7 @@ def gap_signal(
     applicant: Applicant,
     job: Job,
     breakdown: dict,
-    missing_skills: Optional[List[str]] = None,
+    missing_skills: list[str] | None = None,
 ) -> float:
     """Missing-skill emphasis signal in 0.0 - 1.0.
 
@@ -77,13 +78,13 @@ def gap_signal(
 
 
 def apply_diversity_cap(
-    ranked: List[Tuple[Job, dict, float]],
+    ranked: list[tuple[Job, dict, float]],
     max_per_employer: int = DIVERSITY_MAX_PER_EMPLOYER,
-) -> List[Tuple[Job, dict, float]]:
+) -> list[tuple[Job, dict, float]]:
     """Cap jobs from a single employer, preserving ranking order otherwise."""
-    counts: Dict = {}
-    kept: List[Tuple[Job, dict, float]] = []
-    deferred: List[Tuple[Job, dict, float]] = []
+    counts: dict = {}
+    kept: list[tuple[Job, dict, float]] = []
+    deferred: list[tuple[Job, dict, float]] = []
     for item in ranked:
         employer_id = getattr(item[0], "employer_id", None)
         used = counts.get(employer_id, 0)
@@ -98,11 +99,11 @@ def apply_diversity_cap(
 
 def rerank_scored(
     applicant: Applicant,
-    scored: List[Tuple[Job, dict, float]],
+    scored: list[tuple[Job, dict, float]],
     db: Session,
     purpose: str = "jobs",
-    interview_score: Optional[float] = None,
-) -> List[Dict]:
+    interview_score: float | None = None,
+) -> list[dict]:
     """Apply business rules to ranked pairs. Returns presentation-ready dicts.
 
     Each dict carries job, breakdown, score (0-100 rerank score), base_score,
@@ -114,7 +115,7 @@ def rerank_scored(
         raise ValueError(f"Unknown recommendation purpose: {purpose!r}")
     weights = PURPOSE_WEIGHTS[purpose]
 
-    reranked: List[Dict] = []
+    reranked: list[dict] = []
     for job, breakdown, score_percent in scored:
         base_score = float(score_percent)
         missing = missing_skills_for(applicant, job)
@@ -150,12 +151,10 @@ def rerank_scored(
     return result
 
 
-def _offline_match_sentence(job: Job, missing_skills: List[str]) -> str:
+def _offline_match_sentence(job: Job, missing_skills: list[str]) -> str:
     """Deterministic skill-overlap sentence used wherever no LLM is bought."""
     matched = [
-        name
-        for name in profile_view.skill_names(job.required_skills)
-        if name not in missing_skills
+        name for name in profile_view.skill_names(job.required_skills) if name not in missing_skills
     ][:2]
     if matched:
         return (
@@ -167,11 +166,11 @@ def _offline_match_sentence(job: Job, missing_skills: List[str]) -> str:
 
 def attach_explanations(
     applicant: Applicant,
-    reranked: List[Dict],
+    reranked: list[dict],
     db: Session,
     top_n: int = TOP_N_EXPLANATIONS,
     lightweight: bool = False,
-) -> List[Dict]:
+) -> list[dict]:
     """Attach an explanation to every entry; buy LLM text only for the top N.
 
     One query loads the previous run's rows for all jobs instead of one query
@@ -185,7 +184,7 @@ def attach_explanations(
     for the top N doubled the LLM calls on the refresh path. A non-fallback
     analysis already cached on the previous row is carried forward for free.
     """
-    existing_by_job: Dict[int, JobRecommendation] = {}
+    existing_by_job: dict[int, JobRecommendation] = {}
     job_ids = [entry["job"].id for entry in reranked]
     if job_ids:
         rows = (
@@ -251,7 +250,7 @@ def attach_explanations(
     return reranked
 
 
-def calibrate_display_scores(reranked: List[Dict]) -> List[Dict]:
+def calibrate_display_scores(reranked: list[dict]) -> list[dict]:
     """Set each entry's persisted ``score`` from its absolute rerank score.
 
     ``display_score`` is a fixed monotonic curve (``scoring.py``), so the same
@@ -265,9 +264,9 @@ def calibrate_display_scores(reranked: List[Dict]) -> List[Dict]:
 
 def persist_recommendations(
     applicant: Applicant,
-    reranked: List[Dict],
+    reranked: list[dict],
     db: Session,
-) -> List[Dict]:
+) -> list[dict]:
     """Replace the applicant's rows with the fresh reranked set. Returns light dicts.
 
     This is the **jobs run** writer: stage 3 calls it only for ``purpose ==
@@ -290,11 +289,60 @@ def persist_recommendations(
 
     light = []
     try:
-        db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == applicant_id
-        ).delete(synchronize_session=False)
+        # Snapshot saved and dismissed rows before replacing recommendations so
+        # student triage survives a refresh (including active saved/dismissed jobs
+        # that drop outside MAX_PERSISTED_RECOMMENDATIONS).
+        preserved_rows = (
+            db.query(JobRecommendation)
+            .filter(
+                JobRecommendation.applicant_id == applicant_id,
+                or_(
+                    JobRecommendation.is_saved.is_(True),
+                    JobRecommendation.status == "dismissed",
+                ),
+            )
+            .all()
+        )
+        preserved_by_job_id = {
+            row.job_id: {
+                "job_id": row.job_id,
+                "score": row.score,
+                "score_breakdown": row.score_breakdown,
+                "explanation": row.explanation,
+                "explain": row.explain,
+                "status": row.status,
+                "computed_at": row.computed_at,
+                "engine_version": row.engine_version or "v2",
+                "is_saved": bool(row.is_saved),
+                "is_fallback": bool(row.is_fallback),
+                "fallback_source": row.fallback_source,
+            }
+            for row in preserved_rows
+        }
+
+        fresh_job_ids = {entry["job"].id for entry in reranked}
+        extra_job_ids = [jid for jid in preserved_by_job_id if jid not in fresh_job_ids]
+        active_extra_ids = set()
+        if extra_job_ids:
+            active_extra_ids = {
+                row[0]
+                for row in db.query(Job.id)
+                .filter(Job.id.in_(extra_job_ids), *active_job_criteria(now))
+                .all()
+            }
+
+        for row in preserved_rows:
+            db.expunge(row)
+
+        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant_id).delete(
+            synchronize_session=False
+        )
+
         for entry in reranked:
             job = entry["job"]
+            prior = preserved_by_job_id.get(job.id)
+            prior_dismissed = prior is not None and prior["status"] == "dismissed"
+            prior_saved = prior is not None and prior["is_saved"] and not prior_dismissed
             db.add(
                 JobRecommendation(
                     applicant_id=applicant_id,
@@ -303,8 +351,10 @@ def persist_recommendations(
                     score_breakdown=entry["breakdown"],
                     explanation=entry.get("explanation"),
                     explain=entry.get("explain_compat", {}),
+                    status="dismissed" if prior_dismissed else "recommended",
                     computed_at=now,
                     engine_version="v2",
+                    is_saved=prior_saved,
                     is_fallback=entry.get("is_fallback", False),
                     fallback_source=entry.get("fallback_source"),
                 )
@@ -312,8 +362,34 @@ def persist_recommendations(
             light.append(
                 {"job_id": job.id, "score": entry["score"], "explanation": entry.get("explanation")}
             )
+
+        for jid in extra_job_ids:
+            if jid not in active_extra_ids:
+                continue
+            prior = preserved_by_job_id[jid]
+            db.add(
+                JobRecommendation(
+                    applicant_id=applicant_id,
+                    job_id=jid,
+                    score=prior["score"],
+                    score_breakdown=prior["score_breakdown"],
+                    explanation=prior["explanation"],
+                    explain=prior["explain"],
+                    status=prior["status"],
+                    computed_at=prior["computed_at"]
+                    if prior["computed_at"] is not None
+                    else null(),
+                    engine_version=prior["engine_version"],
+                    is_saved=prior["is_saved"],
+                    is_fallback=prior["is_fallback"],
+                    fallback_source=prior["fallback_source"],
+                )
+            )
+
         db.commit()
-        logger.info(f"Persisted {len(light)} reranked recommendations for applicant_id={applicant_id}")
+        logger.info(
+            f"Persisted {len(light)} reranked recommendations for applicant_id={applicant_id}"
+        )
     except Exception as e:
         # End the failed transaction before logging or touching a mapped attribute:
         # every statement on a poisoned session raises PendingRollbackError, which

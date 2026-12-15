@@ -15,6 +15,7 @@ Private in-memory engine, dependency overrides, and a temp storage root: no
 ``SessionLocal``, no ``with TestClient(...)`` (which fires app startup), and nothing
 written into the repository.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -65,10 +66,17 @@ def env(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
     for user_id, email in ((STUDENT_A, "a@example.com"), (STUDENT_B, "b@example.com")):
-        db.add(User(
-            id=user_id, email=email, password_hash="x", role="student",
-            name=f"Student {user_id}", is_active=True, is_verified=True,
-        ))
+        db.add(
+            User(
+                id=user_id,
+                email=email,
+                password_hash="x",
+                role="student",
+                name=f"Student {user_id}",
+                is_active=True,
+                is_verified=True,
+            )
+        )
     db.commit()
 
     storage_root = tmp_path / "raw_files"
@@ -131,12 +139,14 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
 
     db = env["db"]
     applicant = db.query(Applicant).filter_by(applicant_id=body["applicant_id"]).one()
-    db.add(LLMParsedRecord(
-        applicant_id=applicant.id,
-        raw_llm_output={"canned": True},
-        normalized={"skills": []},
-        parse_status="accepted",
-    ))
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            parse_status="accepted",
+        )
+    )
     db.commit()
 
     second = _upload(env)
@@ -150,9 +160,9 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
     assert duplicate["existing_created_at"]
 
     db.expire_all()
-    assert (
-        db.query(Upload).filter(Upload.applicant_id == applicant.id).count() == 1
-    ), "a duplicate must not create a second uploads row"
+    assert db.query(Upload).filter(Upload.applicant_id == applicant.id).count() == 1, (
+        "a duplicate must not create a second uploads row"
+    )
 
 
 def test_the_same_bytes_from_a_different_applicant_are_stored(env):
@@ -174,7 +184,8 @@ def test_the_same_bytes_from_a_different_applicant_are_stored(env):
     rows = db.query(Upload).filter(Upload.file_hash == PDF_HASH).all()
     assert len(rows) == 2
     assert {row.applicant_id for row in rows} == {
-        first_body["db_id"], second_body["db_id"],
+        first_body["db_id"],
+        second_body["db_id"],
     }
 
     second_applicant = db.query(Applicant).filter(Applicant.id == second_body["db_id"]).one()
@@ -190,9 +201,7 @@ def test_the_same_bytes_from_a_different_applicant_are_stored(env):
 def test_lost_first_upload_race_reuses_the_winning_applicant(env, monkeypatch):
     """Two first uploads for one user: the unique-index loser must not 500."""
     db = env["db"]
-    winner = Applicant(
-        user_id=STUDENT_A, applicant_id="app_" + "9" * 32, display_name="Winner"
-    )
+    winner = Applicant(user_id=STUDENT_A, applicant_id="app_" + "9" * 32, display_name="Winner")
     real_write = uploads._write_applicant
 
     def rival_commits_then_loser_collides(**kwargs):
@@ -203,11 +212,18 @@ def test_lost_first_upload_race_reuses_the_winning_applicant(env, monkeypatch):
 
     monkeypatch.setattr(uploads, "_write_applicant", rival_commits_then_loser_collides)
     files = uploads._StoredFiles(
-        file_name="cv.pdf", storage_path="resumes/race/cv.pdf", resume_hash="b" * 64,
+        file_name="cv.pdf",
+        storage_path="resumes/race/cv.pdf",
+        resume_hash="b" * 64,
     )
     applicant, upload, _superseded = uploads._upsert_applicant(
-        db=db, user_id=STUDENT_A, applicant_id="app_" + "8" * 32,
-        existing_applicant=None, files=files, location=None, preferences=None,
+        db=db,
+        user_id=STUDENT_A,
+        applicant_id="app_" + "8" * 32,
+        existing_applicant=None,
+        files=files,
+        location=None,
+        preferences=None,
     )
 
     assert applicant.id == winner.id
@@ -224,11 +240,7 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     _as(env, STUDENT_A)
     first = _upload(env)
     assert first.status_code == 200, first.text
-    applicant = (
-        db.query(Applicant)
-        .filter_by(applicant_id=first.json()["applicant_id"])
-        .one()
-    )
+    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
 
     def pending_result(skills_score):
         return {
@@ -241,16 +253,10 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     uploads.persist_parse_result(applicant, pending_result(0.55), db)
     uploads.persist_parse_result(applicant, pending_result(0.35), db)
 
-    rows = (
-        db.query(HumanReview)
-        .filter(HumanReview.applicant_id == applicant.id)
-        .all()
-    )
+    rows = db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).all()
     assert len(rows) == 1, "one parse-confidence review per applicant, not one per parse"
     assert rows[0].field == "parse_confidence"
-    assert json.loads(rows[0].original_value)["low_confidence_sections"] == {
-        "skills": 0.35
-    }
+    assert json.loads(rows[0].original_value)["low_confidence_sections"] == {"skills": 0.35}
 
 
 def test_a_marksheet_upload_stores_both_files(env):
@@ -474,9 +480,7 @@ def test_the_marksheet_write_runs_off_the_event_loop(tmp_path):
         "the marksheet write ran on the event-loop thread"
     )
     assert written == [("resumes/app_marksheet_offload/marksheet.pdf", MARKSHEET_BYTES)]
-    assert paths == [
-        str(tmp_path / "resumes" / "app_marksheet_offload" / "marksheet.pdf")
-    ]
+    assert paths == [str(tmp_path / "resumes" / "app_marksheet_offload" / "marksheet.pdf")]
 
 
 # ---------------------------------------------------------------------------
@@ -489,15 +493,15 @@ def test_the_marksheet_write_runs_off_the_event_loop(tmp_path):
     "location, expected",
     [
         ("Pune, Maharashtra", ("Pune", "Maharashtra")),
-        ("Pune", ("Pune", None)),                                # no comma: city only
+        ("Pune", ("Pune", None)),  # no comma: city only
         ("  Pune  ,   Maharashtra  ", ("Pune", "Maharashtra")),  # extra whitespace
-        ("Pune, Maharashtra, India", ("Pune", "Maharashtra")),   # third part ignored
+        ("Pune, Maharashtra, India", ("Pune", "Maharashtra")),  # third part ignored
         ("Pune,", ("Pune", "")),
         (", Maharashtra", ("", "Maharashtra")),
-        ("", ("", None)),                                        # empty string
+        ("", ("", None)),  # empty string
         ("   ", ("", None)),
-        (None, ("", None)),                                      # omitted location
-        (123, (None, None)),                                     # non-string: ignored
+        (None, ("", None)),  # omitted location
+        (123, (None, None)),  # non-string: ignored
     ],
 )
 def test_location_fields_splits_a_city_and_state(location, expected):
@@ -578,8 +582,7 @@ def test_a_structurally_valid_docx_is_accepted(env):
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(
             "word/document.xml",
-            b"<w:document><w:body><w:p><w:r><w:t>Python</w:t></w:r></w:p>"
-            b"</w:body></w:document>",
+            b"<w:document><w:body><w:p><w:r><w:t>Python</w:t></w:r></w:p></w:body></w:document>",
         )
     response = _upload_named(
         env,

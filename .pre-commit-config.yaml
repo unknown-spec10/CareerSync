@@ -1,0 +1,37 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        name: ruff (backend)
+        files: ^backend/
+        exclude: ^backend/(app/live_interview/bank|alembic/versions)/
+      - id: ruff-format
+        name: ruff-format (backend)
+        args: [--check]
+        files: ^backend/
+        exclude: ^backend/(app/live_interview/bank|alembic/versions)/
+
+  - repo: local
+    hooks:
+      - id: docs-guard
+        name: Check documentation references and API route drift
+        entry: python backend/scripts/docs_guard.py --check
+        language: python
+        pass_filenames: false
+        files: ^(docs/|README\.md$|AGENTS\.md$|backend/app/.*\.py$|backend/scripts/docs_guard\.py$)
+
+      - id: frontend-eslint
+        name: Lint frontend JavaScript and JSX with ESLint
+        entry: node frontend/node_modules/eslint/bin/eslint.js --resolve-plugins-relative-to frontend --max-warnings 0
+        language: system
+        files: ^frontend/.*\.jsx?$
+        exclude: ^frontend/dist/

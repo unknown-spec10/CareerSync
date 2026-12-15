@@ -3,6 +3,7 @@
 Changing ONLY env-level model selection (MODEL_* settings) must change which
 provider/model the router calls, with zero code changes. These tests pin that.
 """
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -82,7 +83,9 @@ def test_model_name_override_without_code_change(mock_post, monkeypatch):
     monkeypatch.setattr(settings, "MODEL_CHAT_PRIMARY_NAME", "custom-chat-model")
     mock_post.return_value = _opencode_ok("ok")
 
-    res = llm_router.generate_chat_completion([{"role": "user", "content": "hi"}], provider=None, capability="chat")
+    res = llm_router.generate_chat_completion(
+        [{"role": "user", "content": "hi"}], provider=None, capability="chat"
+    )
     assert mock_post.call_args.kwargs["json"]["model"] == "custom-chat-model"
     assert res["model"] == "custom-chat-model"
 

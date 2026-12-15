@@ -20,11 +20,11 @@ standard library only.
 The positive and negative controls keep the scanner honest; the last two tests pin the
 fallbacks the accessors made call sites responsible for.
 """
+
 from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import List, Set, Tuple
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
@@ -55,9 +55,9 @@ def _is_summary_bundle(node: ast.AST) -> bool:
     return isinstance(node, ast.Call) and _call_name(node.func) == "summary_fields"
 
 
-def _bundle_names(tree: ast.AST) -> Set[str]:
+def _bundle_names(tree: ast.AST) -> set[str]:
     """Module names bound to the ``summary_fields`` bundle."""
-    names: Set[str] = set()
+    names: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
@@ -83,11 +83,11 @@ def _unwrap_key(node: ast.AST) -> str | None:
     return None
 
 
-def hand_unwraps(source: str) -> List[Tuple[int, str]]:
+def hand_unwraps(source: str) -> list[tuple[int, str]]:
     """Every hand read of a section key in ``source``: ``(line, expression)`` pairs."""
     tree = ast.parse(source)
     bundles = _bundle_names(tree)
-    findings: List[Tuple[int, str]] = []
+    findings: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if _unwrap_key(node) is None:
             continue
@@ -102,7 +102,7 @@ def hand_unwraps(source: str) -> List[Tuple[int, str]]:
 
 def test_no_module_unwraps_a_parsed_record_by_section_key():
     """Every section read goes through ``profile_view`` — nothing else names the keys."""
-    offenders: List[str] = []
+    offenders: list[str] = []
     for path in sorted(APP_ROOT.rglob("*.py")):
         relative = path.relative_to(APP_ROOT).as_posix()
         if relative in ALLOWED:
@@ -164,9 +164,9 @@ def test_confidence_scorer_keeps_the_unreadable_section_fallback():
     assert scorer.score_education({"education": []}) == 0.40
     assert scorer.score_education({"education": {"institution": "IIT"}}) == 0.30
     assert scorer.score_experience({"experience": []}, resume_word_count=100) == 0.80
-    assert scorer.score_experience(
-        {"experience": {"company": "Acme"}}, resume_word_count=100
-    ) == 0.30
+    assert (
+        scorer.score_experience({"experience": {"company": "Acme"}}, resume_word_count=100) == 0.30
+    )
 
 
 def test_a_legacy_dict_shaped_section_reads_as_absent_instead_of_raising():

@@ -177,9 +177,10 @@ describe('JobDescription', () => {
     expect(container.textContent).toBe('')
   })
 
-  // The reason this renderer exists: react-markdown + rehype-sanitize +
-  // hast-util-sanitize were a 124 kB / 38.5 kB gzip chunk. Both the chunk and the
-  // SafeMarkdown wrapper are gone; JobDescription is the only markdown path left.
+  // JobDescription delegates parsing to the shared zero-dependency markdownLite
+  // utility (also used by interview Statement) so job routes stay free of
+  // react-markdown, which is reserved for the lazy-loaded interview chat
+  // renderer in features/interview/components/Markdown.jsx.
   it('keeps the job surfaces on JobDescription', () => {
     const surfaces = [
       'src/features/jobs/components/JobCard.jsx',

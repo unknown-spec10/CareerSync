@@ -12,6 +12,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import Modal from '../../../shared/components/Modal'
+import FormField from '../../../shared/components/FormField'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
@@ -124,7 +125,7 @@ export default function StudentDashboard() {
       if (profileId) {
         const recTs = Date.now()
         const [recResult, interviewResult] = await Promise.allSettled([
-          api.get(`/api/recommendations/${profileId}?t=${recTs}`),
+          api.get(`/api/recommendations/${profileId}?more_limit=0&t=${recTs}`),
           api.get('/api/live-interview/history'),
         ])
 
@@ -239,7 +240,7 @@ export default function StudentDashboard() {
   const scoreTotal = typeof scorecard?.total === 'number' ? Math.round(scorecard.total) : null
   const formattedScore = scoreTotal ?? 0
   const matchColor =
-    scoreTotal == null ? 'text-ink-subtle' : scoreTotal >= 80 ? 'text-success' : scoreTotal >= 50 ? 'text-warning' : 'text-error'
+    scoreTotal == null ? 'text-ink-subtle' : scoreTotal >= 80 ? 'text-success-ink' : scoreTotal >= 50 ? 'text-warning-ink' : 'text-error-ink'
   const weakestSection = (() => {
     const breakdown = scorecard?.breakdown
     if (!breakdown || typeof breakdown !== 'object') return null
@@ -264,10 +265,12 @@ export default function StudentDashboard() {
     {
       key: 'resume',
       label: 'Upload your resume',
-      hint: 'Powers matching, the ATS check and interview prep.',
-      done: scoreTotal !== null,
+      hint: 'Upload a resume or build your profile manually for matching, ATS checks and interview prep.',
+      done: hasProfile || scoreTotal !== null,
       onClick: () => openUploadForm(),
       actionLabel: 'Upload',
+      secondaryTo: '/student/profile?setup=manual',
+      secondaryLabel: 'Build Manually',
     },
     {
       key: 'matches',
@@ -293,7 +296,7 @@ export default function StudentDashboard() {
     const matchScore = typeof rawMatchScore === 'number' ? Math.round(rawMatchScore) : null
     const scoreColor = matchScore == null
       ? 'text-ink-subtle'
-      : matchScore >= 90 ? 'text-success' : matchScore >= 75 ? 'text-primary' : 'text-warning'
+      : matchScore >= 90 ? 'text-success-ink' : matchScore >= 75 ? 'text-primary' : 'text-warning-ink'
 
     return (
       <Link
@@ -418,15 +421,24 @@ export default function StudentDashboard() {
                     {!step.done && <p className="text-[11px] text-ink-subtle">{step.hint}</p>}
                   </div>
                 </div>
-                {!step.done && (step.to ? (
-                  <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
-                    {step.actionLabel}
-                  </Link>
-                ) : (
-                  <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
-                    {step.actionLabel}
-                  </button>
-                ))}
+                {!step.done && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {step.secondaryTo && (
+                      <Link to={step.secondaryTo} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.secondaryLabel}
+                      </Link>
+                    )}
+                    {step.to ? (
+                      <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.actionLabel}
+                      </Link>
+                    ) : (
+                      <button type="button" onClick={step.onClick} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.actionLabel}
+                      </button>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -444,14 +456,22 @@ export default function StudentDashboard() {
             </div>
             <h3 className="font-display text-title font-bold text-ink mb-2">Create Your Profile</h3>
             <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
-              Upload your resume so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
+              Upload your resume or build your profile manually so our AI engine can identify your skills, calculate ATS suitability, suggest learning pathways, and customize mock interviews.
             </p>
-            <button type="button"
-              onClick={openUploadForm}
-              className="app-btn-primary"
-            >
-              Get Started
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button"
+                onClick={openUploadForm}
+                className="app-btn-primary"
+              >
+                Get Started
+              </button>
+              <Link
+                to="/student/profile?setup=manual"
+                className="app-btn-secondary"
+              >
+                Build Profile Manually
+              </Link>
+            </div>
           </div>
         )
       ) : (
@@ -498,7 +518,7 @@ export default function StudentDashboard() {
                       No ATS scorecard yet
                     </div>
                   ) : (
-                    <div className="inline-flex items-center gap-1.5 bg-success/10 text-success px-2.5 py-0.5 rounded-pill font-body text-caption font-semibold mb-sm">
+                    <div className="inline-flex items-center gap-1.5 bg-success/10 text-success-ink px-2.5 py-0.5 rounded-pill font-body text-caption font-semibold mb-sm">
                       <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
                       ATS scorecard ready
                     </div>
@@ -515,7 +535,8 @@ export default function StudentDashboard() {
                   </p>
                   <div className="flex flex-wrap gap-sm justify-center md:justify-start">
                     <Link
-                      to={`/results/${applicantData.applicant_id}`}
+                      to="/student/profile#resume"
+                      state={{ from: '/student/dashboard' }}
                       className="app-btn-secondary app-btn-sm"
                     >
                       Review Scorecard
@@ -707,8 +728,19 @@ export default function StudentDashboard() {
             </div>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <input name="location" placeholder="Preferred Location" className="app-input" />
-            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
+            <FormField
+              label="Preferred Location"
+              name="location"
+              placeholder="Preferred Location"
+              className="app-input"
+            />
+            <FormField
+              label="JEE Rank (Optional)"
+              name="jee_rank"
+              type="number"
+              placeholder="JEE Rank (Optional)"
+              className="app-input"
+            />
           </div>
           <button 
             type="submit" 

@@ -11,19 +11,20 @@ Thresholds are the RULE-based retuned values (rule_parser.py):
 
 import sys
 from pathlib import Path
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.resume.parse_service import ResumeParserService
-from app.resume.rule_parser import (
-    RULE_AUTO_ACCEPT_THRESHOLD,
-    RULE_REVIEW_THRESHOLD,
-)
 from app.config import (
     PARSE_STATUS_ACCEPTED,
     PARSE_STATUS_FAILED,
     PARSE_STATUS_PENDING_REVIEW,
+)
+from app.resume.parse_service import ResumeParserService
+from app.resume.rule_parser import (
+    RULE_AUTO_ACCEPT_THRESHOLD,
+    RULE_REVIEW_THRESHOLD,
 )
 
 
@@ -33,6 +34,7 @@ def service():
 
 
 # ── AUTO_ACCEPT ───────────────────────────────────────────────────────────────
+
 
 def test_state_machine_auto_accept_at_threshold(service):
     """Exactly at 0.75 → AUTO_ACCEPT"""
@@ -53,6 +55,7 @@ def test_state_machine_auto_accept_above_threshold(service):
 
 
 # ── NEEDS_REVIEW ──────────────────────────────────────────────────────────────
+
 
 def test_state_machine_needs_review_at_lower_threshold(service):
     """Exactly at 0.50 → NEEDS_REVIEW"""
@@ -82,6 +85,7 @@ def test_state_machine_needs_review_just_below_accept(service):
 
 # ── RE_PARSE ──────────────────────────────────────────────────────────────────
 
+
 def test_state_machine_reparse_at_zero(service):
     """0.0 → RE_PARSE (FAILED)"""
     result = {"flags": []}
@@ -101,25 +105,23 @@ def test_state_machine_reparse_just_below_review_threshold(service):
 
 # ── Boundary precision ────────────────────────────────────────────────────────
 
+
 def test_state_machine_boundary_0_50(service):
     """0.50 must be NEEDS_REVIEW not FAILED"""
     result = {"flags": []}
     status, _ = service._state_machine(0.50, result)
-    assert status == PARSE_STATUS_PENDING_REVIEW, (
-        f"0.50 should be NEEDS_REVIEW (got {status})"
-    )
+    assert status == PARSE_STATUS_PENDING_REVIEW, f"0.50 should be NEEDS_REVIEW (got {status})"
 
 
 def test_state_machine_boundary_0_75(service):
     """0.75 must be ACCEPTED not NEEDS_REVIEW"""
     result = {}
     status, _ = service._state_machine(0.75, result)
-    assert status == PARSE_STATUS_ACCEPTED, (
-        f"0.75 should be ACCEPTED (got {status})"
-    )
+    assert status == PARSE_STATUS_ACCEPTED, f"0.75 should be ACCEPTED (got {status})"
 
 
 # ── Flags integrity ───────────────────────────────────────────────────────────
+
 
 def test_state_machine_auto_accept_adds_no_flags(service):
     """AUTO_ACCEPT should not add any flags to result"""

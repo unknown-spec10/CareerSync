@@ -16,10 +16,23 @@ const ACTIVITY_LABELS = {
   admin_adjustment: 'Admin Adjustment',
   initial_credit: 'Initial Credits',
   learning_path_generation: 'Learning Path',
+  bonus_credits: 'Bonus Credits',
+  recommendation_refresh: 'Recommendation Refresh',
+  refund: 'Credit Refund',
 }
 
 export function creditActivityLabel(activityType) {
-  return ACTIVITY_LABELS[activityType] || activityType || 'Activity'
+  if (typeof activityType !== 'string') return 'Activity'
+  const normalized = activityType.trim()
+  if (!normalized) return 'Activity'
+  if (ACTIVITY_LABELS[normalized]) return ACTIVITY_LABELS[normalized]
+  return (
+    normalized
+      .split(/[_\s-]+/)
+      .filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ') || 'Activity'
+  )
 }
 
 export function creditAmount(tx) {

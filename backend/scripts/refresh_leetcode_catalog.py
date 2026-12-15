@@ -18,6 +18,7 @@ Run from ``backend/``::
 
 Exit codes: 0 on success (including dry run), 1 on a fetch/validation/write failure.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +28,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -48,7 +49,7 @@ _DIFFICULTY_NAMES = {"EASY": "Easy", "MEDIUM": "Medium", "HARD": "Hard"}
 _DIFFICULTY_ORDER = {"Easy": 0, "Medium": 1, "Hard": 2}
 
 
-def _load_existing() -> Dict[str, Any]:
+def _load_existing() -> dict[str, Any]:
     try:
         payload = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
@@ -59,7 +60,7 @@ def _load_existing() -> Dict[str, Any]:
         return {}
 
 
-def _warn_if_stale(existing: Dict[str, Any]) -> None:
+def _warn_if_stale(existing: dict[str, Any]) -> None:
     """Advisory only: a stale bundled file is a reason to refresh, not a runtime gate."""
     retrieved = existing.get("retrieved")
     if not isinstance(retrieved, str):
@@ -76,9 +77,9 @@ def _warn_if_stale(existing: Dict[str, Any]) -> None:
         )
 
 
-def _shape_tags(raw_tags: List[Dict[str, str]]) -> List[str]:
+def _shape_tags(raw_tags: list[dict[str, str]]) -> list[str]:
     """Lower-case tag names and slugs (hyphens -> spaces) for the discovery matcher."""
-    tags: List[str] = []
+    tags: list[str] = []
     seen: set[str] = set()
     for tag in raw_tags:
         for value in (tag.get("slug"), tag.get("name")):
@@ -91,7 +92,7 @@ def _shape_tags(raw_tags: List[Dict[str, str]]) -> List[str]:
     return tags
 
 
-def _shape(raw: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def _shape(raw: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """Map one GraphQL question to the catalog payload shape, or say why it was skipped."""
     difficulty = _DIFFICULTY_NAMES.get(str(raw.get("difficulty") or "").upper())
     if not difficulty:
@@ -108,11 +109,13 @@ def _shape(raw: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]
     }, None
 
 
-def _atomic_write(payload: Dict[str, Any]) -> None:
+def _atomic_write(payload: dict[str, Any]) -> None:
     """Write a sibling temp file then replace, so a failed run cannot truncate the catalog."""
     CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(
-        prefix=".leetcode_catalog-", suffix=".json", dir=str(CATALOG_PATH.parent),
+        prefix=".leetcode_catalog-",
+        suffix=".json",
+        dir=str(CATALOG_PATH.parent),
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -132,8 +135,8 @@ def refresh(
     dry_run: bool = False,
     page_size: int = PAGE_SIZE,
     max_pages: int = MAX_PAGES,
-    page_delay: Optional[float] = None,
-    timeout: Optional[float] = None,
+    page_delay: float | None = None,
+    timeout: float | None = None,
 ) -> int:
     _warn_if_stale(_load_existing())
     try:
@@ -147,7 +150,7 @@ def refresh(
         print(f"error: refresh failed: {exc}", file=sys.stderr)
         return 1
 
-    problems: List[Dict[str, Any]] = []
+    problems: list[dict[str, Any]] = []
     paid_only = 0
     skipped = 0
     for raw in raw_problems:
@@ -160,7 +163,10 @@ def refresh(
         problems.append(problem)
 
     if not problems:
-        print("error: the live API returned no usable problems; catalog left untouched", file=sys.stderr)
+        print(
+            "error: the live API returned no usable problems; catalog left untouched",
+            file=sys.stderr,
+        )
         return 1
 
     problems.sort(key=lambda p: (_DIFFICULTY_ORDER[p["difficulty"]], p["slug"]))
@@ -193,10 +199,12 @@ def refresh(
     return 0
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="report counts, write nothing")
-    parser.add_argument("--page-size", type=int, default=PAGE_SIZE, help="problems per page (max 100)")
+    parser.add_argument(
+        "--page-size", type=int, default=PAGE_SIZE, help="problems per page (max 100)"
+    )
     parser.add_argument("--max-pages", type=int, default=MAX_PAGES, help="hard pagination cap")
     parser.add_argument("--page-delay", type=float, default=None, help="seconds between pages")
     parser.add_argument("--timeout", type=float, default=None, help="HTTP timeout in seconds")

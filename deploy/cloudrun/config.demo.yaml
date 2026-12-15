@@ -1,0 +1,50 @@
+# Committed non-secret configuration for the Cloud Run demo environment.
+#
+# Secret values are NEVER stored here; Cloud Run mounts all nine secrets from
+# Google Secret Manager via `--set-secrets` in deploy/cloudrun/deploy.sh.
+#
+# Environment-specific non-secret identifiers (GOOGLE_CLIENT_ID,
+# GOOGLE_SEARCH_ENGINE_ID, ADMIN_EMAIL, GMAIL_USER, or overrides of any key
+# below) are injected at deploy time from GitHub Environment variables (or
+# exported shell variables when running deploy/cloudrun/deploy.sh locally).
+
+APP_ENV: "production"
+DB_BACKEND: "sqlite"
+SQLITE_PATH: "/tmp/careersync.db"
+DEMO_DB_PATH: "/app/demo.db"
+
+# Uploads go to the demo bucket, never the live app's bucket. Cloud Run's /tmp
+# is per-instance and dies with the container, so object storage is the only
+# durable place for resumes and avatars.
+STORAGE_BACKEND: "gcs"
+GCS_BUCKET_NAME: "careersync-demo-uploads"
+FILE_STORAGE_PATH: "/tmp/raw_files"
+
+# Demo profile: no external queue exists — parsing runs inside the request and
+# POST /parse/{applicant_id}. BackgroundTasks and Cloud Tasks both need CPU
+# outside a request, which Cloud Run throttles away.
+ASYNC_PARSE_ENABLED: "false"
+RATE_LIMIT_DB_BACKED: "true"
+
+# Durable daily ceiling on outbound LLM calls (llm_call_budget table). 0 would
+# mean unlimited; the demo sets a real cap so a runaway loop cannot drain the
+# provider account.
+LLM_MAX_CALLS_PER_DAY: "800"
+
+# Litestream: restore on boot, stream WAL segments continuously. Without this
+# every cold start would reset the demo to the baked snapshot.
+LITESTREAM_REPLICA_URL: "gcs://careersync-demo-uploads/sqlite"
+
+# Model routing defaults (non-secret; override via GitHub Environment vars).
+OPENCODE_API_BASE_URL: "https://opencode.ai/zen/v1"
+OPENCODE_CHAT_MODEL: "deepseek-v4.1-flash"
+# The Go gateway models spend the token budget on reasoning_content and return
+# empty content without this — which the app treats as "no LLM" and falls back.
+OPENCODE_DISABLE_REASONING: "true"
+MODEL_CHAT_PRIMARY_PROVIDER: "opencode"
+MODEL_CHAT_PRIMARY_NAME: "deepseek-v4.1-flash"
+MODEL_EXPLAIN_PRIMARY_PROVIDER: "opencode"
+MODEL_EXPLAIN_PRIMARY_NAME: "deepseek-v4.1-flash"
+MODEL_STT_PROVIDER: "groq"
+EMBEDDING_MODEL: "all-MiniLM-L6-v2"
+MAX_RECOMMENDATIONS: "10"

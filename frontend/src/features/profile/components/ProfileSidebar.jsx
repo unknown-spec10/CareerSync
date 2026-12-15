@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom'
 import { Lock, BookOpen, Briefcase, Code, Upload, User } from 'lucide-react'
 
 /**
@@ -18,23 +19,37 @@ const SECTIONS = [
 ]
 
 export default function ProfileSidebar() {
+  const { hash } = useLocation()
+  const activeId = hash ? hash.slice(1) : ''
+
   return (
-    <aside className="lg:col-span-1">
+    <aside aria-label="Profile sections" className="lg:col-span-1">
       <div className="surface-card sticky top-24 p-4">
-        <h3 className="mb-3 border-b border-hairline pb-3 text-overline uppercase tracking-[0.14em] text-ink-subtle">
+        <h3
+          id="profile-sections-heading"
+          className="mb-3 border-b border-hairline pb-3 text-overline uppercase tracking-[0.14em] text-ink-subtle"
+        >
           Sections
         </h3>
-        <nav className="flex flex-col gap-1">
-          {SECTIONS.map(({ id, label, Icon }) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              className="flex items-center gap-2.5 rounded-card px-3 py-2 text-caption font-medium text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
-            >
-              <Icon className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-              <span>{label}</span>
-            </a>
-          ))}
+        <nav aria-labelledby="profile-sections-heading" className="flex flex-col gap-1">
+          {SECTIONS.map(({ id, label, Icon }) => {
+            const isActive = activeId === id
+            return (
+              <a
+                key={id}
+                href={`#${id}`}
+                aria-current={isActive ? 'location' : undefined}
+                className={`flex items-center gap-2.5 rounded-card px-3 py-2 text-caption transition-colors ${
+                  isActive
+                    ? 'bg-primary-500/10 font-semibold text-primary-700 dark:text-primary-300'
+                    : 'font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                <span>{label}</span>
+              </a>
+            )
+          })}
         </nav>
       </div>
     </aside>

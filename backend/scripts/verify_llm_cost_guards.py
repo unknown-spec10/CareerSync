@@ -14,7 +14,7 @@ Checks, in order:
      profile) and a cached non-fallback analysis is carried forward;
   4. the daily LLM budget raises past its limit and 0 means unlimited.
 """
-import os
+
 import sys
 from pathlib import Path
 
@@ -85,10 +85,15 @@ entries = [dict(ENTRY), dict(ENTRY)]
 out = reranking.attach_explanations(applicant, entries, db, top_n=1)
 check("top-1 buys one explanation", calls["explanation"] == 1, f"calls={calls['explanation']}")
 check("entry 2 gets deterministic text", bool(out[1]["explanation"]), str(out[1]["explanation"]))
-check("entry 2 is marked offline", out[1]["explanation_source"] == "offline_fallback",
-      str(out[1]["explanation_source"]))
+check(
+    "entry 2 is marked offline",
+    out[1]["explanation_source"] == "offline_fallback",
+    str(out[1]["explanation_source"]),
+)
 check("no NULL explanation remains", all(e["explanation"] for e in out))
-check("no employer analysis on the refresh path", calls["analysis"] == 0, f"calls={calls['analysis']}")
+check(
+    "no employer analysis on the refresh path", calls["analysis"] == 0, f"calls={calls['analysis']}"
+)
 
 # ------------------------------------------------ 2. cached explanation reuse
 db.query(JobRecommendation).delete()
@@ -115,7 +120,10 @@ calls["explanation"] = calls["analysis"] = 0
 out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5)
 check("cached explanation: no call", calls["explanation"] == 0, f"calls={calls['explanation']}")
 check("cached explanation reused", out[0]["explanation"] == "cached explanation")
-check("cached analysis carried forward", out[0]["explain_compat"]["employer_reasons"] == "cached reasons")
+check(
+    "cached analysis carried forward",
+    out[0]["explain_compat"]["employer_reasons"] == "cached reasons",
+)
 check("cached analysis is not re-bought", calls["analysis"] == 0, f"calls={calls['analysis']}")
 
 # ------------------------------------------------ 3. digest never makes a call

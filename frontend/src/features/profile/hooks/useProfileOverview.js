@@ -169,7 +169,7 @@ export function useProfileOverview({ editing = false }) {
   const refreshRecommendations = useCallback(async (applicantKey) => {
     if (!applicantKey) return
     try {
-      const recRes = await api.get(`/api/recommendations/${applicantKey}`)
+      const recRes = await api.get(`/api/recommendations/${applicantKey}?more_limit=0`)
       // `recommended` is the top slice; `more_matches` is paged on demand.
       setRecommendations(recRes.data.recommended || [])
     } catch (err) {
@@ -237,6 +237,7 @@ export function useProfileOverview({ editing = false }) {
       hasParsedResume: hasParsedResumeData(resumeData),
     },
     setProfile,
+    setResumeData,
     // The cache's own loading flag: true only before the first settled `user`
     // read, so a cached identity paints immediately instead of flashing a spinner.
     loading: userLoading,

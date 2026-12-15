@@ -4,14 +4,29 @@
 > how to add a suite. Source of truth: `backend/tests/`, `backend/app/db/helpers.py`,
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
-There is no CI in this repository. The commands in [What runs](#what-runs) are the release
-check; if they were not run, nothing was verified.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
+on every pull request targeting `master` and every push to `master`: back-end Ruff checks and the
+pytest suite on Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
+lint/Vitest/build. Run them locally before pushing to catch regressions early.
 
 ## Prerequisites
 
-- **Backend.** A venv built from `backend/requirements-dev.txt` — the runtime set plus
-  `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
-  locally, 3.11 in the image.
+- **Backend.** A venv built from `backend/requirements-dev.lock` (compiled from
+  `backend/requirements-dev.txt` for Linux Python 3.11 with `pip-compile`; Windows environments
+  can use `backend/requirements-dev.txt` for the platform `onnxruntime` marker) — the runtime set
+  plus `pytest`, `pytest-asyncio` and (for the seeding script) `psycopg2-binary`. Python 3.12
+  locally, `3.11` in `backend/Dockerfile` (both tested in CI).
+- **Lockfiles.** `backend/Dockerfile` installs exact pinned versions from
+  `backend/requirements.lock`. Regenerate both lockfiles with `pip-compile` inside
+  `python:3.11-slim` whenever `backend/requirements.txt` or `backend/requirements-dev.txt` changes:
+
+  ```bash
+  docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -q pip-tools &&
+    pip-compile --no-emit-index-url --strip-extras --output-file=requirements.lock requirements.txt &&
+    pip-compile --no-emit-index-url --strip-extras -c requirements.lock --output-file=requirements-dev.lock requirements-dev.txt
+  "
+  ```
 - **Frontend.** `npm install` in `frontend/`.
 - **`backend/pytest.ini` is the single test configuration.** It sets `testpaths = tests`,
   `addopts = -ra --strict-markers`, the asyncio mode and loop scope, and `filterwarnings` (see
@@ -23,13 +38,37 @@ check; if they were not run, nothing was verified.
 
 ```powershell
 cd backend
+pip install -r requirements-dev.lock
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"; $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
 ```
 
+```bash
+# Python 3.11 parity run (matches the CI 3.11 matrix leg)
+docker run --rm -v "$(pwd):/repo" -w /repo/backend \
+  -e CI_SKIP_DB_VALIDATION=true \
+  -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
+  python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -r requirements-dev.lock &&
+    ruff check . &&
+    ruff format --check . &&
+    pytest tests/ -q --ignore=tests/test_api.py
+  "
+
+# Container image builds (matches the CI Buildx jobs)
+docker build -t careersync-backend backend/
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
+```
+
 ```powershell
 cd frontend
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1"
+npm ci
+npm run lint
 npm test
+npm run build
 ```
 
 | Variable | Effect | Needed |
@@ -89,7 +128,6 @@ collects and passes.
 | `test_proxy_ip.py` | Rightmost untrusted `X-Forwarded-For` hop, spoofed leftmost entries ignored, configurable trusted hops, socket fallback |
 | `test_env_template.py` | `.env.example` boots the SQLite demo profile with no Postgres, signs a token, and never blanks a key that has a non-empty default |
 | `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production; the entrypoint's required secrets match the nine the Cloud Run deploy mounts |
-| `test_file_type_router.py` | Text / columnar / scanned PDF detection, with pdfplumber mocked |
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
 | `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history, job-aware problem hint (override, resume fallback, hidden-job 404), and the resume hint's experience-band filter (junior gets no mislevelled suggestion; senior excludes easy) |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |
@@ -211,10 +249,9 @@ collects and passes.
   of being silently ignored (that is how `@pytest.mark.integration` used to pass unnoticed).
 - `asyncio_mode = strict` with a function-scoped default loop, so an `async def` test without the
   marker is an error rather than a skip.
-- `filterwarnings` **errors** on the two deprecations that are a one-file fix (pydantic class
-  `Config`, FastAPI `on_event`), so they cannot come back; it ignores the Python 3.12 `utcnow`
-  deprecation for the single remaining `utcfromtimestamp()` call in `app/auth.py`, and ignores
-  SQLAlchemy's third-party bulk-DELETE `SAWarning`.
+- `filterwarnings` **errors** on our own deprecated APIs (pydantic class `Config`, FastAPI
+  `on_event`, and Python 3.12's `datetime.utcfromtimestamp()`), so they cannot come back; it
+  ignores SQLAlchemy's third-party bulk-DELETE `SAWarning`.
 - A full run reports **0 warnings** (it reported ~3,810 before this file existed).
 
 ## End-to-end smoke
@@ -271,8 +308,8 @@ workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
 StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
 and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
 guard that keeps `GET /api/student/applications/jobs` to its one owner,
-`src/shared/api/readSseLines.test.js` pins the one SSE reader (a frame or a multi-byte character split
-across chunks, the flushed tail, cancellation), `src/test/a11yControls.test.jsx` is the guard for
+`src/shared/api/streamNamedSse.test.js` pins the SSE transport (named-event parsing, heartbeat skipping,
+401 refresh-once/session-end handling, and non-OK error detail propagation), `src/test/a11yControls.test.jsx` is the guard for
 the controls a screen reader could not reach — the auth outcome banners, the password-visibility
 toggle names, the interview controls and the learning-path actions — and
 `src/test/shellChunk.test.js` is the static guard that keeps animation in CSS: it fails if any
@@ -368,5 +405,6 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Nothing runs these for you.** No CI and no hook: run pytest and Vitest before claiming a
-  change works.
+- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs pytest,
+  ESLint, Vitest, the Vite build, and both container health checks on pull requests and pushes
+  to `master`, but there are no local git hooks - run the commands locally before pushing.

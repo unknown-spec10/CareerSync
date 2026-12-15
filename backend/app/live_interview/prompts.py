@@ -90,9 +90,7 @@ def role_block(role_context: dict | None) -> str:
         return ""
     title = resolve_role(raw_title)
     skills = [
-        skill.strip()[:ROLE_SKILL_CAP]
-        for skill in role_skills(role_context)
-        if skill.strip()
+        skill.strip()[:ROLE_SKILL_CAP] for skill in role_skills(role_context) if skill.strip()
     ][:ROLE_SKILLS_SHOWN]
     line = f"INTERVIEW FOR: {title}"
     if skills:
@@ -109,13 +107,12 @@ def directive_text(directive: str, mode: str = "coding", role_context: dict | No
     table = DISCUSSION_DIRECTIVES if mode == "discussion" else DIRECTIVES
     text = table.get(directive) or DIRECTIVES.get(directive) or directive
     skills = [
-        skill.strip()[:ROLE_SKILL_CAP]
-        for skill in role_skills(role_context)
-        if skill.strip()
+        skill.strip()[:ROLE_SKILL_CAP] for skill in role_skills(role_context) if skill.strip()
     ][:3]
     if skills and directive in ROLE_PROBE_DIRECTIVES:
         text += f" Frame it around this role's stack: {', '.join(skills)}."
     return text
+
 
 COPILOT_SYSTEM = """You are an AI coding assistant inside a live technical interview workspace.
 The candidate is solving this problem:
@@ -232,8 +229,7 @@ def notepad_summary(notepad: Notepad, remaining_sec: int, mode: str = "coding") 
     copilot = notepad.copilot_log
     unaudited = sum(1 for e in copilot if e.snippet_copied and not e.audited)
     return (
-        head
-        + f"Language: {code.language}. Latest code:\n{_code_block(code.current_code)}\n"
+        head + f"Language: {code.language}. Latest code:\n{_code_block(code.current_code)}\n"
         f"Last test run: {run.passed} passed / {run.failed} failed"
         f"{' — ' + run.error_summary if run.error_summary else ''}\n"
         f"AI assistant usage: {len(copilot)} prompts, {unaudited} pasted snippets not yet audited."
@@ -253,7 +249,9 @@ def _format_copilot_log(notepad: Notepad) -> str:
     """Copilot log bounded to COPILOT_LOG_CAP chars total: keep the most
     recent entries whole, drop older ones, and say how many were omitted.
     The note itself counts against the ceiling."""
-    lines = [f"- [{e.ts}] prompt: {e.prompt} (copied: {e.snippet_copied})" for e in notepad.copilot_log]
+    lines = [
+        f"- [{e.ts}] prompt: {e.prompt} (copied: {e.snippet_copied})" for e in notepad.copilot_log
+    ]
     if not lines:
         return ""
     kept: list[str] = []  # newest-first while selecting
@@ -297,13 +295,19 @@ def debrief_messages(
     )
     schema = (
         '{"executive_summary": string, '
-        '"rubric": {' + ", ".join(f'"{key}": {{"score": 0-5, "max": 5, "summary": string}}' for key in rubric_keys) + "}, "
+        '"rubric": {'
+        + ", ".join(
+            f'"{key}": {{"score": 0-5, "max": 5, "summary": string}}' for key in rubric_keys
+        )
+        + "}, "
         '"key_moments": [{"id": string, "timestamp": string, "headline": string, '
         '"code_diff": string, "note": string}], '
         '"study_plan": [{"title": string, "detail": string}]}'
     )
     role_line = role_block(role_context)
-    role_section = f"\n{role_line}\nFrame strengths and gaps against this role.\n" if role_line else ""
+    role_section = (
+        f"\n{role_line}\nFrame strengths and gaps against this role.\n" if role_line else ""
+    )
 
     if mode == "discussion":
         material = (

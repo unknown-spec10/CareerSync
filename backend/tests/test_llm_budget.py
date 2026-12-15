@@ -5,6 +5,7 @@ the real consumption function against a file-backed SQLite database (separate
 connections, like separate processes) and prove the exact cap under concurrent
 threads, day rollover, the unlimited setting, and fail-closed behaviour.
 """
+
 from __future__ import annotations
 
 import threading
@@ -38,7 +39,9 @@ def budget_db(tmp_path, monkeypatch):
 def _calls(Session) -> int:
     db = Session()
     try:
-        row = db.query(LlmCallBudget).filter(LlmCallBudget.day == utcnow().date().isoformat()).first()
+        row = (
+            db.query(LlmCallBudget).filter(LlmCallBudget.day == utcnow().date().isoformat()).first()
+        )
         return int(row.calls) if row else 0
     finally:
         db.close()
@@ -70,9 +73,13 @@ def test_a_new_day_starts_at_zero(budget_db):
     db = budget_db()
     try:
         # A previous day's exhausted row must not count today.
-        db.add(LlmCallBudget(
-            day="2000-01-01", calls=999, updated_at=utcnow(),
-        ))
+        db.add(
+            LlmCallBudget(
+                day="2000-01-01",
+                calls=999,
+                updated_at=utcnow(),
+            )
+        )
         db.commit()
     finally:
         db.close()
@@ -105,10 +112,12 @@ def test_database_failure_fails_closed(monkeypatch):
 def test_prune_removes_old_days_only(budget_db):
     db = budget_db()
     try:
-        db.add_all([
-            LlmCallBudget(day="2000-01-01", calls=5, updated_at=utcnow()),
-            LlmCallBudget(day=utcnow().date().isoformat(), calls=1, updated_at=utcnow()),
-        ])
+        db.add_all(
+            [
+                LlmCallBudget(day="2000-01-01", calls=5, updated_at=utcnow()),
+                LlmCallBudget(day=utcnow().date().isoformat(), calls=1, updated_at=utcnow()),
+            ]
+        )
         db.commit()
     finally:
         db.close()
@@ -116,9 +125,7 @@ def test_prune_removes_old_days_only(budget_db):
     assert llm_budget.prune_llm_budget(days=7) == 1
     db = budget_db()
     try:
-        assert [row.day for row in db.query(LlmCallBudget).all()] == [
-            utcnow().date().isoformat()
-        ]
+        assert [row.day for row in db.query(LlmCallBudget).all()] == [utcnow().date().isoformat()]
     finally:
         db.close()
 
@@ -154,9 +161,7 @@ def test_three_chat_adapter_calls_consume_three_budget_units(budget_db, monkeypa
     messages = [{"role": "user", "content": "hi"}]
 
     for _ in range(3):
-        result = router_module.llm_router.generate_chat_completion(
-            messages, provider="opencode"
-        )
+        result = router_module.llm_router.generate_chat_completion(messages, provider="opencode")
         assert result["content"] == "ok"
 
     assert _calls(budget_db) == 3
@@ -178,7 +183,8 @@ def test_explainer_adapter_calls_consume_budget(budget_db, monkeypatch):
 
 
 def test_open_breaker_refusals_consume_no_budget(budget_db, monkeypatch):
-    from app.core import llm_router as router_module, rate_limiter
+    from app.core import llm_router as router_module
+    from app.core import rate_limiter
 
     _isolate_llm_state(monkeypatch)
     adapter = router_module.llm_router.get_adapter("opencode")
@@ -202,7 +208,8 @@ def test_sse_stream_with_an_open_breaker_raises_and_spends_nothing(budget_db, mo
     could be missed entirely on the stream path. Iterating it must raise before
     the adapter transport is touched and before a daily-budget row is written.
     """
-    from app.core import llm_router as router_module, rate_limiter
+    from app.core import llm_router as router_module
+    from app.core import rate_limiter
 
     _isolate_llm_state(monkeypatch)
     adapter = router_module.llm_router.get_adapter("opencode")
@@ -217,9 +224,11 @@ def test_sse_stream_with_an_open_breaker_raises_and_spends_nothing(budget_db, mo
     assert rate_limiter.opencode_limiter.state == rate_limiter.STATE_OPEN
 
     with pytest.raises(RuntimeError, match="circuit breaker is OPEN"):
-        list(router_module.llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "hi"}], provider="opencode"
-        ))
+        list(
+            router_module.llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "hi"}], provider="opencode"
+            )
+        )
 
     assert calls == []
     assert _calls(budget_db) == 0
@@ -250,13 +259,17 @@ def test_empty_sse_stream_with_stop_reason_raises(budget_db, monkeypatch):
         text = ""
 
         def iter_lines(self):
-            return iter([
-                b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
-                b"data: [DONE]",
-            ])
+            return iter(
+                [
+                    b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                    b"data: [DONE]",
+                ]
+            )
 
     monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: _Response())
     with pytest.raises(RuntimeError, match="Empty response candidates"):
-        list(router_module.llm_router.generate_chat_completion_stream(
-            [{"role": "user", "content": "hi"}], provider="opencode"
-        ))
+        list(
+            router_module.llm_router.generate_chat_completion_stream(
+                [{"role": "user", "content": "hi"}], provider="opencode"
+            )
+        )

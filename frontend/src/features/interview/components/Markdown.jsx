@@ -1,4 +1,4 @@
-import { Children, isValidElement, useState } from 'react'
+import { Children, isValidElement, memo, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy } from 'lucide-react'
@@ -7,6 +7,8 @@ import { Check, Copy } from 'lucide-react'
  *  (no rehype-raw), so model output can't inject markup. Fenced code blocks
  *  get a language label and an optional Copy button (the copilot audit
  *  signal flows through onCopy). */
+
+const REMARK_PLUGINS = [remarkGfm]
 
 function CopyButton({ code, onCopy }) {
   const [copied, setCopied] = useState(false)
@@ -26,30 +28,34 @@ function CopyButton({ code, onCopy }) {
   )
 }
 
-export default function Markdown({ text, onCopy }) {
+const Markdown = memo(function Markdown({ text, onCopy }) {
+  const components = useMemo(
+    () => ({
+      pre: ({ children }) => {
+        const child = Children.toArray(children).find(isValidElement)
+        const code = (child ? String(child.props.children ?? '') : String(children ?? '')).replace(/\n$/, '')
+        const lang = /language-(\w+)/.exec(child?.props.className ?? '')?.[1] ?? 'text'
+        return (
+          <div className="bg-canvas border border-hairline rounded overflow-hidden mt-sm">
+            <div className="px-sm py-xs border-b border-hairline flex items-center justify-between">
+              <span className="font-mono text-caption text-ink-muted">{lang}</span>
+              {onCopy && <CopyButton code={code} onCopy={onCopy} />}
+            </div>
+            <pre>{child ?? children}</pre>
+          </div>
+        )
+      },
+    }),
+    [onCopy]
+  )
+
   return (
     <div className="chat-md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: ({ children }) => {
-            const child = Children.toArray(children).find(isValidElement)
-            const code = (child ? String(child.props.children ?? '') : String(children ?? '')).replace(/\n$/, '')
-            const lang = /language-(\w+)/.exec(child?.props.className ?? '')?.[1] ?? 'text'
-            return (
-              <div className="bg-canvas border border-hairline rounded overflow-hidden mt-sm">
-                <div className="px-sm py-xs border-b border-hairline flex items-center justify-between">
-                  <span className="font-mono text-caption text-ink-muted">{lang}</span>
-                  {onCopy && <CopyButton code={code} onCopy={onCopy} />}
-                </div>
-                <pre>{child ?? children}</pre>
-              </div>
-            )
-          },
-        }}
-      >
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
         {text}
       </ReactMarkdown>
     </div>
   )
-}
+})
+
+export default Markdown

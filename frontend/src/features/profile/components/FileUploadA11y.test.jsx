@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { defaults: { baseURL: '' }, post: vi.fn(), delete: vi.fn() },
@@ -54,41 +55,54 @@ describe('profile upload controls are keyboard reachable', () => {
     vi.clearAllMocks()
   })
 
-  it('gives the avatar and resume labels an accessible name, a tab stop and keyboard activation', () => {
-    render(<ProfileHeader {...headerProps} />)
+  it('renders native upload buttons with click, Enter, and Space activation and no label role="button"', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<ProfileHeader {...headerProps} />)
+    expect(container.querySelector('label[role="button"]')).toBeNull()
 
     const avatar = screen.getByRole('button', { name: 'Upload Photo' })
     const avatarInput = document.querySelector('input[type=file][accept="image/*"]')
     const avatarClick = vi.spyOn(avatarInput, 'click').mockImplementation(() => {})
-    expect(avatar).toHaveAttribute('tabindex', '0')
-    fireEvent.keyDown(avatar, { key: 'Enter' })
+    expect(avatar.tagName).toBe('BUTTON')
+    await user.click(avatar)
     expect(avatarClick).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(avatar, { key: ' ' })
+    avatar.focus()
+    await user.keyboard('{Enter}')
     expect(avatarClick).toHaveBeenCalledTimes(2)
+    await user.keyboard(' ')
+    expect(avatarClick).toHaveBeenCalledTimes(3)
 
     const resume = screen.getByRole('button', { name: 'Upload Resume' })
     const resumeInput = document.querySelector(
       'input[type=file][accept=".pdf,.docx,.txt"]'
     )
     const resumeClick = vi.spyOn(resumeInput, 'click').mockImplementation(() => {})
-    expect(resume).toHaveAttribute('tabindex', '0')
-    fireEvent.keyDown(resume, { key: 'Enter' })
+    expect(resume.tagName).toBe('BUTTON')
+    await user.click(resume)
     expect(resumeClick).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(resume, { key: ' ' })
+    resume.focus()
+    await user.keyboard('{Enter}')
     expect(resumeClick).toHaveBeenCalledTimes(2)
+    await user.keyboard(' ')
+    expect(resumeClick).toHaveBeenCalledTimes(3)
   })
 
-  it('gives the Resume section upload label the same keyboard affordance', () => {
-    render(<ResumeSection {...sectionProps} />)
+  it('gives the Resume section upload button the same native keyboard affordance', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<ResumeSection {...sectionProps} />)
+    expect(container.querySelector('label[role="button"]')).toBeNull()
 
     const upload = screen.getByRole('button', { name: 'Upload Resume' })
     const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
     const click = vi.spyOn(input, 'click').mockImplementation(() => {})
-    expect(upload).toHaveAttribute('tabindex', '0')
-    fireEvent.keyDown(upload, { key: 'Enter' })
+    expect(upload.tagName).toBe('BUTTON')
+    await user.click(upload)
     expect(click).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(upload, { key: ' ' })
+    upload.focus()
+    await user.keyboard('{Enter}')
     expect(click).toHaveBeenCalledTimes(2)
+    await user.keyboard(' ')
+    expect(click).toHaveBeenCalledTimes(3)
   })
 })
 

@@ -27,6 +27,7 @@ Three guarantees are pinned here:
 Every test owns a private in-memory engine. ``app.db.SessionLocal`` is the
 running app's connection and is never touched.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -38,7 +39,6 @@ from sqlalchemy.pool import StaticPool
 from app.config import Settings, settings
 from app.db import Applicant, Base, JobRecommendation, Upload, User
 from app.db.helpers import ensure_schema_shims
-
 
 # P1-17: no reader anywhere in the tree (verified with grep, getattr() and
 # os.environ lookups), so the fields must not come back.
@@ -114,7 +114,6 @@ def _private_engine():
     """A private, connection-backed in-memory database for one test only."""
     return create_engine(
         "sqlite:///:memory:",
-        future=True,
         poolclass=StaticPool,
         connect_args={"check_same_thread": False},
     )
@@ -164,8 +163,7 @@ def _all_indexes(engine) -> set[tuple[str, str]]:
 def _table_names(engine) -> set[str]:
     with engine.connect() as connection:
         rows = connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='table' "
-                 "AND name NOT LIKE 'sqlite_%'")
+            text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         ).all()
     return {row[0] for row in rows}
 
@@ -209,12 +207,13 @@ def test_create_all_records_generation_source_on_learning_paths(fresh_engine):
     assert "llm_generated" in str(column[4])
 
     with fresh_engine.begin() as connection:
-        connection.execute(text(
-            "INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')"
-        ))
-        assert connection.execute(
-            text("SELECT generation_source FROM learning_paths")
-        ).scalar() == "llm_generated"
+        connection.execute(
+            text("INSERT INTO learning_paths (applicant_id, skill_gaps) VALUES (1, '{}')")
+        )
+        assert (
+            connection.execute(text("SELECT generation_source FROM learning_paths")).scalar()
+            == "llm_generated"
+        )
 
 
 def test_create_all_does_not_create_retired_applicant_indexes(fresh_engine):
@@ -230,8 +229,7 @@ def test_create_all_does_not_create_retired_covered_indexes(fresh_engine):
     for table, spec in RETIRED_COVERED_INDEXES.items():
         indexes = _index_rows(fresh_engine, table)
         assert spec["name"] not in indexes, (
-            f"{spec['name']} duplicates {spec['keeper']}; a fresh database must not "
-            "carry both"
+            f"{spec['name']} duplicates {spec['keeper']}; a fresh database must not carry both"
         )
         assert spec["keeper"] in indexes, (
             f"{spec['keeper']} is the only index serving {table}'s {spec['columns']} "
@@ -241,17 +239,26 @@ def test_create_all_does_not_create_retired_covered_indexes(fresh_engine):
 
 def test_fresh_database_uniqueness_is_enforced_without_the_shim(fresh_engine):
     """create_all alone must reject the duplicate rows the shim used to police."""
-    session = sessionmaker(bind=fresh_engine, future=True)()
+    session = sessionmaker(bind=fresh_engine)()
     try:
         alice = Applicant(applicant_id="app_" + "a" * 32, display_name="alice")
         session.add(alice)
         session.commit()
 
-        session.add(Upload(applicant_id=alice.id, file_name="cv.pdf",
-                           file_type="resume", file_hash="f" * 64))
+        session.add(
+            Upload(
+                applicant_id=alice.id, file_name="cv.pdf", file_type="resume", file_hash="f" * 64
+            )
+        )
         session.commit()
-        session.add(Upload(applicant_id=alice.id, file_name="cv-copy.pdf",
-                           file_type="resume", file_hash="f" * 64))
+        session.add(
+            Upload(
+                applicant_id=alice.id,
+                file_name="cv-copy.pdf",
+                file_type="resume",
+                file_hash="f" * 64,
+            )
+        )
         with pytest.raises(IntegrityError):
             session.commit()
         session.rollback()
@@ -269,7 +276,7 @@ def test_fresh_database_uniqueness_is_enforced_without_the_shim(fresh_engine):
 def test_fresh_database_allows_one_applicant_per_user(fresh_engine):
     """The applicants index is partial: two owned rows are rejected, legacy
     ownerless rows are not, which is exactly what the model declares."""
-    session = sessionmaker(bind=fresh_engine, future=True)()
+    session = sessionmaker(bind=fresh_engine)()
     try:
         owner = User(email="owner@example.com", password_hash="x", role="student")
         session.add(owner)
@@ -283,10 +290,12 @@ def test_fresh_database_allows_one_applicant_per_user(fresh_engine):
         session.rollback()
 
         # Legacy profiles with no owner must still be able to coexist.
-        session.add_all([
-            Applicant(applicant_id="app_" + "d" * 32, user_id=None),
-            Applicant(applicant_id="app_" + "e" * 32, user_id=None),
-        ])
+        session.add_all(
+            [
+                Applicant(applicant_id="app_" + "d" * 32, user_id=None),
+                Applicant(applicant_id="app_" + "e" * 32, user_id=None),
+            ]
+        )
         session.commit()
     finally:
         session.close()
@@ -341,10 +350,9 @@ def test_shim_adds_the_learning_path_soft_delete_columns():
     engine = _private_engine()
     try:
         with engine.begin() as connection:
-            connection.execute(text(
-                "CREATE TABLE learning_paths ("
-                "id INTEGER PRIMARY KEY, skill_gaps JSON)"
-            ))
+            connection.execute(
+                text("CREATE TABLE learning_paths (id INTEGER PRIMARY KEY, skill_gaps JSON)")
+            )
 
         assert not {"is_deleted", "deleted_at"} & _table_columns(engine, "learning_paths")
 
@@ -361,9 +369,7 @@ def test_shim_drops_retired_applicant_indexes_and_keeps_the_composite(fresh_engi
     for table, index_name in RETIRED_APPLICANT_INDEXES.items():
         if index_name not in _index_rows(fresh_engine, table):
             with fresh_engine.begin() as connection:
-                connection.execute(text(
-                    f"CREATE INDEX {index_name} ON {table} (applicant_id)"
-                ))
+                connection.execute(text(f"CREATE INDEX {index_name} ON {table} (applicant_id)"))
     for table, index_name in RETIRED_APPLICANT_INDEXES.items():
         assert index_name in _index_rows(fresh_engine, table)
 
@@ -383,10 +389,9 @@ def test_shim_drops_retired_covered_indexes_and_keeps_the_composite(fresh_engine
     with fresh_engine.begin() as connection:
         for table, spec in RETIRED_COVERED_INDEXES.items():
             assert spec["name"] not in _index_rows(fresh_engine, table)
-            connection.execute(text(
-                f"CREATE INDEX {spec['name']} ON {table} "
-                f"({', '.join(spec['columns'])})"
-            ))
+            connection.execute(
+                text(f"CREATE INDEX {spec['name']} ON {table} ({', '.join(spec['columns'])})")
+            )
     for table, spec in RETIRED_COVERED_INDEXES.items():
         assert spec["name"] in _index_rows(fresh_engine, table)
 
@@ -399,8 +404,9 @@ def test_shim_drops_retired_covered_indexes_and_keeps_the_composite(fresh_engine
         assert spec["keeper"] in _index_rows(fresh_engine, table), (
             f"dropping {spec['name']} left {table} without {spec['keeper']}"
         )
-        assert _index_columns(fresh_engine, spec["keeper"])[:len(spec["columns"])] == (
-            spec["columns"]
+        assert (
+            _index_columns(fresh_engine, spec["keeper"])[: len(spec["columns"])]
+            == (spec["columns"])
         ), (
             f"{spec['keeper']} no longer leads with {spec['columns']}; the index the "
             f"shim just dropped has no replacement"
@@ -414,21 +420,15 @@ def test_the_composites_serve_the_dropped_indexes_lookups(fresh_engine):
     writes them (applicant-only page, one recommendation, ledger page, ledger count).
     """
     plans = {
-        "SELECT id FROM job_recommendations WHERE applicant_id = 1":
-            "uq_job_recommendations_applicant_job",
-        "SELECT id FROM job_recommendations WHERE applicant_id = 1 AND job_id = 1":
-            "uq_job_recommendations_applicant_job",
-        "SELECT COUNT(*) FROM credit_transactions WHERE account_id = 1":
-            "ix_credit_transactions_account_created",
+        "SELECT id FROM job_recommendations WHERE applicant_id = 1": "uq_job_recommendations_applicant_job",
+        "SELECT id FROM job_recommendations WHERE applicant_id = 1 AND job_id = 1": "uq_job_recommendations_applicant_job",
+        "SELECT COUNT(*) FROM credit_transactions WHERE account_id = 1": "ix_credit_transactions_account_created",
         "SELECT id FROM credit_transactions WHERE account_id = 1 "
-        "ORDER BY created_at DESC LIMIT 5":
-            "ix_credit_transactions_account_created",
+        "ORDER BY created_at DESC LIMIT 5": "ix_credit_transactions_account_created",
     }
     with fresh_engine.connect() as connection:
         for query, needle in plans.items():
-            details = [
-                row[-1] for row in connection.execute(text("EXPLAIN QUERY PLAN " + query))
-            ]
+            details = [row[-1] for row in connection.execute(text("EXPLAIN QUERY PLAN " + query))]
             assert any(needle in detail for detail in details), (query, details)
             assert not any("SCAN" in detail for detail in details), (query, details)
             assert not any("TEMP B-TREE" in detail for detail in details), (query, details)
@@ -456,19 +456,25 @@ def test_shim_drops_retired_tables_and_converges(fresh_engine):
     """An existing database still carrying the dead tables must end up with exactly
     the tables the models define — no dead table left, no live one dropped."""
     with fresh_engine.begin() as connection:
-        connection.execute(text(
-            "CREATE TABLE interview_schedules ("
-            "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
-        ))
-        connection.execute(text(
-            "CREATE TABLE interview_feedbacks ("
-            "id INTEGER NOT NULL PRIMARY KEY, "
-            "interview_schedule_id INTEGER REFERENCES interview_schedules (id))"
-        ))
-        connection.execute(text(
-            "CREATE TABLE skill_assessments ("
-            "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
-        ))
+        connection.execute(
+            text(
+                "CREATE TABLE interview_schedules ("
+                "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE TABLE interview_feedbacks ("
+                "id INTEGER NOT NULL PRIMARY KEY, "
+                "interview_schedule_id INTEGER REFERENCES interview_schedules (id))"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE TABLE skill_assessments ("
+                "id INTEGER NOT NULL PRIMARY KEY, applicant_id INTEGER NOT NULL)"
+            )
+        )
     assert set(RETIRED_TABLES) <= _table_names(fresh_engine)
 
     ensure_schema_shims(fresh_engine)

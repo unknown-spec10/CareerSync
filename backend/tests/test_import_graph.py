@@ -14,24 +14,23 @@ Three properties are pinned here:
     deliberately import-free, and `app.main` itself must not pull the pipeline
     just to register the recommendation routes.
 
-Edges are read from the AST, so lazy (function-body) imports count too: the
-lazy `file_type_router -> ingest` import is load-bearing for patching and must
-not become a module-scope edge. The parse-dispatch trio is the same shape: each
-edge is a call-time import, so `embedding_tasks` must not grow an eager one.
+Edges are read from the AST, so lazy (function-body) imports count too: in the
+parse-dispatch trio each edge is a call-time import, so `embedding_tasks` must
+not grow an eager one.
 Fresh-subprocess checks cover import-order failures the static graph cannot see.
 """
+
 import ast
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT))
 
 # Modules whose mutual imports are constrained. Paths are relative to backend/.
-_MODULE_PATHS: Dict[str, str] = {
+_MODULE_PATHS: dict[str, str] = {
     "app.recommendation": "app/recommendation/__init__.py",
     "app.recommendation.ranking": "app/recommendation/ranking.py",
     "app.recommendation.reranking": "app/recommendation/reranking.py",
@@ -39,7 +38,6 @@ _MODULE_PATHS: Dict[str, str] = {
     "app.recommendation.persistence": "app/recommendation/persistence.py",
     "app.live_interview": "app/live_interview/__init__.py",
     "app.learning": "app/learning/__init__.py",
-    "app.resume.file_type_router": "app/resume/file_type_router.py",
     "app.resume.ingest": "app/resume/ingest.py",
     "app.resume.signals": "app/resume/signals.py",
     "app.resume.uploads": "app/resume/uploads.py",
@@ -51,7 +49,7 @@ _MODULE_PATHS: Dict[str, str] = {
 # Non-negotiable #4: the parser must work with no provider key and no network.
 # These are the clients it may never import, at module scope or lazily.
 _RESUME_PACKAGE = BACKEND_ROOT / "app" / "resume"
-_FORBIDDEN_RESUME_IMPORTS: Tuple[str, ...] = (
+_FORBIDDEN_RESUME_IMPORTS: tuple[str, ...] = (
     "requests",
     "httpx",
     "aiohttp",
@@ -93,7 +91,7 @@ class _ImportEdgeCollector(ast.NodeVisitor):
 
     def __init__(self, module: str) -> None:
         self.module = module
-        self.edges: Set[Tuple[str, bool]] = set()
+        self.edges: set[tuple[str, bool]] = set()
         self._function_depth = 0
 
     def _record(self, node: ast.AST) -> None:
@@ -119,9 +117,9 @@ class _ImportEdgeCollector(ast.NodeVisitor):
     visit_Lambda = _visit_function  # noqa: N815
 
 
-def _collect_edges() -> Dict[str, Set[Tuple[str, bool]]]:
+def _collect_edges() -> dict[str, set[tuple[str, bool]]]:
     """module -> {(target, lazy)} for every monitored module."""
-    edges: Dict[str, Set[Tuple[str, bool]]] = {}
+    edges: dict[str, set[tuple[str, bool]]] = {}
     for module, rel_path in _MODULE_PATHS.items():
         source = (BACKEND_ROOT / rel_path).read_text(encoding="utf-8")
         collector = _ImportEdgeCollector(module)
@@ -157,17 +155,15 @@ def _is_forbidden_resume_import(module: str) -> bool:
     )
 
 
-def _forbidden_resume_imports(path: Path) -> List[str]:
+def _forbidden_resume_imports(path: Path) -> list[str]:
     """One `path:line imports module` string per forbidden import in a file."""
     module = _module_name(path)
     is_package = path.name == "__init__.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    offences: List[str] = []
+    offences: list[str] = []
 
     def flag(lineno: int, imported: str) -> None:
-        offences.append(
-            f"{path.relative_to(BACKEND_ROOT).as_posix()}:{lineno} imports {imported}"
-        )
+        offences.append(f"{path.relative_to(BACKEND_ROOT).as_posix()}:{lineno} imports {imported}")
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -190,9 +186,9 @@ def _forbidden_resume_imports(path: Path) -> List[str]:
     return offences
 
 
-def _internal_graph(edges: Dict[str, Set[Tuple[str, bool]]]) -> Dict[str, Set[str]]:
+def _internal_graph(edges: dict[str, set[tuple[str, bool]]]) -> dict[str, set[str]]:
     """Graph restricted to monitored modules (lazy and eager edges alike)."""
-    graph: Dict[str, Set[str]] = {module: set() for module in edges}
+    graph: dict[str, set[str]] = {module: set() for module in edges}
     for module, targets in edges.items():
         for target, _lazy in targets:
             if target not in graph:
@@ -201,17 +197,17 @@ def _internal_graph(edges: Dict[str, Set[Tuple[str, bool]]]) -> Dict[str, Set[st
     return graph
 
 
-def _find_cycle(graph: Dict[str, Set[str]]) -> List[str]:
+def _find_cycle(graph: dict[str, set[str]]) -> list[str]:
     """Return one cycle as a node path (empty when the graph is acyclic)."""
-    state: Dict[str, int] = {}  # 0/absent = new, 1 = on stack, 2 = done
-    stack: List[str] = []
+    state: dict[str, int] = {}  # 0/absent = new, 1 = on stack, 2 = done
+    stack: list[str] = []
 
-    def visit(node: str) -> List[str]:
+    def visit(node: str) -> list[str]:
         state[node] = 1
         stack.append(node)
         for nxt in sorted(graph[node]):
             if state.get(nxt) == 1:
-                return stack[stack.index(nxt):] + [nxt]
+                return stack[stack.index(nxt) :] + [nxt]
             if state.get(nxt, 0) == 0:
                 found = visit(nxt)
                 if found:
@@ -247,26 +243,24 @@ def test_persistence_does_not_import_pipeline_stages():
     """The write/read boundary module depends on nothing above it."""
     edges = _collect_edges()
     targets = {target for target, _ in edges["app.recommendation.persistence"]}
-    assert targets.isdisjoint({
-        "app.recommendation.ranking",
-        "app.recommendation.reranking",
-        "app.recommendation.service",
-    }), f"persistence imports a pipeline stage: {sorted(targets)}"
+    assert targets.isdisjoint(
+        {
+            "app.recommendation.ranking",
+            "app.recommendation.reranking",
+            "app.recommendation.service",
+        }
+    ), f"persistence imports a pipeline stage: {sorted(targets)}"
 
 
 def test_resume_parser_modules_do_not_import_each_other_at_module_scope():
-    """ingest <- signals -> file_type_router; the router's ingest import is lazy."""
+    """ingest imports signals with no reverse edge."""
     edges = _collect_edges()
 
     ingest_targets = {target for target, _ in edges["app.resume.ingest"]}
-    assert "app.resume.file_type_router" not in ingest_targets
     assert "app.resume.signals" in ingest_targets
 
-    router_edges = edges["app.resume.file_type_router"]
-    assert "app.resume.signals" in {target for target, lazy in router_edges if not lazy}
-    ingest_edges = {lazy for target, lazy in router_edges if target == "app.resume.ingest"}
-    # Lazy only: tests patch app.resume.ingest.ingest_resume and rely on it.
-    assert ingest_edges == {True}
+    signals_targets = {target for target, _ in edges["app.resume.signals"]}
+    assert "app.resume.ingest" not in signals_targets
 
 
 def test_resume_package_imports_no_network_or_llm_client():
@@ -276,7 +270,7 @@ def test_resume_package_imports_no_network_or_llm_client():
     hide inside the parse path. The curator that does call Google Search lives
     outside this package (``app/tasks/skill_taxonomy.py``).
     """
-    offences: List[str] = []
+    offences: list[str] = []
     for path in sorted(_RESUME_PACKAGE.rglob("*.py")):
         offences.extend(_forbidden_resume_imports(path))
 
@@ -302,16 +296,16 @@ def test_parse_dispatch_edges_stay_lazy():
     )
 
     uploads_edges = {
-        lazy for target, lazy in edges["app.resume.uploads"]
-        if target == "app.tasks.dispatch"
+        lazy for target, lazy in edges["app.resume.uploads"] if target == "app.tasks.dispatch"
     }
     assert uploads_edges == {True}, f"uploads -> dispatch edge lazy flags: {uploads_edges}"
 
     dispatch_edges = {
-        lazy for target, lazy in edges["app.tasks.dispatch"]
-        if target == "app.embedding_tasks"
+        lazy for target, lazy in edges["app.tasks.dispatch"] if target == "app.embedding_tasks"
     }
-    assert dispatch_edges == {True}, f"dispatch -> embedding_tasks edge lazy flags: {dispatch_edges}"
+    assert dispatch_edges == {True}, (
+        f"dispatch -> embedding_tasks edge lazy flags: {dispatch_edges}"
+    )
 
 
 def test_package_inits_are_import_free():
@@ -395,7 +389,6 @@ def test_monitored_modules_import_cleanly_in_a_fresh_interpreter():
         "import app.recommendation.persistence\n"
         "import app.recommendation.ranking\n"
         "import app.recommendation.reranking\n"
-        "import app.resume.file_type_router\n"
         "import app.resume.ingest\n"
         "import app.resume.signals\n"
         "import app.resume.uploads\n"

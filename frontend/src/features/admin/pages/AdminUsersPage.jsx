@@ -15,6 +15,7 @@ import AdminPagination from '../components/AdminPagination'
 import AdminStatusBadge from '../components/AdminStatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import FormField from '../../../shared/components/FormField'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { ToastContainer } from '../../../shared/components/Toast'
@@ -23,6 +24,7 @@ import { useDialog } from '../../../shared/hooks/useDialog'
 import { useToast } from '../../../shared/hooks/useToast'
 import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { formatDate, formatDateTime } from '../utils/formatDate'
 import secureStorage from '../../../shared/utils/secureStorage'
 import {
@@ -66,8 +68,11 @@ export default function AdminUsersPage() {
   // A toast is deferred while the native drawer <dialog> is open, so credit
   // adjustment errors must be spoken inside the drawer itself.
   const [adjustError, setAdjustError] = useState('')
+  const [adjustFieldErrors, setAdjustFieldErrors] = useState({})
   const [lastAdjustment, setLastAdjustment] = useState(null)
   const drawerRequestRef = useRef(0)
+  const adjustAmountRef = useRef(null)
+  const adjustReasonRef = useRef(null)
 
   useEffect(() => {
     let active = true
@@ -127,6 +132,7 @@ export default function AdminUsersPage() {
     setLastAdjustment(null)
     setDrawerError('')
     setAdjustError('')
+    setAdjustFieldErrors({})
     setAdjustAmount('')
     setAdjustReason('')
   }, [])
@@ -143,6 +149,7 @@ export default function AdminUsersPage() {
     setDrawerBalance(null)
     setDrawerError('')
     setAdjustError('')
+    setAdjustFieldErrors({})
     setLastAdjustment(null)
     setAdjustAmount('')
     setAdjustReason('')
@@ -181,17 +188,26 @@ export default function AdminUsersPage() {
     const amount = Number(adjustAmount)
     const reason = adjustReason.trim()
 
-    // Never close the drawer on a validation failure: the only visible error
-    // channel while a dialog owns the top layer is this inline alert.
+    // Never close the drawer on a validation failure: link each failing
+    // control to its persistent inline error and focus the first invalid field.
+    const nextErrors = {}
     if (!Number.isInteger(amount) || amount === 0) {
-      setAdjustError('Enter a non-zero whole number of credits.')
-      return
+      nextErrors.amount = 'Enter a non-zero whole number of credits.'
     }
     if (reason.length < 10) {
-      setAdjustError('Add a reason of at least 10 characters for the audit trail.')
+      nextErrors.reason = 'Add a reason of at least 10 characters for the audit trail.'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setAdjustFieldErrors(nextErrors)
+      setAdjustError('')
+      focusFirstInvalidField(
+        { amount: adjustAmountRef, reason: adjustReasonRef },
+        nextErrors
+      )
       return
     }
 
+    setAdjustFieldErrors({})
     setAdjustError('')
     setAdjusting(true)
     const before = drawerBalance
@@ -251,7 +267,7 @@ export default function AdminUsersPage() {
             className="app-input w-full !pl-9"
           />
         </label>
-        <p className="text-caption text-ink-muted">
+        <p role="status" className="text-caption text-ink-muted">
           {total} account{total === 1 ? '' : 's'} matching the current search
         </p>
       </div>
@@ -482,51 +498,65 @@ export default function AdminUsersPage() {
                           <span>{adjustError}</span>
                         </div>
                       )}
-                      <form onSubmit={handleAdjustCredits} className="mt-4 space-y-3">
+                      <form onSubmit={handleAdjustCredits} noValidate className="mt-4 space-y-3">
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <label className="block text-caption font-semibold text-ink">
-                            Amount
-                            <input
-                              type="number"
-                              value={adjustAmount}
-                              onChange={(event) => setAdjustAmount(event.target.value)}
-                              min={-1000}
-                              max={1000}
-                              step={1}
-                              required
-                              disabled={!drawerApplicantId}
-                              placeholder="e.g. 25 or -10"
-                              className="app-input mt-1 w-full disabled:cursor-not-allowed disabled:opacity-60"
-                            />
-                          </label>
-                          <label className="block text-caption font-semibold text-ink">
-                            Applicant
-                            <input
-                              type="text"
-                              value={drawerApplicantId ? `#${drawerApplicantId}` : 'Not resolved'}
-                              readOnly
-                              aria-label="Applicant id"
-                              className="app-input mt-1 w-full opacity-70"
-                            />
-                          </label>
-                        </div>
-                        <label className="block text-caption font-semibold text-ink">
-                          Reason (audit trail)
-                          <textarea
-                            value={adjustReason}
-                            onChange={(event) => setAdjustReason(event.target.value)}
-                            minLength={10}
-                            maxLength={255}
-                            rows={2}
+                          <FormField
+                            ref={adjustAmountRef}
+                            id="adjust-amount"
+                            label="Amount"
+                            labelClassName="mb-1 block text-caption font-semibold text-ink"
+                            type="number"
+                            value={adjustAmount}
+                            onChange={(event) => {
+                              setAdjustAmount(event.target.value)
+                              if (adjustFieldErrors.amount) {
+                                setAdjustFieldErrors((prev) => ({ ...prev, amount: '' }))
+                              }
+                            }}
+                            min={-1000}
+                            max={1000}
+                            step={1}
                             required
                             disabled={!drawerApplicantId}
-                            placeholder="At least 10 characters explaining this adjustment"
-                            className="app-textarea mt-1 w-full resize-y disabled:cursor-not-allowed disabled:opacity-60"
+                            placeholder="e.g. 25 or -10"
+                            error={adjustFieldErrors.amount}
+                            className="app-input w-full disabled:cursor-not-allowed disabled:opacity-60"
                           />
-                        </label>
-                        <p className="text-[11px] text-ink-muted">
-                          Positive values add credits; negative values deduct. Every change is written to the audit log.
-                        </p>
+                          <FormField
+                            id="adjust-applicant"
+                            label="Applicant"
+                            labelClassName="mb-1 block text-caption font-semibold text-ink"
+                            type="text"
+                            value={drawerApplicantId ? `#${drawerApplicantId}` : 'Not resolved'}
+                            readOnly
+                            aria-label="Applicant id"
+                            className="app-input w-full opacity-70"
+                          />
+                        </div>
+                        <FormField
+                          ref={adjustReasonRef}
+                          id="adjust-reason"
+                          as="textarea"
+                          label="Reason (audit trail)"
+                          labelClassName="mb-1 block text-caption font-semibold text-ink"
+                          value={adjustReason}
+                          onChange={(event) => {
+                            setAdjustReason(event.target.value)
+                            if (adjustFieldErrors.reason) {
+                              setAdjustFieldErrors((prev) => ({ ...prev, reason: '' }))
+                            }
+                          }}
+                          minLength={10}
+                          maxLength={255}
+                          rows={2}
+                          required
+                          disabled={!drawerApplicantId}
+                          placeholder="At least 10 characters explaining this adjustment"
+                          hint="Positive values add credits; negative values deduct. Every change is written to the audit log."
+                          hintClassName="mt-1 text-[11px] text-ink-muted"
+                          error={adjustFieldErrors.reason}
+                          className="app-textarea w-full resize-y disabled:cursor-not-allowed disabled:opacity-60"
+                        />
                         <button
                           type="submit"
                           disabled={adjustDisabled}

@@ -209,6 +209,24 @@ describe('AdminDashboardPage', () => {
     expect(screen.queryByText('Total users')).not.toBeInTheDocument()
   })
 
+  it('shows a shared upstream failure only once when both overview and audit fail', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/overview' || url === '/api/admin/audit-logs') {
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Upstream admin API unavailable' } },
+        })
+      }
+      if (url === '/api/admin/config') return Promise.resolve({ data: { config: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+
+    expect(await screen.findAllByRole('alert')).toHaveLength(2)
+    expect(screen.getAllByText('Upstream admin API unavailable')).toHaveLength(1)
+    expect(screen.getByText('The audit log could not be loaded. Refresh to try again.')).toBeInTheDocument()
+  })
+
   it('keeps a loaded audit log and the moderation strip when only the overview fails', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview') {

@@ -1,4 +1,5 @@
 """DOCX ingestion must refuse a zip bomb before expanding ``word/document.xml``."""
+
 from __future__ import annotations
 
 import zipfile

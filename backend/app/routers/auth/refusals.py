@@ -14,9 +14,11 @@ cannot drift:
 Shared by ``routers/auth/session.py`` (password login) and ``routers/auth/oauth.py``
 (Google callback/exchange); keep the codes stable — the frontend switches on them.
 """
+
 from __future__ import annotations
 
-from typing import Awaitable, Callable, NoReturn
+from collections.abc import Awaitable, Callable
+from typing import NoReturn
 
 from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response

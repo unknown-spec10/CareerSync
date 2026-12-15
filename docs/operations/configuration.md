@@ -234,7 +234,7 @@ Cloud Run edit cannot alter pricing.
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
 | `DEFAULT_WEEKLY_CREDITS` | 60 | Opening balance (also the literal `60` used when the account is created on first upload) |
-| `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap; `<= 0` disables it |
+| `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap for every account; `<= 0` disables it |
 | `CREDITS_REFILL_DAYS` | 7 | Refill period from the last refill |
 | `MAX_FULL_INTERVIEWS_PER_WEEK` | 4 | Session cap |
 | `FULL_MOCK_TOKEN_BUDGET` | 5000 | Target tokens per full interview |
@@ -246,7 +246,7 @@ The remaining `ANSWER_SUBMIT_*` keys are retired written-flow leftovers with no 
 `YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES`, read by `app/learning/discovery.py`) in active use;
 its reserve-pool/adaptive/eval-backoff keys likewise have no readers.
 `LIVE_INTERVIEW_CONFIG` carries the live engine's tuning: 2700 s default duration, 2 s
-turn/copilot pacing, 200 turns per session, debrief 4000 tokens / 120 s, SSE 120 s with a
+turn/copilot pacing, 200 turns per session, 50 copilot calls per session, debrief 4000 tokens / 120 s, SSE 120 s with a
 15 s heartbeat (see [interview.md](../architecture/interview.md)). None of these blocks are
 environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
 micro-session length) was deleted along with the other configuration for flows this build
@@ -260,6 +260,7 @@ does not have.
 |---|---|---|
 | `MAX_RECOMMENDATIONS` | `10` | Top-slice size returned by the recommendation service (`settings.MAX_RECOMMENDATIONS or 10`). Scoring weights are code literals in `backend/app/recommendation/`, not settings. |
 | `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `MAX_MARKSHEETS_PER_UPLOAD` | `5` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum number of marksheet files accepted in a single upload request. Requests exceeding the cap are rejected with **400** before any file is read or stored. |
 | `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → discovery is skipped; the roadmap still generates from the chat provider but carries no video links. |
 | `LEETCODE_GRAPHQL_URL` | `https://leetcode.com/graphql` | Public GraphQL endpoint used **only** by the offline `python -m scripts.refresh_leetcode_catalog` job. No key or sign-in; `searchKeyword` is deliberately not used because it requires a session. |
 | `LEETCODE_REQUEST_TIMEOUT` | `30.0` seconds | Per-request timeout for the catalog refresh. Only affects the offline script, never a request path. |
@@ -275,7 +276,6 @@ Variables read outside `Settings` (no pydantic field, no default):
 | `GCP_PROJECT` | `backend/docker-entrypoint.py` | Set → read the nine required secrets from Secret Manager before exec; unset → exec as-is. The required list is **exactly** the nine names `deploy/cloudrun/deploy.sh` mounts with `--set-secrets` (no `PG_PASSWORD`, no `ADMIN_EMAIL`). Cloud Run does **not** set it: `--set-secrets` already injects the values, so a VM-only boot path is the only user. On this image the SDK is absent, so setting it aborts boot with `google-cloud-secret-manager is not installed`. |
 | `DEMO_DB_PATH` | `backend/docker-entrypoint.py` | Source file copied to `SQLITE_PATH` when the target does not exist. Image default `/app/demo.db`. |
 | `LITESTREAM_REPLICA_URL` | `backend/docker-entrypoint.py` | Non-empty (with `DB_BACKEND=sqlite`) → restore the newest snapshot before boot and run the app under `litestream replicate` using `backend/litestream.yml`. Empty → no replication. |
-| `DOCKER_HUB_USERNAME` | `deploy/docker/build-and-push.sh`, `deploy/docker/build-and-push.ps1` | Docker Hub account used by the older build-and-push helpers when no username argument is given; parsed from the repo-root `.env`, then prompted for. The Cloud Run deploy script instead uses `DH_USER` (default `deepdocker2023`). Not a `Settings` field. |
 | `SEED_ROWS` | `backend/scripts/seed_demo_db.py` | Row budget per copied table when rebuilding `backend/data/demo.db`, default `20`. Offline seeding only; the running app never reads it. |
 | `RUN_LIVE_SEARCH` | `backend/tests/test_google_search.py` | `1` enables the opt-in live Google Custom Search integration probe. Without it (the default) that one test skips, so the normal suite makes no billed network call. Test-only, not a `Settings` field. |
 | `PORT` | `backend/Dockerfile` `CMD`, `backend/app/main.py` `__main__`, healthcheck | Port uvicorn binds. Cloud Run supplies it (`--port 8080`); compose sets `8000`. |

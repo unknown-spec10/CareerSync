@@ -1,6 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 import Markdown from './Markdown'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
+
+const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
+  const handleCopy = useCallback(
+    (code) => copySnippet(msg.prompt ?? '', code),
+    [copySnippet, msg.prompt]
+  )
+
+  if (msg.role === 'user') {
+    return (
+      <div className="bg-surface-raised border border-hairline rounded p-md">
+        <span className="font-body text-caption text-ink-muted block mb-xs">You</span>
+        <p className="font-body text-body text-ink text-pretty">{msg.text}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
+      <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
+      <Markdown text={msg.text} onCopy={handleCopy} />
+    </div>
+  )
+})
 
 export default function CopilotPanel({ iv }) {
   const [prompt, setPrompt] = useState('')
@@ -28,26 +53,21 @@ export default function CopilotPanel({ iv }) {
         </span>
       </div>
 
-      <div ref={threadRef} onScroll={iv.activity} className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md">
+      <ScrollableRegion
+        ref={threadRef}
+        label="AI coding assistant messages"
+        onScroll={iv.activity}
+        className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md"
+      >
         {iv.copilot.length === 0 && (
           <p className="font-body text-body text-ink-muted text-pretty">
             Ask about syntax, data structures, or edge cases. Every prompt and any code you copy is
             visible to the interviewer.
           </p>
         )}
-        {iv.copilot.map((msg) =>
-          msg.role === 'user' ? (
-            <div key={msg.id} className="bg-surface-raised border border-hairline rounded p-md">
-              <span className="font-body text-caption text-ink-muted block mb-xs">You</span>
-              <p className="font-body text-body text-ink text-pretty">{msg.text}</p>
-            </div>
-          ) : (
-            <div key={msg.id} className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
-              <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
-              <Markdown text={msg.text} onCopy={(code) => iv.copySnippet(msg.prompt ?? '', code)} />
-            </div>
-          ),
-        )}
+        {iv.copilot.map((msg) => (
+          <CopilotMessage key={msg.id} msg={msg} copySnippet={iv.copySnippet} />
+        ))}
         {typing && (
           <div
             aria-hidden="true"
@@ -58,7 +78,7 @@ export default function CopilotPanel({ iv }) {
             <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
           </div>
         )}
-      </div>
+      </ScrollableRegion>
 
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md">
         <form
@@ -69,7 +89,10 @@ export default function CopilotPanel({ iv }) {
             setPrompt('');
           }}
         >
-          <input
+          <FormField
+            label="Prompt for AI Assistant"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={prompt}
             onChange={(e) => {
@@ -78,7 +101,7 @@ export default function CopilotPanel({ iv }) {
             }}
             disabled={iv.copilotBusy}
             placeholder="Ask AI Assistant about syntax or edge cases..."
-            className="flex-1 rounded bg-canvas border border-interactive-purple/30 px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-interactive-purple focus:ring-1 focus:ring-interactive-purple focus:outline-none disabled:opacity-60"
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60"
           />
           <button
             type="submit"

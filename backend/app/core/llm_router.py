@@ -1,10 +1,13 @@
+import asyncio
 import json
 import logging
-import re
 import time
 import uuid
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import aclosing, contextmanager
+from typing import Any
 
+import httpx
 import requests
 
 try:
@@ -13,7 +16,8 @@ except ImportError:  # groq is an optional dependency (STT only)
     Groq = None  # type: ignore
 
 from ..config import settings
-from .llm_budget import LLMCallBudgetExceeded, consume_llm_call
+from . import llm_json
+from .llm_budget import consume_llm_call
 from .rate_limiter import groq_limiter, opencode_limiter
 
 logger = logging.getLogger(__name__)
@@ -32,6 +36,7 @@ def _consume_call_budget() -> None:
     if used % 50 == 0:
         logger.info("LLMRouter: %s/%s daily LLM calls used.", used, limit)
 
+
 # Stable per-process session identifier for the OpenCode Go gateway, which
 # requires ``x-opencode-session`` on every request (used for routing/caching).
 _SESSION_ID = "careerguidance-" + uuid.uuid4().hex
@@ -45,10 +50,67 @@ class AdapterClientError(Exception):
     """Single-attempt client error (4xx): do NOT trip the circuit breaker."""
 
 
+_SSE_DONE = object()
+
+
+@contextmanager
+def _closing_response(response: Any) -> Iterator[Any]:
+    """Ensure a streaming HTTP response is closed on exit, exit-safe for mocks."""
+    enter = getattr(response, "__enter__", None)
+    exit_ = getattr(response, "__exit__", None)
+    if callable(enter) and callable(exit_):
+        with response as managed:
+            yield managed
+        return
+    try:
+        yield response
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+
+
+def _parse_sse_line(
+    line: Any,
+) -> Any:
+    """Parse one OpenAI-compatible SSE line.
+
+    Returns ``_SSE_DONE`` on ``data: [DONE]``, ``None`` for non-data/malformed
+    lines, or ``(delta, finish_reason, usage)``.
+    """
+    if not line:
+        return None
+    text = line.decode("utf-8") if isinstance(line, bytes) else line
+    text = text.strip()
+    if not text.startswith("data:"):
+        return None
+    payload = text[5:].strip()
+    if payload == "[DONE]":
+        return _SSE_DONE
+    try:
+        chunk = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(chunk, dict):
+        return None
+    choices = chunk.get("choices") or []
+    finish_reason: str | None = None
+    if choices and isinstance(choices[0], dict):
+        finish_reason = choices[0].get("finish_reason")
+    usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else None
+    delta: str | None = None
+    if choices:
+        try:
+            delta = choices[0]["delta"].get("content")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            delta = None
+    return delta, finish_reason, usage
+
+
 def _empty_content_guard(
     model: str,
-    finish_reason: Optional[str],
-    usage: Optional[Dict[str, Any]],
+    finish_reason: str | None,
+    usage: dict[str, Any] | None,
     max_tokens: int,
 ) -> None:
     """Fail loudly when a 200 response was truncated before any content.
@@ -74,41 +136,49 @@ def _empty_content_guard(
     raise RuntimeError(message)
 
 
-def _mock_completion(messages: List[Dict[str, str]]) -> str:
+def _mock_completion(messages: list[dict[str, str]]) -> str:
     """Generate a basic mock response for development/test mode."""
     prompt_text = "".join([m.get("content", "") for m in messages]).lower()
     if "question" in prompt_text and "mcq" in prompt_text:
-        return json.dumps({
-            "questions": [{
-                "question_type": "mcq",
-                "question_text": "What is the time complexity of binary search?",
-                "difficulty": "medium",
-                "category": "DSA",
-                "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-                "correct_answer": "O(log n)",
-                "skills_tested": ["Algorithms"],
-                "max_score": 10.0,
-            }]
-        })
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "question_type": "mcq",
+                        "question_text": "What is the time complexity of binary search?",
+                        "difficulty": "medium",
+                        "category": "DSA",
+                        "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
+                        "correct_answer": "O(log n)",
+                        "skills_tested": ["Algorithms"],
+                        "max_score": 10.0,
+                    }
+                ]
+            }
+        )
     if "evaluate" in prompt_text:
-        return json.dumps({
-            "score": 10.0,
-            "is_correct": True,
-            "strengths": ["Clear answer"],
-            "weaknesses": [],
-            "improvement_suggestions": "None",
-            "points_covered": ["Everything"],
-            "points_missed": [],
-        })
+        return json.dumps(
+            {
+                "score": 10.0,
+                "is_correct": True,
+                "strengths": ["Clear answer"],
+                "weaknesses": [],
+                "improvement_suggestions": "None",
+                "points_covered": ["Everything"],
+                "points_missed": [],
+            }
+        )
     if "gap" in prompt_text:
-        return json.dumps({
-            "skill_gaps": {"Python": "strong"},
-            "overall_assessment": "Good performance",
-            "priority_skills": ["Algorithms"],
-            "recommended_courses": [],
-            "recommended_projects": [],
-            "practice_problems": [],
-        })
+        return json.dumps(
+            {
+                "skill_gaps": {"Python": "strong"},
+                "overall_assessment": "Good performance",
+                "priority_skills": ["Algorithms"],
+                "recommended_courses": [],
+                "recommended_projects": [],
+                "practice_problems": [],
+            }
+        )
     return "Mock response from LLMRouter (Mock Mode active)."
 
 
@@ -118,6 +188,7 @@ def _mock_completion(messages: List[Dict[str, str]]) -> str:
 # single configured primary provider for that capability. No model names or
 # URLs live here.
 # ---------------------------------------------------------------------------
+
 
 class GroqAdapter:
     """STT-only transport for Groq Whisper. Chat was removed (Oct 2026 demock):
@@ -153,9 +224,7 @@ class OpenCodeAdapter:
     def _url(self) -> str:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
 
-    def _headers(
-        self, extra_headers: Optional[Dict[str, str]] = None
-    ) -> Dict[str, str]:
+    def _headers(self, extra_headers: dict[str, str] | None = None) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {settings.OPENCODE_API_KEY}",
             "Content-Type": "application/json",
@@ -171,14 +240,14 @@ class OpenCodeAdapter:
 
     def _body(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        body: Dict[str, Any] = {
+        response_format: dict[str, Any] | None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
@@ -203,14 +272,14 @@ class OpenCodeAdapter:
 
     def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
-        response_format: Optional[Dict[str, Any]],
+        response_format: dict[str, Any] | None,
         timeout: int,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
@@ -219,7 +288,11 @@ class OpenCodeAdapter:
                 self._url(),
                 headers=self._headers(extra_headers),
                 json=self._body(
-                    messages, model, temperature, max_tokens, response_format,
+                    messages,
+                    model,
+                    temperature,
+                    max_tokens,
+                    response_format,
                     reasoning_effort,
                 ),
                 timeout=(5, timeout),
@@ -246,64 +319,58 @@ class OpenCodeAdapter:
 
     def stream(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         model: str,
         temperature: float,
         max_tokens: int,
         timeout: int,
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> Iterator[str]:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         body = self._body(
-            messages, model, temperature, max_tokens, response_format,
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
             reasoning_effort,
         )
         body["stream"] = True
         try:
-            r = requests.post(
-                self._url(), headers=self._headers(extra_headers), json=body,
-                timeout=(5, timeout), stream=True,
+            raw_response = requests.post(
+                self._url(),
+                headers=self._headers(extra_headers),
+                json=body,
+                timeout=(5, timeout),
+                stream=True,
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
-        if r.status_code in (400, 401, 403):
-            raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
-        if r.status_code != 200:
-            raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
-        saw_content = False
-        finish_reason: Optional[str] = None
-        usage: Optional[Dict[str, Any]] = None
-        for line in r.iter_lines():
-            if not line:
-                continue
-            text = line.decode("utf-8") if isinstance(line, bytes) else line
-            text = text.strip()
-            if not text.startswith("data:"):
-                continue
-            payload = text[5:].strip()
-            if payload == "[DONE]":
-                break
-            try:
-                chunk = json.loads(payload)
-            except ValueError:
-                continue
-            if not isinstance(chunk, dict):
-                continue
-            choices = chunk.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                finish_reason = choices[0].get("finish_reason") or finish_reason
-            if isinstance(chunk.get("usage"), dict):
-                usage = chunk["usage"]
-            try:
-                delta = choices[0]["delta"].get("content") if choices else None
-            except (KeyError, IndexError, TypeError, AttributeError):
-                continue
-            if delta:
-                saw_content = True
-                yield delta
+        with _closing_response(raw_response) as r:
+            if r.status_code in (400, 401, 403):
+                raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
+            if r.status_code != 200:
+                raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
+            saw_content = False
+            finish_reason: str | None = None
+            usage: dict[str, Any] | None = None
+            for line in r.iter_lines():
+                parsed = _parse_sse_line(line)
+                if parsed is _SSE_DONE:
+                    break
+                if parsed is None:
+                    continue
+                delta, line_finish, line_usage = parsed
+                if line_finish:
+                    finish_reason = line_finish
+                if line_usage is not None:
+                    usage = line_usage
+                if delta:
+                    saw_content = True
+                    yield delta
 
         # A stream that ends on the length cap without emitting a single delta
         # is the same failure as an empty non-streaming body: the reasoning
@@ -314,6 +381,71 @@ class OpenCodeAdapter:
             # A reasoning model can also end an empty stream with "stop" (or no
             # finish_reason at all). Never hand an empty 200 stream to an SSE
             # consumer — chat already raises on an empty body, streams must too.
+            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
+
+    async def astream(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout: int,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> AsyncIterator[str]:
+        if not self.has_credentials():
+            raise ValueError("OpenCode API key is not configured.")
+        body = self._body(
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
+            reasoning_effort,
+        )
+        body["stream"] = True
+        client_timeout = httpx.Timeout(
+            connect=5.0, read=float(timeout), write=float(timeout), pool=5.0
+        )
+        saw_content = False
+        finish_reason: str | None = None
+        usage: dict[str, Any] | None = None
+        try:
+            async with httpx.AsyncClient(timeout=client_timeout) as client:
+                async with client.stream(
+                    "POST",
+                    self._url(),
+                    headers=self._headers(extra_headers),
+                    json=body,
+                ) as r:
+                    if r.status_code in (400, 401, 403):
+                        err_text = (await r.aread()).decode("utf-8", errors="replace")
+                        raise AdapterClientError(f"OpenCode API status {r.status_code}: {err_text}")
+                    if r.status_code != 200:
+                        err_text = (await r.aread()).decode("utf-8", errors="replace")
+                        raise RuntimeError(f"OpenCode API status {r.status_code}: {err_text}")
+                    async for line in r.aiter_lines():
+                        parsed = _parse_sse_line(line)
+                        if parsed is _SSE_DONE:
+                            break
+                        if parsed is None:
+                            continue
+                        delta, line_finish, line_usage = parsed
+                        if line_finish:
+                            finish_reason = line_finish
+                        if line_usage is not None:
+                            usage = line_usage
+                        if delta:
+                            saw_content = True
+                            yield delta
+        except (AdapterClientError, RuntimeError, ValueError):
+            raise
+        except Exception as e:
+            raise RuntimeError(f"OpenCode request failed: {e}") from e
+
+        if not saw_content:
+            _empty_content_guard(model, finish_reason, usage, max_tokens)
             raise RuntimeError("Empty response candidates returned from OpenCode stream.")
 
 
@@ -330,7 +462,7 @@ class LLMRouter:
     """
 
     def __init__(self) -> None:
-        self._adapters: Dict[str, Any] = {
+        self._adapters: dict[str, Any] = {
             "groq": GroqAdapter(),
             "opencode": OpenCodeAdapter(),
         }
@@ -345,7 +477,7 @@ class LLMRouter:
             raise ValueError(f"Unknown provider: {name}")
         return self._adapters[key]
 
-    def _slot(self, capability: str) -> Tuple[str, str]:
+    def _slot(self, capability: str) -> tuple[str, str]:
         if capability == "explanation":
             return (
                 settings.MODEL_EXPLAIN_PRIMARY_PROVIDER,
@@ -356,7 +488,7 @@ class LLMRouter:
             settings.MODEL_CHAT_PRIMARY_NAME,
         )
 
-    def _order_for_capability(self, capability: str) -> List[str]:
+    def _order_for_capability(self, capability: str) -> list[str]:
         cap = capability if capability in ("chat", "explanation") else "chat"
         primary, _ = self._slot(cap)
         name = (primary or "").lower()
@@ -375,10 +507,12 @@ class LLMRouter:
             return settings.OPENCODE_CHAT_MODEL
         raise ValueError(f"Unknown provider: {provider}")
 
-    def ordered_adapters(self, capability: str = "chat") -> List[Tuple[Any, str]]:
+    def ordered_adapters(self, capability: str = "chat") -> list[tuple[Any, str]]:
         """Adapter + resolved model for a capability (single provider)."""
         cap = capability if capability in ("chat", "explanation") else "chat"
-        return [(self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)]
+        return [
+            (self._adapters[n], self.model_for(n, cap)) for n in self._order_for_capability(cap)
+        ]
 
     def is_chat_available(self) -> bool:
         """True when the configured chat primary adapter has credentials."""
@@ -415,21 +549,13 @@ class LLMRouter:
 
     def clean_json_text(self, text: str) -> str:
         """Strip markdown fences and extract raw JSON content."""
-        if not text:
-            return ""
-        text = text.strip()
-        match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
-        if match:
-            return match.group(1).strip()
-        return text
+        return llm_json.clean_json_text(text)
 
     # -------------------------------------------------------------------------
     # Primary completion routing
     # -------------------------------------------------------------------------
 
-    def _resolve_order(
-        self, provider: Optional[str], capability: str
-    ) -> Tuple[List[str], str]:
+    def _resolve_order(self, provider: str | None, capability: str) -> tuple[list[str], str]:
         """Return (single adapter name to try, capability slot for model resolution)."""
         if provider is None:
             cap = capability if capability in ("chat", "explanation") else "chat"
@@ -464,7 +590,18 @@ class LLMRouter:
         _consume_call_budget()
         return limiter
 
-    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> Tuple[Any, float]:
+    async def _abegin_outbound_call(self, pname: str):
+        """Async pre-flight: breaker check → async pacing → offloaded budget."""
+        limiter = self._limiter_for(pname)
+        allowed = await asyncio.to_thread(limiter.allow_call)
+        if not allowed:
+            logger.warning(f"LLMRouter: {pname} circuit breaker is OPEN.")
+            raise RuntimeError(f"{pname} circuit breaker is OPEN.")
+        await limiter.acquire()
+        await asyncio.to_thread(_consume_call_budget)
+        return limiter
+
+    def _call_adapter(self, pname: str, operation: Callable[[], Any]) -> tuple[Any, float]:
         """The single shared outbound seam for chat, explanations and STT.
 
         ``operation`` performs exactly one adapter transport call. Returns the
@@ -485,17 +622,17 @@ class LLMRouter:
 
     def generate_chat_completion(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.1,
         max_tokens: int = 4096,
-        response_format: Optional[Dict[str, Any]] = None,
+        response_format: dict[str, Any] | None = None,
         timeout: int = 60,
         capability: str = "chat",
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
         """
         Generate chat completion via the single configured adapter.
 
@@ -525,7 +662,7 @@ class LLMRouter:
                 reasoning_effort=reasoning_effort,
             ),
         )
-        provenance: Dict[str, Any] = {
+        provenance: dict[str, Any] = {
             "provider": pname,
             "model": model,
             "fallback": False,
@@ -544,16 +681,16 @@ class LLMRouter:
 
     def generate_chat_completion_stream(
         self,
-        messages: List[Dict[str, str]],
-        provider: Optional[str] = None,
-        model_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
         temperature: float = 0.5,
         max_tokens: int = 1024,
         timeout: int = 60,
         capability: str = "chat",
-        response_format: Optional[Dict[str, Any]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
-        reasoning_effort: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ):
         """
         Stream chat completion via the single configured adapter.
@@ -593,6 +730,57 @@ class LLMRouter:
         except Exception as e:
             logger.warning(f"LLMRouter: {pname} stream failed: {e}.")
             limiter.report_failure()
+            raise
+
+    async def agenerate_chat_completion_stream(
+        self,
+        messages: list[dict[str, str]],
+        provider: str | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.5,
+        max_tokens: int = 1024,
+        timeout: int = 60,
+        capability: str = "chat",
+        response_format: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Async stream chat completion via the single configured adapter.
+
+        Uses native async ``httpx`` transport without pinning executor threads.
+        Enforces the same breaker, pacing, daily budget, empty-content guard,
+        and ``AdapterClientError`` semantics as ``generate_chat_completion_stream``.
+        """
+        names, slot_cap = self._resolve_order(provider, capability)
+        pname = names[0]
+        adapter = self._adapters[pname]
+        model = model_name or self.model_for(pname, slot_cap)
+        logger.info(f"LLMRouter: Starting async stream from {pname} (model={model})")
+        limiter = await self._abegin_outbound_call(pname)
+        try:
+            async with aclosing(
+                adapter.astream(
+                    messages=messages,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    response_format=response_format,
+                    extra_headers=extra_headers,
+                    reasoning_effort=reasoning_effort,
+                )
+            ) as astream:
+                async for chunk in astream:
+                    if chunk:
+                        yield chunk
+            await asyncio.to_thread(limiter.report_success)
+            return
+        except AdapterClientError as e:
+            logger.warning(f"LLMRouter: {pname} async stream client error: {e}.")
+            raise
+        except Exception as e:
+            logger.warning(f"LLMRouter: {pname} async stream failed: {e}.")
+            await asyncio.to_thread(limiter.report_failure)
             raise
 
 

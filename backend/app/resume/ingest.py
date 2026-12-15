@@ -25,10 +25,9 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import pdfplumber  # type: ignore
-
 from pdfminer.high_level import extract_text
 
 from ..config import (
@@ -37,7 +36,8 @@ from ..config import (
     ROUTER_THRESHOLDS,
 )
 from ..core.interfaces import TextExtractor
-from .signals import ResumeType, classify_resume_type, clean_resume_text as _clean
+from .signals import ResumeType, classify_resume_type
+from .signals import clean_resume_text as _clean
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ class PdfTextExtractor(TextExtractor):
 
 
 def clean_text(text: str) -> str:
-    s = text.replace('\r', '\n')
+    s = text.replace("\r", "\n")
     s = re.sub(r"\n{2,}", "\n\n", s)
     s = re.sub(r"[^\x00-\x7F]+", " ", s)
     return s.strip()
@@ -117,7 +117,7 @@ def clean_text(text: str) -> str:
 
 _FALLBACK_EXTRACTOR = PdfTextExtractor()
 
-_LINE_TOL = 3          # vertical tolerance (pt) for grouping words into lines
+_LINE_TOL = 3  # vertical tolerance (pt) for grouping words into lines
 _COLUMN_GAP_RATIO = 0.12  # min x-gap as a fraction of page width to count as a column split
 _COLUMN_MIN_SHARE = 0.15  # each column must hold at least this share of words
 
@@ -127,9 +127,9 @@ class PageIngest:
     page_no: int
     text: str
     chars: int
-    scanned: bool       # True when the page holds almost no embedded text
-    has_images: bool    # embedded image objects present
-    table_count: int    # tables found via extract_tables
+    scanned: bool  # True when the page holds almost no embedded text
+    has_images: bool  # embedded image objects present
+    table_count: int  # tables found via extract_tables
     encrypted: bool = False
 
 
@@ -137,17 +137,18 @@ class PageIngest:
 class IngestResult:
     raw_text: str
     resume_type: ResumeType
-    pages: List[PageIngest] = field(default_factory=list)
-    tables: List[List[List[Optional[str]]]] = field(default_factory=list)
-    flags: List[str] = field(default_factory=list)
-    diagnostics: Dict[str, Any] = field(default_factory=dict)
+    pages: list[PageIngest] = field(default_factory=list)
+    tables: list[list[list[str | None]]] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 # ─────────────────────────────────────────────────────────────
 # Column-aware reading order: sort words on x-position
 # ─────────────────────────────────────────────────────────────
 
-def _split_columns(words: List[dict], page_width: float) -> List[List[dict]]:
+
+def _split_columns(words: list[dict], page_width: float) -> list[list[dict]]:
     """Split words into 1–2 columns by the largest x-gap. Single job: columns."""
     if len(words) < 4 or not page_width:
         return [words]
@@ -158,16 +159,16 @@ def _split_columns(words: List[dict], page_width: float) -> List[List[dict]]:
     best = max(range(len(gaps)), key=lambda i: gaps[i])
     if gaps[best] < page_width * _COLUMN_GAP_RATIO:
         return [words]
-    left, right = by_x[: best + 1], by_x[best + 1:]
+    left, right = by_x[: best + 1], by_x[best + 1 :]
     share = min(len(left), len(right)) / len(words)
     if share < _COLUMN_MIN_SHARE:
         return [words]
     return [left, right]
 
 
-def _column_to_lines(words: List[dict]) -> List[str]:
+def _column_to_lines(words: list[dict]) -> list[str]:
     """Group one column's words into lines (top order, x order within a line)."""
-    lines: Dict[int, List[dict]] = {}
+    lines: dict[int, list[dict]] = {}
     for w in words:
         key = round(w["top"] / _LINE_TOL)
         lines.setdefault(key, []).append(w)
@@ -187,12 +188,10 @@ def _column_aware_text(page) -> str:
     if not words:
         return ""
     width = getattr(page, "width", 0) or 0
-    return "\n".join(
-        line for col in _split_columns(words, width) for line in _column_to_lines(col)
-    )
+    return "\n".join(line for col in _split_columns(words, width) for line in _column_to_lines(col))
 
 
-def _tables_text(page) -> Tuple[str, int]:
+def _tables_text(page) -> tuple[str, int]:
     """Extract tables for tabular resumes; returns (joined_text, table_count)."""
     try:
         tables = page.extract_tables() or []
@@ -210,6 +209,7 @@ def _tables_text(page) -> Tuple[str, int]:
 # ─────────────────────────────────────────────────────────────
 # Main entry point
 # ─────────────────────────────────────────────────────────────
+
 
 def _is_encrypted_error(exc: Exception) -> bool:
     msg = str(exc).lower()
@@ -232,9 +232,9 @@ def reject_unsafe_docx_xml(xml_bytes: bytes) -> None:
 
 
 def _ingest_pdf(path: Path) -> IngestResult:
-    pages: List[PageIngest] = []
-    all_tables: List[List[List[Optional[str]]]] = []
-    flags: List[str] = []
+    pages: list[PageIngest] = []
+    all_tables: list[list[list[str | None]]] = []
+    flags: list[str] = []
 
     try:
         pdf = pdfplumber.open(str(path))
@@ -242,12 +242,15 @@ def _ingest_pdf(path: Path) -> IngestResult:
         if _is_encrypted_error(e):
             logger.warning(f"ingest: {path.name} is encrypted/password-protected")
             return IngestResult(
-                raw_text="", resume_type=ResumeType.SCANNED,
-                flags=["encrypted"], diagnostics={"encrypted": True},
+                raw_text="",
+                resume_type=ResumeType.SCANNED,
+                flags=["encrypted"],
+                diagnostics={"encrypted": True},
             )
         logger.error(f"ingest: pdfplumber open failed for {path.name}: {e}")
         return IngestResult(
-            raw_text="", resume_type=ResumeType.TEXT,
+            raw_text="",
+            resume_type=ResumeType.TEXT,
             flags=[f"open_error:{e!s}"],
         )
 
@@ -270,11 +273,16 @@ def _ingest_pdf(path: Path) -> IngestResult:
             chars = len(text)
             scanned = chars < ROUTER_THRESHOLDS.get("min_chars_per_page", 200)
             page_flags.update(scanned=scanned, has_images=has_images)
-            pages.append(PageIngest(
-                page_no=i, text=text.strip(), chars=chars,
-                scanned=scanned, has_images=has_images,
-                table_count=tbl_count,
-            ))
+            pages.append(
+                PageIngest(
+                    page_no=i,
+                    text=text.strip(),
+                    chars=chars,
+                    scanned=scanned,
+                    has_images=has_images,
+                    table_count=tbl_count,
+                )
+            )
 
     if not pages:
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=["no_pages"])
@@ -316,15 +324,19 @@ def _ingest_pdf(path: Path) -> IngestResult:
     }
     logger.info(f"ingest: {path.name} → {resume_type.value} ({diagnostics})")
     return IngestResult(
-        raw_text=_clean(raw_text), resume_type=resume_type,
-        pages=pages, tables=all_tables, flags=flags, diagnostics=diagnostics,
+        raw_text=_clean(raw_text),
+        resume_type=resume_type,
+        pages=pages,
+        tables=all_tables,
+        flags=flags,
+        diagnostics=diagnostics,
     )
 
 
 def _ingest_docx(path: Path) -> IngestResult:
     """Minimal stdlib .docx reader (same visible-text approach as the router)."""
-    import zipfile
     import xml.etree.ElementTree as ET
+    import zipfile
 
     try:
         with zipfile.ZipFile(path) as zf:
@@ -339,11 +351,13 @@ def _ingest_docx(path: Path) -> IngestResult:
             ):
                 logger.warning(
                     "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
-                    path.name, max(document.file_size, declared),
+                    path.name,
+                    max(document.file_size, declared),
                     MAX_DOCX_UNCOMPRESSED_BYTES,
                 )
                 return IngestResult(
-                    raw_text="", resume_type=ResumeType.TEXT,
+                    raw_text="",
+                    resume_type=ResumeType.TEXT,
                     flags=["docx_too_large"],
                 )
             xml_bytes = zf.read("word/document.xml")
@@ -353,12 +367,21 @@ def _ingest_docx(path: Path) -> IngestResult:
         raw = "\n".join(texts)
     except Exception as e:
         logger.warning(f"ingest: DOCX read failed for {path.name}: {e}")
-        return IngestResult(raw_text="", resume_type=ResumeType.TEXT,
-                            flags=[f"docx_error:{e!s}"])
-    return IngestResult(raw_text=_clean(raw), resume_type=ResumeType.TEXT,
-                        pages=[PageIngest(page_no=1, text=_clean(raw),
-                                          chars=len(raw), scanned=not raw.strip(),
-                                          has_images=False, table_count=0)])
+        return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=[f"docx_error:{e!s}"])
+    return IngestResult(
+        raw_text=_clean(raw),
+        resume_type=ResumeType.TEXT,
+        pages=[
+            PageIngest(
+                page_no=1,
+                text=_clean(raw),
+                chars=len(raw),
+                scanned=not raw.strip(),
+                has_images=False,
+                table_count=0,
+            )
+        ],
+    )
 
 
 def ingest_resume(file_path: str) -> IngestResult:
@@ -369,8 +392,7 @@ def ingest_resume(file_path: str) -> IngestResult:
     """
     path = Path(file_path)
     if not path.exists():
-        return IngestResult(raw_text="", resume_type=ResumeType.TEXT,
-                            flags=["file_not_found"])
+        return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=["file_not_found"])
     ext = path.suffix.lower()
     if ext == ".pdf":
         return _ingest_pdf(path)
@@ -380,13 +402,12 @@ def ingest_resume(file_path: str) -> IngestResult:
     if ext == ".docx":
         return _ingest_docx(path)
     if ext in (".png", ".jpg", ".jpeg", ".tiff", ".bmp"):
-        return IngestResult(raw_text="", resume_type=ResumeType.SCANNED,
-                            flags=["image_needs_ocr"])
+        return IngestResult(raw_text="", resume_type=ResumeType.SCANNED, flags=["image_needs_ocr"])
     try:
-        return IngestResult(raw_text=_clean(read_text_resume_capped(path)),
-                            resume_type=ResumeType.TEXT)
+        return IngestResult(
+            raw_text=_clean(read_text_resume_capped(path)), resume_type=ResumeType.TEXT
+        )
     except ResumeTextTooLarge:
         raise  # the cap is a refusal, not a readable-file error
     except Exception as e:
-        return IngestResult(raw_text="", resume_type=ResumeType.TEXT,
-                            flags=[f"read_error:{e!s}"])
+        return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=[f"read_error:{e!s}"])

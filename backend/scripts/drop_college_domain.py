@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.db import engine  # noqa: E402
 
-
 STATEMENTS = [
     "DROP TABLE IF EXISTS college_applications CASCADE",
     "DROP TABLE IF EXISTS college_applicability_logs CASCADE",
