@@ -49,6 +49,10 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UserRegisterResponse(UserResponse):
+    verification_email_sent: bool = True
+
+
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int
@@ -260,9 +264,14 @@ class StudentPersonalInfoInput(BaseModel):
 
 
 class StudentEducationEntry(BaseModel):
-    """Education item stored in LLMParsedRecord.normalized.education."""
+    """Education item stored in LLMParsedRecord.normalized.education.
 
-    institution: str = Field(..., min_length=1, max_length=200)
+    ``institution`` is optional at the schema layer because parsed resume rows
+    can carry legacy entries without one; the route still rejects a new or
+    explicitly blank institution.
+    """
+
+    institution: str | None = Field(None, max_length=200)
     degree: str | None = Field(None, max_length=200)
     field: str | None = Field(None, max_length=200)
     start_date: str | None = Field(None, max_length=64)
@@ -275,10 +284,15 @@ class StudentEducationEntry(BaseModel):
 
 
 class StudentExperienceEntry(BaseModel):
-    """Experience item stored in LLMParsedRecord.normalized.experience."""
+    """Experience item stored in LLMParsedRecord.normalized.experience.
 
-    title: str = Field(..., min_length=1, max_length=200)
-    company: str = Field(..., min_length=1, max_length=200)
+    ``title`` and ``company`` are optional at the schema layer because parsed
+    resume rows can carry legacy entries with a null company; the route still
+    rejects a new or explicitly blank title/company.
+    """
+
+    title: str | None = Field(None, max_length=200)
+    company: str | None = Field(None, max_length=200)
     start_date: str | None = Field(None, max_length=64)
     end_date: str | None = Field(None, max_length=64)
     description: str | None = Field(None, max_length=2000)
@@ -317,6 +331,7 @@ class StudentProfileResponse(BaseModel):
     profile_picture_url: str | None = None
     llm_provenance: dict[str, Any] | None = None
     parse_status: str | None = None
+    parse_updated_at: str | None = None
     needs_review: bool = False
 
 

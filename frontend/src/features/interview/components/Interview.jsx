@@ -234,6 +234,14 @@ export default function Interview({ iv, onEnded }) {
   const showProblem = leftTab === 'problem' || split
   const showEditor = leftTab === 'editor' || split
   const cases = iv.runResult?.cases ?? []
+  const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
+  const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
+  const micToggleLabel =
+    voiceStatus === 'starting'
+      ? 'Requesting mic…'
+      : voiceStatus === 'transcribing'
+        ? 'Transcribing…'
+        : 'Toggle microphone'
 
   return (
     // h-full, not h-screen: this renders inside DashboardLayout's padded,
@@ -267,12 +275,15 @@ export default function Interview({ iv, onEnded }) {
         <div className="flex items-center gap-sm shrink-0">
           <button
             type="button"
-            aria-label="Toggle microphone"
-            aria-pressed={iv.micOn}
+            aria-label={micToggleLabel}
+            title={micToggleLabel}
+            aria-pressed={!voiceBusy && iv.micOn}
+            aria-busy={voiceBusy}
+            disabled={voiceBusy}
             onClick={iv.toggleMic}
-            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
+            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-raised"
           >
-            {iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
+            {!voiceBusy && iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
           </button>
           <button
             type="button"

@@ -161,4 +161,50 @@ describe('coalesceAdapter — one read per screen, never stale after a write', (
     await expect(send(config())).resolves.toEqual({ data: { id: 2 } })
     expect(adapter).toHaveBeenCalledTimes(2)
   })
+
+  it('preserves readCache and inFlightGets when a non-GET opts out via invalidateCache: false', async () => {
+    const inFlightGate = deferred()
+    const adapter = vi.fn((req) => {
+      if (req.url === '/api/auth/me') return Promise.resolve({ data: { id: 1 } })
+      if (req.url === '/api/credits/balance') return inFlightGate.promise
+      if (req.url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: 'tok-123' } })
+      }
+      return Promise.resolve({ data: { ok: true } })
+    })
+    const send = coalesceAdapter(adapter)
+
+    // Warm readCache with /api/auth/me and keep /api/credits/balance in flight.
+    await send(config({ url: '/api/auth/me' }))
+    const pendingCredits = send(config({ url: '/api/credits/balance' }))
+
+    // Non-mutating POST opts out of cache invalidation.
+    await send(
+      config({
+        method: 'post',
+        url: '/api/student/resume/preview-token',
+        invalidateCache: false,
+      })
+    )
+
+    // Warm readCache entry is still served without another adapter call.
+    await send(config({ url: '/api/auth/me' }))
+    // In-flight GET is still coalesced onto the existing request.
+    const joinedCredits = send(config({ url: '/api/credits/balance' }))
+    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me')).toHaveLength(1)
+    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance')).toHaveLength(1)
+
+    // Resolving the in-flight GET still populates readCache (cacheGeneration did not bump).
+    inFlightGate.resolve({ data: { current_credits: 50 } })
+    await expect(pendingCredits).resolves.toEqual({ data: { current_credits: 50 } })
+    await expect(joinedCredits).resolves.toEqual({ data: { current_credits: 50 } })
+
+    await send(config({ url: '/api/credits/balance' }))
+    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance')).toHaveLength(1)
+
+    // A normal mutating write without invalidateCache: false still clears the cache.
+    await send(config({ method: 'patch', url: '/api/student/profile' }))
+    await send(config({ url: '/api/auth/me' }))
+    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me')).toHaveLength(2)
+  })
 })

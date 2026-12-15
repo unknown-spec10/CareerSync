@@ -1,0 +1,111 @@
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import DatePicker from './DatePicker'
+
+function Harness({ initial = '', min, onValue }) {
+  const [value, setValue] = useState(initial)
+  return (
+    <DatePicker
+      id="start"
+      label="Start Date"
+      value={value}
+      min={min}
+      onChange={(next) => {
+        setValue(next)
+        onValue?.(next)
+      }}
+    />
+  )
+}
+
+describe('DatePicker', () => {
+  it('opens an app-themed calendar and selects a day', async () => {
+    const user = userEvent.setup()
+    const onValue = vi.fn()
+    render(<Harness initial="2024-05-15" onValue={onValue} />)
+
+    const trigger = screen.getByRole('button', { name: /start date/i })
+    expect(trigger).toHaveTextContent('May 15, 2024')
+    await user.click(trigger)
+
+    const calendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    expect(within(calendar).getByLabelText('Month')).toHaveValue('5')
+    expect(within(calendar).getByLabelText('Year')).toHaveValue('2024')
+
+    await user.click(within(calendar).getByRole('button', { name: 'May 20, 2024' }))
+    expect(onValue).toHaveBeenLastCalledWith('2024-05-20')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveTextContent('May 20, 2024')
+  })
+
+  it('navigates months and years from the header', async () => {
+    const user = userEvent.setup()
+    render(<Harness initial="2024-12-31" />)
+
+    await user.click(screen.getByRole('button', { name: /start date/i }))
+    let calendar = screen.getByRole('dialog')
+    await user.click(within(calendar).getByRole('button', { name: 'Next month' }))
+    expect(within(calendar).getByLabelText('Month')).toHaveValue('1')
+    expect(within(calendar).getByLabelText('Year')).toHaveValue('2025')
+    expect(within(calendar).getByRole('button', { name: 'Jan 31, 2025' })).toBeInTheDocument()
+
+    await user.click(within(calendar).getByRole('button', { name: 'Previous month' }))
+    calendar = screen.getByRole('dialog')
+    await user.selectOptions(within(calendar).getByLabelText('Year'), '2023')
+    expect(within(calendar).getByLabelText('Year')).toHaveValue('2023')
+  })
+
+  it('supports arrow-key day navigation and Enter selection', async () => {
+    const user = userEvent.setup()
+    const onValue = vi.fn()
+    render(<Harness initial="2024-05-15" onValue={onValue} />)
+
+    await user.click(screen.getByRole('button', { name: /start date/i }))
+    const selected = screen.getByRole('button', { name: 'May 15, 2024' })
+    await waitFor(() => expect(selected).toHaveFocus())
+
+    await user.keyboard('{ArrowRight}')
+    const nextDay = screen.getByRole('button', { name: 'May 16, 2024' })
+    await waitFor(() => expect(nextDay).toHaveFocus())
+    await user.keyboard('{Enter}')
+
+    expect(onValue).toHaveBeenLastCalledWith('2024-05-16')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes on Escape and returns focus to the trigger', async () => {
+    const user = userEvent.setup()
+    render(<Harness initial="2024-05-15" />)
+
+    const trigger = screen.getByRole('button', { name: /start date/i })
+    await user.click(trigger)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
+
+  it('respects min dates and supports Clear and Today', async () => {
+    const user = userEvent.setup()
+    const onValue = vi.fn()
+    render(<Harness min="2024-05-10" onValue={onValue} />)
+
+    const trigger = screen.getByRole('button', { name: /start date/i })
+    await user.click(trigger)
+    const calendar = screen.getByRole('dialog')
+    expect(within(calendar).getByRole('button', { name: 'May 9, 2024' })).toBeDisabled()
+    expect(within(calendar).getByRole('button', { name: 'May 10, 2024' })).toBeEnabled()
+    expect(within(calendar).getByRole('button', { name: 'Previous month' })).toBeDisabled()
+
+    await user.click(within(calendar).getByRole('button', { name: 'Today' }))
+    expect(onValue).toHaveBeenLastCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/))
+
+    await user.click(trigger)
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onValue).toHaveBeenLastCalledWith('')
+    expect(trigger).toHaveTextContent('Select date')
+  })
+})

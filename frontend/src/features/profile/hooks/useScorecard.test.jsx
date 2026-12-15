@@ -128,4 +128,19 @@ describe('useScorecard', () => {
     })
     expect(result.current.data).toBeNull()
   })
+
+  it('does not refetch while resumeToken stays stable and refetches once when it increments', async () => {
+    const { rerender } = renderHook(
+      ({ resumeToken }) => useScorecard({ enabled: true, jobId: '', resumeToken }),
+      { initialProps: { resumeToken: 0 } }
+    )
+    await waitFor(() => expect(calls).toHaveLength(1))
+
+    rerender({ resumeToken: 0 })
+    expect(calls).toHaveLength(1)
+
+    rerender({ resumeToken: 1 })
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[0].signal.aborted).toBe(true)
+  })
 })

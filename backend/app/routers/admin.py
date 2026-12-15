@@ -38,7 +38,7 @@ from ..db import (
     User,
     UserFeedback,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import latest_applicant_for_user, latest_applicant_ids_for_users
 from ..schemas import AdminCreditAdjustment
 
 logger = logging.getLogger(__name__)
@@ -208,17 +208,22 @@ def _write_audit(
             pass
 
 
-def _user_dict(user: User, db: Session | None = None) -> dict:
+def _user_dict(
+    user: User,
+    db: Session | None = None,
+    *,
+    applicant_id: int | None = None,
+) -> dict:
     created = getattr(user, "created_at", None)
     # The admin drawer needs the integer applicant id to grant a first balance
     # to a user who has no credit transaction yet. There is no ledger row to
     # derive it from in that case, so expose the same resolved id every other
     # "this user's applicant" caller uses. Only the current page (<=100 rows)
     # is resolved, and the resolver is the single source of truth for duplicates.
-    applicant_id = None
-    if db is not None:
+    resolved_applicant_id = applicant_id
+    if resolved_applicant_id is None and db is not None:
         applicant = latest_applicant_for_user(db, user.id)
-        applicant_id = applicant.id if applicant is not None else None
+        resolved_applicant_id = applicant.id if applicant is not None else None
     return {
         "id": user.id,
         "email": user.email,
@@ -226,7 +231,7 @@ def _user_dict(user: User, db: Session | None = None) -> dict:
         "role": user.role,
         "is_active": getattr(user, "is_active", True),
         "is_verified": getattr(user, "is_verified", False),
-        "applicant_id": applicant_id,
+        "applicant_id": resolved_applicant_id,
         "created_at": created.isoformat() if created else None,
     }
 
@@ -358,7 +363,11 @@ def admin_list_users(
         )
     total = query.count()
     users = query.order_by(desc(User.id)).offset(skip).limit(limit).all()
-    return {"users": [_user_dict(u, db) for u in users], "total": total}
+    applicant_ids = latest_applicant_ids_for_users(db, [u.id for u in users])
+    return {
+        "users": [_user_dict(u, applicant_id=applicant_ids.get(u.id)) for u in users],
+        "total": total,
+    }
 
 
 @router.patch("/api/admin/users/{user_id}")
@@ -694,11 +703,13 @@ def admin_list_credit_transactions(
     skip: int = 0,
     limit: int = 20,
     search: str | None = Query(default=None, description="Filter by user email"),
+    applicant_id: int | None = Query(default=None, description="Filter by exact applicant ID"),
+    user_id: int | None = Query(default=None, description="Filter by exact user ID"),
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
-    """Paginated credit transactions, newest first, with optional user-email
-    search filter."""
+    """Paginated credit transactions, newest first, with optional exact
+    applicant/user ID or user-email search filter."""
     skip, limit = _clamp_pagination(skip, limit)
     query = (
         db.query(
@@ -708,12 +719,18 @@ def admin_list_credit_transactions(
         .join(Applicant, CreditAccount.applicant_id == Applicant.id)
         .join(User, Applicant.user_id == User.id)
     )
-    if search:
-        query = query.filter(User.email.ilike(f"%{search.strip()}%"))
+    if applicant_id is not None:
+        query = query.filter(Applicant.id == applicant_id)
+    if user_id is not None:
+        query = query.filter(User.id == user_id)
+    if search and search.strip():
+        pattern = f"%{_escape_like(search.strip())}%"
+        # Explicit escape char: the search text is data, not a wildcard pattern.
+        query = query.filter(User.email.ilike(pattern, escape="\\"))
     total = query.count()
     rows = query.order_by(desc(CreditTransaction.id)).offset(skip).limit(limit).all()
     transactions = []
-    for tx, user_email, applicant_id in rows:
+    for tx, user_email, row_applicant_id in rows:
         created = getattr(tx, "created_at", None)
         transactions.append(
             {
@@ -724,12 +741,36 @@ def admin_list_credit_transactions(
                 "activity_type": getattr(tx, "activity_type", None),
                 "description": getattr(tx, "description", None),
                 "account_id": getattr(tx, "account_id", None),
-                "applicant_id": applicant_id,
+                "applicant_id": row_applicant_id,
                 "user_email": user_email,
                 "created_at": created.isoformat() if created else None,
             }
         )
-    return {"transactions": transactions, "total": total}
+    response: dict = {"transactions": transactions, "total": total}
+    if applicant_id is not None or user_id is not None:
+        resolved_applicant_id = applicant_id
+        if resolved_applicant_id is not None and user_id is not None:
+            match = (
+                db.query(Applicant.id)
+                .filter(Applicant.id == resolved_applicant_id, Applicant.user_id == user_id)
+                .first()
+            )
+            resolved_applicant_id = match[0] if match is not None else None
+        elif resolved_applicant_id is None and user_id is not None:
+            applicant = latest_applicant_for_user(db, user_id)
+            resolved_applicant_id = applicant.id if applicant is not None else None
+
+        current_credits = None
+        if resolved_applicant_id is not None:
+            account = (
+                db.query(CreditAccount)
+                .filter(CreditAccount.applicant_id == resolved_applicant_id)
+                .first()
+            )
+            if account is not None:
+                current_credits = account.current_credits
+        response["current_credits"] = current_credits
+    return response
 
 
 @router.post("/api/admin/credits/adjust")

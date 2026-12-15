@@ -159,6 +159,37 @@ def test_retrieval_top_k_bounded():
     assert len(candidates) == RETRIEVAL_TOP_K
 
 
+def test_retrieval_uses_batch_score_many_and_matches_single_job_scores():
+    """retrieve_candidate_jobs scores all active jobs in one score_many call."""
+    applicant = make_applicant(["Python", "Django"])
+    jobs = make_jobs()
+
+    batch_calls = []
+    orig_score_many = TfidfScorer.score_many
+
+    def spy_score_many(self, user_skills, job_ids):
+        batch_calls.append(list(job_ids))
+        return orig_score_many(self, user_skills, job_ids)
+
+    with (
+        patch.object(TfidfScorer, "score_many", spy_score_many),
+        patch.object(
+            TfidfScorer,
+            "score",
+            side_effect=AssertionError("retrieve_candidate_jobs must use score_many, not score"),
+        ),
+    ):
+        candidates = retrieve_candidate_jobs(applicant, jobs, db=None, top_k=10)
+
+    assert batch_calls == [[1, 2, 3]]
+    assert [j.id for j, _ in candidates] == [1, 3, 2]
+
+    reference = TfidfScorer()
+    reference.build_corpus(jobs)
+    for job, score in candidates:
+        assert score == reference.score([{"name": "Python"}, {"name": "Django"}], job.id)
+
+
 def test_rerank_jobs_purpose_preserves_ranking_order():
     applicant = make_applicant(["Python", "Django"])
     jobs = make_jobs()
@@ -426,16 +457,22 @@ def _explanation_entry(job_id: int) -> dict:
 
 
 def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypatch):
-    """No NULL explanation is persisted, and only the top N make a call."""
+    """No NULL explanation is persisted, and only the top N make a batched call."""
     from app.recommendation import reranking as reranking_module
 
-    calls = []
+    batch_calls = []
+    single_calls = []
 
-    def fake_explanation(applicant, job, breakdown, db=None):
-        calls.append(job.id)
+    def fake_batch(applicant, items, db=None):
+        batch_calls.append([job.id for job, _ in items])
+        return {job.id: ("LLM sentence", "opencode") for job, _ in items}
+
+    def fake_single(applicant, job, breakdown, db=None):
+        single_calls.append(job.id)
         return "LLM sentence", "opencode"
 
-    monkeypatch.setattr(reranking_module, "generate_explanation", fake_explanation)
+    monkeypatch.setattr(reranking_module, "generate_explanations_batch", fake_batch)
+    monkeypatch.setattr(reranking_module, "generate_explanation", fake_single)
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.all.return_value = []
     applicant = make_applicant(["Python"])
@@ -443,7 +480,8 @@ def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypat
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
 
-    assert calls == [1, 2, 3, 4, 5]
+    assert batch_calls == [[1, 2, 3, 4, 5]]
+    assert single_calls == []
     assert all(entry["explanation"] for entry in out)
     assert out[5]["explanation_source"] == "offline_fallback"
     assert out[5]["is_fallback"] is True

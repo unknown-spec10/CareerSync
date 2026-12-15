@@ -145,7 +145,8 @@ def test_jobs_list_is_gzip_compressed_and_reduces_wire_size(jobs_client):
         assert gz_resp.headers.get("x-request-id")
         assert gz_resp.headers.get("cache-control") == "no-cache, no-store, must-revalidate"
 
-    assert len(plain_wire_bytes) > 20_000
+    assert 5_000 < len(plain_wire_bytes) < 16_500
+    assert len(gz_wire_bytes) < 2_100
     assert len(gz_wire_bytes) < len(plain_wire_bytes) * 0.25
     assert gzip.decompress(gz_wire_bytes) == plain_wire_bytes
 

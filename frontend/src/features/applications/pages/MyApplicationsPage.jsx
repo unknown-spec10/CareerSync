@@ -51,6 +51,10 @@ export default function MyApplicationsPage() {
   const pendingStatusRef = useRef(new Set())
   const [withdrawTarget, setWithdrawTarget] = useState(null)
   const isWithdrawing = Boolean(withdrawTarget && pendingStatusIds.has(withdrawTarget.application_id))
+  const [offerDecisionTarget, setOfferDecisionTarget] = useState(null)
+  const isSubmittingOfferDecision = Boolean(
+    offerDecisionTarget && pendingStatusIds.has(offerDecisionTarget.app.application_id)
+  )
 
   // Same lane buckets the tracker renders, reused for the summary and the
   // upcoming-interviews rail so the counts can never disagree with the board.
@@ -84,7 +88,9 @@ export default function MyApplicationsPage() {
           rejected: `Application to ${app.company || 'a company'} not selected`,
           closed: status === 'accepted'
             ? `Offer accepted at ${app.company || 'a company'}`
-            : `Application to ${app.company || 'a company'} withdrawn`,
+            : status === 'declined'
+              ? `Offer declined at ${app.company || 'a company'}`
+              : `Application to ${app.company || 'a company'} withdrawn`,
         }
         const date = app.applied_at || app.created_at
         const timeStr = date ? new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
@@ -105,6 +111,15 @@ export default function MyApplicationsPage() {
       await handleUpdateStatus(withdrawTarget.application_id, 'withdrawn')
     } finally {
       setWithdrawTarget(null)
+    }
+  }
+
+  const handleConfirmOfferDecision = async () => {
+    if (!offerDecisionTarget) return
+    try {
+      await handleUpdateStatus(offerDecisionTarget.app.application_id, offerDecisionTarget.status)
+    } finally {
+      setOfferDecisionTarget(null)
     }
   }
 
@@ -178,7 +193,7 @@ export default function MyApplicationsPage() {
               applications={applications}
               loading={loading}
               pendingStatusIds={pendingStatusIds}
-              onStatusChange={handleUpdateStatus}
+              onOfferDecision={(app, status) => setOfferDecisionTarget({ app, status })}
               onWithdraw={setWithdrawTarget}
               onPrepareAI={handlePrepareAI}
             />
@@ -352,6 +367,7 @@ export default function MyApplicationsPage() {
                     { label: 'Interviewing', val: grouped.interviewing.length },
                     { label: 'Offered', val: grouped.offered.length },
                     { label: 'Accepted', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'accepted').length },
+                    { label: 'Declined', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'declined').length },
                     { label: 'Rejected', val: grouped.rejected.length },
                     { label: 'Withdrawn', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'withdrawn').length },
                   ].map(({ label, val }) => (
@@ -378,6 +394,23 @@ export default function MyApplicationsPage() {
         onConfirm={handleConfirmWithdraw}
         onClose={() => {
           if (!isWithdrawing) setWithdrawTarget(null)
+        }}
+      />
+      <ConfirmDialog
+        isOpen={Boolean(offerDecisionTarget)}
+        title={offerDecisionTarget?.status === 'declined' ? 'Decline offer?' : 'Accept offer?'}
+        message={
+          offerDecisionTarget?.status === 'declined'
+            ? `Are you sure you want to decline the offer for ${offerDecisionTarget?.app?.job_title || offerDecisionTarget?.app?.title || 'this role'} at ${offerDecisionTarget?.app?.company || offerDecisionTarget?.app?.company_name || 'this company'}? This moves the application to Closed as Offer declined and cannot be undone.`
+            : `Are you sure you want to accept the offer for ${offerDecisionTarget?.app?.job_title || offerDecisionTarget?.app?.title || 'this role'} at ${offerDecisionTarget?.app?.company || offerDecisionTarget?.app?.company_name || 'this company'}? This moves the application to Closed as Accepted and cannot be undone.`
+        }
+        confirmLabel={offerDecisionTarget?.status === 'declined' ? 'Decline offer' : 'Accept offer'}
+        cancelLabel="Cancel"
+        destructive={offerDecisionTarget?.status === 'declined'}
+        loading={isSubmittingOfferDecision}
+        onConfirm={handleConfirmOfferDecision}
+        onClose={() => {
+          if (!isSubmittingOfferDecision) setOfferDecisionTarget(null)
         }}
       />
     </div>
