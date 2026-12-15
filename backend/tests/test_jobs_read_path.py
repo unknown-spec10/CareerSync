@@ -224,8 +224,24 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
     assert "ORDER BY" not in count_sql.upper()
 
     # EXPLAIN cannot run bound parameters, so compile the route's hot query literally.
+    from sqlalchemy import func
+
     hot_page = (
-        session.query(Job)
+        session.query(
+            Job.id,
+            Job.title,
+            Employer.company_name.label("company_name"),
+            Job.location_city,
+            Job.location_state,
+            Job.work_type,
+            Job.min_experience_years,
+            Job.min_cgpa,
+            func.substr(Job.description, 1, 450).label("description_prefix"),
+            Job.required_skills,
+            Job.created_at,
+            Job.expires_at,
+        )
+        .outerjoin(Employer, Job.employer_id == Employer.id)
         .filter(*active_job_criteria(utcnow()))
         .order_by(desc(Job.created_at))
         .offset(0)
@@ -237,6 +253,205 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
     plan = [row[3] for row in session.execute(text("EXPLAIN QUERY PLAN " + page_sql)).all()]
     assert any("ix_jobs_status_created_at" in line for line in plan), plan
     assert not any("TEMP B-TREE" in line.upper() for line in plan), plan
+
+    session.close()
+    engine.dispose()
+
+
+# ------------------------------------------------------------------ list projection & previews
+
+
+def test_list_count_avoids_employer_join_and_page_projects_only_card_columns(tmp_path):
+    """Without `q`, COUNT(*) must not touch `employers`, and the page query must project only card columns."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'projection.db'}")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    _seed(session, 25)
+
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        payload = get_jobs(db=session, skip=0, limit=20)
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    assert payload["total"] == 25
+    assert len(payload["jobs"]) == 20
+
+    count_sql = next(stmt for stmt in statements if "count(*)" in stmt.lower())
+    assert "employers" not in count_sql.lower(), count_sql
+    assert "join" not in count_sql.lower(), count_sql
+    assert "order by" not in count_sql.lower(), count_sql
+
+    page_sql = next(
+        stmt for stmt in statements if "limit" in stmt.lower() and "jobs.id" in stmt.lower()
+    )
+    select_clause = page_sql.lower().split(" from ")[0]
+    assert "employers.company_name" in select_clause, select_clause
+    assert "substr(jobs.description" in select_clause, select_clause
+    # Unused columns from Job and Employer must not be projected.
+    for unused_col in (
+        "jobs.optional_skills",
+        "jobs.rejection_reason",
+        "jobs.reviewed_by",
+        "jobs.reviewed_at",
+        "jobs.updated_at",
+        "employers.website",
+        "employers.location_city",
+        "employers.user_id",
+    ):
+        assert unused_col not in select_clause, (
+            f"Unexpected column {unused_col} in: {select_clause}"
+        )
+
+    session.close()
+    engine.dispose()
+
+
+def test_list_returns_bounded_markdown_previews_while_detail_and_search_use_full_description():
+    """List descriptions are <= 300 chars with intact headings; detail and `q` search use full text."""
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    employer = Employer(company_name="Nebula Systems")
+    session.add(employer)
+    session.commit()
+    session.refresh(employer)
+
+    full_description = (
+        "### Role Overview\n"
+        "We are looking for a highly skilled **Distributed Systems Engineer** to build "
+        "fault-tolerant APIs with `FastAPI` and [cloud pipelines](https://example.com/pipelines). "
+        "You will design observable microservices, mentor junior engineers, and collaborate "
+        "across product and infrastructure teams to ship reliable releases every week. "
+        "Additional responsibilities include tuning database queries, reviewing architecture "
+        "proposals, and maintaining high availability across regions. "
+        "Secret late keyword: QUANTUM_LATE_TOKEN_9981."
+    )
+    assert len(full_description) > 450
+
+    job = Job(
+        employer_id=employer.id,
+        title="Distributed Systems Engineer",
+        description=full_description,
+        location_city="Seattle",
+        location_state="WA",
+        work_type="remote",
+        min_experience_years=3,
+        required_skills=["Python", "FastAPI", "SQL"],
+        status="approved",
+        created_at=utcnow(),
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def _override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    test_client = TestClient(app)
+
+    try:
+        list_resp = test_client.get("/api/jobs?skip=0&limit=20")
+        assert list_resp.status_code == 200
+        items = list_resp.json()["jobs"]
+        assert len(items) == 1
+        preview = items[0]["description"]
+        assert len(preview) <= 300
+        assert preview.startswith("### Role Overview\n")
+        assert preview.count("**") % 2 == 0
+        assert preview.count("`") % 2 == 0
+        assert "QUANTUM_LATE_TOKEN_9981" not in preview
+
+        # Detail endpoint still returns the complete, untruncated description.
+        detail_resp = test_client.get(f"/api/job/{job.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["job"]["description"] == full_description
+
+        # Search `q` still matches text past character 300 in Job.description.
+        search_resp = test_client.get("/api/jobs", params={"q": "QUANTUM_LATE_TOKEN_9981"})
+        assert search_resp.status_code == 200
+        assert search_resp.json()["total"] == 1
+        assert search_resp.json()["jobs"][0]["id"] == job.id
+
+        # Search `q` by company name still works via Employer.
+        company_resp = test_client.get("/api/jobs", params={"q": "Nebula"})
+        assert company_resp.status_code == 200
+        assert company_resp.json()["total"] == 1
+        assert company_resp.json()["jobs"][0]["company"] == "Nebula Systems"
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_twenty_job_benchmark_payload_stays_within_raw_and_gzip_budgets():
+    """20 active jobs with ~1,375-char descriptions stay under 16,500 raw and 2,100 gzipped bytes."""
+    import gzip
+    import json
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    now = utcnow()
+    for i in range(20):
+        emp = Employer(company_name=f"TechCorp {i:02d} Labs")
+        session.add(emp)
+        session.flush()
+        body = (
+            f"### Role Overview\n"
+            f"We are hiring **Engineer {i:02d}** to design scalable platform services for "
+            f"domain-{i:02d} workloads. "
+            + (
+                f"Team {i:02d} owns telemetry, API gateways, storage engines, and release "
+                f"automation across multi-region clusters. "
+            )
+            * 11
+        )
+        # Ensure each seeded description is ~1,375 characters like production data.
+        body = body[:1375]
+        session.add(
+            Job(
+                employer_id=emp.id,
+                title=f"Software Engineer {i:02d}",
+                description=body,
+                location_city="San Francisco",
+                location_state="CA",
+                work_type="hybrid",
+                min_experience_years=2,
+                min_cgpa=3.2,
+                required_skills=["Python", "FastAPI", "SQL", "Docker", "React"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=i),
+            )
+        )
+    session.commit()
+
+    payload = get_jobs(db=session, skip=0, limit=20)
+    raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    gz_bytes = gzip.compress(raw_bytes)
+
+    assert len(payload["jobs"]) == 20
+    assert all(len(item["description"]) <= 300 for item in payload["jobs"])
+    assert len(raw_bytes) < 16_500, f"Raw payload too large: {len(raw_bytes)} bytes"
+    assert len(gz_bytes) < 2_100, f"Gzipped payload too large: {len(gz_bytes)} bytes"
 
     session.close()
     engine.dispose()

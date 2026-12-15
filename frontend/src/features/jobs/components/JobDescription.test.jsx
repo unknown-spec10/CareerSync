@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render } from '@testing-library/react'
+import * as markdownLite from '../../../shared/utils/markdownLite'
 import JobDescription from './JobDescription'
 
 // The shape `generate_job_description` seeds in backend/scripts/seed_database.py:
@@ -169,6 +170,40 @@ describe('JobDescription', () => {
     expect(noHeadingContainer.querySelector('a')).toBeNull()
     expect(noHeadingContainer.textContent).toContain('a link')
     expect(noHeadingContainer.querySelector('strong')?.textContent).toBe('bold')
+  })
+
+  it('bounds block and inline parsed input length in preview mode for long descriptions', () => {
+    const longDescription =
+      '### Role Overview\n' +
+      'We are looking for a **Senior Backend Engineer** to architect resilient services. ' +
+      'Additional details about distributed systems, observability, and **cloud reliability** '.repeat(40) +
+      'TAIL_MARKER_SHOULD_NOT_BE_PARSED'
+
+    expect(longDescription.length).toBeGreaterThan(3000)
+
+    const parseSpy = vi.spyOn(markdownLite, 'parseBlocks')
+    const inlineSpy = vi.spyOn(markdownLite, 'tokenizeInline')
+
+    const { container } = render(<JobDescription preview>{longDescription}</JobDescription>)
+
+    const heading = container.querySelector('h4')
+    expect(heading?.textContent).toBe('Role Overview')
+    expect(heading?.className).toContain('truncate')
+
+    const paragraph = container.querySelector('p')
+    expect(paragraph?.className).toContain('line-clamp-3')
+    expect(paragraph?.textContent).toContain('Senior Backend Engineer')
+    expect(container.textContent).not.toContain('TAIL_MARKER_SHOULD_NOT_BE_PARSED')
+    expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('###')
+
+    // Verify both block parsing and inline tokenization received bounded inputs.
+    expect(parseSpy).toHaveBeenCalledTimes(1)
+    expect(String(parseSpy.mock.calls[0][0]).length).toBeLessThanOrEqual(600)
+    expect(inlineSpy).toHaveBeenCalled()
+    for (const [arg] of inlineSpy.mock.calls) {
+      expect(String(arg).length).toBeLessThanOrEqual(400)
+    }
   })
 
   it('renders nothing for an empty description', () => {
