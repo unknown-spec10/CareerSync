@@ -620,6 +620,121 @@ class CreditService:
             )
             raise
 
+    def reserve_attempt(
+        self,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        *,
+        description: str,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[CreditTransaction, int]:
+        """Reserve credits before an attempt and commit the reserved spend row."""
+        transaction = self.spend_credits(
+            applicant_id=applicant_id,
+            activity_type=activity_type,
+            cost=cost,
+            reference_id=reference_id,
+            reference_type=reference_type,
+            description=description,
+            transaction_metadata={RESERVATION_STATE_KEY: RESERVATION_RESERVED},
+            idempotency_key=idempotency_key,
+        )
+        spend_id = transaction.id
+        commit_credits(
+            self.db,
+            context=f"charge_for_attempt spend ({activity_type}, applicant={applicant_id})",
+        )
+        return transaction, spend_id
+
+    def release_attempt(
+        self,
+        spend_id: int,
+        *,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        exc: BaseException,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+    ) -> None:
+        """Roll back any failed body writes, refund the reserved spend, and mark it released."""
+        logger.error(
+            "Work failed after charging applicant %s (%s, cost=%s, reference=%s/%s); refunding: %s",
+            applicant_id,
+            activity_type,
+            cost,
+            reference_type,
+            reference_id,
+            exc,
+            exc_info=True,
+        )
+        # End the failed transaction before compensating. A body that raised out of
+        # a flush/commit leaves the session in "rollback required" state, where the
+        # refund's own statements raise PendingRollbackError and the charge stands.
+        try:
+            self.db.rollback()
+        except Exception:
+            logger.error(
+                "Rollback of a failed body failed for applicant %s (%s); "
+                "the refund will be attempted anyway",
+                applicant_id,
+                activity_type,
+                exc_info=True,
+            )
+        try:
+            refund = self.refund_credits(
+                applicant_id,
+                cost,
+                reason=f"{activity_type} failed after being charged",
+                activity_type=activity_type,
+                reference_id=spend_id,
+                reference_type=RELEASE_REFERENCE_TYPE,
+            )
+            spend = self.db.get(CreditTransaction, spend_id)
+            if spend is not None:
+                spend.transaction_metadata = {
+                    RESERVATION_STATE_KEY: RESERVATION_RELEASED,
+                    "refund_transaction_id": refund.id,
+                }
+            commit_credits(
+                self.db,
+                context=f"charge_for_attempt refund ({activity_type}, applicant={applicant_id})",
+            )
+            logger.info(
+                "Refunded %s credits to applicant %s after %s failure",
+                cost,
+                applicant_id,
+                activity_type,
+            )
+        except Exception:
+            logger.error(
+                "CRITICAL: refund failed for applicant %s after %s failure; "
+                "the %s-credit charge stands reserved for reconciliation",
+                applicant_id,
+                activity_type,
+                cost,
+                exc_info=True,
+            )
+
+    def settle_attempt(
+        self,
+        spend_id: int,
+        *,
+        applicant_id: int,
+        activity_type: str,
+    ) -> None:
+        """Mark a reserved spend committed in its own commit."""
+        spend = self.db.get(CreditTransaction, spend_id)
+        if spend is not None:
+            spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
+        commit_credits(
+            self.db,
+            context=f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})",
+        )
+
     @contextlib.contextmanager
     def charge_for_attempt(
         self,
@@ -654,20 +769,14 @@ class CreditService:
         discarded, the refund then stages on a clean session and is committed, and
         the original error is re-raised.
         """
-        transaction = self.spend_credits(
+        transaction, spend_id = self.reserve_attempt(
             applicant_id=applicant_id,
             activity_type=activity_type,
             cost=cost,
+            description=description,
             reference_id=reference_id,
             reference_type=reference_type,
-            description=description,
-            transaction_metadata={RESERVATION_STATE_KEY: RESERVATION_RESERVED},
             idempotency_key=idempotency_key,
-        )
-        spend_id = transaction.id
-        commit_credits(
-            self.db,
-            context=f"charge_for_attempt spend ({activity_type}, applicant={applicant_id})",
         )
         try:
             yield transaction
@@ -675,78 +784,23 @@ class CreditService:
             # BaseException, not Exception: on Python 3.11 a cancelled request is
             # ``asyncio.CancelledError`` (a BaseException), and a client disconnect
             # must not silently keep the charge.
-            logger.error(
-                "Work failed after charging applicant %s (%s, cost=%s, reference=%s/%s); "
-                "refunding: %s",
-                applicant_id,
-                activity_type,
-                cost,
-                reference_type,
-                reference_id,
-                exc,
-                exc_info=True,
+            self.release_attempt(
+                spend_id,
+                applicant_id=applicant_id,
+                activity_type=activity_type,
+                cost=cost,
+                exc=exc,
+                reference_id=reference_id,
+                reference_type=reference_type,
             )
-            # End the failed transaction before compensating. A body that raised out of
-            # a flush/commit leaves the session in "rollback required" state, where the
-            # refund's own statements raise PendingRollbackError and the charge stands.
-            try:
-                self.db.rollback()
-            except Exception:
-                logger.error(
-                    "Rollback of a failed body failed for applicant %s (%s); "
-                    "the refund will be attempted anyway",
-                    applicant_id,
-                    activity_type,
-                    exc_info=True,
-                )
-            try:
-                refund = self.refund_credits(
-                    applicant_id,
-                    cost,
-                    reason=f"{activity_type} failed after being charged",
-                    activity_type=activity_type,
-                    reference_id=spend_id,
-                    reference_type=RELEASE_REFERENCE_TYPE,
-                )
-                spend = self.db.get(CreditTransaction, spend_id)
-                if spend is not None:
-                    spend.transaction_metadata = {
-                        RESERVATION_STATE_KEY: RESERVATION_RELEASED,
-                        "refund_transaction_id": refund.id,
-                    }
-                commit_credits(
-                    self.db,
-                    context=(
-                        f"charge_for_attempt refund ({activity_type}, applicant={applicant_id})"
-                    ),
-                )
-                logger.info(
-                    "Refunded %s credits to applicant %s after %s failure",
-                    cost,
-                    applicant_id,
-                    activity_type,
-                )
-            except Exception:
-                logger.error(
-                    "CRITICAL: refund failed for applicant %s after %s failure; "
-                    "the %s-credit charge stands reserved for reconciliation",
-                    applicant_id,
-                    activity_type,
-                    cost,
-                    exc_info=True,
-                )
             raise
         else:
             # Settle the reservation in its own commit, so a crash after a successful
             # run can never look like an orphaned charge to the reconciler.
-            spend = self.db.get(CreditTransaction, spend_id)
-            if spend is not None:
-                spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
-            commit_credits(
-                self.db,
-                context=(
-                    f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})"
-                ),
+            self.settle_attempt(
+                spend_id,
+                applicant_id=applicant_id,
+                activity_type=activity_type,
             )
 
     def add_bonus_credits(
