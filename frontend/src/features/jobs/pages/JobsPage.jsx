@@ -602,41 +602,34 @@ export default function JobsPage() {
   const compareRecs = useCallback((a, b) => {
     const jobA = a.job || a
     const jobB = b.job || b
+    const scoreDiff = (b.match_score ?? b.score ?? 0) - (a.match_score ?? a.score ?? 0)
 
     if (filters.sort === 'recent') {
-      const dateA = new Date(jobA.created_at || 0)
-      const dateB = new Date(jobB.created_at || 0)
-      return dateB - dateA
+      const parseTimestamp = (value) => {
+        if (!value) return 0
+        const ms = new Date(value).getTime()
+        return Number.isFinite(ms) ? ms : 0
+      }
+      const timeDiff = parseTimestamp(jobB.created_at) - parseTimestamp(jobA.created_at)
+      return timeDiff !== 0 ? timeDiff : scoreDiff
     } else if (filters.sort === 'title') {
-      return (jobA.title || '').localeCompare(jobB.title || '')
+      const titleDiff = (jobA.title || '').localeCompare(jobB.title || '')
+      return titleDiff !== 0 ? titleDiff : scoreDiff
     } else {
       // Relevance (score desc)
-      const scoreA = a.match_score ?? a.score ?? 0
-      const scoreB = b.match_score ?? b.score ?? 0
-      return scoreB - scoreA
+      return scoreDiff
     }
   }, [filters.sort])
 
-  // Filter recommendations locally
-  const filteredRecommendations = useMemo(() => {
-    return rawRecommendations.filter(matchesFilters)
-  }, [rawRecommendations, matchesFilters])
-
-  // Sort recommendations locally
-  const sortedRecommendations = useMemo(() => {
-    return filteredRecommendations.toSorted(compareRecs)
-  }, [filteredRecommendations, compareRecs])
-
-  const sortedMoreMatches = useMemo(() => {
-    return moreMatches.filter(matchesFilters).toSorted(compareRecs)
-  }, [moreMatches, matchesFilters, compareRecs])
-
-  // Combined student list: recommended first, then more_matches. Existing
-  // filter/sort is applied to each slice before concatenation, then the
-  // combined list is batched client-side in groups of 21.
+  // Combined student list: merge recommended and more_matches before filtering
+  // and sorting so Sort: Recent and Sort: A-Z order across the full loaded set
+  // rather than restarting at the 20-item recommended boundary, then batch
+  // client-side in groups of 21.
   const combinedSortedRecs = useMemo(() => {
-    return [...sortedRecommendations, ...sortedMoreMatches]
-  }, [sortedRecommendations, sortedMoreMatches])
+    return [...rawRecommendations, ...moreMatches]
+      .filter(matchesFilters)
+      .toSorted(compareRecs)
+  }, [rawRecommendations, moreMatches, matchesFilters, compareRecs])
 
   // Reset batching whenever the filter/sort changes so the first 21 of the
   // newly filtered list is shown.

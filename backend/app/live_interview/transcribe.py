@@ -51,7 +51,7 @@ async def transcribe_audio(
         logger.warning("STT requested without GROQ_API_KEY configured")
         raise HTTPException(
             status_code=503,
-            detail="Speech-to-text is not configured (GROQ_API_KEY missing).",
+            detail="Voice transcription is not configured right now. Please type your response instead.",
         )
 
     audio_bytes = await audio.read()

@@ -14,12 +14,13 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -37,6 +38,7 @@ from app.db import (  # noqa: E402
     Employer,
     Job,
     LiveDebrief,
+    LiveProblem,
     LiveSession,
     LiveSessionEvent,
     LiveTurn,
@@ -1267,3 +1269,280 @@ def test_debrief_ready_returns_discussion_notes_and_enforces_ownership(env, monk
     # Another student's session -> 403.
     env["holder"]["user"] = db.query(User).filter(User.id == OTHER_ID).first()
     assert client.get(f"/api/live-interview/{sid}/debrief").status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Scalar column projection regression tests & benchmark
+# ---------------------------------------------------------------------------
+
+FORBIDDEN_BLOB_COLUMNS = ("notepad", "statement", "starter_code", "test_harness")
+
+
+def test_list_problems_projects_scalar_columns_only(env):
+    executed_sql: list[str] = []
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture_sql)
+    try:
+        resp = env["client"].get("/api/live-interview/problems")
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture_sql)
+
+    assert resp.status_code == 200, resp.text
+    problem_queries = [sql for sql in executed_sql if "live_problems" in sql.lower()]
+    assert problem_queries, "Expected at least one SQL query against live_problems"
+    for sql in problem_queries:
+        lowered = sql.lower()
+        for col in FORBIDDEN_BLOB_COLUMNS:
+            assert col not in lowered, f"Unexpected blob column {col!r} in SQL: {sql}"
+
+    body = resp.json()
+    assert len(body["problems"]) == 17
+    for item in body["problems"]:
+        assert set(item.keys()) == {"id", "title", "difficulty", "duration_sec", "mode"}
+        assert item["mode"] in {"coding", "discussion"}
+    assert len(body["ranked"]) == 17
+
+
+def test_live_history_projects_scalar_columns_and_preserves_edge_cases(env):
+    db = env["db"]
+    applicant = env["applicant"]
+    base_ts = utcnow()
+
+    # Custom problem with empty mode to verify final "coding" fallback.
+    fallback_problem = LiveProblem(
+        id="empty-mode-fallback-problem",
+        title="Fallback Mode Problem",
+        statement="Large unused statement " * 200,
+        difficulty="easy",
+        duration_sec=1800,
+        mode="",
+        starter_code={"python": "pass\n" * 200},
+        test_harness={"python": "assert True\n" * 200},
+    )
+    db.add(fallback_problem)
+    db.commit()
+
+    ready_session = LiveSession(
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        mode="coding",
+        notepad={"code": "x = 1\n" * 1000},
+        role_title="Backend Engineer",
+        role_context={"title": "Backend Engineer", "skills": ["Redis"]},
+        overall_score=0.85,
+        created_at=base_ts,
+        started_at=base_ts + datetime.timedelta(seconds=5),
+        completed_at=base_ts + datetime.timedelta(minutes=20),
+    )
+    # Empty session mode falls back to problem mode ("discussion"); nullable fields stay None.
+    nullable_session = LiveSession(
+        applicant_id=applicant.id,
+        problem_id="rag-pipeline-architecture",
+        status="created",
+        mode="",
+        notepad={"code": "notes\n" * 1000},
+        role_title=None,
+        role_context=None,
+        overall_score=None,
+        created_at=base_ts - datetime.timedelta(minutes=1),
+        started_at=None,
+        completed_at=None,
+    )
+    # Both session mode and problem mode empty -> falls back to "coding".
+    fallback_session = LiveSession(
+        applicant_id=applicant.id,
+        problem_id=fallback_problem.id,
+        status="abandoned",
+        mode="",
+        notepad={"code": "unused\n" * 1000},
+        created_at=base_ts - datetime.timedelta(minutes=2),
+    )
+    db.add_all([ready_session, nullable_session, fallback_session])
+    db.commit()
+
+    executed_sql: list[str] = []
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture_sql)
+    try:
+        resp = env["client"].get("/api/live-interview/history")
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture_sql)
+
+    assert resp.status_code == 200, resp.text
+    history_queries = [sql for sql in executed_sql if "live_sessions" in sql.lower()]
+    assert history_queries, "Expected at least one SQL query against live_sessions"
+    for sql in history_queries:
+        lowered = sql.lower()
+        for col in FORBIDDEN_BLOB_COLUMNS:
+            assert col not in lowered, f"Unexpected blob column {col!r} in SQL: {sql}"
+
+    items = resp.json()
+    assert len(items) == 3
+    assert [row["session_id"] for row in items] == [
+        ready_session.id,
+        nullable_session.id,
+        fallback_session.id,
+    ]
+    assert items[0] == {
+        "session_id": ready_session.id,
+        "status": "ready",
+        "problem_id": "rate-limiter",
+        "problem_title": "Design a Sliding-Window Rate Limiter",
+        "difficulty": "medium",
+        "mode": "coding",
+        "role_title": "Backend Engineer",
+        "role_context": {"title": "Backend Engineer", "skills": ["Redis"]},
+        "overall_score": 0.85,
+        "created_at": ready_session.created_at.isoformat(),
+        "started_at": ready_session.started_at.isoformat(),
+        "completed_at": ready_session.completed_at.isoformat(),
+    }
+    assert items[1] == {
+        "session_id": nullable_session.id,
+        "status": "created",
+        "problem_id": "rag-pipeline-architecture",
+        "problem_title": "Design an Enterprise RAG Pipeline",
+        "difficulty": "medium",
+        "mode": "discussion",
+        "role_title": None,
+        "role_context": None,
+        "overall_score": None,
+        "created_at": nullable_session.created_at.isoformat(),
+        "started_at": None,
+        "completed_at": None,
+    }
+    assert items[2]["problem_id"] == fallback_problem.id
+    assert items[2]["mode"] == "coding"
+
+
+def test_live_list_projection_payload_parity_and_latency_benchmark(env):
+    db = env["db"]
+    applicant = env["applicant"]
+    base_ts = utcnow()
+    large_notepad = {
+        "phase": "coding",
+        "code": "x = 1\n" * 16_000,  # ~96 KB JSON payload per session
+        "copilot_log": [
+            {"ts": "00:01", "prompt": "p" * 200, "snippet_copied": False, "audited": False}
+            for _ in range(10)
+        ],
+    }
+    problem_ids = [row.id for row in db.query(LiveProblem.id).order_by(LiveProblem.id).all()]
+    assert len(problem_ids) == 17
+
+    # Seed 55 sessions to verify the 50-row limit alongside large notepad payloads.
+    for i in range(55):
+        db.add(
+            LiveSession(
+                applicant_id=applicant.id,
+                problem_id=problem_ids[i % len(problem_ids)],
+                status="ready" if i % 2 == 0 else "active",
+                mode="coding" if i % 3 else "discussion",
+                notepad=large_notepad,
+                role_title="Backend Engineer" if i % 2 == 0 else None,
+                role_context={"title": "Backend Engineer", "skills": ["Redis"]}
+                if i % 2 == 0
+                else None,
+                overall_score=0.75 if i % 2 == 0 else None,
+                created_at=base_ts - datetime.timedelta(minutes=i),
+                started_at=base_ts - datetime.timedelta(minutes=i) if i % 2 == 0 else None,
+                completed_at=base_ts - datetime.timedelta(minutes=i) if i % 2 == 0 else None,
+            )
+        )
+    db.commit()
+
+    # Verify exact payload parity between the endpoint and a full-entity ORM query.
+    expected_history = [
+        {
+            "session_id": s.id,
+            "status": s.status,
+            "problem_id": p.id,
+            "problem_title": p.title,
+            "difficulty": p.difficulty,
+            "mode": s.mode or p.mode or "coding",
+            "role_title": s.role_title,
+            "role_context": s.role_context,
+            "overall_score": s.overall_score,
+            "created_at": s.created_at.isoformat() if s.created_at else None,
+            "started_at": s.started_at.isoformat() if s.started_at else None,
+            "completed_at": s.completed_at.isoformat() if s.completed_at else None,
+        }
+        for s, p in (
+            db.query(LiveSession, LiveProblem)
+            .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+            .filter(LiveSession.applicant_id == applicant.id)
+            .order_by(LiveSession.created_at.desc())
+            .limit(50)
+            .all()
+        )
+    ]
+    actual_history = env["client"].get("/api/live-interview/history").json()
+    assert len(actual_history) == 50
+    assert actual_history == expected_history
+
+    expected_problems_by_id = {
+        p.id: {
+            "id": p.id,
+            "title": p.title,
+            "difficulty": p.difficulty,
+            "duration_sec": p.duration_sec,
+            "mode": p.mode or "coding",
+        }
+        for p in db.query(LiveProblem).order_by(LiveProblem.id).all()
+    }
+    actual_problems = env["client"].get("/api/live-interview/problems").json()["problems"]
+    assert len(actual_problems) == 17
+    assert {p["id"]: p for p in actual_problems} == expected_problems_by_id
+
+    # Benchmark full-entity vs projected scalar queries on fresh sessions.
+    iterations = 5
+    full_elapsed = 0.0
+    projected_elapsed = 0.0
+    for _ in range(iterations):
+        s_full = TestingSessionLocal()
+        try:
+            t0 = time.perf_counter()
+            s_full.query(LiveSession, LiveProblem).join(
+                LiveProblem, LiveProblem.id == LiveSession.problem_id
+            ).filter(LiveSession.applicant_id == applicant.id).order_by(
+                LiveSession.created_at.desc()
+            ).limit(50).all()
+            full_elapsed += time.perf_counter() - t0
+        finally:
+            s_full.close()
+
+        s_proj = TestingSessionLocal()
+        try:
+            t0 = time.perf_counter()
+            s_proj.query(
+                LiveSession.id.label("session_id"),
+                LiveSession.status,
+                LiveSession.mode.label("session_mode"),
+                LiveSession.role_title,
+                LiveSession.role_context,
+                LiveSession.overall_score,
+                LiveSession.created_at,
+                LiveSession.started_at,
+                LiveSession.completed_at,
+                LiveProblem.id.label("problem_id"),
+                LiveProblem.title.label("problem_title"),
+                LiveProblem.difficulty,
+                LiveProblem.mode.label("problem_mode"),
+            ).join(LiveProblem, LiveProblem.id == LiveSession.problem_id).filter(
+                LiveSession.applicant_id == applicant.id
+            ).order_by(LiveSession.created_at.desc()).limit(50).all()
+            projected_elapsed += time.perf_counter() - t0
+        finally:
+            s_proj.close()
+
+    assert projected_elapsed < full_elapsed, (
+        f"Expected projected history query ({projected_elapsed:.4f}s) to be faster than "
+        f"full-entity query ({full_elapsed:.4f}s)"
+    )

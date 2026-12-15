@@ -111,7 +111,7 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     expect(locationLabel).not.toHaveClass('sr-only')
   })
 
-  it('renders persistent visible labels for location and jee_rank in StudentDashboard upload modal', async () => {
+  it('renders a persistent visible label for location and omits jee_rank in StudentDashboard upload modal', async () => {
     const user = userEvent.setup()
     sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
     sessionStorage.setItem('_secure_token', enc('tok'))
@@ -143,15 +143,12 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     await user.click(screen.getByRole('button', { name: /upload new resume/i }))
 
     const locationInput = await screen.findByLabelText('Preferred Location')
-    const jeeInput = screen.getByLabelText('JEE Rank (Optional)')
+    expect(screen.queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
 
     await user.type(locationInput, 'Mumbai')
-    await user.type(jeeInput, '1250')
 
     expect(locationInput).toHaveValue('Mumbai')
-    expect(jeeInput).toHaveValue(1250)
     expect(document.querySelector(`label[for="${locationInput.id}"]`)).not.toHaveClass('sr-only')
-    expect(document.querySelector(`label[for="${jeeInput.id}"]`)).not.toHaveClass('sr-only')
   })
 
   it('exposes exact WCAG 1.3.5 autoComplete tokens across all 12 authentication inputs', async () => {

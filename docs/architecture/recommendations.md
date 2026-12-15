@@ -108,15 +108,17 @@
    (`breakdown["interview_blended"]`) — the actual blend happened in step 7.
 9. **Explanations** (`backend/app/recommendation/reranking.py`, `attach_explanations`): one query
    loads the previous run's rows for all candidate jobs (not one per entry). The top 5 entries
-   (unless the purpose is `digest`) reuse a cached v2 explanation or make exactly one `opencode`
-   call (6 s timeout, 150 tokens, temperature 0.7, skipped when credentials are missing or the
-   limiter's breaker is open), then fall back to a deterministic matched/missing-skill sentence with
-   `explanation_source = "offline_fallback"`. **Every other entry gets that same deterministic
-   sentence**, so no row is persisted with a NULL explanation. Employer-side analysis
-   (`employer_reasons`/`employer_gaps`) is not generated here: no route or page in this profile
-   consumes it, and buying it for the top 5 doubled the LLM calls. A non-fallback analysis already
-   cached on the previous row is carried forward for free; `ensure_applicant_job_recommendation`
-   (the apply path) can still generate one for a single job.
+   (unless the purpose is `digest`) reuse a cached v2 explanation or generate all uncached top-N
+   explanations in a single structured JSON `opencode` call (6 s timeout, 750 tokens when 2+
+   entries are uncached, or 150 tokens for a single uncached entry, temperature 0.7, skipped when
+   credentials are missing or the limiter's breaker is open), then fall back per job to a
+   deterministic matched/missing-skill sentence with `explanation_source = "offline_fallback"`.
+   **Every other entry gets that same deterministic sentence**, so no row is persisted with a NULL
+   explanation. Employer-side analysis (`employer_reasons`/`employer_gaps`) is not generated here:
+   no route or page in this profile consumes it, and buying it for the top 5 doubled the LLM calls.
+   A non-fallback analysis already cached on the previous row is carried forward for free;
+   `ensure_applicant_job_recommendation` (the apply path) generates the candidate explanation and
+   employer analysis together in one combined JSON `opencode` call (350 tokens).
 10. **Persistence** (`backend/app/recommendation/reranking.py`, `persist_recommendations`): only
     the `jobs` run calls this. It maps each entry's 0–100 rerank score through the fixed
     `display_score` curve (`backend/app/recommendation/scoring.py`), deletes the applicant's rows

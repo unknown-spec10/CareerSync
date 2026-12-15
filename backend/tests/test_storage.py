@@ -316,3 +316,276 @@ def test_storage_path_resolution_absolute_consistency(tmp_path, monkeypatch):
     lines = [line.strip() for line in proc.stdout.strip().splitlines()]
     assert Path(lines[-2]).resolve() == target_dir
     assert Path(lines[-1]).resolve() == target_dir
+
+
+def _make_gcs_storage_double(monkeypatch, *, clock=None, existing_keys=None):
+    """Build a GCSFileStorage backed by fake bucket/blob/credentials with call counters."""
+    import google.auth as google_auth
+    from google.auth.transport import requests as google_requests
+
+    from app.core import storage as storage_mod
+
+    counts = {
+        "exists": 0,
+        "default": 0,
+        "refresh": 0,
+        "request_init": 0,
+        "generate_signed_url": 0,
+    }
+    present = set(existing_keys if existing_keys is not None else ())
+    sign_seq = [0]
+
+    class FakeCreds:
+        service_account_email = "svc@example.iam.gserviceaccount.com"
+
+        def __init__(self):
+            self.token = None
+            self.expired = False
+            self.refresh_requests = []
+
+        def refresh(self, request):
+            counts["refresh"] += 1
+            self.refresh_requests.append(request)
+            self.token = f"tok-{counts['refresh']}"
+            self.expired = False
+
+    creds = FakeCreds()
+
+    class FakeRequest:
+        def __init__(self):
+            counts["request_init"] += 1
+
+    class FakeBlob:
+        def __init__(self, path):
+            self.path = path
+            self.content_type = None
+
+        def exists(self):
+            counts["exists"] += 1
+            return self.path in present
+
+        def generate_signed_url(self, **kwargs):
+            counts["generate_signed_url"] += 1
+            sign_seq[0] += 1
+            return (
+                f"https://signed.example/{self.path}"
+                f"?v={sign_seq[0]}&tok={kwargs['access_token']}"
+                f"&exp={int(kwargs['expiration'].total_seconds())}"
+            )
+
+        def upload_from_filename(self, local_path):
+            present.add(self.path)
+
+        def upload_from_file(self, fileobj):
+            present.add(self.path)
+
+        def delete(self):
+            present.discard(self.path)
+
+    class FakeBucket:
+        def blob(self, path):
+            return FakeBlob(path)
+
+    def fake_default():
+        counts["default"] += 1
+        return creds, "proj"
+
+    monkeypatch.setattr(google_auth, "default", fake_default)
+    monkeypatch.setattr(google_requests, "Request", FakeRequest)
+    if clock is not None:
+        monkeypatch.setattr(storage_mod.time, "monotonic", clock)
+
+    gcs = storage_mod.GCSFileStorage.__new__(storage_mod.GCSFileStorage)
+    gcs.bucket_name = "test-bucket"
+    gcs.bucket = FakeBucket()
+    return gcs, creds, counts, present
+
+
+def test_gcs_signed_url_reuses_credentials_across_distinct_keys(monkeypatch):
+    gcs, creds, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        existing_keys={"avatars/1/me.jpg", "resumes/1/cv.pdf"},
+    )
+
+    url1 = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    url2 = gcs.signed_url("resumes/1/cv.pdf", expires_in=900)
+
+    assert url1 is not None and "avatars/1/me.jpg" in url1
+    assert url2 is not None and "resumes/1/cv.pdf" in url2
+    assert counts["default"] == 1
+    assert counts["refresh"] == 1
+    assert counts["request_init"] == 1
+    assert counts["exists"] == 2
+    assert counts["generate_signed_url"] == 2
+    assert creds.token == "tok-1"
+
+
+def test_gcs_signed_url_refreshes_credentials_only_when_expired(monkeypatch):
+    now = [1000.0]
+    gcs, creds, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"avatars/1/me.jpg", "avatars/2/me.jpg"},
+    )
+
+    url1 = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    assert "tok-1" in url1
+    assert counts["default"] == 1
+    assert counts["refresh"] == 1
+    assert counts["request_init"] == 1
+
+    # Simulate credential expiry before signing a cold key
+    creds.expired = True
+    url2 = gcs.signed_url("avatars/2/me.jpg", expires_in=900)
+    assert "tok-2" in url2
+    assert counts["default"] == 1
+    assert counts["refresh"] == 2
+    # Same Request transport instance is reused across refreshes
+    assert counts["request_init"] == 1
+    assert creds.refresh_requests[0] is creds.refresh_requests[1]
+
+
+def test_gcs_signed_url_cache_hit_and_ttl_expiry(monkeypatch):
+    now = [100.0]
+    gcs, _, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"avatars/1/me.jpg"},
+    )
+
+    # expires_in=900 -> TTL = min(300, 840) = 300s
+    url_initial = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    assert url_initial is not None
+
+    # Still valid at t=399.9s (299.9s elapsed < 300s TTL)
+    now[0] = 399.9
+    url_cached = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    assert url_cached == url_initial
+    assert counts["exists"] == 1
+    assert counts["generate_signed_url"] == 1
+
+    # Expired at t=400.0s (300.0s elapsed >= 300s TTL)
+    now[0] = 400.0
+    url_refreshed = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    assert url_refreshed != url_initial
+    assert counts["exists"] == 2
+    assert counts["generate_signed_url"] == 2
+    # Credentials were still valid and reused
+    assert counts["default"] == 1
+    assert counts["refresh"] == 1
+
+
+def test_gcs_signed_url_never_caches_missing_objects_or_short_ttls(monkeypatch):
+    now = [50.0]
+    gcs, _, counts, present = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"short/file.pdf"},
+    )
+
+    # Missing object returns None and is never cached
+    assert gcs.signed_url("avatars/missing.jpg", expires_in=900) is None
+    assert gcs.signed_url("avatars/missing.jpg", expires_in=900) is None
+    assert counts["exists"] == 2
+    assert counts["generate_signed_url"] == 0
+
+    # Once object exists, signing succeeds immediately
+    present.add("avatars/missing.jpg")
+    assert gcs.signed_url("avatars/missing.jpg", expires_in=900) is not None
+    assert counts["exists"] == 3
+    assert counts["generate_signed_url"] == 1
+
+    # expires_in <= 60 produces TTL 0 and is not cached
+    u1 = gcs.signed_url("short/file.pdf", expires_in=60)
+    u2 = gcs.signed_url("short/file.pdf", expires_in=60)
+    assert u1 != u2
+    assert counts["generate_signed_url"] == 3
+
+
+def test_gcs_signed_url_invalidated_on_upload_and_delete(monkeypatch, tmp_path):
+    now = [200.0]
+    gcs, _, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"avatars/1/me.jpg", "resumes/1/cv.pdf"},
+    )
+
+    # Populate cache for both keys (including multiple expires_in values for avatars/1/me.jpg)
+    avatar_900_v1 = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    avatar_600_v1 = gcs.signed_url("avatars/1/me.jpg", expires_in=600)
+    resume_v1 = gcs.signed_url("resumes/1/cv.pdf", expires_in=900)
+
+    # 1. upload_fileobj invalidates all cached TTL variants for that remote_path only
+    gcs.upload_fileobj(io.BytesIO(b"new-avatar"), "avatars/1/me.jpg")
+    avatar_900_v2 = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    avatar_600_v2 = gcs.signed_url("avatars/1/me.jpg", expires_in=600)
+    assert avatar_900_v2 != avatar_900_v1
+    assert avatar_600_v2 != avatar_600_v1
+    # Unrelated key remains cached
+    before_resume_calls = counts["generate_signed_url"]
+    assert gcs.signed_url("resumes/1/cv.pdf", expires_in=900) == resume_v1
+    assert counts["generate_signed_url"] == before_resume_calls
+
+    # 2. upload_file invalidates the uploaded key
+    local_file = tmp_path / "avatar.jpg"
+    local_file.write_bytes(b"disk-avatar")
+    gcs.upload_file(str(local_file), "avatars/1/me.jpg")
+    avatar_900_v3 = gcs.signed_url("avatars/1/me.jpg", expires_in=900)
+    assert avatar_900_v3 != avatar_900_v2
+
+    # 3. delete_file invalidates the deleted key so subsequent signed_url sees missing object
+    gcs.delete_file("avatars/1/me.jpg")
+    assert gcs.signed_url("avatars/1/me.jpg", expires_in=900) is None
+
+
+def test_gcs_signed_url_cache_evicts_oldest_when_bounded(monkeypatch):
+    now = [10.0]
+    gcs, _, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"k1", "k2", "k3"},
+    )
+    monkeypatch.setattr(gcs, "_SIGNED_URL_CACHE_MAX_ENTRIES", 2)
+
+    u1 = gcs.signed_url("k1", expires_in=900)
+    u2 = gcs.signed_url("k2", expires_in=900)
+    # Touch k1 so k2 becomes least-recently-used
+    assert gcs.signed_url("k1", expires_in=900) == u1
+    # Inserting k3 evicts k2
+    _ = gcs.signed_url("k3", expires_in=900)
+    assert counts["generate_signed_url"] == 3
+
+    # k1 is still cached; k2 was evicted and must re-sign
+    assert gcs.signed_url("k1", expires_in=900) == u1
+    assert counts["generate_signed_url"] == 3
+    u2_again = gcs.signed_url("k2", expires_in=900)
+    assert u2_again != u2
+    assert counts["generate_signed_url"] == 4
+
+
+def test_gcs_signed_url_regression_zero_network_hops_on_repeat_calls(monkeypatch):
+    """Regression: repeated signed_url/get_file_url calls drop from 3 network hops to 0."""
+    now = [500.0]
+    gcs, _, counts, _ = _make_gcs_storage_double(
+        monkeypatch,
+        clock=lambda: now[0],
+        existing_keys={"avatars/42/me.jpg"},
+    )
+
+    first = gcs.get_file_url("avatars/42/me.jpg", expires_in=900)
+    assert first is not None
+    assert counts["exists"] == 1
+    assert counts["default"] == 1
+    assert counts["refresh"] == 1
+    assert counts["generate_signed_url"] == 1
+
+    # 10 repeated requests within TTL must execute zero network hops
+    for step in range(1, 11):
+        now[0] = 500.0 + step * 10
+        assert gcs.signed_url("avatars/42/me.jpg", expires_in=900) == first
+        assert gcs.get_file_url("avatars/42/me.jpg", expires_in=900) == first
+
+    assert counts["exists"] == 1
+    assert counts["default"] == 1
+    assert counts["refresh"] == 1
+    assert counts["generate_signed_url"] == 1

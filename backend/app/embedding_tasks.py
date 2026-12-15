@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from .config import settings
 from .core.semantic_matching import SemanticMatcher
+from .core.time import utcnow
 from .db import Applicant, Job, LLMParsedRecord, SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ def _mark_parse_failed(db, applicant_id: str, applicant: Applicant | None) -> No
             return
         record.parse_status = PARSE_STATUS_FAILED
         record.needs_review = True
+        record.updated_at = utcnow()
         db.commit()
     except Exception:
         logger.exception("Could not mark the parse as failed for %s", applicant_id)
@@ -88,6 +90,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
         )
         if llm_record_existing:
             llm_record_existing.parse_status = PARSE_STATUS_PROCESSING
+            llm_record_existing.updated_at = utcnow()
             db.commit()
         else:
             # Create a minimal placeholder so polling endpoint shows 'processing'
@@ -98,6 +101,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
                 normalized={},
                 parse_status=PARSE_STATUS_PROCESSING,
                 needs_review=False,
+                updated_at=utcnow(),
             )
             db.add(placeholder)
             db.commit()

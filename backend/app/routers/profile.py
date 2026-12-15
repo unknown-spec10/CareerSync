@@ -64,6 +64,43 @@ def _clean_nested_dict(entry: dict[str, Any], max_length: int = 2000) -> dict[st
     return cleaned
 
 
+def _existing_list(normalized: dict[str, Any], key: str) -> list[Any]:
+    value = normalized.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _clean_profile_entries(
+    items: list[Any],
+    existing: list[Any],
+    required_fields: tuple[str, ...],
+    max_length: int,
+    missing_detail: str,
+) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        raw = item.model_dump(exclude_none=True)
+        entry = _clean_nested_dict(raw, max_length=max_length)
+        if all(entry.get(field) for field in required_fields):
+            cleaned.append(entry)
+            continue
+
+        # Parsed resumes can store legacy rows with a missing required field
+        # (for example `company: null`). The inline editor sends the full list
+        # back on every profile save, so preserve such a row instead of failing
+        # the whole PATCH. A new or explicitly cleared entry is still refused.
+        legacy = existing[idx] if idx < len(existing) and isinstance(existing[idx], dict) else None
+        legacy_missing = legacy is not None and not all(
+            isinstance(legacy.get(field), str) and legacy.get(field).strip()
+            for field in required_fields
+        )
+        if legacy_missing:
+            cleaned.append(_clean_nested_dict({**legacy, **raw}, max_length=max_length))
+            continue
+
+        raise HTTPException(status_code=422, detail=missing_detail)
+    return cleaned
+
+
 def _build_student_profile_response(
     applicant: Applicant,
     parsed: LLMParsedRecord | None,
@@ -90,6 +127,7 @@ def _build_student_profile_response(
             "resume_filename": resume_filename,
             "llm_provenance": None,
             "parse_status": None,
+            "parse_updated_at": None,
             "needs_review": False,
         }
 
@@ -126,12 +164,18 @@ def _build_student_profile_response(
         person_name = personal_info.get("name") if isinstance(personal_info, dict) else None
         if person_name and top_skills:
             summary = f"{person_name} with skills in {', '.join(top_skills)}."
-        elif person_name:
-            summary = f"{person_name}'s resume has been parsed successfully."
         elif top_skills:
-            summary = f"Parsed skills include {', '.join(top_skills)}."
-        else:
+            summary = (
+                f"Parsed skills include {', '.join(top_skills)}."
+                if resume_filename
+                else f"Skills include {', '.join(top_skills)}."
+            )
+        elif resume_filename and person_name:
+            summary = f"{person_name}'s resume has been parsed successfully."
+        elif resume_filename:
             summary = "Resume parsed successfully."
+        else:
+            summary = None
 
     profile_pic = getattr(current_user, "profile_picture_url", None)
     if profile_pic:
@@ -157,6 +201,7 @@ def _build_student_profile_response(
         if isinstance(parsed.llm_provenance, dict)
         else None,
         "parse_status": parsed.parse_status,
+        "parse_updated_at": parsed.updated_at.isoformat() if parsed.updated_at else None,
         "needs_review": bool(parsed.needs_review),
     }
 
@@ -187,6 +232,7 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
             "jee_rank": None,
             "llm_provenance": None,
             "parse_status": None,
+            "parse_updated_at": None,
             "needs_review": False,
         }
 
@@ -279,29 +325,23 @@ def update_student_profile(
 
     if payload.education is not None:
         edited_fields.append("education")
-        cleaned_education: list[dict[str, Any]] = []
-        for item in payload.education:
-            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=1000)
-            if not entry_dict.get("institution"):
-                raise HTTPException(
-                    status_code=422,
-                    detail="Education institution must not be blank",
-                )
-            cleaned_education.append(entry_dict)
-        normalized["education"] = cleaned_education
+        normalized["education"] = _clean_profile_entries(
+            payload.education,
+            _existing_list(normalized, "education"),
+            ("institution",),
+            max_length=1000,
+            missing_detail="Education institution must not be blank",
+        )
 
     if payload.experience is not None:
         edited_fields.append("experience")
-        cleaned_experience: list[dict[str, Any]] = []
-        for item in payload.experience:
-            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=2000)
-            if not entry_dict.get("title") or not entry_dict.get("company"):
-                raise HTTPException(
-                    status_code=422,
-                    detail="Experience title and company must not be blank",
-                )
-            cleaned_experience.append(entry_dict)
-        normalized["experience"] = cleaned_experience
+        normalized["experience"] = _clean_profile_entries(
+            payload.experience,
+            _existing_list(normalized, "experience"),
+            ("title", "company"),
+            max_length=2000,
+            missing_detail="Experience title and company must not be blank",
+        )
 
     if payload.projects is not None:
         edited_fields.append("projects")
@@ -415,6 +455,7 @@ def get_student_resume_scorecard(
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
     current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
 
@@ -423,6 +464,18 @@ def mint_resume_preview_token(
     ``/api/student/resume/preview?token=<preview-token>``. Long-lived session
     JWTs are NOT accepted in the URL.
     """
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+
+    upload = (
+        db.query(Upload)
+        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+        .first()
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+
     from ..auth import create_access_token as _create_token
 
     preview_token = _create_token(
@@ -639,30 +692,30 @@ def update_student_job_application_status(
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    valid_statuses = ["accepted", "rejected", "withdrawn"]
+    valid_statuses = ["accepted", "declined", "withdrawn"]
     if status not in valid_statuses:
         raise HTTPException(
             status_code=400,
-            detail="Invalid status. Students can only update status to: accepted, rejected, or withdrawn",
+            detail="Invalid status. Students can only update status to: accepted, declined, or withdrawn",
         )
 
     old_status = getattr(application, "status", "applied")
 
     # Simple validation: can only accept/decline if status was 'offered'
     # or withdraw at any non-terminal state
-    if status in ["accepted", "rejected"] and old_status != "offered":
+    if status in ("accepted", "declined") and old_status != "offered":
         # The request is well-formed but conflicts with the row's current state.
         raise HTTPException(
             status_code=409, detail="Can only accept or decline when an offer is active"
         )
 
-    # An accepted/rejected offer is terminal: it cannot be withdrawn. Without
-    # this guard a student could undo a decision the employer has already
-    # acted on. The conflict is about the row's state, so it is a 409.
-    if status == "withdrawn" and old_status in ("accepted", "rejected"):
+    # An accepted/declined/rejected decision is terminal: it cannot be withdrawn.
+    # Without this guard a student could undo a finalized offer or employer decision.
+    # The conflict is about the row's state, so it is a 409.
+    if status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
         raise HTTPException(
             status_code=409,
-            detail="Cannot withdraw an application that is already accepted or rejected",
+            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
         )
 
     application.status = status  # type: ignore

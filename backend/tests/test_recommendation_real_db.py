@@ -140,6 +140,20 @@ def _offline_explanation(*args, **kwargs):
     return OFFLINE_EXPLANATION, "offline_fallback"
 
 
+def _offline_explanations_batch(applicant, items, db=None):
+    return {job.id: (OFFLINE_EXPLANATION, "offline_fallback") for job, _ in items}
+
+
+def _offline_combined_match(*args, **kwargs):
+    return {
+        "explanation": OFFLINE_EXPLANATION,
+        "explanation_source": "offline_fallback",
+        "employer_reasons": "r",
+        "employer_gaps": "g",
+        "employer_analysis_source": "offline_fallback",
+    }
+
+
 def test_pipeline_runs_against_real_sql(db, monkeypatch):
     applicant, jobs = _seed(db)
     expected_ids = {job.id for job in jobs}
@@ -149,6 +163,9 @@ def test_pipeline_runs_against_real_sql(db, monkeypatch):
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     monkeypatch.setattr(reranking_module, "generate_explanation", _offline_explanation)
+    monkeypatch.setattr(
+        reranking_module, "generate_explanations_batch", _offline_explanations_batch
+    )
 
     result = service_module.get_recommendations(applicant.id, db, purpose="jobs")
 
@@ -209,11 +226,8 @@ def test_apply_precompute_does_not_reset_the_cooldown(db, monkeypatch):
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
-    monkeypatch.setattr(ranking_module, "generate_explanation", _offline_explanation)
     monkeypatch.setattr(
-        ranking_module,
-        "generate_employer_match_analysis",
-        lambda *a, **k: {"reasons": "r", "gaps": "g", "source": "offline_fallback"},
+        ranking_module, "generate_combined_match_explanations", _offline_combined_match
     )
 
     rec = ranking_module.ensure_applicant_job_recommendation(applicant.id, jobs[1].id, db)
@@ -329,6 +343,9 @@ def test_get_recommendations_batch_fetches_application_counts(db, monkeypatch):
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     monkeypatch.setattr(reranking_module, "generate_explanation", _offline_explanation)
+    monkeypatch.setattr(
+        reranking_module, "generate_explanations_batch", _offline_explanations_batch
+    )
 
     with _capture_sql(db.get_bind()) as statements:
         result = service_module.get_recommendations(applicant.id, db, purpose="jobs")
@@ -357,11 +374,8 @@ def test_ensure_applicant_job_recommendation_batch_fetches_count(db, monkeypatch
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
     monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
-    monkeypatch.setattr(ranking_module, "generate_explanation", _offline_explanation)
     monkeypatch.setattr(
-        ranking_module,
-        "generate_employer_match_analysis",
-        lambda *a, **k: {"reasons": "r", "gaps": "g", "source": "offline_fallback"},
+        ranking_module, "generate_combined_match_explanations", _offline_combined_match
     )
 
     with _capture_sql(db.get_bind()) as statements:

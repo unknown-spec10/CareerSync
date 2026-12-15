@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import useAudioRecorder, { MIC_PERMISSION_TIMEOUT_MS } from './useAudioRecorder'
+import useAudioRecorder, { MAX_RECORD_SECONDS, MIC_PERMISSION_TIMEOUT_MS } from './useAudioRecorder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { post: vi.fn() },
@@ -247,5 +247,60 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
     expect(outcome).toMatchObject({ success: false })
     expect(result.current.error).toBe('STT service is down')
     expect(console.error).toHaveBeenCalledWith('STT Transcription error:', expect.anything())
+  })
+
+  it('exposes synchronous errorRef on permission denial and timeout and clears it on clearRecorder', async () => {
+    const deniedErr = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })
+    getUserMedia.mockRejectedValueOnce(deniedErr)
+
+    const { result } = renderHook(() => useAudioRecorder())
+    let started
+    await act(async () => {
+      started = await result.current.startRecording(vi.fn(), vi.fn())
+    })
+
+    expect(started).toBe(false)
+    expect(result.current.status).toBe('idle')
+    expect(result.current.errorRef.current).toBe('Microphone access denied or unavailable.')
+    expect(result.current.error).toBe('Microphone access denied or unavailable.')
+
+    act(() => {
+      result.current.clearRecorder()
+    })
+    expect(result.current.errorRef.current).toBeNull()
+    expect(result.current.error).toBeNull()
+  })
+
+  it('auto-stops at MAX_RECORD_SECONDS and delivers the transcribed result to onLimit', async () => {
+    vi.useFakeTimers()
+    try {
+      getUserMedia.mockResolvedValue({ getTracks: () => [new FakeTrack()] })
+      api.post.mockResolvedValueOnce({ data: { transcript: 'hash map lookup is O(1)', mock: false } })
+      const onLimit = vi.fn()
+
+      const { result } = renderHook(() => useAudioRecorder())
+      await act(async () => {
+        const ok = await result.current.startRecording(vi.fn(), onLimit)
+        expect(ok).toBe(true)
+      })
+      expect(result.current.status).toBe('recording')
+
+      await act(async () => {
+        vi.advanceTimersByTime(MAX_RECORD_SECONDS * 1000)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(result.current.recordLimitHit).toBe(true)
+      expect(result.current.status).toBe('idle')
+      expect(onLimit).toHaveBeenCalledTimes(1)
+      expect(onLimit).toHaveBeenCalledWith({
+        success: true,
+        text: 'hash map lookup is O(1)',
+        mock: false,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

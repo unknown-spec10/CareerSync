@@ -319,7 +319,17 @@ def list_problems(
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}
     order = {row["id"]: index for index, row in enumerate(ranked_all)}
-    rows = db.query(LiveProblem).order_by(LiveProblem.id).all()
+    rows = (
+        db.query(
+            LiveProblem.id,
+            LiveProblem.title,
+            LiveProblem.difficulty,
+            LiveProblem.duration_sec,
+            LiveProblem.mode,
+        )
+        .order_by(LiveProblem.id)
+        .all()
+    )
     rows.sort(key=lambda problem: order.get(problem.id, len(order)))
     ranked = [
         {**by_id[problem.id], "mode": problem.mode or by_id[problem.id]["mode"]}
@@ -632,7 +642,21 @@ def get_live_history(
     """Caller's live sessions, newest first (lobby list)."""
     applicant = _get_applicant(current_user, db)
     rows = (
-        db.query(LiveSession, LiveProblem)
+        db.query(
+            LiveSession.id.label("session_id"),
+            LiveSession.status,
+            LiveSession.mode.label("session_mode"),
+            LiveSession.role_title,
+            LiveSession.role_context,
+            LiveSession.overall_score,
+            LiveSession.created_at,
+            LiveSession.started_at,
+            LiveSession.completed_at,
+            LiveProblem.id.label("problem_id"),
+            LiveProblem.title.label("problem_title"),
+            LiveProblem.difficulty,
+            LiveProblem.mode.label("problem_mode"),
+        )
         .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
         .filter(LiveSession.applicant_id == applicant.id)
         .order_by(LiveSession.created_at.desc())
@@ -641,20 +665,20 @@ def get_live_history(
     )
     return [
         {
-            "session_id": s.id,
-            "status": s.status,
-            "problem_id": p.id,
-            "problem_title": p.title,
-            "difficulty": p.difficulty,
-            "mode": s.mode or p.mode or "coding",
-            "role_title": s.role_title,
-            "role_context": s.role_context,
-            "overall_score": s.overall_score,
-            "created_at": s.created_at.isoformat() if s.created_at else None,
-            "started_at": s.started_at.isoformat() if s.started_at else None,
-            "completed_at": s.completed_at.isoformat() if s.completed_at else None,
+            "session_id": row.session_id,
+            "status": row.status,
+            "problem_id": row.problem_id,
+            "problem_title": row.problem_title,
+            "difficulty": row.difficulty,
+            "mode": row.session_mode or row.problem_mode or "coding",
+            "role_title": row.role_title,
+            "role_context": row.role_context,
+            "overall_score": row.overall_score,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "started_at": row.started_at.isoformat() if row.started_at else None,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None,
         }
-        for s, p in rows
+        for row in rows
     ]
 
 
@@ -721,6 +745,7 @@ def execute_code(
 ):
     """Run code via the runner. Phase 1: no runner configured -> 503 before
     any work (the frontend hides Run off the same flag)."""
+    # Phase 1: validate and copy required fields into plain Python values.
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
@@ -738,21 +763,31 @@ def execute_code(
 
     problem = db.get(LiveProblem, session.problem_id)
     assert problem is not None
-    language = body.language or Notepad(**(session.notepad or {})).code_state.language
-    harness = (problem.test_harness or {}).get(language)
+    language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
+    test_harness = problem.test_harness or {}
+    harness = test_harness.get(language)
     if not harness:
         raise HTTPException(status_code=400, detail=f"no test harness for language '{language}'")
+    harness = str(harness)
+    expected_case_ids = list(test_harness.get("case_ids", []))
 
+    # End the read transaction and return the DB connection to the pool before
+    # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+    db.rollback()
+    db.close()
+
+    # Phase 2: execute code on the runner with no DB connection checked out.
     try:
         result = runner_client.run_code(
             language,
             body.code,
             harness,
-            expected_case_ids=(problem.test_harness or {}).get("case_ids", []),
+            expected_case_ids=expected_case_ids,
         )
     except runner_client.RunnerError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
+    # Phase 3: check out a short-lived connection to persist the run result.
     with edit_notepad(db, session_id) as (_session, fresh):
         fresh.record_run(
             result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)

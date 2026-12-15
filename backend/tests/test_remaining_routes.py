@@ -587,7 +587,7 @@ def test_application_status_refuses_illegal_transitions(env):
     invalid = client.patch(f"/api/student/applications/{application_id}/status", json="pending")
     assert invalid.status_code == 400
     assert invalid.json()["detail"] == (
-        "Invalid status. Students can only update status to: accepted, rejected, or withdrawn"
+        "Invalid status. Students can only update status to: accepted, declined, or withdrawn"
     )
 
     # Legal vocabulary, illegal transition: an offer was never made. The request is

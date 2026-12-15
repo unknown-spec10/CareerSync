@@ -18,9 +18,6 @@ export default function Navbar() {
   const { theme, toggleTheme } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
-  // The landing page has exactly one entry point: the hero's Get Started Free
-  // CTA. The shared navbar must not offer a second one there.
-  const isLandingPage = location.pathname === '/'
   const previousScrollY = useRef(0)
 
   // One scroll listener for the whole component. The previous version kept
@@ -181,7 +178,7 @@ export default function Navbar() {
                   <LogOut className="h-4 w-4" />
                   <span>Logout</span>
                 </button>
-              ) : isLandingPage ? null : (
+              ) : (
                 <>
                   <Link 
                     to="/login" 
@@ -279,7 +276,7 @@ export default function Navbar() {
                   <span>Logout</span>
                 </button>
               </div>
-            ) : isLandingPage ? null : (
+            ) : (
               <div className="mt-3 flex flex-col gap-2 border-t border-hairline pt-3">
                 <Link
                   to="/login"

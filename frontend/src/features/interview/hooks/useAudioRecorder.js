@@ -26,6 +26,7 @@ export default function useAudioRecorder() {
   // second MediaRecorder replaces the first without ever releasing it.
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
+  const errorRef = useRef(null)
   // The start timestamp, not a per-second counter: the recording clock is a
   // leaf that owns its own interval (C25).
   const [recordStartedAt, setRecordStartedAt] = useState(null)
@@ -129,6 +130,7 @@ export default function useAudioRecorder() {
     const isCurrent = () => captureIdRef.current === captureId
 
     setStatus('starting')
+    errorRef.current = null
     setError(null)
     setRecordLimitHit(false)
     limitFiredRef.current = false
@@ -262,11 +264,15 @@ export default function useAudioRecorder() {
         captureIdRef.current += 1
         startingRef.current = false
         setStatus('idle')
-        setError('Microphone permission timed out. Check your browser permissions and try again.')
+        const timeoutMsg = 'Microphone permission timed out. Check your browser permissions and try again.'
+        errorRef.current = timeoutMsg
+        setError(timeoutMsg)
         stopStream()
       } else if (isCurrent()) {
         // Inline surface: the page renders `error` inside the recorder card.
-        setError('Microphone access denied or unavailable.')
+        const deniedMsg = 'Microphone access denied or unavailable.'
+        errorRef.current = deniedMsg
+        setError(deniedMsg)
         stopStream()
       }
     } finally {
@@ -334,6 +340,7 @@ export default function useAudioRecorder() {
           console.error('STT Transcription error:', err)
           const errMsg = getApiError(err, err.message || 'Transcription failed.')
           // Inline surface: the page renders `error` inside the recorder card.
+          errorRef.current = errMsg
           setError(errMsg)
           resolve({ success: false, error: errMsg })
         } finally {
@@ -377,6 +384,7 @@ export default function useAudioRecorder() {
     stopRecognition()
     stopStream()
     setStatus('idle')
+    errorRef.current = null
     setError(null)
   }, [cleanupTimer, releaseRecorder, stopRecognition, stopStream])
 
@@ -399,6 +407,7 @@ export default function useAudioRecorder() {
   return {
     status,
     error,
+    errorRef,
     recordStartedAt,
     recordLimit: MAX_RECORD_SECONDS,
     recordLimitHit,
