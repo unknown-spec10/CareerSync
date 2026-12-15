@@ -191,3 +191,31 @@ def test_preview_route_binds_the_preview_specific_dependency():
 
     if hasattr(auth_module, "get_current_user_allow_preview"):
         assert get_current_user_optional not in dependencies
+
+
+def test_preview_token_returns_404_without_resume_upload(env):
+    """Manual profiles without an Upload(file_type='resume') row must not mint preview tokens."""
+    env["db"].query(Upload).delete()
+    env["db"].commit()
+
+    response = env["client"].post("/api/student/resume/preview-token")
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "No resume uploaded yet"
+
+
+def test_preview_token_returns_404_without_applicant(env):
+    env["db"].query(Upload).delete()
+    env["db"].query(Applicant).delete()
+    env["db"].commit()
+
+    response = env["client"].post("/api/student/resume/preview-token")
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "No resume uploaded yet"
+
+
+def test_preview_token_returns_200_with_resume_upload(env):
+    response = env["client"].post("/api/student/resume/preview-token")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_token"]
+    assert body["expires_in_seconds"] == 300

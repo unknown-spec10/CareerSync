@@ -260,3 +260,41 @@ def test_patch_student_profile_succeeds_when_refresh_helpers_raise(make_client):
 
     assert response.status_code == 200
     assert response.json()["skills"] == ["SQL", "TypeScript"]
+
+
+def test_manual_profile_with_empty_skills_omits_parsed_resume_fallback_summary(make_client):
+    client = make_client(2001)
+    with (
+        patch("app.recommendation.precompute.ensure_applicant_embeddings"),
+        patch("app.embedding_tasks.generate_recommendations_task"),
+    ):
+        response = client.patch(
+            "/api/student/profile",
+            json={
+                "personal": {"name": "New Student", "location": "Pune"},
+                "skills": [],
+                "education": [],
+                "experience": [],
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["resume_filename"] is None
+    assert body["summary"] is None
+
+    # Even when name is blank and skills are empty, never synthesize "Resume parsed successfully."
+    with (
+        patch("app.recommendation.precompute.ensure_applicant_embeddings"),
+        patch("app.embedding_tasks.generate_recommendations_task"),
+    ):
+        blank_name_res = client.patch(
+            "/api/student/profile",
+            json={
+                "personal": {"name": ""},
+                "skills": [],
+            },
+        )
+
+    assert blank_name_res.status_code == 200, blank_name_res.text
+    assert blank_name_res.json()["summary"] is None

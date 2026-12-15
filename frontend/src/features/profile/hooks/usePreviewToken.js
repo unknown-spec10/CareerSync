@@ -31,23 +31,31 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
   // from a mint that has not re-rendered yet.
   const tokenRef = useRef({ value: '', fetchedAt: 0 })
 
-  const refresh = useCallback(async ({ force = false } = {}) => {
-    const cached = tokenRef.current
-    const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
-    if (!force && isFresh) return cached.value
+  const refresh = useCallback(
+    async ({ force = false } = {}) => {
+      if (!enabled) return ''
 
-    const response = await api.post('/api/student/resume/preview-token')
-    const value = response.data?.preview_token
-    if (!value) throw new Error('The server did not return a preview token')
+      const cached = tokenRef.current
+      const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
+      if (!force && isFresh) return cached.value
 
-    tokenRef.current = { value, fetchedAt: Date.now() }
-    setToken(tokenRef.current)
-    return value
-  }, [])
+      const response = await api.post('/api/student/resume/preview-token')
+      const value = response.data?.preview_token
+      if (!value) throw new Error('The server did not return a preview token')
+
+      tokenRef.current = { value, fetchedAt: Date.now() }
+      setToken(tokenRef.current)
+      return value
+    },
+    [enabled]
+  )
 
   useEffect(() => {
     if (!enabled) {
       setShowPreview(false)
+      setError('')
+      tokenRef.current = { value: '', fetchedAt: 0 }
+      setToken({ value: '', fetchedAt: 0 })
       return undefined
     }
 
@@ -66,6 +74,11 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
   }, [enabled, resumeToken, refresh])
 
   const toggle = useCallback(async () => {
+    if (!enabled) {
+      setShowPreview(false)
+      return
+    }
+
     if (showPreview) {
       setShowPreview(false)
       return
@@ -81,7 +94,7 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
     } finally {
       setLoading(false)
     }
-  }, [showPreview, refresh])
+  }, [enabled, showPreview, refresh])
 
   const previewUrl = buildPreviewUrl(token.value)
 

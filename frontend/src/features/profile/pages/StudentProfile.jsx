@@ -69,6 +69,7 @@ export default function StudentProfile() {
     resumeData,
     recommendations,
     hasParsedResume,
+    hasResumeFile,
   } = overview.data
   const { loading, loadingResumeData, error } = overview
 
@@ -209,7 +210,7 @@ export default function StudentProfile() {
   }, [isResumeHash, loading, loadingResumeData, scorecard.loading, scorecard.data])
 
   const preview = usePreviewToken({
-    enabled: hasParsedResume && Boolean(resumeData?.resume_filename),
+    enabled: hasParsedResume && hasResumeFile,
     resumeToken: resumeData,
     filename: resumeData?.resume_filename,
   })
@@ -471,6 +472,7 @@ export default function StudentProfile() {
             <ResumeSection
               resumeData={resumeData}
               hasParsedResume={hasParsedResume}
+              hasResumeFile={hasResumeFile}
               loadingResumeData={loadingResumeData}
               uploading={resumeUpload.uploading}
               parsing={resumeUpload.parsing}

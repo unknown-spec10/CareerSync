@@ -728,4 +728,87 @@ describe('StudentProfile', () => {
       )
     })
   })
+
+  it('renders ATS grader and inline Upload Resume card with no fake file card or preview token call for manual profiles', async () => {
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: null,
+      summary: 'Ada Lovelace with skills in Python, React.',
+      llm_provenance: { manual_edit: true, source: 'manual' },
+    }
+
+    renderPage()
+
+    const resumeSection = await waitFor(() => {
+      const el = document.getElementById('resume')
+      expect(el).not.toBeNull()
+      expect(within(el).getByText('ATS Resume Grader')).toBeInTheDocument()
+      return el
+    })
+
+    expect(within(resumeSection).getByText('Ada Lovelace with skills in Python, React.')).toBeInTheDocument()
+    expect(within(resumeSection).getByText('No resume file attached')).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+
+    expect(within(resumeSection).queryByText('Your uploaded resume')).not.toBeInTheDocument()
+    expect(within(resumeSection).queryByRole('button', { name: /view preview/i })).not.toBeInTheDocument()
+    expect(within(resumeSection).queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
+  })
+
+  it('uploads a resume from #resume on a manual profile through ConfirmDialog and switches to file card with Replace Resume', async () => {
+    const user = userEvent.setup()
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: null,
+      llm_provenance: { manual_edit: true, source: 'manual' },
+    }
+
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        resumePayload = {
+          ...parsedResume,
+          resume_filename: 'ada_cv.pdf',
+          llm_provenance: { manual_edit: false, source: 'resume' },
+        }
+        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+      }
+      if (url.startsWith('/parse/')) {
+        return Promise.resolve({ data: { status: 'completed' } })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+
+    const resumeSection = await waitFor(() => {
+      const el = document.getElementById('resume')
+      expect(el).not.toBeNull()
+      expect(within(el).getByText('No resume file attached')).toBeInTheDocument()
+      return el
+    })
+
+    const resumeFileInput = resumeSection.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    expect(resumeFileInput).not.toBeNull()
+    fireEvent.change(resumeFileInput, {
+      target: { files: [new File(['resume'], 'ada_cv.pdf', { type: 'application/pdf' })] },
+    })
+
+    // ConfirmDialog intercepts manual-edit overwrite
+    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
+
+    await user.click(screen.getByRole('button', { name: /upload & replace/i }))
+
+    await waitFor(() => {
+      expect(within(resumeSection).getByText('ada_cv.pdf')).toBeInTheDocument()
+    })
+    expect(within(resumeSection).getByRole('button', { name: /view preview/i })).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('link', { name: /download/i })).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('button', { name: /replace resume/i })).toBeInTheDocument()
+    expect(within(resumeSection).queryByText('No resume file attached')).not.toBeInTheDocument()
+  })
 })
