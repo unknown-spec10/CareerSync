@@ -16,17 +16,20 @@ NOTE: embeddings for canonical skills are NOT generated here — run
 scripts/seed_skill_embeddings.py afterwards (requires pgvector migration +
 this script to have run first).
 """
+
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.db import SessionLocal, CanonicalSkill, SystemConfiguration
 from app.config import CREDIT_CONFIG
+from app.db import CanonicalSkill, SessionLocal, SystemConfiguration
 
 TAXONOMY_PATH = Path(__file__).resolve().parents[1] / "app" / "resume" / "skill_taxonomy.json"
-METADATA_PATH = Path(__file__).resolve().parents[1] / "app" / "resume" / "skill_taxonomy_metadata.json"
+METADATA_PATH = (
+    Path(__file__).resolve().parents[1] / "app" / "resume" / "skill_taxonomy_metadata.json"
+)
 
 
 def seed_canonical_skills(db):
@@ -60,13 +63,17 @@ def seed_canonical_skills(db):
                 existing.demand_level = meta["market_demand"]
             updated += 1
         else:
-            db.add(CanonicalSkill(
-                name=display_name,
-                aliases=[name_lower],
-                category=meta.get("category"),
-                market_score=float(meta["relevance_score"]) if meta.get("relevance_score") is not None else None,
-                demand_level=meta.get("market_demand"),
-            ))
+            db.add(
+                CanonicalSkill(
+                    name=display_name,
+                    aliases=[name_lower],
+                    category=meta.get("category"),
+                    market_score=float(meta["relevance_score"])
+                    if meta.get("relevance_score") is not None
+                    else None,
+                    demand_level=meta.get("market_demand"),
+                )
+            )
             created += 1
 
     db.commit()
@@ -75,6 +82,7 @@ def seed_canonical_skills(db):
 
 def func_lower(col):
     from sqlalchemy import func
+
     return func.lower(col)
 
 
@@ -82,7 +90,7 @@ def seed_system_configuration(db):
     """Create runtime-overridable config keys that code reads but nothing wrote."""
     seeded = []
 
-    lp_cost = CREDIT_CONFIG.get('LEARNING_PATH_GENERATION_COST', 10)
+    lp_cost = CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
     if not db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first():
         db.add(SystemConfiguration(key="learning_path_generation_cost", value=lp_cost))
         seeded.append(f"learning_path_generation_cost={lp_cost}")

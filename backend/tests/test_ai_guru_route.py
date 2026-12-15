@@ -6,6 +6,7 @@ returns the stored profile unchanged. ``test_interview_refactor_proof.py`` only 
 path is registered (it is in ``GOLDEN_ROUTES``), so a handler returning ``{}`` — or raising
 for every caller — stayed green. These tests pin the payload and the ownership boundary.
 """
+
 from __future__ import annotations
 
 import sys
@@ -28,9 +29,9 @@ from app.main import app  # noqa: E402
 
 URL = "/api/interview/ai-guru"
 
-STUDENT_ID = 711          # student whose profile is empty
-SEEDED_STUDENT_ID = 712   # student with a stored profile
-BARE_STUDENT_ID = 713     # student with no applicant row at all
+STUDENT_ID = 711  # student whose profile is empty
+SEEDED_STUDENT_ID = 712  # student with a stored profile
+BARE_STUDENT_ID = 713  # student with no applicant row at all
 ADMIN_ID = 714
 
 PROFILE = {
@@ -54,31 +55,55 @@ def env():
     db.add_all(
         [
             User(
-                id=STUDENT_ID, email="guru.empty@example.com", password_hash="x",
-                role="student", name="Empty Profile", is_active=True, is_verified=True,
+                id=STUDENT_ID,
+                email="guru.empty@example.com",
+                password_hash="x",
+                role="student",
+                name="Empty Profile",
+                is_active=True,
+                is_verified=True,
             ),
             User(
-                id=SEEDED_STUDENT_ID, email="guru.seeded@example.com", password_hash="x",
-                role="student", name="Seeded Profile", is_active=True, is_verified=True,
+                id=SEEDED_STUDENT_ID,
+                email="guru.seeded@example.com",
+                password_hash="x",
+                role="student",
+                name="Seeded Profile",
+                is_active=True,
+                is_verified=True,
             ),
             User(
-                id=BARE_STUDENT_ID, email="guru.bare@example.com", password_hash="x",
-                role="student", name="Bare Student", is_active=True, is_verified=True,
+                id=BARE_STUDENT_ID,
+                email="guru.bare@example.com",
+                password_hash="x",
+                role="student",
+                name="Bare Student",
+                is_active=True,
+                is_verified=True,
             ),
             User(
-                id=ADMIN_ID, email="guru.admin@example.com", password_hash="x",
-                role="admin", name="AI Guru Admin", is_active=True, is_verified=True,
+                id=ADMIN_ID,
+                email="guru.admin@example.com",
+                password_hash="x",
+                role="admin",
+                name="AI Guru Admin",
+                is_active=True,
+                is_verified=True,
             ),
         ]
     )
     db.flush()
     empty_applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "1" * 32,
-        display_name="Empty Profile", candidate_profile=None,
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "1" * 32,
+        display_name="Empty Profile",
+        candidate_profile=None,
     )
     seeded_applicant = Applicant(
-        user_id=SEEDED_STUDENT_ID, applicant_id="app_" + "2" * 32,
-        display_name="Seeded Profile", candidate_profile=dict(PROFILE),
+        user_id=SEEDED_STUDENT_ID,
+        applicant_id="app_" + "2" * 32,
+        display_name="Seeded Profile",
+        candidate_profile=dict(PROFILE),
     )
     db.add_all([empty_applicant, seeded_applicant])
     db.commit()
@@ -213,9 +238,7 @@ def test_a_profile_older_than_the_newest_session_is_regenerated(env, monkeypatch
 
 def test_a_failed_regeneration_keeps_the_stored_profile(env, monkeypatch):
     _ready_session(env, "sess-new")
-    monkeypatch.setattr(
-        live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: None
-    )
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: None)
 
     login_as(env, SEEDED_STUDENT_ID)
     resp = env["client"].get(URL)

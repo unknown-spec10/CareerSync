@@ -9,7 +9,9 @@ import {
   CheckCircle,
   Loader2,
   Send,
-  Check
+  Check,
+  Bookmark,
+  X
 } from 'lucide-react'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import JobDescription from './JobDescription'
@@ -30,10 +32,14 @@ const JobCard = React.memo(({
   candidateSkills,
   isApplied,
   isApplying,
+  isSaved = false,
+  isTriageBusy = false,
   showApplicantFeatures,
   jobsSearch = '',
   onApply,
-  onOpenDetails
+  onOpenDetails,
+  onToggleSave,
+  onDismiss
 }) => {
   const handleOpenDetails = () => {
     onOpenDetails(job)
@@ -51,18 +57,55 @@ const JobCard = React.memo(({
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="font-display text-title leading-tight mb-1 text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors line-clamp-2">{job.title}</h3>
-              <p className="text-caption font-semibold text-ink-muted">{job.company}</p>
+              <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
             </div>
           </div>
         </div>
-        {showApplicantFeatures && rec && !rec.is_fallback && (
-          <span
-            data-testid="top-match-badge"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-pill border border-success/25 bg-success/10 text-success-ink text-[11px] font-semibold shrink-0"
-          >
-            <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span>Top Match</span>
-          </span>
+        {showApplicantFeatures && ((rec && !rec.is_fallback) || onToggleSave || onDismiss) && (
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {rec && !rec.is_fallback && (
+              <span
+                data-testid="top-match-badge"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-pill border border-success/25 bg-success/10 text-success-ink text-[11px] font-semibold shrink-0"
+              >
+                <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Top Match</span>
+              </span>
+            )}
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(job.id)}
+                disabled={isTriageBusy}
+                aria-label={isSaved ? 'Remove from saved jobs' : 'Save job'}
+                aria-pressed={isSaved}
+                title={isSaved ? 'Remove from saved jobs' : 'Save job'}
+                className={`p-1.5 rounded-card transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isSaved
+                    ? 'text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-500/10 hover:bg-primary-100 dark:hover:bg-primary-500/20'
+                    : 'text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 hover:bg-surface-sunken'
+                }`}
+              >
+                <Bookmark
+                  className="w-4 h-4"
+                  fill={isSaved ? 'currentColor' : 'none'}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+            {onDismiss && (
+              <button
+                type="button"
+                onClick={() => onDismiss(job.id)}
+                disabled={isTriageBusy}
+                aria-label="Dismiss recommendation"
+                title="Not interested"
+                className="p-1.5 rounded-card text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -73,8 +116,8 @@ const JobCard = React.memo(({
 
         const showLocGreen = isCityMatched || (!job.location_city && job.work_type === 'remote')
         const showWorkTypeGreen = job.work_type === 'remote' || job.work_type === 'hybrid'
-        const isExpMatched = (rec?.scoring_breakdown?.experience_fit ?? 0) >= 0.5
-        const isCgpaMatched = (rec?.scoring_breakdown?.academic_score ?? 0) >= 0.5
+        const isExpMatched = Boolean(rec?.experience_met)
+        const isCgpaMatched = Boolean(rec?.academic_met)
 
         return (
           <>
@@ -104,8 +147,8 @@ const JobCard = React.memo(({
             {/* Job Skills Section directly inside the card */}
             {(() => {
               const explicit = Array.isArray(job.required_skills) && job.required_skills.length > 0
-              const matched = rec?.scoring_breakdown?.skills_breakdown?.matched_skills || []
-              const partial = rec?.scoring_breakdown?.skills_breakdown?.partial_matches || []
+              const matched = Array.isArray(rec?.matched_skills) ? rec.matched_skills : []
+              const partial = Array.isArray(rec?.partial_skills) ? rec.partial_skills : []
               const fallbackSkills = [...new Set([...matched, ...partial])]
               const skillsToRender = explicit ? job.required_skills.slice(0, 3) : fallbackSkills.slice(0, 3)
 
@@ -137,8 +180,8 @@ const JobCard = React.memo(({
       })()}
 
       {job.description && (
-        <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline line-clamp-4 overflow-hidden">
-          <JobDescription>{job.description}</JobDescription>
+        <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline">
+          <JobDescription preview>{job.description}</JobDescription>
         </div>
       )}
 
@@ -158,7 +201,7 @@ const JobCard = React.memo(({
             onClick={handleOpenDetails}
             className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
           >
-            <span>Details</span>
+            <span>Quick View</span>
           </button>
 
           {isApplied ? (
@@ -184,15 +227,13 @@ const JobCard = React.memo(({
           )}
         </div>
 
-        {!showApplicantFeatures && (
-          <Link
-            to={`/job/${job.id}${jobsSearch}`}
-            state={{ jobsSearch }}
-            className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
-          >
-            View full job details
-          </Link>
-        )}
+        <Link
+          to={`/job/${job.id}${jobsSearch}`}
+          state={{ jobsSearch }}
+          className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
+        >
+          View full job details
+        </Link>
       </div>
     </div>
   )

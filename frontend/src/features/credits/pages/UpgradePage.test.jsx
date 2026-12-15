@@ -125,4 +125,55 @@ describe('UpgradePage — honest plan surface', () => {
     expect(activate).toBeEnabled()
     expect(activate).toHaveAttribute('aria-busy', 'false')
   })
+
+  it('discloses the 20-credit daily usage cap for both plans', async () => {
+    renderUpgrade()
+
+    const caps = await screen.findAllByText(/20-credit daily usage cap/i)
+    expect(caps).toHaveLength(2)
+  })
+
+  it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading', async () => {
+    const user = userEvent.setup()
+    api.get
+      .mockResolvedValueOnce({ data: { is_premium: true, current_credits: 240, weekly_limit: 300 } })
+      .mockResolvedValue({ data: { is_premium: false, current_credits: 60, weekly_limit: 60 } })
+    api.post.mockResolvedValueOnce({
+      data: { is_premium: false, current_credits: 60, weekly_limit: 60 },
+    })
+    renderUpgrade()
+
+    const switchBtn = await screen.findByRole('button', { name: /switch to free tier/i })
+    await user.click(switchBtn)
+
+    // Clicking Switch to Free Tier must NOT downgrade immediately.
+    expect(api.post).not.toHaveBeenCalled()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Switch to Free Student?')
+    expect(dialog).toHaveTextContent(/caps your balance at 60 credits/i)
+    expect(dialog).toHaveTextContent(/you will immediately lose 180 credits \(from 240 to 60\)/i)
+
+    // Cancelling leaves the plan unchanged and never posts.
+    await user.click(screen.getByRole('button', { name: /keep practice pro/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+
+    // Re-opening and confirming calls POST /api/credits/downgrade.
+    await user.click(switchBtn)
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: /confirm downgrade/i }))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/credits/downgrade'))
+    expect(await screen.findByText(/switched back to the free tier \(demo\)/i)).toBeInTheDocument()
+  })
+
+  it('renders a 2-column loading skeleton inside max-w-4xl while loading', () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}))
+    renderUpgrade()
+
+    const skeleton = screen.getByTestId('upgrade-loading-skeleton')
+    expect(skeleton).toHaveClass('lg:grid-cols-2', 'max-w-4xl')
+    expect(skeleton.children).toHaveLength(2)
+  })
 })

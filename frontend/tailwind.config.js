@@ -33,6 +33,8 @@ module.exports = {
         "surface-sunken": "var(--color-surface-sunken)",
         "hairline": "var(--color-hairline)",
         "hairline-strong": "var(--color-hairline-strong)",
+        "control-border": "var(--color-control-border)",
+        "control-border-hover": "var(--color-control-border-hover)",
         "ink": "var(--color-ink)",
         "ink-muted": "var(--color-ink-muted)",
         "ink-subtle": "var(--color-ink-subtle)",

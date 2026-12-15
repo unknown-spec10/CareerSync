@@ -15,14 +15,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.db import engine  # noqa: E402
 
-
 DDL_STATEMENTS = [
     # Alter job_recommendations to add score_breakdown, explanation, computed_at, engine_version
     "ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS score_breakdown JSONB",
     "ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS explanation TEXT",
     "ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS computed_at TIMESTAMP DEFAULT NOW()",
     "ALTER TABLE job_recommendations ADD COLUMN IF NOT EXISTS engine_version VARCHAR(10) DEFAULT 'v2'",
-
     # Create user_feedback table
     "CREATE TABLE IF NOT EXISTS user_feedback ("
     "id SERIAL PRIMARY KEY, "
@@ -32,7 +30,6 @@ DDL_STATEMENTS = [
     "timestamp TIMESTAMP DEFAULT NOW()"
     ")",
     "CREATE INDEX IF NOT EXISTS idx_feedback_applicant ON user_feedback(applicant_id)",
-
     # Create job_embeddings_cache table
     "CREATE TABLE IF NOT EXISTS job_embeddings_cache ("
     "job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, "

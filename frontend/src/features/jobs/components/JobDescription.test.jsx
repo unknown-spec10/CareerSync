@@ -146,15 +146,41 @@ describe('JobDescription', () => {
     expect(container.textContent).toBe('A **dangling marker')
   })
 
+  it('renders a single clamped preview block in preview mode without multi-block clipping', () => {
+    const { container } = render(<JobDescription preview>{SEEDED}</JobDescription>)
+
+    const heading = container.querySelector('h4')
+    expect(heading?.textContent).toBe('Role Overview')
+    expect(heading?.className).toContain('truncate')
+
+    const paragraphs = container.querySelectorAll('p')
+    expect(paragraphs).toHaveLength(1)
+    expect(paragraphs[0].className).toContain('line-clamp-3')
+    expect(paragraphs[0].textContent).toContain('Backend Developer')
+    expect(container.querySelector('ul')).toBeNull()
+    expect(container.textContent).not.toContain('###')
+    expect(container.textContent).not.toContain('**')
+
+    const { container: noHeadingContainer } = render(
+      <JobDescription preview>{'Plain intro with [a link](https://example.com) and **bold**.'}</JobDescription>
+    )
+    expect(noHeadingContainer.querySelector('h4')).toBeNull()
+    expect(noHeadingContainer.querySelector('p')?.className).toContain('line-clamp-4')
+    expect(noHeadingContainer.querySelector('a')).toBeNull()
+    expect(noHeadingContainer.textContent).toContain('a link')
+    expect(noHeadingContainer.querySelector('strong')?.textContent).toBe('bold')
+  })
+
   it('renders nothing for an empty description', () => {
     const { container } = render(<JobDescription>{''}</JobDescription>)
 
     expect(container.textContent).toBe('')
   })
 
-  // The reason this renderer exists: react-markdown + rehype-sanitize +
-  // hast-util-sanitize were a 124 kB / 38.5 kB gzip chunk. Both the chunk and the
-  // SafeMarkdown wrapper are gone; JobDescription is the only markdown path left.
+  // JobDescription delegates parsing to the shared zero-dependency markdownLite
+  // utility (also used by interview Statement) so job routes stay free of
+  // react-markdown, which is reserved for the lazy-loaded interview chat
+  // renderer in features/interview/components/Markdown.jsx.
   it('keeps the job surfaces on JobDescription', () => {
     const surfaces = [
       'src/features/jobs/components/JobCard.jsx',

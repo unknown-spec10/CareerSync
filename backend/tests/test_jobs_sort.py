@@ -8,6 +8,7 @@ documented default is ``recent`` and any unknown value must fall back to it.
 Every test owns a private in-memory engine and calls the route function directly —
 ``SessionLocal`` and ``TestClient`` are deliberately not involved.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -17,9 +18,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.time import utcnow
 from app.db import Base, Employer, Job
 from app.routers.jobs import get_jobs
-from app.core.time import utcnow
 
 
 @pytest.fixture()
@@ -48,15 +49,35 @@ def jobs(db):
 
     now = utcnow()
     rows = [
-        Job(employer_id=employer.id, title="Charlie", description="c", status="approved",
-            created_at=now - datetime.timedelta(hours=2)),
-        Job(employer_id=employer.id, title="Alpha", description="a", status="approved",
-            created_at=now),
-        Job(employer_id=employer.id, title="Bravo", description="b", status="approved",
-            created_at=now - datetime.timedelta(hours=1)),
+        Job(
+            employer_id=employer.id,
+            title="Charlie",
+            description="c",
+            status="approved",
+            created_at=now - datetime.timedelta(hours=2),
+        ),
+        Job(
+            employer_id=employer.id,
+            title="Alpha",
+            description="a",
+            status="approved",
+            created_at=now,
+        ),
+        Job(
+            employer_id=employer.id,
+            title="Bravo",
+            description="b",
+            status="approved",
+            created_at=now - datetime.timedelta(hours=1),
+        ),
         # Hidden by the visibility predicate; must not appear in any ordering.
-        Job(employer_id=employer.id, title="Pending", description="p", status="pending",
-            created_at=now - datetime.timedelta(hours=3)),
+        Job(
+            employer_id=employer.id,
+            title="Pending",
+            description="p",
+            status="pending",
+            created_at=now - datetime.timedelta(hours=3),
+        ),
     ]
     db.add_all(rows)
     db.commit()
@@ -94,6 +115,4 @@ def test_retired_popular_sort_is_gone_and_falls_back_to_recent(db, jobs):
 
 def test_retained_sorts_still_work(db, jobs):
     assert _ids(_fetch(db, "relevance")) == _ids(_fetch(db, "recent"))
-    assert [job["title"] for job in _fetch(db, "title")["jobs"]] == [
-        "Alpha", "Bravo", "Charlie"
-    ]
+    assert [job["title"] for job in _fetch(db, "title")["jobs"]] == ["Alpha", "Bravo", "Charlie"]

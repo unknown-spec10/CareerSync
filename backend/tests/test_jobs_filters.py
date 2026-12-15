@@ -1,4 +1,5 @@
 """Tests for GET /api/jobs eligibility/hide_applied filters and recommendation timestamps."""
+
 from __future__ import annotations
 
 import datetime
@@ -9,8 +10,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth import get_current_user, get_current_user_optional
 from app.api_deps import get_db
+from app.auth import get_current_user, get_current_user_optional
 from app.core.time import utcnow
 from app.db import (
     Applicant,
@@ -115,20 +116,22 @@ def env():
     # Student has applied to fresher_open
     db.add(JobApplication(applicant_id=applicant.id, job_id=fresher_open.id, status="applied"))
     # Seed recommendations for fresher_open and senior_cgpa_85
-    db.add_all([
-        JobRecommendation(
-            applicant_id=applicant.id,
-            job_id=fresher_open.id,
-            score=0.92,
-            computed_at=now,
-        ),
-        JobRecommendation(
-            applicant_id=applicant.id,
-            job_id=senior_cgpa_85.id,
-            score=0.75,
-            computed_at=now,
-        ),
-    ])
+    db.add_all(
+        [
+            JobRecommendation(
+                applicant_id=applicant.id,
+                job_id=fresher_open.id,
+                score=0.92,
+                computed_at=now,
+            ),
+            JobRecommendation(
+                applicant_id=applicant.id,
+                job_id=senior_cgpa_85.id,
+                score=0.75,
+                computed_at=now,
+            ),
+        ]
+    )
     db.commit()
 
     auth_state = {"user": student}

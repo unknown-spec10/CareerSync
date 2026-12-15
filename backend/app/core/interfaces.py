@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from typing import List, Dict, Optional
 
 
 class TextExtractor(ABC):
@@ -12,26 +11,26 @@ class OCRService(ABC):
     def ocr_image(self, path: str) -> str: ...
 
     @abstractmethod
-    def ocr_pdf_pages(self, path: str) -> Dict[int, str]: ...
+    def ocr_pdf_pages(self, path: str) -> dict[int, str]: ...
 
 
 class NumericValidator(ABC):
     @abstractmethod
-    def normalize_cgpa(self, value) -> Dict: ...
+    def normalize_cgpa(self, value) -> dict: ...
 
     @abstractmethod
     def parse_numeric(self, s: str): ...
 
     @abstractmethod
-    def validate_dates(self, start: Optional[str], end: Optional[str]) -> Dict: ...
+    def validate_dates(self, start: str | None, end: str | None) -> dict: ...
 
 
 class VectorStore(ABC):
     @abstractmethod
-    def upsert(self, id: str, vector: List[float], metadata: dict): ...
+    def upsert(self, id: str, vector: list[float], metadata: dict): ...
 
     @abstractmethod
-    def query(self, vector: List[float], top_k: int = 10): ...
+    def query(self, vector: list[float], top_k: int = 10): ...
 
 
 class ParserService(ABC):
@@ -60,7 +59,7 @@ class FileStorage(ABC):
         ...
 
     @abstractmethod
-    def read_bytes(self, remote_path: str) -> Optional[bytes]:
+    def read_bytes(self, remote_path: str) -> bytes | None:
         """Return the object's bytes, or None when it does not exist."""
         ...
 
@@ -75,16 +74,14 @@ class FileStorage(ABC):
         ...
 
     @abstractmethod
-
     def healthcheck(self) -> tuple[bool, str]:
         """Return (ok, detail) for a live storage check."""
         raise NotImplementedError
 
-    def signed_url(self, remote_path: str, expires_in: int = 900) -> Optional[str]:
+    def signed_url(self, remote_path: str, expires_in: int = 900) -> str | None:
         """Return a direct URL when the backend supports it, else None."""
         return None
 
-    def list_files(self, prefix: str) -> List[str]:
+    def list_files(self, prefix: str) -> list[str]:
         """List files with the given prefix in the storage backend."""
         ...
-

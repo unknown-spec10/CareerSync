@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.db import engine  # noqa: E402
 
-
 DDL_STATEMENTS = [
     # Enable pgvector where supported. If unavailable, this statement may fail and we continue.
     "CREATE EXTENSION IF NOT EXISTS vector",

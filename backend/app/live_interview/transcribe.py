@@ -4,13 +4,16 @@ Migrated verbatim (behaviour unchanged) from the legacy interview package
 at Phase 5 cutover so browsers without SpeechRecognition keep a working
 voice path. Mounted on the legacy ``/api/interview`` prefix by router.py.
 """
+
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from ..auth import require_role
-from ..config import settings
+from ..config import MAX_FILE_SIZE_MB, settings
 from ..core.llm_router import llm_router
+from ..routers.deps import rate_limit, validate_file_size
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +21,13 @@ logger = logging.getLogger(__name__)
 # /api/interview/transcribe; router.py includes this router directly.
 router = APIRouter(prefix="/api/interview", tags=["Live Interview"])
 
+TRANSCRIBE_RATE_LIMIT_MAX_REQUESTS = 8
+TRANSCRIBE_RATE_LIMIT_WINDOW_SECONDS = 60
+
 
 @router.post("/transcribe")
-def transcribe_audio(
+async def transcribe_audio(
+    request: Request,
     audio: UploadFile = File(...),
     current_user=Depends(require_role("student")),
 ):
@@ -30,6 +37,15 @@ def transcribe_audio(
     Requires STT credentials (GROQ_API_KEY); missing keys raise a clear
     configuration error at call time (no silent mock transcripts).
     """
+    rate_limit(
+        request,
+        max_requests=TRANSCRIBE_RATE_LIMIT_MAX_REQUESTS,
+        window=TRANSCRIBE_RATE_LIMIT_WINDOW_SECONDS,
+        key=f"user:{current_user.id}",
+    )
+
+    await validate_file_size(audio, MAX_FILE_SIZE_MB)
+
     # STT requires credentials: fail loudly instead of serving a mock transcript.
     if not settings.GROQ_API_KEY:
         logger.warning("STT requested without GROQ_API_KEY configured")
@@ -38,7 +54,7 @@ def transcribe_audio(
             detail="Speech-to-text is not configured (GROQ_API_KEY missing).",
         )
 
-    audio_bytes = audio.file.read()
+    audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio file uploaded.")
 
@@ -54,8 +70,13 @@ def transcribe_audio(
             ext = "webm"
 
         filename = f"audio.{ext}"
-        transcript = llm_router.transcribe_audio(audio_bytes, filename)
+        transcript = await run_in_threadpool(llm_router.transcribe_audio, audio_bytes, filename)
         return {"transcript": transcript, "mock": False}
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"STT transcription failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+        logger.error("STT transcription failed: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail="Transcription failed. Please try again.",
+        )

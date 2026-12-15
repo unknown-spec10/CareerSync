@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -26,7 +27,13 @@ describe('vendor chunks outlive the application code', () => {
   const moduleId = (...parts) => path.join(process.cwd(), 'node_modules', ...parts)
 
   it('is wired into the Vite build', () => {
-    expect(read('vite.config.mjs')).toMatch(/manualChunks:\s*vendorChunkFor/)
+    const config = read('vite.config.mjs')
+    expect(config).toMatch(/manualChunks:\s*vendorChunkFor/)
+    // Merge tiny side-effect-free shared chunks (e.g. per-icon Lucide modules
+    // and small helpers) so lazy routes avoid micro-chunk request waterfalls.
+    const match = config.match(/experimentalMinChunkSize:\s*([\d_]+)/)
+    expect(match, 'vite.config.mjs must configure experimentalMinChunkSize').not.toBeNull()
+    expect(Number(match[1].replace(/_/g, ''))).toBeGreaterThanOrEqual(1024)
   })
 
   it('splits React, React Router and axios into named vendor chunks', () => {
@@ -127,5 +134,44 @@ describe('hashed assets keep the immutable cache', () => {
     expect(nginx).toMatch(/location \^~ \/assets\/ \{/)
     // `^~` only matters while this block still promises the one-year cache.
     expect(nginx).toMatch(/location \^~ \/assets\/ \{[\s\S]*?max-age=31536000, immutable/)
+  })
+
+  it('compresses small assets down to 256 bytes or lower', () => {
+    const nginx = read('nginx.conf')
+    const match = nginx.match(/gzip_min_length\s+(\d+)\s*;/)
+    expect(match, 'nginx.conf must set gzip_min_length').not.toBeNull()
+    expect(Number(match[1])).toBeLessThanOrEqual(256)
+  })
+})
+
+describe('inline theme guard and strict CSP stay in sync', () => {
+  it('inlines the pre-paint theme guard and removes external Google Fonts links', () => {
+    const html = read('index.html')
+    expect(html).not.toContain('theme-init.js')
+    expect(html).not.toContain('fonts.googleapis.com')
+    expect(html).not.toContain('fonts.gstatic.com')
+    expect(fs.existsSync(path.resolve('public/theme-init.js'))).toBe(false)
+  })
+
+  it('allowlists the exact inline script SHA-256 hash in all three nginx CSP blocks without unsafe-inline', () => {
+    const html = read('index.html')
+    const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+    expect(inlineScripts, 'index.html must contain exactly one inline theme script').toHaveLength(1)
+
+    const scriptBody = inlineScripts[0][1]
+    expect(scriptBody.length).toBeGreaterThan(0)
+    const expectedHash = `'sha256-${crypto.createHash('sha256').update(scriptBody, 'utf8').digest('base64')}'`
+
+    const nginx = read('nginx.conf')
+    const cspHeaders = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/g)]
+    expect(cspHeaders, 'nginx.conf must declare all three CSP header blocks').toHaveLength(3)
+
+    for (const [, policy] of cspHeaders) {
+      const scriptSrcMatch = policy.match(/(?:^|;\s*)script-src\s+([^;]+)/)
+      expect(scriptSrcMatch, `missing script-src directive in CSP: ${policy}`).not.toBeNull()
+      const scriptSrc = scriptSrcMatch[1]
+      expect(scriptSrc).toContain(expectedHash)
+      expect(scriptSrc).not.toContain("'unsafe-inline'")
+    }
   })
 })

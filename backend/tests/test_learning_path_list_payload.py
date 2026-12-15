@@ -9,6 +9,7 @@ full ``LearningPathResponse`` for the detail page.
 Measured with the fixture below before the change: 314,622 B for 50 rows; after:
 ~12 KB (the exact numbers are asserted as a ratio, not a byte count).
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -37,6 +38,7 @@ ROW_COUNT = 50
 # and the trash split/countdown (the top-level is_deleted/deleted_at columns).
 SUMMARY_FIELDS = {
     "id",
+    "title",
     "skill_gaps",
     "priority_skills",
     "status",
@@ -86,14 +88,22 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add(User(
-        id=STUDENT_ID, email="c11.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="c11.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "c" * 32, display_name="C11 Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "c" * 32,
+        display_name="C11 Student",
     )
     db.add(applicant)
     db.commit()
@@ -220,7 +230,8 @@ def test_list_carries_every_field_the_list_page_renders(env):
     assert len(rows) == ROW_COUNT
     for row in rows:
         assert set(row) == SUMMARY_FIELDS, row
-        assert row["status"] in {"active", "completed"}
+        assert isinstance(row["title"], str) and row["title"]
+        assert row["status"] in {"active", "in_progress", "completed"}
         assert isinstance(row["priority_skills"], list)
         assert isinstance(row["progress_percentage"], (int, float))
         assert row["created_at"]

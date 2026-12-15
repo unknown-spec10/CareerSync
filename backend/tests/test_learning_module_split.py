@@ -18,6 +18,7 @@ existing suite uses, and patching ``learning.discovery`` for them would be a sil
 
 Private in-memory engine only: no ``SessionLocal``, no ``with TestClient(...)``.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -33,6 +34,7 @@ import app.learning.discovery as discovery
 import app.learning.generator as generator
 import app.learning.prompts as prompts
 from app.config import settings
+from app.core.time import utcnow
 from app.db import (
     Applicant,
     Base,
@@ -43,7 +45,6 @@ from app.db import (
     LiveSession,
     User,
 )
-from app.core.time import utcnow
 
 STATS = {
     "vid_good": {"view_count": 200_000, "like_count": 15_000, "duration_seconds": 2_700},
@@ -59,32 +60,58 @@ def _valid_path_reply(**kwargs):
     """
     prompt = kwargs["messages"][0]["content"]
     if "diagnosing concrete learning objectives" in prompt:
-        return {"content": json.dumps({"objectives": [{
-            "title": "Explain Python concurrency fundamentals",
-            "evidence": "Misunderstood the GIL.",
-            "youtube_queries": ["python gil tutorial", "python threads explained"],
-            "leetcode_tags": ["concurrency"],
-            "leetcode_difficulty_hint": "Medium",
-            "kind": "coding",
-        }]})}
-    return {"content": json.dumps({
-        "roadmap_stages": [{
-            "week": "Week 1", "objective_ref": "O1", "skill_focus": "Python",
-            "action": "Practise", "why_recommended": "Weak skill",
-            "what_it_achieves": "Fluency", "video_ref": None, "problems": [],
-        }],
-        "recommended_projects": [{
-            "title": "Threaded CLI", "description": "Build it; done when threads are explained.",
-            "skills_practiced": ["Python"],
-        }],
-    })}
+        return {
+            "content": json.dumps(
+                {
+                    "objectives": [
+                        {
+                            "title": "Explain Python concurrency fundamentals",
+                            "evidence": "Misunderstood the GIL.",
+                            "youtube_queries": ["python gil tutorial", "python threads explained"],
+                            "leetcode_tags": ["concurrency"],
+                            "leetcode_difficulty_hint": "Medium",
+                            "kind": "coding",
+                        }
+                    ]
+                }
+            )
+        }
+    return {
+        "content": json.dumps(
+            {
+                "roadmap_stages": [
+                    {
+                        "week": "Week 1",
+                        "objective_ref": "O1",
+                        "skill_focus": "Python",
+                        "action": "Practise",
+                        "why_recommended": "Weak skill",
+                        "what_it_achieves": "Fluency",
+                        "video_ref": None,
+                        "problems": [],
+                    }
+                ],
+                "recommended_projects": [
+                    {
+                        "title": "Threaded CLI",
+                        "description": "Build it; done when threads are explained.",
+                        "skills_practiced": ["Python"],
+                    }
+                ],
+            }
+        )
+    }
 
 
 def _seed_session(db) -> LiveSession:
     """One READY live session whose debrief carries a weak area — the entry point's input."""
     user = User(
-        email=f"split_{uuid.uuid4().hex[:8]}@example.com", password_hash="x",
-        role="student", name="Split", is_active=True, is_verified=True,
+        email=f"split_{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="x",
+        role="student",
+        name="Split",
+        is_active=True,
+        is_verified=True,
     )
     db.add(user)
     db.flush()
@@ -96,7 +123,9 @@ def _seed_session(db) -> LiveSession:
     db.refresh(applicant)
 
     account = CreditAccount(
-        applicant_id=applicant.id, current_credits=50, total_earned=50,
+        applicant_id=applicant.id,
+        current_credits=50,
+        total_earned=50,
         next_refill_at=utcnow() + datetime.timedelta(days=7),
         weekly_credit_limit=60,
     )
@@ -109,22 +138,39 @@ def _seed_session(db) -> LiveSession:
         db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
         db.flush()
     session = LiveSession(
-        id=str(uuid.uuid4()), applicant_id=applicant.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.3, completed_at=utcnow(),
+        id=str(uuid.uuid4()),
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.3,
+        completed_at=utcnow(),
     )
     db.add(session)
     db.flush()
-    db.add(LiveDebrief(session_id=session.id, payload={
-        "executive_summary": "Weak on Python concurrency.",
-        "rubric": {
-            "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
-            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
-            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
-            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
-        },
-        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow answer."}],
-        "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
-    }))
+    db.add(
+        LiveDebrief(
+            session_id=session.id,
+            payload={
+                "executive_summary": "Weak on Python concurrency.",
+                "rubric": {
+                    "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
+                    "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+                },
+                "key_moments": [
+                    {
+                        "id": "m1",
+                        "timestamp": "01:00",
+                        "headline": "Python GIL gaps",
+                        "code_diff": "",
+                        "note": "Shallow answer.",
+                    }
+                ],
+                "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
+            },
+        )
+    )
     db.commit()
     return session
 
@@ -154,9 +200,7 @@ def _offline_pipeline(monkeypatch):
     monkeypatch.setattr(prompts.llm_router, "generate_chat_completion", _valid_path_reply)
 
 
-def test_generate_learning_path_returns_the_plain_dict_the_route_reads(
-    learning_env, monkeypatch
-):
+def test_generate_learning_path_returns_the_plain_dict_the_route_reads(learning_env, monkeypatch):
     """Both return sites must be the plain dict ``router`` reads with ``.get()``."""
     db, session = learning_env
     _offline_pipeline(monkeypatch)
@@ -182,9 +226,7 @@ def test_generate_learning_path_returns_the_plain_dict_the_route_reads(
     assert cached.get("path_id") == path["id"]
 
 
-def test_patching_the_owning_prompt_module_aborts_the_entry_point(
-    learning_env, monkeypatch
-):
+def test_patching_the_owning_prompt_module_aborts_the_entry_point(learning_env, monkeypatch):
     """``assemble_curriculum`` resolves its JSON repair inside ``learning.prompts``.
 
     Patching the owning module's repair must abort the paid generation — there is no
@@ -196,7 +238,8 @@ def test_patching_the_owning_prompt_module_aborts_the_entry_point(
     monkeypatch.setattr(settings, "YOUTUBE_DATA_API_KEY", "")
     monkeypatch.setattr(generator, "fetch_leetcode_candidates", lambda *a, **k: [])
     monkeypatch.setattr(
-        prompts.llm_router, "generate_chat_completion",
+        prompts.llm_router,
+        "generate_chat_completion",
         lambda **kw: {"content": '{"not": "a learning path"}'},
     )
 
@@ -226,12 +269,16 @@ def test_moved_video_ranking_keeps_its_heuristics():
     """The quality filter moved to ``learning.discovery`` and still drops bad videos."""
     videos = [
         {
-            "video_id": "vid_good", "title": "Python Full Course",
-            "channel_title": "freeCodeCamp.org", "published_at": "2024-01-01T00:00:00Z",
+            "video_id": "vid_good",
+            "title": "Python Full Course",
+            "channel_title": "freeCodeCamp.org",
+            "published_at": "2024-01-01T00:00:00Z",
         },
         {
-            "video_id": "vid_short", "title": "Python in 2 minutes",
-            "channel_title": "freeCodeCamp.org", "published_at": "2024-01-01T00:00:00Z",
+            "video_id": "vid_short",
+            "title": "Python in 2 minutes",
+            "channel_title": "freeCodeCamp.org",
+            "published_at": "2024-01-01T00:00:00Z",
         },
     ]
 

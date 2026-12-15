@@ -10,15 +10,16 @@ Portability guards for the future Postgres port:
 - JSON columns use the callable ``default=dict``, never a shared ``{}``.
 - No SQLite-only types or SQL anywhere in this module.
 """
+
 import datetime
 import uuid
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
 from ..core.time import utcnow
+from .base import Base
 
 DEFAULT_DURATION_SEC = 2700  # 45 minutes; the phase machine scales from this
 
@@ -68,29 +69,31 @@ class LiveSession(Base):
     notepad: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     # Role snapshot taken at create time (never a live join): an expired,
     # edited or deleted job must not rewrite what the interview was for.
-    job_id: Mapped[Optional[int]] = mapped_column(
+    job_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # "job" | "resume" | "manual"; NULL when the student practised without a role.
-    role_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
-    role_title: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    role_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    role_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # {job_id, title, company, skills, source} — the immutable snapshot the
     # interviewer prompt, the debrief and the lobby banner read.
-    role_context: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    role_context: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     # Mean rubric score / 5 once READY (0.0-1.0); null until then. This is the
     # column the recommendation pipeline reads as the interview signal.
-    overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    ended_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
+    overall_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, index=True
+    )
 
     applicant: Mapped["Applicant"] = relationship("Applicant", back_populates="live_sessions")
     problem: Mapped["LiveProblem"] = relationship("LiveProblem")
-    turns: Mapped[List["LiveTurn"]] = relationship(
+    turns: Mapped[list["LiveTurn"]] = relationship(
         "LiveTurn", back_populates="session", cascade="all, delete-orphan"
     )
-    events: Mapped[List["LiveSessionEvent"]] = relationship(
+    events: Mapped[list["LiveSessionEvent"]] = relationship(
         "LiveSessionEvent", back_populates="session", cascade="all, delete-orphan"
     )
     debrief: Mapped[Optional["LiveDebrief"]] = relationship(

@@ -9,6 +9,7 @@ row is not a new generation, so it must not depend on either check.
 Each test owns a private in-memory database; the shared application engine would leave
 rows behind for later suites.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -52,14 +53,22 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 
 
 def _seed(db, *, credits: int = 0):
-    db.add(User(
-        id=STUDENT_ID, email="idem.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="idem.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "a" * 32, display_name="Idem Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "a" * 32,
+        display_name="Idem Student",
     )
     db.add(applicant)
     db.commit()
@@ -83,22 +92,38 @@ def _seed(db, *, credits: int = 0):
         db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
         db.flush()
     session = LiveSession(
-        applicant_id=applicant.id, problem_id="rate-limiter",
-        status="ready", overall_score=0.8, completed_at=utcnow(),
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        status="ready",
+        overall_score=0.8,
+        completed_at=utcnow(),
     )
     db.add(session)
     db.flush()
-    db.add(LiveDebrief(session_id=session.id, payload={
-        "executive_summary": "Weak on Python concurrency.",
-        "rubric": {
-            "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
-            "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
-            "communication": {"score": 3, "max": 5, "summary": "Adequate."},
-            "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
-        },
-        "key_moments": [{"id": "m1", "timestamp": "01:00", "headline": "Python GIL gaps", "code_diff": "", "note": "Shallow."}],
-        "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
-    }))
+    db.add(
+        LiveDebrief(
+            session_id=session.id,
+            payload={
+                "executive_summary": "Weak on Python concurrency.",
+                "rubric": {
+                    "problem_solving": {"score": 1, "max": 5, "summary": "Misunderstood the GIL."},
+                    "code_quality": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "communication": {"score": 3, "max": 5, "summary": "Adequate."},
+                    "ai_collaboration": {"score": 3, "max": 5, "summary": "Adequate."},
+                },
+                "key_moments": [
+                    {
+                        "id": "m1",
+                        "timestamp": "01:00",
+                        "headline": "Python GIL gaps",
+                        "code_diff": "",
+                        "note": "Shallow.",
+                    }
+                ],
+                "study_plan": [{"title": "GIL and threads", "detail": "Rehearse the GIL model."}],
+            },
+        )
+    )
     db.commit()
     db.refresh(session)
 
@@ -175,7 +200,8 @@ def test_zero_credit_student_gets_an_existing_path_back(env):
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "path_id": path.id, "already_exists": True,
+        "path_id": path.id,
+        "already_exists": True,
         "generation_source": "llm_generated",
     }
     _assert_no_charge(db, env["account"])
@@ -189,7 +215,8 @@ def test_zero_credit_student_gets_a_trashed_path_restored(env):
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "path_id": path.id, "already_exists": True,
+        "path_id": path.id,
+        "already_exists": True,
         "generation_source": "llm_generated",
     }
     db.refresh(path)
@@ -224,6 +251,7 @@ def test_the_daily_cap_does_not_block_an_existing_path(env):
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "path_id": path.id, "already_exists": True,
+        "path_id": path.id,
+        "already_exists": True,
         "generation_source": "llm_generated",
     }

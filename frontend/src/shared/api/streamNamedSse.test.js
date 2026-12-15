@@ -70,19 +70,29 @@ describe('streamNamedSse', () => {
     expect(endSession).not.toHaveBeenCalled()
   })
 
-  it('does not loop when refresh is unavailable: ends session and throws 401', async () => {
-    global.fetch = vi.fn(async (url) => {
-      if (String(url).includes('/api/auth/refresh')) {
-        return { ok: false, status: 404, json: async () => ({ detail: 'not found' }) }
-      }
-      return sseResponse([], 401)
-    })
-    await expect(
-      streamNamedSse('liveTurn', { sessionId: 's1' }, {}, { onEvent: () => {} })
-    ).rejects.toThrow('HTTP 401')
-    // Exactly one turn attempt + one refresh attempt; no retry loop.
-    expect(global.fetch.mock.calls).toHaveLength(2)
-    expect(endSession).toHaveBeenCalled()
+  it('does not loop when refresh is unavailable: saves return URL, ends session, redirects with expiry reason, and throws 401', async () => {
+    const originalLocation = window.location
+    delete window.location
+    window.location = { pathname: '/dashboard/interview/s1', search: '?mode=coding', hash: '', href: '' }
+
+    try {
+      global.fetch = vi.fn(async (url) => {
+        if (String(url).includes('/api/auth/refresh')) {
+          return { ok: false, status: 404, json: async () => ({ detail: 'not found' }) }
+        }
+        return sseResponse([], 401)
+      })
+      await expect(
+        streamNamedSse('liveTurn', { sessionId: 's1' }, {}, { onEvent: () => {} })
+      ).rejects.toThrow('HTTP 401')
+      // Exactly one turn attempt + one refresh attempt; no retry loop.
+      expect(global.fetch.mock.calls).toHaveLength(2)
+      expect(endSession).toHaveBeenCalled()
+      expect(sessionStorage.getItem('post_login_redirect')).toBe('/dashboard/interview/s1?mode=coding')
+      expect(window.location.href).toBe('/login?reason=session_expired')
+    } finally {
+      window.location = originalLocation
+    }
   })
 
   it('exposes the server detail on a non-ok response (429 pacing)', async () => {

@@ -12,7 +12,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 - Render two role-gated experiences (student, admin) behind one `react-router-dom` tree.
 - Keep every HTTP call behind a single axios instance so auth headers, 401 handling and retries are
   implemented once.
-- Consume backend SSE streams with `fetch` + one `shared/api/readSseLines.js` reader; abandoning an
+- Consume backend SSE streams with `fetch` + `shared/api/streamNamedSse.js`; abandoning an
   interview is explicit (Quit), never inferred from an unload that may be a reload.
 - Present loading, error and empty states, and report errors through toasts.
 - Run a jsdom Vitest suite that mocks the HTTP boundary instead of component internals.
@@ -24,15 +24,15 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/app/main.jsx` | React root: mounts `App` into `#root` (no `StrictMode`) |
 | `frontend/src/app/App.jsx` | ErrorBoundary + Router, route table, page-vs-dashboard shell, theme, auth warm-up |
 | `frontend/src/app/DashboardRouter.jsx` | `/dashboard` → role-specific dashboard redirect |
-| `frontend/src/app/index.css` | Tailwind entry and component classes used by pages |
-| `frontend/index.html`, `frontend/public/theme-init.js` | Shell HTML: `color-scheme` meta, fonts, and the blocking pre-paint theme script (a file, not inline, because the deployed CSP is `script-src 'self'`) |
+| `frontend/src/app/index.css` | Tailwind entry, self-hosted Hanken Grotesk & Inter (`@fontsource/*`) imports, and component classes used by pages |
+| `frontend/index.html` | Shell HTML: `color-scheme` meta and the minified inline pre-paint theme guard, allowlisted by its exact `'sha256-...'` digest in `frontend/nginx.conf` `script-src` (no `'unsafe-inline'`) |
 | `frontend/src/shared/api/api.js` | axios instance, base-URL resolution, `apiUrl`, interceptors, retry wiring |
-| `frontend/src/shared/api/readSseLines.js` | The one SSE line reader. `readSseLines(response, { signal, onReader })` owns the `TextDecoder` (each chunk is decoded with `{ stream: true }`), keeps the partial trailing line across reads, yields only complete `\n`-separated lines (`\r\n` normalised), flushes the decoder and yields the tail at end of stream, and cancels the reader when the caller's `signal` aborts. All three SSE call sites use it |
+| `frontend/src/shared/api/streamNamedSse.js` | The SSE transport for live-interview streams (`liveTurn`, `liveCopilot`). Posts through `endpointUrl` and `authHeaders`, decodes the `ReadableStream` with `TextDecoder({ stream: true })`, splits frames on blank lines, parses `event:`/`data:` JSON payloads, ignores heartbeat comments, retries once on 401 via `tryRefreshAccessToken` (or falls back to ending the session), and propagates server error details on non-OK responses |
 | `frontend/src/shared/utils/apiRetry.js` | `retryRequest` / `makeRetryable` exponential backoff |
 | `frontend/src/shared/utils/apiError.js` | `getApiError(err, fallback)` → backend `detail` |
 | `frontend/src/shared/utils/authToken.js` | In-memory JWT holder, sessionStorage as restore mirror |
 | `frontend/src/shared/utils/secureStorage.js` | base64 sessionStorage store, legacy migration, 8 h session window |
-| `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping |
+| `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping plus safe post-login return-URL validation and role-bounded storage helpers |
 | `frontend/src/shared/utils/sanitize.js` | Email validation (`sanitizeEmail`) |
 | `frontend/src/shared/hooks/useToast.js` | Toast queue (success/error/warning/info) |
 | `frontend/src/shared/hooks/useCachedQuery.js` | Server-state cache: `useCachedQuery(key, fetcher, { ttlMs })`, `invalidate(key)`, `clearQueryCache()`, plus the `CACHE_KEYS` registry (the only place the keys and TTLs are defined). One entry per key with in-flight de-duplication, so a mutation on one page updates the persistent shell. Currently owns `credits` (30 s TTL), `user` (5 min) and `applications` (60 s; only the student's own writes change the list and each invalidates it, so the TTL is a backstop for another tab/device). |
@@ -102,9 +102,12 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    `DashboardLayout`. Auth screens hide the `Navbar`; the `Footer` only appears outside the dashboard.
 7. **Gating** — `frontend/src/shared/components/ProtectedRoute.jsx` checks, in order:
    `checkSessionValidity()` (an 8 h `login_time` window), presence of token and user, JWT `exp`
-   decoded from the payload, and role membership. Failure redirects to `/login` or to the user's own
-   dashboard; a role with no portal resolves to `/no-portal` (never a student route its guard would
-   reject and leave blank); while checking it renders `LoadingTransition`.
+   decoded from the payload, and role membership. Before redirecting to login, it saves the requested
+   in-app path via `savePostLoginRedirect()` (rejecting unsafe or auth-loop paths): expired sessions
+   (8 h timeout, expired JWT, or malformed token) redirect to `/login?reason=session_expired`, while
+   signed-out deep links redirect to `/login`. Wrong-role visitors redirect to their own dashboard; a
+   role with no portal resolves to `/no-portal` (never a student route its guard would reject and
+   leave blank); while checking it renders `LoadingTransition`.
 8. **Layout data** — `DashboardLayout` builds role-specific nav in three student groups (Overview,
    Job search, Practice — 6 links; Profile is reached from the user card, which keeps the list inside
    the sidebar's visible area) and 3 admin links,
@@ -123,10 +126,14 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
    `index.html` for unknown relative paths, so a bare `/api/...` fetch would fetch HTML, not JSON.
 10. **Request interceptor** — attaches `Authorization: Bearer <token>` from `getAuthToken()` and
     deletes `Content-Type` when the body is `FormData` so the browser can set the boundary.
-11. **401 handling** — the response interceptor first preserves an interview URL in
-    `sessionStorage['post_login_redirect']` (read by `frontend/src/features/auth/pages/LoginPage.jsx`
-    after login), then clears the token and session store and hard-redirects to `/login` unless
-    already on `/login` or `/register`. **One 401 is not a session expiry:** a 401 from
+11. **401 handling** — the response interceptor preserves the current safe in-app URL in
+    `sessionStorage['post_login_redirect']` via `savePostLoginRedirect()` (consumed by
+    `frontend/src/features/auth/pages/LoginPage.jsx` via `consumePostLoginRedirect(user.role)` after
+    login, falling back to `getDashboardPath` if disallowed for the signed-in role), then clears the
+    token and session store and hard-redirects to `/login?reason=session_expired` unless already on
+    `/login` or `/register`. `LoginPage` reads `reason=session_expired`, strips the query parameter,
+    and renders a single inline `role="alert"` warning banner that clears on submit or error. **One
+    401 is not a session expiry:** a 401 from
     `PATCH /api/auth/change-password` is the form's wrong-current-password check (the backend answers
     **400**; the interceptor keeps an older backend's 401 from signing the user out), so the form
     shows it inline and the session stays. 404, 429 and 5xx are logged only.
@@ -142,8 +149,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     lines, `event:`/`data:` JSON frames, heartbeat `: ping` comments ignored. On a 401 the
     helper tries the refresh seam once and retries once; with no refresh endpoint in this
     codebase it falls back to the interceptor behaviour above (preserve the interview URL,
-    end the session). The older line-based `shared/api/readSseLines.js` reader remains for
-    any legacy line streams.
+    end the session).
 15. **SSE call sites** — interviewer turn and copilot in
     `frontend/src/features/interview/hooks/useLiveInterview.js`, each behind its own
     `AbortController` (barge-in aborts the turn stream and stops TTS together; queued replies
@@ -418,8 +424,12 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   the entry alone; the vendor URLs stay in the browser cache. `framer-motion` was deliberately never
   a manual chunk (the entry imported its config export, so chunking the package would have made the
   whole ~110 kB runtime an eager dependency); the package has since been removed entirely, so there
-  is no such chunk to exclude. Lucide is left to Rollup's per-icon shared chunks, which
-  keep the admin-only icons out of the shell. `frontend/src/test/assets.test.js` pins the exclusions.
+  is no such chunk to exclude. Lucide is excluded from manual chunks to keep lazy-only icons out of
+  the eager shell; instead, `vite.config.mjs` sets `build.rollupOptions.output.experimentalMinChunkSize`
+  to `5000` bytes and marks `createLucideIcon` in `build.rollupOptions.treeshake.manualPureFunctions`
+  so Rollup 4 merges tiny side-effect-free shared chunks (per-icon modules and small helpers) and
+  eliminates sub-1 kB micro-chunk waterfalls on lazy routes. `frontend/src/test/assets.test.js` pins
+  the vendor exclusions, the minimum chunk size, and the nginx gzip threshold.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
@@ -429,10 +439,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 - **Below-the-fold media is deferred.** Course and stage thumbnails and the shell avatars carry
   `loading="lazy" decoding="async"` plus intrinsic dimensions; the above-the-fold brand logo stays
   eager. There were zero `loading="lazy"` attributes in `src/` before this.
-- **`/assets/` keeps the immutable cache for imported media too.** `frontend/nginx.conf` uses
-  `location ^~ /assets/`; without the `^~` modifier the image/font regex location below it wins for
-  hashed `.png`/`.svg`/`.woff2` files and serves them with the 30-day media TTL instead of the
-  one-year `immutable` one.
+- **`/assets/` keeps the immutable cache for imported media too, and nginx compresses small assets.**
+  `frontend/nginx.conf` uses `location ^~ /assets/`; without the `^~` modifier the image/font regex
+  location below it wins for hashed `.png`/`.svg`/`.woff2` files and serves them with the 30-day
+  media TTL instead of the one-year `immutable` one. It also sets `gzip_min_length 256` (down from
+  `1024`) so any remaining small JS or CSS chunks above 256 bytes are served gzip-compressed.
 - **Job descriptions do not load a markdown engine.** The seeded descriptions use only `###`/`##`
   headings, `**bold**`, `- ` list items and blank-line paragraphs, so
   `frontend/src/features/jobs/components/JobDescription.jsx` renders exactly that as React elements
@@ -485,11 +496,6 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   callers (the frontend route no longer exists).
 - **No visual-regression check.** `frontend/scripts/screenshot.mjs` was fixed to intercept only
   `/api/` paths, but nothing compares its output between commits.
-- **Fonts are still third-party and render-blocking.** `frontend/index.html` loads Hanken Grotesk
-  and Inter from the Google Fonts stylesheet in `<head>`, so first paint waits on a request to
-  `fonts.googleapis.com` and the CSP keeps `https://fonts.gstatic.com` in `font-src`. Self-hosting
-  the two families would remove both, but it needs the font binaries added to the repo; deferred,
-  not fetched.
 
 ## Where to change it
 
@@ -502,7 +508,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 | Change a colour, radius or type token | `frontend/src/app/index.css` (`:root` / `.dark`) + `tailwind.config.js` |
 | Open a new modal or drawer | `frontend/src/shared/components/Modal.jsx` + `frontend/src/shared/hooks/useDialog.js` |
 | Add a route title | `frontend/src/app/App.jsx` title map + `useDocumentTitle` |
-| Change the theme model (system/light/dark) | `frontend/src/shared/hooks/useTheme.js` + `frontend/public/theme-init.js` |
+| Change the theme model (system/light/dark) | `frontend/src/shared/hooks/useTheme.js` + inline theme guard in `frontend/index.html` (and its SHA-256 hash in `frontend/nginx.conf`) |
 | Change base-URL resolution, auth headers, 401 behaviour | `frontend/src/shared/api/api.js` |
 | Change retry policy | `frontend/src/shared/utils/apiRetry.js` |
 | Change API base or dev proxy | `frontend/vite.config.mjs`, `frontend/Dockerfile`, `frontend/nginx.conf` |

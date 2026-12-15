@@ -15,6 +15,7 @@ SQLAlchemy work:
   approved set; there was no ``(status, created_at)`` index either. The count strips the
   order and the model/shim create ``ix_jobs_status_created_at``.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -43,23 +44,26 @@ def _seed(session, count: int) -> None:
     session.commit()
     session.refresh(employer)
     now = utcnow()
-    session.add_all([
-        Job(
-            employer_id=employer.id,
-            title=f"Job {i:04d}",
-            description="description",
-            status="approved",
-            created_at=now - datetime.timedelta(minutes=i),
-        )
-        for i in range(count)
-    ])
+    session.add_all(
+        [
+            Job(
+                employer_id=employer.id,
+                title=f"Job {i:04d}",
+                description="description",
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=i),
+            )
+            for i in range(count)
+        ]
+    )
     session.commit()
 
 
 def _index_names(engine) -> set[str]:
     with engine.connect() as connection:
         return {
-            row[0] for row in connection.execute(
+            row[0]
+            for row in connection.execute(
                 text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='jobs'")
             )
         }
@@ -70,12 +74,11 @@ def client():
     """A minimal app hosting only the jobs router, over one private in-memory database."""
     engine = create_engine(
         "sqlite:///:memory:",
-        future=True,
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     _seed(session, 120)
     app = FastAPI()
     app.include_router(router)
@@ -110,14 +113,13 @@ def test_twenty_concurrent_requests_all_succeed_with_the_historical_pool(tmp_pat
     """
     engine = create_engine(
         f"sqlite:///{tmp_path / 'jobs.db'}",
-        future=True,
         connect_args={"check_same_thread": False},
         pool_size=5,
         max_overflow=10,
         pool_timeout=2,
     )
     Base.metadata.create_all(bind=engine)
-    seed_session = sessionmaker(bind=engine, future=True)()
+    seed_session = sessionmaker(bind=engine)()
     _seed(seed_session, 200)
     seed_session.close()
 
@@ -125,7 +127,7 @@ def test_twenty_concurrent_requests_all_succeed_with_the_historical_pool(tmp_pat
     app.include_router(router)
 
     def _override_db():
-        db = sessionmaker(bind=engine, future=True)()
+        db = sessionmaker(bind=engine)()
         try:
             yield db
         finally:
@@ -138,9 +140,7 @@ def test_twenty_concurrent_requests_all_succeed_with_the_historical_pool(tmp_pat
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test", timeout=10
         ) as http:
-            return await asyncio.gather(
-                *(http.get("/api/jobs?limit=20") for _ in range(20))
-            )
+            return await asyncio.gather(*(http.get("/api/jobs?limit=20") for _ in range(20)))
 
     try:
         responses = asyncio.run(_run())
@@ -184,7 +184,7 @@ def test_out_of_range_pagination_is_a_validation_error(client, query):
 
 
 def test_status_created_at_index_exists_after_create_all_and_the_shim():
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     try:
         Base.metadata.create_all(bind=engine)
         assert "ix_jobs_status_created_at" in _index_names(engine)
@@ -201,9 +201,9 @@ def test_status_created_at_index_exists_after_create_all_and_the_shim():
 
 
 def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'count.db'}", future=True)
+    engine = create_engine(f"sqlite:///{tmp_path / 'count.db'}")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     _seed(session, 500)
 
     statements: list[str] = []
@@ -232,9 +232,7 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
         .limit(20)
     )
     page_sql = str(
-        hot_page.statement.compile(
-            dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}
-        )
+        hot_page.statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True})
     )
     plan = [row[3] for row in session.execute(text("EXPLAIN QUERY PLAN " + page_sql)).all()]
     assert any("ix_jobs_status_created_at" in line for line in plan), plan

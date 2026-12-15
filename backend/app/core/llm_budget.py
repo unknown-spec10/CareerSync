@@ -8,6 +8,7 @@ UPDATE, which is also the concurrency guard across threads and instances.
 The budget is a cost ceiling, not a cache: if the database cannot answer, the
 call is refused (fail closed) rather than allowed without a ceiling.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -48,8 +49,7 @@ def consume_llm_call(limit: int) -> int:
     except Exception as exc:  # noqa: BLE001 — fail closed if the factory is broken
         logger.error("LLM call budget session unavailable; refusing the call: %s", exc)
         raise LLMCallBudgetExceeded(
-            "LLM call budget unavailable; refusing the call rather than spending "
-            "without a ceiling."
+            "LLM call budget unavailable; refusing the call rather than spending without a ceiling."
         ) from exc
     try:
         dialect = db.get_bind().dialect.name
@@ -77,29 +77,29 @@ def consume_llm_call(limit: int) -> int:
 
         # Atomic conditional increment: the loser waits on the row (or SQLite's
         # write lock), re-evaluates the predicate, and updates zero rows.
-        updated = db.query(LlmCallBudget).filter(
-            LlmCallBudget.day == day,
-            LlmCallBudget.calls < limit,
-        ).update(
-            {
-                "calls": LlmCallBudget.calls + 1,
-                "updated_at": now,
-            },
-            synchronize_session=False,
+        updated = (
+            db.query(LlmCallBudget)
+            .filter(
+                LlmCallBudget.day == day,
+                LlmCallBudget.calls < limit,
+            )
+            .update(
+                {
+                    "calls": LlmCallBudget.calls + 1,
+                    "updated_at": now,
+                },
+                synchronize_session=False,
+            )
         )
         if not updated:
-            used = db.query(LlmCallBudget.calls).filter(
-                LlmCallBudget.day == day
-            ).scalar() or 0
+            used = db.query(LlmCallBudget.calls).filter(LlmCallBudget.day == day).scalar() or 0
             db.rollback()
             raise LLMCallBudgetExceeded(
                 f"LLM_MAX_CALLS_PER_DAY={limit} reached ({used}/{limit}); "
                 "refusing further LLM calls today."
             )
 
-        used = db.query(LlmCallBudget.calls).filter(
-            LlmCallBudget.day == day
-        ).scalar() or 0
+        used = db.query(LlmCallBudget.calls).filter(LlmCallBudget.day == day).scalar() or 0
         db.commit()
         return int(used)
     except LLMCallBudgetExceeded:
@@ -108,8 +108,7 @@ def consume_llm_call(limit: int) -> int:
         db.rollback()
         logger.error("LLM call budget unavailable; refusing the call: %s", exc)
         raise LLMCallBudgetExceeded(
-            "LLM call budget unavailable; refusing the call rather than spending "
-            "without a ceiling."
+            "LLM call budget unavailable; refusing the call rather than spending without a ceiling."
         ) from exc
     finally:
         db.close()
@@ -120,9 +119,11 @@ def prune_llm_budget(days: int = 7) -> int:
     cutoff = (utcnow().date() - datetime.timedelta(days=max(1, days))).isoformat()
     db = SessionLocal()
     try:
-        deleted = db.query(LlmCallBudget).filter(
-            LlmCallBudget.day < cutoff
-        ).delete(synchronize_session=False)
+        deleted = (
+            db.query(LlmCallBudget)
+            .filter(LlmCallBudget.day < cutoff)
+            .delete(synchronize_session=False)
+        )
         db.commit()
         return int(deleted or 0)
     except Exception as exc:  # noqa: BLE001 — a cleanup must not fail startup

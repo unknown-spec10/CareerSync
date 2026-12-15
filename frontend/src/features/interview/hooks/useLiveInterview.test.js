@@ -197,6 +197,25 @@ describe('useLiveInterview lobby state and turn pacing', () => {
     expect(result.current.needsProfile).toBe(false)
   })
 
+  it('records readable errors when the problem or history reads fail', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Interview service unavailable' } },
+    })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.loadProblems({})
+    })
+    expect(result.current.problemsError).toBe('Interview service unavailable')
+    expect(result.current.needsProfile).toBe(false)
+
+    api.get.mockRejectedValueOnce(new Error('Network Error'))
+    await act(async () => {
+      await result.current.refreshHistory()
+    })
+    expect(result.current.historyError).toMatch(/could not load recent interviews/i)
+  })
+
   it('restores a 429-rejected reply instead of leaving a phantom turn', async () => {
     api.post.mockResolvedValue({ data: {} })
     const { result } = renderHook(() => useLiveInterview())
@@ -226,5 +245,206 @@ describe('useLiveInterview lobby state and turn pacing', () => {
       )
     ).toBe(false)
     expect(result.current.draft).toBe('and then once deletes its own key')
+  })
+
+  it('endInterview propagates /end failures and resets ended guard so retry succeeds', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    const networkErr = new Error('Network Error')
+    api.post.mockRejectedValueOnce(networkErr)
+
+    await act(async () => {
+      await expect(result.current.endInterview()).rejects.toThrow('Network Error')
+    })
+    expect(result.current.ended).toBe(false)
+
+    api.post.mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'evaluating' } })
+    let sid
+    await act(async () => {
+      sid = await result.current.endInterview()
+    })
+    expect(sid).toBe('sess-9')
+    expect(result.current.ended).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
+})
+
+function setVisibilityState(state) {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: state,
+  })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+describe('useLiveInterview clock store and hidden-tab timer pause', () => {
+  it('pauses 1s clock and 5s idle intervals while hidden and reconciles wall-clock time on visible', async () => {
+    vi.useFakeTimers()
+    try {
+      setVisibilityState('visible')
+      const { result } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          phase: 'CORE_TASK',
+          remaining_sec: 2700,
+          duration_sec: 2700,
+        })
+      })
+
+      const listener = vi.fn()
+      const unsubscribe = result.current.subscribeClock(listener)
+
+      // 3 visible ticks fire normally
+      act(() => {
+        vi.advanceTimersByTime(3000)
+      })
+      expect(result.current.getRemainingSec()).toBe(2697)
+      expect(listener).toHaveBeenCalledTimes(3)
+      listener.mockClear()
+
+      // Switch tab to hidden: both 1s tick and 5s idle intervals stop
+      act(() => {
+        setVisibilityState('hidden')
+      })
+      act(() => {
+        vi.advanceTimersByTime(15_000)
+      })
+      expect(listener).not.toHaveBeenCalled()
+      expect(result.current.getRemainingSec()).toBe(2697)
+      expect(streamNamedSse).not.toHaveBeenCalled()
+
+      // Return to visible: immediately reconciles 15s elapsed from wall-clock deadline
+      act(() => {
+        setVisibilityState('visible')
+      })
+      expect(result.current.getRemainingSec()).toBe(2682)
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(result.current.clock()).toBe('00:18')
+
+      // Further visible ticks continue normally
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(result.current.getRemainingSec()).toBe(2680)
+      expect(listener).toHaveBeenCalledTimes(3)
+
+      unsubscribe()
+    } finally {
+      setVisibilityState('visible')
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not fire IDLE_TRIGGER while hidden and guards visibilitycheck with copilotBusyRef', async () => {
+    vi.useFakeTimers()
+    try {
+      setVisibilityState('visible')
+      const { result } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          phase: 'CORE_TASK',
+          remaining_sec: 2700,
+          duration_sec: 2700,
+        })
+      })
+
+      // Hide tab and wait > 90s — 5s idle interval is paused so no IDLE_TRIGGER fires
+      act(() => {
+        setVisibilityState('hidden')
+      })
+      act(() => {
+        vi.advanceTimersByTime(95_000)
+      })
+      expect(streamNamedSse).not.toHaveBeenCalled()
+
+      // Start an in-flight copilot request so copilotBusyRef is true
+      let resolveCopilot
+      streamNamedSse.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveCopilot = resolve })
+      )
+      act(() => {
+        void result.current.askCopilot('help with complexity')
+      })
+      expect(streamNamedSse).toHaveBeenCalledTimes(1)
+      expect(streamNamedSse.mock.calls[0][0]).toBe('liveCopilot')
+
+      // Returning to visible while copilot is busy must NOT fire IDLE_TRIGGER
+      act(() => {
+        setVisibilityState('visible')
+      })
+      expect(streamNamedSse).toHaveBeenCalledTimes(1)
+
+      // Finish copilot stream, hide again, wait 95s, return to visible -> IDLE_TRIGGER fires
+      await act(async () => {
+        resolveCopilot()
+        await Promise.resolve()
+      })
+      act(() => {
+        setVisibilityState('hidden')
+      })
+      act(() => {
+        vi.advanceTimersByTime(95_000)
+      })
+      expect(streamNamedSse).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        setVisibilityState('visible')
+        await Promise.resolve()
+      })
+      expect(streamNamedSse).toHaveBeenCalledTimes(2)
+      expect(streamNamedSse.mock.calls[1][0]).toBe('liveTurn')
+      expect(streamNamedSse.mock.calls[1][2]).toMatchObject({ trigger: 'IDLE_TRIGGER' })
+    } finally {
+      setVisibilityState('visible')
+      vi.useRealTimers()
+    }
+  })
+
+  it('re-anchors clock on state_sync and resets on reset()', async () => {
+    vi.useFakeTimers()
+    try {
+      setVisibilityState('visible')
+      const { result } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          remaining_sec: 2700,
+          duration_sec: 2700,
+        })
+      })
+
+      streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+        onEvent('state_sync', { phase: 'CORE_TASK', remaining_sec: 1500 })
+      })
+
+      await act(async () => {
+        result.current.send('ready to code')
+      })
+
+      expect(result.current.getRemainingSec()).toBe(1500)
+      expect(result.current.clock()).toBe('20:00')
+
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+      expect(result.current.getRemainingSec()).toBe(1495)
+
+      act(() => {
+        result.current.reset()
+      })
+      expect(result.current.getRemainingSec()).toBe(2700)
+    } finally {
+      setVisibilityState('visible')
+      vi.useRealTimers()
+    }
   })
 })

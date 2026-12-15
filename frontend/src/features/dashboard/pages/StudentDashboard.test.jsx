@@ -108,6 +108,8 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText('Dash Job 101')).not.toBeInTheDocument()
     expect(screen.queryByText(/show .* more matches/i)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /view all/i })).toHaveAttribute('href', '/jobs')
+    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
+    expect(recCall[0]).toContain('more_limit=0')
   })
 
   it('accepts TXT resumes in the upload dialog, matching its field label', async () => {
@@ -137,6 +139,13 @@ describe('StudentDashboard — recommendation display', () => {
 
     const link = await screen.findByRole('link', { name: /view all/i })
     expect(link).toHaveAttribute('href', '/jobs')
+  })
+
+  it('links Review Scorecard directly to the profile ATS Resume Grader anchor', async () => {
+    renderDashboard()
+
+    const link = await screen.findByRole('link', { name: /review scorecard/i })
+    expect(link).toHaveAttribute('href', '/student/profile#resume')
   })
 
   it('keeps the right rail (interview readiness + recent applications) sticky on desktop only', async () => {
@@ -629,5 +638,31 @@ describe('StudentDashboard — interview readiness card', () => {
 
     expect(await screen.findByText(/No scored debrief yet/i)).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
+  })
+
+  it('offers Build Profile Manually links in the empty-state card and onboarding checklist', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } })
+      }
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/live-interview/history') {
+        return Promise.resolve({ data: [] })
+      }
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.reject({ response: { status: 404 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Create Your Profile')).toBeInTheDocument()
+    const manualCardLink = screen.getByRole('link', { name: /build profile manually/i })
+    expect(manualCardLink).toHaveAttribute('href', '/student/profile?setup=manual')
+    const manualStepLink = screen.getByRole('link', { name: /build manually/i })
+    expect(manualStepLink).toHaveAttribute('href', '/student/profile?setup=manual')
   })
 })

@@ -19,9 +19,8 @@
 | `backend/app/resume/review_queue.py` | The curation-queue owner: a savepointed upsert into `unrecognized_skills_queue` (normalize, increment `seen_count`), and the warning when the write fails |
 | `backend/app/resume/profile_view.py` | **The owner of `normalized`'s shape.** Every consumer reads the parsed record through it (skills, experience years, seniority band, target role, work history, project names) — see the contract below |
 | `backend/app/resume/uploads.py` | The one parse-persistence path (`persist_parse_result`): contact-field copy, `llm_parsed_records` upsert, curation-queue write, `human_reviews` row for `pending_review`. Used by both the background task and the synchronous `?sync=true` path, so the two cannot diverge |
-| `backend/app/resume/signals.py` | Shared file-type detection constants, so `file_type_router.py` and `ingest.py` no longer import each other |
+| `backend/app/resume/signals.py` | Shared file-type detection constants and helpers (`ResumeType`, `classify_resume_type`, `clean_resume_text`) used by `ingest.py` |
 | `backend/app/resume/ingest.py` | Text extraction: page-by-page, column-aware, tables, per-page `scanned`/`has_images` flags |
-| `backend/app/resume/file_type_router.py` | `_detect_type()` (three signals) and `FileTypeRouter.extract()`; not called by `rule_parser` |
 | `backend/app/resume/preprocess_ocr.py` | Offline OCR: 300 DPI render (one page at a time, at most 5, two scans at once), grayscale, adaptive threshold, deskew, RapidOCR → Tesseract |
 | `backend/app/resume/segmenter.py` | `split_sections()` into seven sections via header synonyms |
 | `backend/app/resume/extractors.py` | Section extractors, taxonomy loading, skill matching, numeric snippets |
@@ -90,7 +89,7 @@ An explicit re-parse of a stored `.txt` that predates the character cap answers 
 
 ### What enforces "offline"
 
-Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks, `backend/tests/test_parsing.py` (`test_file_type_router_upgrades`) asserts the OCR route makes no Vision/LLM call, and `backend/tests/test_import_graph.py::test_resume_package_imports_no_network_or_llm_client` scans every `.py` under `backend/app/resume/` and fails on `requests`, `httpx`, LLM SDKs or `app.core.llm_router` — lazy imports included.
+Each module opens with a "no LLMs, no network" banner and imports nothing that can call out; `backend/tests/test_offline_fallback.py` parses plain text with no mocks, and `backend/tests/test_import_graph.py::test_resume_package_imports_no_network_or_llm_client` scans every `.py` under `backend/app/resume/` and fails on `requests`, `httpx`, LLM SDKs or `app.core.llm_router` — lazy imports included.
 
 ### Skill matching
 
@@ -104,7 +103,8 @@ Each module opens with a "no LLMs, no network" banner and imports nothing that c
 | `SKILL_FUZZY_THRESHOLD` | `82.0` | `WRatio` cutoff for the fuzzy pass |
 | `SKILL_TAXONOMY_PATH` | `backend/app/resume/skill_taxonomy.json` | Vocabulary file; falls back to a 5-entry built-in map if unreadable |
 | `SKILL_TAXONOMY_METADATA_PATH` | `backend/app/resume/skill_taxonomy_metadata.json` | Enrichment written by the curator |
-| `MAX_FILE_SIZE_MB` / `ALLOWED_EXTENSIONS` | `10` / `.pdf .docx .txt` | Upload gate (`backend/app/config.py`): `routers/resume.py` rejects any suffix outside `ALLOWED_EXTENSIONS`, and the size check runs per file |
+| `MAX_FILE_SIZE_MB` / `ALLOWED_EXTENSIONS` | `10` / `.pdf .docx .txt` | Upload gate (`backend/app/config.py`): `routers/resume.py` rejects any resume or marksheet suffix outside `ALLOWED_EXTENSIONS`, and the size and content checks run per file |
+| `MAX_MARKSHEETS_PER_UPLOAD` | `5` | Module constant in `backend/app/config.py`: maximum number of marksheets allowed per upload request (`routers/resume.py` answers **400** before reading or storing any file) |
 | `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py` (not a `Settings` field): decoded-character ceiling for a `.txt` resume. `routers/resume.py` answers **400** before storage or dispatch, `tasks/dispatch.py` answers **413** on an explicit re-parse of an oversized stored file, and `read_text_resume_capped()` in `resume/ingest.py` refuses direct engine callers before extraction. Inclusive: exactly 30,000 characters parses; the count is characters, not UTF-8 bytes |
 | `STORAGE_BACKEND` / `FILE_STORAGE_PATH` | `local` / `./data/raw_files` | Where `resumes/<applicant_id>/` lives |
 | `ROUTER_THRESHOLDS` | `200` chars/page, `0.40` whitespace | Type classification (`backend/app/config.py`, code constant) |

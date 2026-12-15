@@ -12,6 +12,7 @@ row's credit balance. ``latest_applicant_for_user`` is the single resolver; thes
 it at the boundaries the audit named — ``/api/student/profile``, ``/api/student/applicant``
 and the credits routes — with two rows inserted directly into a private engine.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -26,8 +27,8 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
+from app.core.time import utcnow
 from app.db import (  # noqa: E402
     Applicant,
     Base,
@@ -36,7 +37,7 @@ from app.db import (  # noqa: E402
     LLMParsedRecord,
     User,
 )
-from app.core.time import utcnow
+from app.main import app, get_current_user_optional, get_db  # noqa: E402
 
 STUDENT_ID = 7
 OLD_BALANCE = 10
@@ -62,8 +63,17 @@ def env():
         connection.execute(text("DROP INDEX IF EXISTS uq_applicants_user_id"))
 
     db = TestingSessionLocal()
-    db.add(User(id=STUDENT_ID, email="student@example.com", password_hash="x", role="student",
-                name="Student", is_active=True, is_verified=True))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="student@example.com",
+            password_hash="x",
+            role="student",
+            name="Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     older = Applicant(user_id=STUDENT_ID, applicant_id="app_older", display_name="Older Profile")
@@ -78,23 +88,37 @@ def env():
     assert newer.id > older.id, "the fixture's 'newer' row must have the higher id"
 
     # A parsed record each, so the profile serializer has something row-specific to return.
-    db.add_all([
-        LLMParsedRecord(applicant_id=older.id, raw_llm_output={},
-                        normalized={"skills": ["old-skill"]}),
-        LLMParsedRecord(applicant_id=newer.id, raw_llm_output={},
-                        normalized={"skills": ["new-skill"]}),
-    ])
+    db.add_all(
+        [
+            LLMParsedRecord(
+                applicant_id=older.id, raw_llm_output={}, normalized={"skills": ["old-skill"]}
+            ),
+            LLMParsedRecord(
+                applicant_id=newer.id, raw_llm_output={}, normalized={"skills": ["new-skill"]}
+            ),
+        ]
+    )
     db.commit()
 
     # One account per row, with distinguishable balances: whichever row a route resolves is
     # visible in the number it returns.
     refill = utcnow() + datetime.timedelta(days=5)
-    db.add_all([
-        CreditAccount(applicant_id=older.id, current_credits=OLD_BALANCE,
-                      total_earned=OLD_BALANCE, next_refill_at=refill),
-        CreditAccount(applicant_id=newer.id, current_credits=NEW_BALANCE,
-                      total_earned=NEW_BALANCE, next_refill_at=refill),
-    ])
+    db.add_all(
+        [
+            CreditAccount(
+                applicant_id=older.id,
+                current_credits=OLD_BALANCE,
+                total_earned=OLD_BALANCE,
+                next_refill_at=refill,
+            ),
+            CreditAccount(
+                applicant_id=newer.id,
+                current_credits=NEW_BALANCE,
+                total_earned=NEW_BALANCE,
+                next_refill_at=refill,
+            ),
+        ]
+    )
     db.commit()
 
     def override_db():
@@ -161,11 +185,7 @@ def test_profile_and_credits_resolve_the_same_applicant(env):
     resolved_id = profile["id"]
     assert resolved_id == applicant["id"]
 
-    account = (
-        env["db"].query(CreditAccount)
-        .filter(CreditAccount.applicant_id == resolved_id)
-        .one()
-    )
+    account = env["db"].query(CreditAccount).filter(CreditAccount.applicant_id == resolved_id).one()
     assert balance["current_credits"] == account.current_credits
 
 
@@ -184,23 +204,29 @@ def test_credit_balance_comes_from_the_newest_rows_account(env):
 def test_credit_transactions_come_from_the_newest_rows_account(env):
     db = env["db"]
     old_account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["older"].id)
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["older"].id).one()
     )
     new_account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["newer"].id)
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["newer"].id).one()
     )
-    db.add_all([
-        CreditTransaction(account_id=old_account.id, transaction_type="bonus",
-                          amount=OLD_BALANCE, balance_after=OLD_BALANCE,
-                          description="old row ledger entry"),
-        CreditTransaction(account_id=new_account.id, transaction_type="bonus",
-                          amount=NEW_BALANCE, balance_after=NEW_BALANCE,
-                          description="new row ledger entry"),
-    ])
+    db.add_all(
+        [
+            CreditTransaction(
+                account_id=old_account.id,
+                transaction_type="bonus",
+                amount=OLD_BALANCE,
+                balance_after=OLD_BALANCE,
+                description="old row ledger entry",
+            ),
+            CreditTransaction(
+                account_id=new_account.id,
+                transaction_type="bonus",
+                amount=NEW_BALANCE,
+                balance_after=NEW_BALANCE,
+                description="new row ledger entry",
+            ),
+        ]
+    )
     db.commit()
 
     response = env["client"].get("/api/credits/transactions")
@@ -218,14 +244,10 @@ def test_upgrade_credits_the_newest_rows_account_only(env):
     db = env["db"]
     db.expire_all()
     newer_account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["newer"].id)
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["newer"].id).one()
     )
     older_account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == env["older"].id)
-        .one()
+        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["older"].id).one()
     )
     assert newer_account.is_premium is True
     assert newer_account.current_credits == 300

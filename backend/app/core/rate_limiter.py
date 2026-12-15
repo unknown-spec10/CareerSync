@@ -14,7 +14,7 @@ import asyncio
 import logging
 import threading
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ _DB_UNAVAILABLE = object()
 
 
 class RateLimiter:
-    def __init__(self, calls_per_minute: int, name: Optional[str] = None):
+    def __init__(self, calls_per_minute: int, name: str | None = None):
         self.min_interval = 60.0 / calls_per_minute
         self.name = name
 

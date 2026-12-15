@@ -16,8 +16,6 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import List, Optional
-
 
 # Ensure imports work whether run from repo root or resume_pipeline folder.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -32,12 +30,14 @@ from app.core.semantic_matching import SemanticMatcher
 SEMANTIC_SIMILARITY_THRESHOLD = 0.70
 
 
-def parse_required_skills(raw_required_skills: str) -> List[str]:
+def parse_required_skills(raw_required_skills: str) -> list[str]:
     """Parse comma-separated required skills and remove empty values."""
     return [item.strip() for item in raw_required_skills.split(",") if item.strip()]
 
 
-def prompt_if_missing(current_skill: Optional[str], required_skills: Optional[str]) -> tuple[str, List[str]]:
+def prompt_if_missing(
+    current_skill: str | None, required_skills: str | None
+) -> tuple[str, list[str]]:
     """Prompt user interactively if CLI args are missing."""
     if not current_skill:
         current_skill = input("Enter current skill: ").strip()
@@ -56,7 +56,9 @@ def prompt_if_missing(current_skill: Optional[str], required_skills: Optional[st
     return current_skill, parsed_required
 
 
-def canonicalize_skill(matcher: SemanticMatcher, skill: str, threshold: float) -> tuple[Optional[str], float]:
+def canonicalize_skill(
+    matcher: SemanticMatcher, skill: str, threshold: float
+) -> tuple[str | None, float]:
     """Map a skill to canonical taxonomy skill using current semantic matcher."""
     canonical, confidence = matcher.find_canonical_skill(skill, threshold=threshold)
     return canonical, confidence
@@ -73,7 +75,9 @@ def evaluate_pair(
     required_canonical, required_conf = canonicalize_skill(matcher, required_skill, threshold)
 
     same_text = current_skill.strip().lower() == required_skill.strip().lower()
-    same_canonical = bool(current_canonical and required_canonical and current_canonical == required_canonical)
+    same_canonical = bool(
+        current_canonical and required_canonical and current_canonical == required_canonical
+    )
 
     current_vec, current_provider = matcher.embed_text(current_skill)
     required_vec, required_provider = matcher.embed_text(required_skill)
@@ -99,7 +103,7 @@ def evaluate_pair(
     }
 
 
-def run_test(current_skill: str, required_skills: List[str], threshold: float) -> int:
+def run_test(current_skill: str, required_skills: list[str], threshold: float) -> int:
     """Run semantic indexing checks and print a readable report."""
     matcher = SemanticMatcher()
 
@@ -150,7 +154,9 @@ def run_test(current_skill: str, required_skills: List[str], threshold: float) -
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check current semantic indexing strategy with 2 user inputs")
+    parser = argparse.ArgumentParser(
+        description="Check current semantic indexing strategy with 2 user inputs"
+    )
     parser.add_argument("--current-skill", help="Single current skill to test")
     parser.add_argument("--required-skills", help="Comma-separated required skills")
     parser.add_argument(
@@ -168,7 +174,9 @@ def main() -> int:
         print(f"Input error: {exc}")
         return 2
 
-    return run_test(current_skill=current_skill, required_skills=required_skills, threshold=args.threshold)
+    return run_test(
+        current_skill=current_skill, required_skills=required_skills, threshold=args.threshold
+    )
 
 
 if __name__ == "__main__":

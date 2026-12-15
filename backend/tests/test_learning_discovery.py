@@ -10,6 +10,7 @@ These pin the discovery behaviours a learning path depends on:
 * an exhausted YouTube key is remembered for an hour instead of being re-called by
   every subsequent request.
 """
+
 from __future__ import annotations
 
 import sys
@@ -26,8 +27,8 @@ from app.db import Base, SystemConfiguration  # noqa: E402
 from app.learning import discovery  # noqa: E402
 from app.learning.discovery import (  # noqa: E402
     fetch_leetcode_candidates,
-    load_youtube_cache,
     load_leetcode_catalog,
+    load_youtube_cache,
     rank_candidate_videos,
     save_youtube_cache,
     save_youtube_quota_exhausted,
@@ -66,6 +67,7 @@ def _clear_youtube_memory_cache():
 # LeetCode: bundled catalog
 # ---------------------------------------------------------------------------
 
+
 def test_catalog_loads_with_the_expected_shape():
     problems = load_leetcode_catalog()
 
@@ -79,9 +81,12 @@ def test_catalog_loads_with_the_expected_shape():
 
 def _objective(tags, title="General practice", hint=None, oid="O1"):
     return {
-        "id": oid, "title": title, "evidence": "",
+        "id": oid,
+        "title": title,
+        "evidence": "",
         "youtube_queries": ["q1 tutorial", "q2 explained"],
-        "leetcode_tags": list(tags), "leetcode_difficulty_hint": hint,
+        "leetcode_tags": list(tags),
+        "leetcode_difficulty_hint": hint,
         "kind": "coding",
     }
 
@@ -96,7 +101,8 @@ def test_leetcode_selection_never_calls_the_network(monkeypatch):
     monkeypatch.setattr(discovery.httpx, "Client", _boom)
 
     problems = fetch_leetcode_candidates(
-        [_objective(["dynamic programming"])], "junior",
+        [_objective(["dynamic programming"])],
+        "junior",
     )
 
     assert problems
@@ -129,7 +135,8 @@ def test_difficulty_band_controls_the_selection(experience_level, allowed):
 def test_difficulty_hint_ranks_within_the_band_never_overrides_it():
     # A Hard hint for a junior must still only ever surface Easy problems.
     problems = fetch_leetcode_candidates(
-        [_objective(["array"], hint="Hard")], "junior",
+        [_objective(["array"], hint="Hard")],
+        "junior",
     )
     assert problems
     assert {p["difficulty"] for p in problems} == {"Easy"}
@@ -176,7 +183,8 @@ def _assert_tag_relevant(skill, experience_level, expected_tags):
     # Diagnose emits exact tags; the test derives them from the skill label the
     # way the old tokeniser did (phrase + words + curated synonyms).
     problems = fetch_leetcode_candidates(
-        [_objective(discovery._skill_tokens(skill))], experience_level,
+        [_objective(discovery._skill_tokens(skill))],
+        experience_level,
     )
     assert 1 <= len(problems) <= 8
     assert all(p["platform"] == "LeetCode" and p["url"] for p in problems)
@@ -230,12 +238,12 @@ def test_the_attempted_interview_problem_is_excluded():
 
 def test_objectives_fall_back_to_title_tokens_without_tags():
     problems = fetch_leetcode_candidates(
-        [_objective([], title="dynamic programming practice")], "mid-level",
+        [_objective([], title="dynamic programming practice")],
+        "mid-level",
     )
     assert problems
     assert any(
-        "dynamic programming" in {t.lower().replace("-", " ") for t in p["tags"]}
-        for p in problems
+        "dynamic programming" in {t.lower().replace("-", " ") for t in p["tags"]} for p in problems
     )
 
 
@@ -244,16 +252,320 @@ def test_an_empty_catalog_degrades_to_no_problems(monkeypatch):
     assert fetch_leetcode_candidates([_objective(["array"])], "junior") == []
 
 
+def _reference_fetch_leetcode_candidates(objectives, experience_level, exclude_problems=None):
+    """Unoptimised reference implementation matching the original discovery logic."""
+    import re as _re
+
+    allowed = set(discovery._allowed_difficulties(experience_level))
+    excluded_slugs, excluded_titles = discovery._excluded_problem_keys(exclude_problems)
+    catalog = [
+        problem
+        for problem in load_leetcode_catalog()
+        if not problem.get("paid_only")
+        and problem.get("difficulty") in allowed
+        and "-".join(_re.findall(r"[a-z0-9]+", str(problem.get("slug") or "").lower()))
+        not in excluded_slugs
+        and " ".join(_re.findall(r"[a-z0-9]+", str(problem.get("title") or "").lower()))
+        not in excluded_titles
+    ]
+    if not catalog or not objectives:
+        return []
+
+    def _ref_score(problem, tokens):
+        slug = str(problem.get("slug") or "").lower().replace("-", " ")
+        title = str(problem.get("title") or "").lower()
+        tags = [discovery._normalise_tag(tag) for tag in (problem.get("tags") or [])]
+        score = 0
+        for token in tokens:
+            if discovery._text_hit(slug, token):
+                score += 3
+            if discovery._text_hit(title, token):
+                score += 2
+            tag_hit = discovery._tag_hit_score(tags, token) if token else 0
+            if tag_hit:
+                score += discovery._TAG_MATCH_BONUS + (
+                    discovery._TAG_EXACT_BONUS if tag_hit == 2 else 0
+                )
+        return score
+
+    ranked_per_objective = []
+    score_by_objective = []
+    for objective in objectives:
+        tokens = discovery._objective_tokens(objective)
+        hint = objective.get("leetcode_difficulty_hint")
+        scores = {}
+        if tokens:
+            for index, problem in enumerate(catalog):
+                score = _ref_score(problem, tokens)
+                if score > 0:
+                    if hint and problem.get("difficulty") == hint:
+                        score += 3
+                    scores[index] = score
+        score_by_objective.append(scores)
+        ranked_per_objective.append(sorted(scores, key=lambda idx: (-scores[idx], idx)))
+
+    selected = []
+    seen = set()
+
+    def _claim(index, objective_id):
+        problem = catalog[index]
+        payload = discovery._catalog_problem_payload(problem)
+        payload["slug"] = problem.get("slug")
+        payload["tags"] = list(problem.get("tags") or [])
+        payload["objective_id"] = objective_id
+        selected.append(payload)
+        seen.add(index)
+
+    for rank in range(discovery._MAX_PER_OBJECTIVE):
+        for pos, objective in enumerate(objectives):
+            if len(selected) >= discovery._MAX_CANDIDATES:
+                break
+            ranked = ranked_per_objective[pos]
+            if rank < len(ranked) and ranked[rank] not in seen:
+                _claim(ranked[rank], objective.get("id"))
+        if len(selected) >= discovery._MAX_CANDIDATES:
+            break
+
+    if len(selected) < discovery._MIN_CANDIDATES:
+        totals = {}
+        for scores in score_by_objective:
+            for index, score in scores.items():
+                totals[index] = totals.get(index, 0) + score
+        if not totals:
+            all_tokens = []
+            for objective in objectives:
+                for token in discovery._objective_tokens(objective):
+                    if token not in all_tokens:
+                        all_tokens.append(token)
+            padded = sorted(
+                catalog,
+                key=lambda p: (
+                    -_ref_score(p, all_tokens),
+                    -len(p.get("tags") or []),
+                    str(p.get("slug") or ""),
+                ),
+            )
+            for problem in padded:
+                index = catalog.index(problem)
+                if index not in seen:
+                    _claim(index, None)
+                    if len(selected) >= discovery._MIN_CANDIDATES:
+                        break
+        else:
+            for index in sorted(totals, key=lambda idx: (-totals[idx], idx)):
+                if index in seen:
+                    continue
+                best_pos = max(
+                    range(len(objectives)),
+                    key=lambda pos: score_by_objective[pos].get(index, 0),
+                )
+                _claim(index, objectives[best_pos].get("id"))
+                if len(selected) >= discovery._MIN_CANDIDATES:
+                    break
+
+    return selected[: discovery._MAX_CANDIDATES]
+
+
+@pytest.mark.parametrize(
+    "objectives, experience_level, exclude_problems",
+    [
+        pytest.param(
+            [
+                _objective(["array"], oid="O1"),
+                _objective(["dynamic programming"], oid="O2"),
+                _objective(["graph"], oid="O3"),
+            ],
+            "mid-level",
+            [{"slug": "two-sum", "title": "Two Sum"}],
+            id="tag-based-with-exclusion",
+        ),
+        pytest.param(
+            [
+                _objective([], title="Async Python Redis Caching Scheduler", oid="O1"),
+                _objective([], title="PostgreSQL ETL Pipeline", oid="O2"),
+            ],
+            "senior",
+            None,
+            id="title-fallback",
+        ),
+        pytest.param(
+            [_objective(["array", "hash table"], oid="O1")],
+            "junior",
+            ["Two Sum", "Best Time to Buy and Sell Stock"],
+            id="excluded-by-title",
+        ),
+        pytest.param(
+            [
+                _objective([], title="C++ C# systems", oid="O1"),
+                _objective(["a* search", "heap (priority queue)"], oid="O2"),
+            ],
+            "mid-level",
+            None,
+            id="special-character-tokens",
+        ),
+        pytest.param(
+            [
+                _objective(["array"], hint="Hard", oid="O1"),
+                _objective(["string"], hint="Medium", oid="O2"),
+            ],
+            "senior",
+            None,
+            id="difficulty-hint-ranking",
+        ),
+        pytest.param(
+            [_objective(["zzzznonexistent"], oid="O1")],
+            "mid-level",
+            [{"slug": "two-sum", "title": "Two Sum"}],
+            id="zero-match-padding",
+        ),
+        pytest.param(
+            [],
+            "mid-level",
+            None,
+            id="empty-objectives",
+        ),
+    ],
+)
+def test_indexed_selection_matches_reference_implementation(
+    objectives,
+    experience_level,
+    exclude_problems,
+):
+    expected = _reference_fetch_leetcode_candidates(
+        objectives,
+        experience_level,
+        exclude_problems,
+    )
+    actual = fetch_leetcode_candidates(
+        objectives,
+        experience_level,
+        exclude_problems,
+    )
+    assert actual == expected
+
+
+def test_special_char_tokens_preserve_word_boundary_semantics(monkeypatch):
+    custom_catalog = [
+        {
+            "slug": "intro-to-c++",
+            "title": "Intro to C++",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["c++"],
+        },
+        {
+            "slug": "intro-to-c#",
+            "title": "Intro to C#",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["c#"],
+        },
+        {
+            "slug": "pathfinding-a-star",
+            "title": "Pathfinding with A* Search",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["a* search", "graph"],
+        },
+    ]
+    monkeypatch.setattr(discovery, "_catalog_cache", custom_catalog)
+
+    for tokens in (["c++"], ["c#"], ["a* search"]):
+        expected = _reference_fetch_leetcode_candidates([_objective(tokens)], "junior")
+        actual = fetch_leetcode_candidates([_objective(tokens)], "junior")
+        assert actual == expected
+
+
+def test_derived_catalog_index_rebuilds_when_catalog_cache_changes(monkeypatch):
+    first_catalog = [
+        {
+            "slug": "alpha-problem",
+            "title": "Alpha Problem",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["array"],
+        },
+    ]
+    second_catalog = [
+        {
+            "slug": "beta-problem",
+            "title": "Beta Problem",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["array"],
+        },
+    ]
+    monkeypatch.setattr(discovery, "_catalog_cache", first_catalog)
+    first_result = fetch_leetcode_candidates([_objective(["array"])], "junior")
+    assert [p["slug"] for p in first_result] == ["alpha-problem"]
+
+    monkeypatch.setattr(discovery, "_catalog_cache", second_catalog)
+    second_result = fetch_leetcode_candidates([_objective(["array"])], "junior")
+    assert [p["slug"] for p in second_result] == ["beta-problem"]
+
+
+def test_padding_candidates_direct_caller_orders_by_score_tags_and_slug():
+    mini_catalog = [
+        {"slug": "z-many-tags", "title": "Z", "tags": ["a", "b", "c"]},
+        {"slug": "a-many-tags", "title": "A", "tags": ["a", "b", "c"]},
+        {"slug": "matched-slug", "title": "Array Basics", "tags": ["array"]},
+        {"slug": "few-tags", "title": "Few", "tags": ["x"]},
+    ]
+    ranked = discovery._padding_candidates(mini_catalog, ["array"])
+    assert [problem["slug"] for _, _, problem in ranked] == [
+        "matched-slug",
+        "a-many-tags",
+        "z-many-tags",
+        "few-tags",
+    ]
+
+
+def test_hot_path_avoids_re_search_and_re_findall_after_catalog_load(monkeypatch):
+    # Warm up the catalog and derived index once.
+    discovery._load_free_catalog_index()
+
+    def _forbid_search(*args, **kwargs):
+        raise AssertionError("re.search must not be called for alphanumeric tokens")
+
+    def _forbid_findall(*args, **kwargs):
+        raise AssertionError("re.findall must not be called per request after catalog load")
+
+    monkeypatch.setattr(discovery.re, "search", _forbid_search)
+    monkeypatch.setattr(discovery.re, "findall", _forbid_findall)
+
+    # Pure alphanumeric / underscore tokens + exclusion + zero-match padding
+    matched = fetch_leetcode_candidates(
+        [
+            _objective(["array"], oid="O1"),
+            _objective(["graph"], oid="O2"),
+            _objective(["tree"], oid="O3"),
+        ],
+        "mid-level",
+        exclude_problems=[{"slug": "two-sum", "title": "Two Sum"}],
+    )
+    assert len(matched) >= discovery._MIN_CANDIDATES
+
+    padded = fetch_leetcode_candidates(
+        [_objective(["zzzznonexistent"], oid="O1")],
+        "mid-level",
+        exclude_problems=[{"slug": "two-sum", "title": "Two Sum"}],
+    )
+    assert len(padded) == discovery._MIN_CANDIDATES
+    assert all(p["objective_id"] is None for p in padded)
+
+
 # ---------------------------------------------------------------------------
 # Video sanity floor + scoring
 # ---------------------------------------------------------------------------
 
-_VIDEO = [{
-    "video_id": "mid1",
-    "title": "A twenty-minute talk",
-    "channel_title": "Some Channel",
-    "published_at": "2024-01-01T00:00:00Z",
-}]
+_VIDEO = [
+    {
+        "video_id": "mid1",
+        "title": "A twenty-minute talk",
+        "channel_title": "Some Channel",
+        "published_at": "2024-01-01T00:00:00Z",
+    }
+]
 _MID_STATS = {"mid1": {"view_count": 20_000, "duration_seconds": 1_200}}
 
 
@@ -284,10 +596,18 @@ def test_floor_drops_shorts_marathons_and_dead_uploads():
 
 def test_sweet_spot_trusted_channel_and_engagement_rank_first():
     videos = [
-        {"video_id": "long", "title": "45-min untrusted", "channel_title": "Some Channel",
-         "published_at": "2010-01-01T00:00:00Z"},
-        {"video_id": "focused", "title": "15-min trusted", "channel_title": "freeCodeCamp.org",
-         "published_at": "2024-01-01T00:00:00Z"},
+        {
+            "video_id": "long",
+            "title": "45-min untrusted",
+            "channel_title": "Some Channel",
+            "published_at": "2010-01-01T00:00:00Z",
+        },
+        {
+            "video_id": "focused",
+            "title": "15-min trusted",
+            "channel_title": "freeCodeCamp.org",
+            "published_at": "2024-01-01T00:00:00Z",
+        },
     ]
     stats = {
         "long": {"view_count": 200_000, "like_count": 100, "duration_seconds": 2_700},
@@ -301,7 +621,10 @@ def test_sweet_spot_trusted_channel_and_engagement_rank_first():
 
 def test_ranking_never_invents_and_drops_unknown_stats():
     assert rank_candidate_videos([], {}) == []
-    videos = [{"video_id": f"v{i}", "title": f"T{i}", "published_at": "2024-01-01T00:00:00Z"} for i in range(3)]
+    videos = [
+        {"video_id": f"v{i}", "title": f"T{i}", "published_at": "2024-01-01T00:00:00Z"}
+        for i in range(3)
+    ]
     # No stats at all: duration/views are unverifiable, so nothing is a candidate.
     assert rank_candidate_videos(videos, {}) == []
 
@@ -322,6 +645,7 @@ def test_a_strong_video_still_ranks_with_its_enriched_fields():
 # YouTube cache: positive and negative entries
 # ---------------------------------------------------------------------------
 
+
 def test_a_successful_search_is_cached_and_read_back(db):
     videos = [{"video_id": "v1", "title": "Cached", "published_at": "2024-01-01T00:00:00Z"}]
 
@@ -336,9 +660,11 @@ def test_quota_exhaustion_is_cached_as_a_negative_entry(db):
     # `[]` (not `None`) means "known unavailable, do not call the API".
     assert load_youtube_cache(db, "python tutorial") == []
 
-    row = db.query(SystemConfiguration).filter_by(
-        key=discovery.youtube_cache_key("python tutorial")
-    ).first()
+    row = (
+        db.query(SystemConfiguration)
+        .filter_by(key=discovery.youtube_cache_key("python tutorial"))
+        .first()
+    )
     assert row is not None
     assert row.value["negative"] is True
     assert row.value["results"] == []
@@ -350,9 +676,11 @@ def test_a_negative_entry_expires_after_its_own_ttl(db, monkeypatch):
     # Pretend the entry is two hours old: the 60-minute negative TTL has elapsed, so
     # the next request may try the API again. The memory cache is cleared so the read
     # reaches the stored row.
-    row = db.query(SystemConfiguration).filter_by(
-        key=discovery.youtube_cache_key("python tutorial")
-    ).first()
+    row = (
+        db.query(SystemConfiguration)
+        .filter_by(key=discovery.youtube_cache_key("python tutorial"))
+        .first()
+    )
     payload = dict(row.value)
     payload["cached_at"] = "2020-01-01T00:00:00"
     row.value = payload

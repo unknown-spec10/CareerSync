@@ -9,6 +9,7 @@ and checks both times that nothing reached storage or the ``uploads`` table.
 Private engine, temp storage root, no ``with TestClient(...)`` (startup is not
 under test here).
 """
+
 from __future__ import annotations
 
 import sys
@@ -34,9 +35,7 @@ from app.routers.deps import rate_limiting_storage  # noqa: E402
 # The app still raises the deprecated Starlette HTTP_413 constant; fixing that
 # lives in production code, outside this test-only change. Keep the gate's
 # "0 warnings" property without hiding any other warning.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated"
-)
+pytestmark = pytest.mark.filterwarnings("ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated")
 
 STUDENT_ID = 41
 VALID_PDF = b"%PDF-1.4\n% small fixture\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -54,10 +53,17 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def env(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID, email="limits@example.com", password_hash="x", role="student",
-        name="Size Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="limits@example.com",
+            password_hash="x",
+            role="student",
+            name="Size Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     storage_root = tmp_path / "raw_files"

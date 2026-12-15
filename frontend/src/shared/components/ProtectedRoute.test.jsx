@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, renderHook } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import ProtectedRoute from './ProtectedRoute'
 import NoPortalPage from '../../features/auth/pages/NoPortalPage'
 import { __resetAuthTokenForTests } from '../utils/authToken'
@@ -15,6 +15,16 @@ const expiredToken = () => `hdr.${enc({ exp: Math.floor(Date.now() / 1000) - 60 
 const student = { id: 1, role: 'student', email: 's@example.com' }
 const employer = { id: 2, role: 'employer', email: 'e@example.com' }
 const admin = { id: 3, role: 'admin', email: 'a@example.com' }
+
+function LoginProbe() {
+  const location = useLocation()
+  return (
+    <div>
+      <div>LOGIN_PAGE</div>
+      <div data-testid="login-search">{location.search}</div>
+    </div>
+  )
+}
 
 function renderAt(path, allowedRoles) {
   return render(
@@ -32,7 +42,15 @@ function renderAt(path, allowedRoles) {
               </ProtectedRoute>
             }
           />
-          <Route path="/login" element={<div>LOGIN_PAGE</div>} />
+          <Route
+            path="/student/applications"
+            element={
+              <ProtectedRoute allowedRoles={allowedRoles}>
+                <div>PROTECTED_CONTENT</div>
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<LoginProbe />} />
           <Route path="/no-portal" element={<NoPortalPage />} />
           <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
           <Route path="/admin/dashboard" element={<div>ADMIN_DASH</div>} />
@@ -176,5 +194,46 @@ describe('ProtectedRoute', () => {
     const next = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
     next.unmount()
+  })
+
+  it('saves deep-link path without expiry reason when signed out', async () => {
+    renderAt('/student/applications?status=applied', ['student'])
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBe('/student/applications?status=applied')
+    expect(screen.getByTestId('login-search')).toHaveTextContent('')
+  })
+
+  it('saves return path and passes reason=session_expired on 8-hour timeout', async () => {
+    sessionStorage.setItem('_secure_login_time', btoa(JSON.stringify(Date.now() - 9 * 60 * 60 * 1000)))
+    sessionStorage.setItem('_secure_token', btoa(JSON.stringify(validToken())))
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
+
+    renderAt('/student/applications?tab=saved', ['student'])
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBe('/student/applications?tab=saved')
+    expect(screen.getByTestId('login-search')).toHaveTextContent('?reason=session_expired')
+  })
+
+  it('saves return path and passes reason=session_expired on expired or malformed JWT', async () => {
+    sessionStorage.setItem('_secure_login_time', btoa(JSON.stringify(Date.now())))
+    sessionStorage.setItem('_secure_token', btoa(JSON.stringify(expiredToken())))
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
+
+    const { unmount } = renderAt('/student/applications', ['student'])
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBe('/student/applications')
+    expect(screen.getByTestId('login-search')).toHaveTextContent('?reason=session_expired')
+    unmount()
+
+    sessionStorage.clear()
+    __resetAuthTokenForTests()
+    sessionStorage.setItem('_secure_login_time', btoa(JSON.stringify(Date.now())))
+    sessionStorage.setItem('_secure_token', btoa(JSON.stringify('not-a-jwt')))
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
+
+    renderAt('/student/applications?from=malformed', ['student'])
+    await waitFor(() => expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBe('/student/applications?from=malformed')
+    expect(screen.getByTestId('login-search')).toHaveTextContent('?reason=session_expired')
   })
 })

@@ -5,10 +5,10 @@
 `applicant_id` that had no `applicants` row, so every later call either 404'd or silently
 created a second applicant — while the file itself was already in storage.
 """
+
 from __future__ import annotations
 
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -19,16 +19,17 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import Base, User  # noqa: E402
+from app.main import app, get_current_user_optional, get_db  # noqa: E402
 
 STUDENT_ID = 1
 PDF_BYTES = b"%PDF-1.4\n% local test fixture\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 
-engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                       poolclass=StaticPool)
+engine = create_engine(
+    "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -36,8 +37,17 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def client(monkeypatch, tmp_path):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(id=STUDENT_ID, email="student@example.com", password_hash="x",
-                role="student", name="Student", is_active=True, is_verified=True))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="student@example.com",
+            password_hash="x",
+            role="student",
+            name="Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     # Keep the file write out of the repository.

@@ -9,7 +9,7 @@ substitute your own `SQLITE_PATH` (on Windows a drive path such as D:\tmp\career
 | Endpoint | What it covers |
 |---|---|
 | `GET /health` (alias `/api/health`) | Static `{"status": "ok"}`. Touches nothing, so a platform probe cannot flap it. |
-| `GET /health/deep` (alias `/api/health/deep`) | `SELECT 1` through the app's session factory, the storage backend's `healthcheck()`, the `alembic_version`/`SCHEMA_HEAD` check, and (SQLite) WAL mode plus free space. 200 only when all pass; otherwise 503 with `status: "degraded"` and a `detail` per check. The result is cached for 30 s. |
+| `GET /health/deep` (alias `/api/health/deep`) | `SELECT 1` through the app's session factory, the storage backend's `healthcheck()`, the `alembic_version`/`SCHEMA_HEAD` check, and (SQLite) WAL mode plus free space. 200 only when all pass; otherwise 503 with `status: "degraded"` and generic `"ok"`/`"unavailable"` `detail` values per check (full diagnostics are written to server logs). The result is cached for 30 s. |
 
 `/health/deep` does **not** check the LLM provider, the parse pipeline, email delivery, or the
 frontend. A 200 means "database answered and upload storage is writable", nothing more.
@@ -18,13 +18,13 @@ frontend. A 200 means "database answered and upload storage is writable", nothin
 
 | Symptom | Likely cause | What to check / fix |
 |---|---|---|
-| `/health/deep` 503, `checks.database.ok=false`, detail `database: …` | The engine cannot open the database file or the file is corrupt/locked | Check that `SQLITE_PATH` and its parent directory exist; on Cloud Run confirm the entrypoint logged `seeded sqlite database: /app/demo.db -> /tmp/careersync.db`. Remember the 30 s cache: a fix does not clear a cached 503 immediately. |
-| `/health/deep` 503, `checks.storage.ok=false`, detail `missing path …` or `…: …` | Local: `FILE_STORAGE_PATH` missing, or not writable by the process uid. GCS: bucket unreadable with the runtime credentials | Local: `mkdir -p "$FILE_STORAGE_PATH"`, check ownership of a Docker volume mounted over it. GCS: the runtime service account needs object list on `GCS_BUCKET_NAME`; the probe lists one object, not bucket metadata. |
+| `/health/deep` 503, `checks.database.ok=false`, detail `unavailable` | The engine cannot open the database file or the file is corrupt/locked (exact error is logged server-side) | Check the server logs for `Deep health database probe failed` and verify that `SQLITE_PATH` and its parent directory exist; on Cloud Run confirm the entrypoint logged `seeded sqlite database: /app/demo.db -> /tmp/careersync.db`. Remember the 30 s cache: a fix does not clear a cached 503 immediately. |
+| `/health/deep` 503, `checks.storage.ok=false`, detail `unavailable` | Local: `FILE_STORAGE_PATH` missing, or not writable by the process uid. GCS: bucket unreadable with the runtime credentials (exact path/bucket/error is logged server-side) | Check the server logs for `storage healthcheck failed`. Local: `mkdir -p "$FILE_STORAGE_PATH"`, check ownership of a Docker volume mounted over it. GCS: the runtime service account needs object list on `GCS_BUCKET_NAME`; the probe lists one object, not bucket metadata. |
 | Container exits before uvicorn, a JSON line with `"logger": "entrypoint"`, `"severity": "ERROR"`, message starting `FATAL:` | One of the entrypoint's ordered steps failed | Steps run in this order: Litestream restore, SQLite copy, storage write probe, Secret Manager (only when `GCP_PROJECT` is set), then `alembic_bootstrap`. The message names the failing step; read it before changing anything else. |
 | Entrypoint JSON `"message": "FATAL: Alembic bootstrap failed: …"` or a local `RuntimeError: alembic_version is missing` / `expected …` | The database was not migrated, a migration failed, or the file is partial/foreign | Run `python -m app.db.alembic_bootstrap` from `backend/`. A blank file upgrades; a pre-Alembic file is converged and stamped once. A partial/foreign file is refused by design — rebuild it with `alembic upgrade head` rather than forcing a stamp. |
 | `FATAL: storage path /tmp/raw_files is not writable by uid 10001: …` | A volume mounted over `FILE_STORAGE_PATH` arrived owned by another uid | Recreate the volume, or `chown` the mount to the runtime uid. `docker-compose.local.yml` mounts `careersync_uploads` at `/tmp/raw_files`. |
 | `FATAL: GCP_PROJECT is set but google-cloud-secret-manager is not installed in this image` | `GCP_PROJECT` set on an image that has no Secret Manager SDK | Unset `GCP_PROJECT` and inject values as env vars (`--set-secrets` / compose `environment:`). This checkout ships `google-cloud-storage` only. |
-| `FATAL: required Secret Manager secret(s) missing or empty: projects/...` | Secret does not exist, or the account lacks `secretmanager.secretAccessor` | Create the named secret, or grant the role. A `PermissionDenied` is reported as its own fatal message naming the path. |
+| `FATAL: required Secret Manager secret(s) missing or empty: projects/...` | Secret does not exist, or the runtime service account lacks per-secret `roles/secretmanager.secretAccessor` | Create the named secret, ensure it is listed in `deploy/cloudrun/secrets.list`, and re-run `deploy/cloudrun/bootstrap-iam.sh` to grant `roles/secretmanager.secretAccessor` on that specific secret (avoid project-level bindings). A `PermissionDenied` is reported as its own fatal message naming the path. |
 | Boot succeeds, log says `litestream restore rc=…` and then the data is the old seed | Restore failed; the entrypoint continues from the baked snapshot by design | Check the replica URL (`LITESTREAM_REPLICA_URL`) and that the bucket is reachable. `no replica … yet — starting from the baked seed` on a first boot is normal. |
 | 401 with detail `Session expired due to a password change. Please log in again.` | Working as designed: the token's `iat` is at or before `password_changed_at` | Log in again. Every token issued before a password change or reset is rejected; a token with no `iat` (or a malformed one) also fails closed once a change exists. |
 | 401 `Could not validate credentials` / `Invalid authentication credentials` after a restart | `SECRET_KEY` is shorter than 32 chars, so a new ephemeral key was generated at boot | Set a 32+ char `SECRET_KEY` (the log has one `SECURITY: … EPHEMERAL per-boot JWT key` warning). |
@@ -55,16 +55,16 @@ frontend. A 200 means "database answered and upload storage is writable", nothin
 ## Notes
 
 **What `/health/deep` returning 503 actually tells you.** Four independent checks, all reported
-in the body. `database` is a single `SELECT 1` on the app's configured engine — it catches a
-missing file, a read-only mount, a locked database, and (in the Postgres profile) credentials
-or pool exhaustion. `storage` calls the configured backend: for `local` it writes and deletes a
-`.health-probe` file and reports `writable (mountpoint)` or `writable (plain directory)`; for
-`gcs` it lists one object and reports `bucket <name> readable`. `schema` compares
-`alembic_version` with `SCHEMA_HEAD`; a stale revision is a failed boot, not a warning. `sqlite`
-checks WAL mode and at least 100 MiB free beside the file. The storage distinction matters: a
-local path that is writable but no longer a mountpoint means uploads land on the ephemeral
-disk and vanish. The 30 s cache exists so a one-minute uptime monitor cannot turn into load —
-it also means a fixed problem can still report 503 for half a minute.
+in the body with generic `"ok"` or `"unavailable"` `detail` values (internal paths, bucket names,
+free space, Alembic revisions, and raw exceptions are logged server-side rather than returned to
+unauthenticated callers). `database` is a single `SELECT 1` on the app's configured engine — it
+catches a missing file, a read-only mount, a locked database, and (in the Postgres profile)
+credentials or pool exhaustion. `storage` calls the configured backend: for `local` it writes and
+deletes a `.health-probe` file and logs mountpoint status; for `gcs` it lists one object. `schema`
+compares `alembic_version` with `SCHEMA_HEAD`; a stale revision is a failed boot, not a warning.
+`sqlite` checks WAL mode and at least 100 MiB free beside the file. The 30 s cache exists so a
+one-minute uptime monitor cannot turn into load — it also means a fixed problem can still report
+503 for half a minute.
 
 **Boot failures come from the entrypoint, not from FastAPI.** `backend/docker-entrypoint.py`
 runs six steps before uvicorn: (1) Litestream restore when `DB_BACKEND=sqlite` and

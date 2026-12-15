@@ -21,8 +21,10 @@ silently drift.
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
 | `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
+| `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
 | `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
+| `PATCH` | `/api/learning-paths/{path_id}/progress` | `update_learning_path_progress` | user |
 | `POST` | `/api/learning-paths/{path_id}/restore` | `restore_learning_path` | user |
 
 ## Authentication
@@ -55,6 +57,7 @@ silently drift.
 | `POST` | `/api/admin/credits/adjust` | `admin_adjust_credits` | admin |
 | `GET` | `/api/admin/credits/transactions` | `admin_list_credit_transactions` | admin |
 | `GET` | `/api/admin/jobs` | `admin_list_jobs` | admin |
+| `GET` | `/api/admin/jobs/{job_id}` | `admin_get_job_detail` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/approve` | `admin_approve_job` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/reject` | `admin_reject_job` | admin |
 | `GET` | `/api/admin/overview` | `admin_overview` | admin |
@@ -82,7 +85,7 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/job/{job_id}` | `get_job_details` | - |
-| `GET` | `/api/jobs` | `get_jobs` | user |
+| `GET` | `/api/jobs` | `get_jobs` | - |
 
 ## Media
 
@@ -104,6 +107,7 @@ silently drift.
 | `GET` | `/api/student/applications/jobs` | `get_student_job_applications` | user |
 | `PATCH` | `/api/student/applications/{application_id}/status` | `update_student_job_application_status` | user |
 | `GET` | `/api/student/profile` | `get_student_profile` | user |
+| `PATCH` | `/api/student/profile` | `update_student_profile` | user |
 | `GET` | `/api/student/resume/preview` | `preview_resume` | user |
 | `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
@@ -114,6 +118,8 @@ silently drift.
 |---|---|---|---|
 | `POST` | `/api/applicant/{applicant_id}/generate-recommendations` | `generate_recommendations_for_applicant` | user |
 | `GET` | `/api/recommendations/{applicant_id}` | `get_applicant_recommendations` | user |
+| `PATCH` | `/api/recommendations/{applicant_id}/jobs/{job_id}/dismiss` | `toggle_dismissed_recommendation` | user |
+| `PATCH` | `/api/recommendations/{applicant_id}/jobs/{job_id}/save` | `toggle_saved_recommendation` | user |
 
 ## Resume upload and parsing
 
@@ -157,4 +163,4 @@ silently drift.
 
 ---
 
-**77 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**83 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

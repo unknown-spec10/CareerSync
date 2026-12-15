@@ -1,10 +1,34 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const codeViewerSpy = vi.fn(({ language, code }) => (
+  <div data-testid="mock-code-viewer" data-language={language}>
+    {code}
+  </div>
+))
+
+vi.mock('./DebriefCodeViewer', () => ({
+  default: (props) => codeViewerSpy(props),
+}))
+
 import Debrief from './Debrief'
+import { buildDebriefMarkdown } from '../utils/debriefExport'
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 const debrief = {
   session_id: 'sess-1',
   status: 'READY',
+  language: 'python',
+  final_code: 'class RateLimiter:\n    def allow(self, user_id):\n        return True\n',
+  transcript: [
+    { role: 'interviewer', ts: '01:12', text: 'Walk me through your **rate limiter** design.' },
+    { role: 'candidate', ts: '02:05', text: 'I will use a sliding window counter in Redis.' },
+    { role: 'interviewer', ts: '03:15', text: 'Can you explain the worst-case eviction complexity?' },
+  ],
   executive_summary: 'Solid sliding-window formulation.',
   rubric: {
     problem_solving: { score: 4, max: 5, summary: 'Sound approach.' },
@@ -87,5 +111,85 @@ describe('Debrief', () => {
     )
     expect(screen.getByText('Legacy Key')).toBeInTheDocument()
     expect(screen.getByText('80%')).toBeInTheDocument()
+  })
+
+  it('switches between Overview, Transcript (with search and key moment jump), and Submitted code', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+
+    // Monaco viewer is NOT loaded on initial paint.
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+
+    // Clicking the key moment timestamp jumps to Transcript and highlights the closest turn (03:15).
+    await user.click(screen.getByRole('button', { name: 'Jump to transcript at 03:12' }))
+    expect(screen.getByRole('tab', { name: 'Transcript' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Session transcript')).toBeInTheDocument()
+    expect(screen.getByText('3 turns')).toBeInTheDocument()
+    expect(screen.getByText('Key moment')).toBeInTheDocument()
+
+    // Filter transcript by keyword.
+    await user.type(screen.getByLabelText('Filter transcript'), 'Redis')
+    expect(screen.getByText('1 matching')).toBeInTheDocument()
+    expect(screen.getByText(/sliding window counter in Redis/i)).toBeInTheDocument()
+    expect(screen.queryByText(/eviction complexity/i)).not.toBeInTheDocument()
+
+    // Switch to Submitted code tab — lazy code viewer renders and Copy code works.
+    await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
+    expect(await screen.findByTestId('mock-code-viewer')).toHaveAttribute('data-language', 'python')
+    expect(codeViewerSpy).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Copy code' }))
+    expect(writeText).toHaveBeenCalledWith(debrief.final_code)
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+  })
+
+  it('shows Design notes in discussion mode without loading the Monaco code viewer', async () => {
+    const user = userEvent.setup()
+    render(
+      <Debrief
+        title="Design a RAG Pipeline"
+        mode="discussion"
+        onNewMock={vi.fn()}
+        debrief={{
+          ...debrief,
+          language: 'notes',
+          final_code: 'Requirements:\n- Hybrid retrieval\n- Offline evaluation',
+        }}
+      />
+    )
+
+    expect(screen.queryByRole('tab', { name: 'Submitted code' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    expect(screen.getByText(/Hybrid retrieval/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+  })
+
+  it('builds a human-readable Markdown report containing rubric, key moments, study plan, code, and transcript', () => {
+    const md = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief,
+      mode: 'coding',
+      role: { title: 'Senior Backend Engineer', company: 'Stripe' },
+    })
+    expect(md).toContain('# Rate Limiter')
+    expect(md).toContain('**Overall score:** 73%')
+    expect(md).toContain('## Rubric Breakdown')
+    expect(md).toContain('### Problem Solving — 4.0 / 5 (80%)')
+    expect(md).toContain('## Key Moments')
+    expect(md).toContain('[03:12] Pasted the eviction helper')
+    expect(md).toContain('## Recommended Study Plan')
+    expect(md).toContain('Verify AI snippets')
+    expect(md).toContain('## Submitted Code')
+    expect(md).toContain('```python')
+    expect(md).toContain('class RateLimiter:')
+    expect(md).toContain('## Session Transcript')
+    expect(md).toContain('### Interviewer (01:12)')
+    expect(md).toContain('### You (02:05)')
   })
 })

@@ -22,6 +22,7 @@ def scorer():
 
 # ── Contact section ───────────────────────────────────────────────────────────
 
+
 def test_contact_all_fields_present(scorer):
     contact = {
         "name": "Alice Smith",
@@ -41,8 +42,10 @@ def test_contact_missing_half_fields(scorer):
 
 def test_contact_social_bonus(scorer):
     contact = {
-        "name": "Alice", "email": "alice@example.com",
-        "phone": "+91-9876543210", "location": "Delhi",
+        "name": "Alice",
+        "email": "alice@example.com",
+        "phone": "+91-9876543210",
+        "location": "Delhi",
         "linkedin_url": "https://linkedin.com/in/alice",
     }
     score = scorer.score_contact(contact)
@@ -60,6 +63,7 @@ def test_contact_empty(scorer):
 
 
 # ── Education section ─────────────────────────────────────────────────────────
+
 
 def test_education_complete_entry_with_grade(scorer):
     education = {
@@ -105,6 +109,7 @@ def test_education_error(scorer):
 
 # ── Experience section ────────────────────────────────────────────────────────
 
+
 def test_experience_complete_entry(scorer):
     experience = {
         "experience": [
@@ -135,8 +140,11 @@ def test_experience_empty_short_resume(scorer):
 
 # ── Skills section ────────────────────────────────────────────────────────────
 
+
 def test_skills_8_plus(scorer):
-    skills = {"skills": ["Python", "Java", "SQL", "FastAPI", "Docker", "K8s", "ML", "TensorFlow", "AWS"]}
+    skills = {
+        "skills": ["Python", "Java", "SQL", "FastAPI", "Docker", "K8s", "ML", "TensorFlow", "AWS"]
+    }
     score = scorer.score_skills(skills)
     assert score == 1.0
 
@@ -165,6 +173,7 @@ def test_skills_empty_list(scorer):
 
 # ── Projects section ──────────────────────────────────────────────────────────
 
+
 def test_projects_absent_defaults_to_high(scorer):
     """Missing projects section — default to 0.80 (optional section)"""
     score = scorer.score_projects({})
@@ -192,6 +201,7 @@ def test_projects_good_entry(scorer):
 
 
 # ── Overall weighted score ────────────────────────────────────────────────────
+
 
 def test_overall_all_perfect(scorer):
     section_scores = {
@@ -222,7 +232,17 @@ def test_overall_all_zero(scorer):
 def test_score_all_returns_overall_key(scorer):
     result = scorer.score_all(
         contact={"name": "Alice", "email": "a@b.com", "phone": "999", "location": "Delhi"},
-        education={"education": [{"institution": "IIT", "degree": "B.Tech", "field": "CS", "end_year": "2024", "grade": 8.0}]},
+        education={
+            "education": [
+                {
+                    "institution": "IIT",
+                    "degree": "B.Tech",
+                    "field": "CS",
+                    "end_year": "2024",
+                    "grade": 8.0,
+                }
+            ]
+        },
         experience={"experience": []},
         skills={"skills": ["Python", "SQL", "Docker", "FastAPI"]},
         projects={"projects": []},
@@ -232,4 +252,6 @@ def test_score_all_returns_overall_key(scorer):
     )
     assert "overall" in result
     assert 0.0 <= result["overall"] <= 1.0
-    assert all(k in result for k in ["contact", "education", "experience", "skills", "projects", "extras"])
+    assert all(
+        k in result for k in ["contact", "education", "experience", "skills", "projects", "extras"]
+    )

@@ -1,16 +1,19 @@
 """Authentication and authorization utilities."""
+
+import asyncio
 import inspect
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Optional
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import OAuth2PasswordBearer
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
+
 from .api_deps import get_db
 from .config import settings
 from .core.logging_config import user_id_ctx
@@ -43,6 +46,7 @@ def has_password(user) -> bool:
     value = getattr(user, "password_hash", "") or ""
     return bool(value) and value != OAUTH_PASSWORD_SENTINEL
 
+
 # OAuth2 scheme
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
 # HTTP Bearer scheme with auto_error=False to allow optional tokens
@@ -51,9 +55,9 @@ _optional_bearer = HTTPBearer(auto_error=False)
 
 async def _resolve_optional_user(
     request: Request,
-    creds: Optional[HTTPAuthorizationCredentials],
+    creds: HTTPAuthorizationCredentials | None,
     db: Session,
-    allow_purpose: Optional[str] = None,
+    allow_purpose: str | None = None,
 ):
     """Resolve an optional Bearer identity using the request's own session.
 
@@ -84,9 +88,13 @@ async def _resolve_optional_user(
 
     # Deliberately separated from the credential checks: a failed lookup is
     # logged and re-raised, not silently reported as an anonymous caller.
+    def _lookup_optional_user():
+        u = db.query(User).filter(User.id == user_id).first()
+        rev = _token_is_revoked(payload, u) if u is not None else False
+        return u, rev
+
     try:
-        user = db.query(User).filter(User.id == user_id).first()
-        revoked = _token_is_revoked(payload, user) if user is not None else False
+        user, revoked = await asyncio.to_thread(_lookup_optional_user)
     except Exception as exc:
         logger.error("Optional auth user lookup failed: %s", type(exc).__name__)
         raise
@@ -101,9 +109,9 @@ async def _resolve_optional_user(
 
 async def get_current_user_optional(
     request: Request,
-    creds: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
-    allow_purpose: Optional[str] = None,
+    allow_purpose: str | None = None,
 ):
     """Optional user: ``None`` for anonymous or unusable Bearer credentials."""
     return await _resolve_optional_user(request, creds, db, allow_purpose)
@@ -124,11 +132,12 @@ get_current_user_optional.__signature__ = inspect.Signature(  # type: ignore[att
 
 async def get_current_user_allow_preview(
     request: Request,
-    creds: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
 ):
     """Optional user for the preview route, which also accepts preview tokens."""
     return await _resolve_optional_user(request, creds, db, "resume_preview")
+
 
 # JWT settings from config/env.
 # NOTE: SECRET_KEY is resolved lazily via _active_secret_key() (never the
@@ -140,7 +149,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
 # Ephemeral per-boot JWT key for non-production when no strong SECRET_KEY is
 # configured. Held only in memory; invalidated on restart (fail-safe default).
-_EPHEMERAL_SECRET_KEY: Optional[str] = None
+_EPHEMERAL_SECRET_KEY: str | None = None
 _EPHEMERAL_WARNED = False
 
 
@@ -202,7 +211,7 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token (embeds issued-at for revocation checks)."""
     to_encode = data.copy()
     now = utcnow()
@@ -235,7 +244,7 @@ def _token_is_revoked(payload: dict, user) -> bool:
         # Truncating changed_at to whole seconds + `<=` closes the sub-second
         # window (a token issued in the same wall-second as the change is
         # revoked; the client simply logs in again).
-        issued = datetime.utcfromtimestamp(int(iat))
+        issued = datetime.fromtimestamp(int(iat), tz=timezone.utc).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return True  # malformed iat on a password-changed account → fail closed
     return issued <= changed_at.replace(microsecond=0)
@@ -254,9 +263,7 @@ def decode_access_token(token: str) -> dict:
         )
 
 
-def _active_user(
-    db: Session, token: str, allow_purpose: Optional[str] = None
-) -> "User":
+def _active_user(db: Session, token: str, allow_purpose: str | None = None) -> "User":
     """Resolve a bearer token to an active, non-revoked user on ``db``.
 
     The 401/403 answers are the ones :func:`get_current_user` has always sent: an
@@ -324,7 +331,7 @@ async def get_current_user(
       queries are unaffected.
     """
     try:
-        user = _active_user(db, token)
+        user = await asyncio.to_thread(_active_user, db, token)
         user_id_ctx.set(str(user.id))
         # BaseHTTPMiddleware's call_next runs the route in a child task, so a
         # contextvar set here is not visible to the middleware's finally block.
@@ -332,16 +339,18 @@ async def get_current_user(
         request.state.user_id = str(user.id)
         return user
     finally:
-        db.close()
+        await asyncio.to_thread(db.close)
 
 
 def require_role(*allowed_roles: str):
     """Decorator to require specific roles"""
-    async def role_checker(current_user = Depends(get_current_user)):
+
+    async def role_checker(current_user=Depends(get_current_user)):
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Access denied. Required roles: {', '.join(allowed_roles)}",
             )
         return current_user
+
     return role_checker

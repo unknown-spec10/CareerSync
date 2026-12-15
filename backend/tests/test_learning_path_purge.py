@@ -10,6 +10,7 @@ Soft delete itself used to be bookkeeping inside ``learning_paths.skill_gaps``. 
 two columns, and ``normalize_legacy_bookkeeping`` is the one-time move from the JSON-era
 rows; both halves are pinned here.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -54,14 +55,22 @@ def env():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 
-    db.add(User(
-        id=STUDENT_ID, email="purge.student@example.com", password_hash="not-a-real-hash",
-        role="student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="purge.student@example.com",
+            password_hash="not-a-real-hash",
+            role="student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     db.commit()
 
     applicant = Applicant(
-        user_id=STUDENT_ID, applicant_id="app_" + "e" * 32, display_name="Purge Student",
+        user_id=STUDENT_ID,
+        applicant_id="app_" + "e" * 32,
+        display_name="Purge Student",
     )
     db.add(applicant)
     db.commit()
@@ -69,17 +78,22 @@ def env():
 
     now = utcnow()
     active = LearningPath(
-        applicant_id=applicant.id, skill_gaps={"python": "weak"},
+        applicant_id=applicant.id,
+        skill_gaps={"python": "weak"},
         created_at=now - dt.timedelta(minutes=1),
     )
     recent = LearningPath(
-        applicant_id=applicant.id, skill_gaps={"python": "weak"},
-        is_deleted=True, deleted_at=now - dt.timedelta(days=1),
+        applicant_id=applicant.id,
+        skill_gaps={"python": "weak"},
+        is_deleted=True,
+        deleted_at=now - dt.timedelta(days=1),
         created_at=now - dt.timedelta(minutes=2),
     )
     expired = LearningPath(
-        applicant_id=applicant.id, skill_gaps={"python": "weak"},
-        is_deleted=True, deleted_at=now - dt.timedelta(days=SOFT_DELETE_RETENTION_DAYS + 1),
+        applicant_id=applicant.id,
+        skill_gaps={"python": "weak"},
+        is_deleted=True,
+        deleted_at=now - dt.timedelta(days=SOFT_DELETE_RETENTION_DAYS + 1),
         created_at=now - dt.timedelta(minutes=3),
     )
     db.add_all([active, recent, expired])
@@ -118,6 +132,7 @@ def env():
 # The columns own the state
 # ---------------------------------------------------------------------------
 
+
 def test_soft_delete_and_restore_write_the_columns_only():
     path = LearningPath(skill_gaps={"python": "weak"}, is_deleted=False, deleted_at=None)
 
@@ -146,6 +161,7 @@ def test_is_deleted_reads_the_column():
 # ---------------------------------------------------------------------------
 # The legacy JSON normaliser
 # ---------------------------------------------------------------------------
+
 
 def test_normalize_moves_legacy_bookkeeping_onto_the_columns():
     db = TestingSessionLocal()
@@ -223,6 +239,7 @@ def test_normalize_keeps_a_row_whose_legacy_deleted_at_is_unreadable(caplog):
 # The purge
 # ---------------------------------------------------------------------------
 
+
 def test_purge_expired_removes_only_rows_past_the_retention_window(env):
     db = env["db"]
 
@@ -269,10 +286,9 @@ def test_startup_normaliser_wrapper_runs_through_its_own_session(env, monkeypatc
 # HTTP contract
 # ---------------------------------------------------------------------------
 
+
 def test_list_read_returns_deleted_rows_newest_first_and_does_not_purge(env):
-    response = env["client"].get(
-        f"/api/learning-paths/applicant/{env['applicant'].id}"
-    )
+    response = env["client"].get(f"/api/learning-paths/applicant/{env['applicant'].id}")
 
     assert response.status_code == 200, response.text
     rows = response.json()

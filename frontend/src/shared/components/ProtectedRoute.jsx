@@ -1,24 +1,28 @@
 import { useState, useEffect } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import secureStorage, { checkSessionValidity } from '../utils/secureStorage'
 import { getAuthToken } from '../utils/authToken'
 import { endSession } from '../utils/session'
-import { getDashboardPath } from '../utils/navigation'
+import { getDashboardPath, savePostLoginRedirect } from '../utils/navigation'
 import LoadingTransition from './LoadingTransition'
 
 export default function ProtectedRoute({ children, allowedRoles = [] }) {
+  const location = useLocation()
   const [loading, setLoading] = useState(true)
   const [isValid, setIsValid] = useState(false)
   const [redirectPath, setRedirectPath] = useState(null)
 
   useEffect(() => {
+    const targetPath = `${location.pathname}${location.search || ''}${location.hash || ''}`
+
     // Every branch below that rejects the session ends it through
     // `endSession()`: that is the same teardown as an explicit logout, so a
     // token that expired here cannot leave the previous account's `credits` or
     // `user` entries behind for the next sign-in.
     if (!checkSessionValidity()) {
+      savePostLoginRedirect(targetPath)
       endSession()
-      setRedirectPath('/login')
+      setRedirectPath('/login?reason=session_expired')
       setLoading(false)
       return
     }
@@ -27,6 +31,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
     const user = secureStorage.getItem('user')
 
     if (!token || !user) {
+      savePostLoginRedirect(targetPath)
       setRedirectPath('/login')
       setLoading(false)
       return
@@ -39,8 +44,9 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
 
       if (Date.now() >= exp) {
         console.warn('Token expired')
+        savePostLoginRedirect(targetPath)
         endSession()
-        setRedirectPath('/login')
+        setRedirectPath('/login?reason=session_expired')
         setLoading(false)
         return
       }
@@ -61,11 +67,12 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
     } catch (err) {
       // Invalid user data, clear and redirect
       console.error('Auth validation error:', err)
+      savePostLoginRedirect(targetPath)
       endSession()
-      setRedirectPath('/login')
+      setRedirectPath('/login?reason=session_expired')
       setLoading(false)
     }
-  }, [allowedRoles])
+  }, [allowedRoles, location.pathname, location.search, location.hash])
 
   // Show loading transition
   if (loading) {

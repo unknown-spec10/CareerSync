@@ -6,43 +6,55 @@ creates the FastAPI application, wires middleware/CORS, runs startup/shutdown
 events and registers routers. Shared helpers are re-exported from
 :mod:`app.routers.deps` for backward compatibility.
 """
-from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 import logging
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 
-from .api_deps import get_db
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+
+from .api_deps import get_db as get_db
+from .auth import (
+    get_current_user as get_current_user,
+)
+from .auth import (
+    get_current_user_optional as get_current_user_optional,
+)
 from .config import settings
 from .core.logging_config import (
     configure_logging,
     request_id_ctx,
     user_id_ctx,
 )
-from .auth import (
-    get_current_user, get_current_user_optional,
+from .learning.router import interview_learning_router
+from .learning.router import router as learning_path_router
+from .live_interview.router import router as live_interview_router
+from .routers.admin import router as admin_router
+from .routers.applications import router as applications_router
+from .routers.auth import router as auth_router
+from .routers.credits import router as credits_router
+from .routers.deps import (
+    _clear_code_attempts as _clear_code_attempts,
 )
 from .routers.deps import (
-    _mask,
-    validate_env,
-    _record_failed_code_attempt,
-    _clear_code_attempts,
+    _mask as _mask,
 )
-from .live_interview.router import router as live_interview_router
-from .learning.router import interview_learning_router, router as learning_path_router
-from .routers.auth import router as auth_router
-from .routers.profile import router as profile_router
-from .routers.resume import router as resume_router
+from .routers.deps import (
+    _record_failed_code_attempt as _record_failed_code_attempt,
+)
+from .routers.deps import (
+    validate_env,
+)
 from .routers.jobs import router as jobs_router
-from .routers.applications import router as applications_router
-from .routers.recommendations import router as recommendations_router
-from .routers.credits import router as credits_router
-from .routers.misc import router as misc_router
 from .routers.media import router as media_router
-from .routers.admin import router as admin_router
+from .routers.misc import router as misc_router
+from .routers.profile import router as profile_router
+from .routers.recommendations import router as recommendations_router
+from .routers.resume import router as resume_router
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -76,6 +88,7 @@ async def lifespan(_app: FastAPI):
         # Admin seeding from env (idempotent; no-op unless both set; never logs values).
         try:
             from .admin_seed import seed_admin_from_env
+
             seed_admin_from_env()
         except Exception as e:
             logger.warning(f"Admin seeding skipped: {e}")
@@ -85,6 +98,7 @@ async def lifespan(_app: FastAPI):
         # so this is a consistency measure, not a correctness dependency).
         try:
             from .background_tasks import cleanup_expired_jobs_async
+
             expired_count = cleanup_expired_jobs_async()
             if expired_count:
                 logger.info(f"✓ Startup job-expiry sweep marked {expired_count} job(s) as expired")
@@ -101,6 +115,7 @@ async def lifespan(_app: FastAPI):
                 normalize_learning_path_bookkeeping,
                 purge_expired_learning_paths_async,
             )
+
             normalized_count = normalize_learning_path_bookkeeping()
             if normalized_count:
                 logger.info(
@@ -117,6 +132,7 @@ async def lifespan(_app: FastAPI):
         # current day is the only one the limiter reads.
         try:
             from .core.llm_budget import prune_llm_budget
+
             pruned_budget_rows = prune_llm_budget()
             if pruned_budget_rows:
                 logger.info(
@@ -160,6 +176,12 @@ allow_origins = [origin.strip() for origin in allow_origins_str.split(",") if or
 # Log CORS configuration on startup
 logger.info(f"CORS Origins configured: {allow_origins}")
 
+# Register GZipMiddleware before CORSMiddleware so it runs inside CORS:
+# preflight OPTIONS requests bypass compression and CORSMiddleware appends
+# Origin to Vary: Accept-Encoding. Starlette's DEFAULT_EXCLUDED_CONTENT_TYPES
+# excludes text/event-stream (SSE) and compressed image formats.
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
@@ -200,9 +222,7 @@ async def add_cache_control_header(request: Request, call_next):
             # /api/media/ serves images: it sets its own Cache-Control, and blanket
             # no-store would force a refetch of every avatar on every render.
             if not path.startswith("/api/media/") and (
-                path.startswith("/api/")
-                or path.startswith("/parse/")
-                or path.startswith("/upload")
+                path.startswith("/api/") or path.startswith("/parse/") or path.startswith("/upload")
             ):
                 response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
                 response.headers["Pragma"] = "no-cache"
@@ -210,6 +230,7 @@ async def add_cache_control_header(request: Request, call_next):
         request_id_ctx.reset(request_token)
         user_id_ctx.reset(user_token)
     return response
+
 
 # Live (Cadence-engine) interview: /api/live-interview/* plus the legacy
 # /api/interview/{ai-guru,transcribe} aliases. The written-flow router was
@@ -232,17 +253,14 @@ app.include_router(admin_router)
 
 @app.get("/")
 def root_endpoint():
-    return {
-        "status": "online",
-        "message": "Welcome to the Career Guidance AI API",
-        "docs": "/docs"
-    }
+    return {"status": "online", "message": "Welcome to the Career Guidance AI API", "docs": "/docs"}
 
 
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
+
 
 # ---------------------------------------------------------------------------
 # Deep health probe
@@ -271,24 +289,27 @@ def _probe_database() -> tuple[bool, str]:
             session.execute(text("SELECT 1"))
         return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"database: {exc}"
+        logger.error("Deep health database probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_storage() -> tuple[bool, str]:
     try:
         from .core.storage import get_storage_client
 
-        return get_storage_client().healthcheck()
+        ok, _ = get_storage_client().healthcheck()
+        return (True, "ok") if ok else (False, "unavailable")
     except Exception as exc:  # noqa: BLE001
-        return False, f"storage: {exc}"
+        logger.error("Deep health storage probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_sqlite_runtime() -> tuple[bool, str]:
     """WAL mode and free space, the two SQLite failures /health cannot see."""
     if settings.DB_BACKEND.lower() != "sqlite":
-        return True, "skipped (not a SQLite profile)"
+        return True, "ok"
     if _ci_skip_db_validation():
-        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+        return True, "ok"
     try:
         import shutil
         from pathlib import Path
@@ -302,54 +323,77 @@ def _probe_sqlite_runtime() -> tuple[bool, str]:
         db_dir = Path(settings.SQLITE_PATH).resolve().parent
         free_mb = shutil.disk_usage(db_dir).free // (1024 * 1024)
         if str(mode).lower() != "wal":
-            return False, f"journal_mode={mode!r} (expected wal)"
+            logger.warning(
+                "Deep health SQLite probe failed: journal_mode=%r (expected wal) under %s",
+                mode,
+                db_dir,
+            )
+            return False, "unavailable"
         if free_mb < _MIN_FREE_DISK_MB:
-            return False, f"only {free_mb} MiB free under {db_dir}"
-        return True, f"wal; {free_mb} MiB free"
+            logger.warning(
+                "Deep health SQLite probe failed: only %d MiB free under %s (minimum %d MiB)",
+                free_mb,
+                db_dir,
+                _MIN_FREE_DISK_MB,
+            )
+            return False, "unavailable"
+        return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"sqlite: {exc}"
+        logger.error("Deep health SQLite probe failed: %s", exc)
+        return False, "unavailable"
 
 
 def _probe_schema() -> tuple[bool, str]:
     """Confirm the database is stamped at the revision this code expects."""
     if _ci_skip_db_validation():
-        return True, "skipped (CI_SKIP_DB_VALIDATION)"
+        return True, "ok"
     try:
         from .db.helpers import current_schema_revision
         from .db.schema_version import SCHEMA_HEAD
 
         current = current_schema_revision()
         if current is None:
-            return False, "alembic_version missing"
+            logger.warning(
+                "Deep health schema probe failed: alembic_version missing (expected %s)",
+                SCHEMA_HEAD,
+            )
+            return False, "unavailable"
         if current != SCHEMA_HEAD:
-            return False, f"{current} (expected {SCHEMA_HEAD})"
-        return True, current
+            logger.warning(
+                "Deep health schema probe failed: revision %s (expected %s)",
+                current,
+                SCHEMA_HEAD,
+            )
+            return False, "unavailable"
+        return True, "ok"
     except Exception as exc:  # noqa: BLE001
-        return False, f"schema: {exc}"
+        logger.error("Deep health schema probe failed: %s", exc)
+        return False, "unavailable"
 
 
 @app.get("/health/deep")
 @app.get("/api/health/deep")
 def health_deep():
     import time
+
     from fastapi.responses import JSONResponse
 
     now = time.monotonic()
     if _deep_health_cache["payload"] and now - _deep_health_cache["at"] < _DEEP_HEALTH_TTL_SECONDS:
         return JSONResponse(_deep_health_cache["payload"], status_code=_deep_health_cache["status"])
 
-    db_ok, db_detail = _probe_database()
-    storage_ok, storage_detail = _probe_storage()
-    schema_ok, schema_detail = _probe_schema()
-    sqlite_ok, sqlite_detail = _probe_sqlite_runtime()
+    db_ok, _ = _probe_database()
+    storage_ok, _ = _probe_storage()
+    schema_ok, _ = _probe_schema()
+    sqlite_ok, _ = _probe_sqlite_runtime()
     healthy = db_ok and storage_ok and schema_ok and sqlite_ok
     payload = {
         "status": "ok" if healthy else "degraded",
         "checks": {
-            "database": {"ok": db_ok, "detail": db_detail},
-            "storage": {"ok": storage_ok, "detail": storage_detail},
-            "schema": {"ok": schema_ok, "detail": schema_detail},
-            "sqlite": {"ok": sqlite_ok, "detail": sqlite_detail},
+            "database": {"ok": db_ok, "detail": "ok" if db_ok else "unavailable"},
+            "storage": {"ok": storage_ok, "detail": "ok" if storage_ok else "unavailable"},
+            "schema": {"ok": schema_ok, "detail": "ok" if schema_ok else "unavailable"},
+            "sqlite": {"ok": sqlite_ok, "detail": "ok" if sqlite_ok else "unavailable"},
         },
     }
     status_code = 200 if healthy else 503
@@ -361,6 +405,7 @@ def health_deep():
 # ============================================================
 if __name__ == "__main__":
     import uvicorn
+
     # Cloud Run: bind to 0.0.0.0, read PORT from env; no reload for production
     port = int(os.getenv("PORT", 8000))
     uvicorn.run(

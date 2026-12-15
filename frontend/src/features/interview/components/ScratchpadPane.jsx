@@ -1,3 +1,5 @@
+import { memo, useCallback } from 'react'
+
 /**
  * Discussion-mode workspace: a plain notes pane instead of the editor.
  *
@@ -18,7 +20,9 @@ Data model and APIs
 Trade-offs and failure modes
 - ...`
 
-export default function ScratchpadPane({ code, onChange, disabled = false }) {
+const ScratchpadPane = memo(function ScratchpadPane({ code, onChange, disabled = false }) {
+  const handleChange = useCallback((event) => onChange(event.target.value), [onChange])
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
       <div className="flex shrink-0 items-center justify-between gap-md border-b border-hairline bg-surface-raised px-md py-1.5">
@@ -34,12 +38,14 @@ export default function ScratchpadPane({ code, onChange, disabled = false }) {
         id="interview-scratchpad"
         aria-label="Design notes"
         value={code}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={handleChange}
         disabled={disabled}
         placeholder={PLACEHOLDER}
         spellCheck={false}
-        className="min-h-0 flex-1 resize-none border-0 bg-canvas p-md font-mono text-body leading-relaxed text-ink outline-none placeholder:text-ink-subtle disabled:opacity-60"
+        className="min-h-0 flex-1 resize-none border-0 bg-canvas p-md font-mono text-body leading-relaxed text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary placeholder:text-ink-subtle disabled:opacity-60"
       />
     </div>
   )
-}
+})
+
+export default ScratchpadPane

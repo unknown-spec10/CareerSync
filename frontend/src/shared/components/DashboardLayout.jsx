@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Sparkles, BookOpen, Briefcase, LogOut,
@@ -8,12 +8,14 @@ import {
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
-import CreditsDrawer from './CreditsDrawer'
+import ScrollableRegion from './ScrollableRegion'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { useDialog } from '../hooks/useDialog'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+
+const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
 // Server-state keys and their TTLs live in the cache registry
 // (`CACHE_KEYS.user` / `CACHE_KEYS.credits` / `CACHE_KEYS.applications`): this
@@ -29,10 +31,23 @@ function headerTitleFor(pathname) {
   return routeTitleFor(pathname) || pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || 'Dashboard'
 }
 
+const NOTIFICATION_DOT_COLORS = {
+  info: 'bg-primary-500 dark:bg-primary-400',
+  warning: 'bg-warning',
+  success: 'bg-success',
+  interview: 'bg-interactive-purple',
+}
+
+function notificationFingerprint(list) {
+  return list.map((item) => `${item.id}:${item.body}`).join('|')
+}
+
 export default function DashboardLayout({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
   const notificationPanelRef = useRef(null)
+  const notificationFingerprintRef = useRef('')
+  const seenFingerprintRef = useRef({ userId: null, fingerprint: null })
 
   const navigateRef = useRef(navigate)
 
@@ -168,6 +183,7 @@ export default function DashboardLayout({ children }) {
   // `credits` revalidation replaces it with an equal-valued object and
   // /api/auth/me replaces `user`, and neither is a data change.
   const creditsLoaded = credits !== null
+  const hasCreditsError = Boolean(creditsError)
   const creditBalance = credits?.current_credits
   const creditLimit = credits?.weekly_limit
 
@@ -178,35 +194,60 @@ export default function DashboardLayout({ children }) {
   // effect forever once the list is empty.
   const applicationsList = useMemo(() => applicationsData ?? [], [applicationsData])
 
+  const readSeenFingerprint = (uid) => {
+    if (!uid) return null
+    try {
+      return localStorage.getItem(`notifications-seen:${uid}`)
+    } catch {
+      return seenFingerprintRef.current.userId === uid
+        ? seenFingerprintRef.current.fingerprint
+        : null
+    }
+  }
+
+  const writeSeenFingerprint = (uid, fingerprint) => {
+    seenFingerprintRef.current = { userId: uid, fingerprint }
+    if (!uid) return
+    try {
+      localStorage.setItem(`notifications-seen:${uid}`, fingerprint)
+    } catch {
+      // Restricted browser storage mode: keep in-memory seen state for this session.
+    }
+  }
+
   // Notifications are derived, never fetched: a credits or applications change
-  // only rebuilds this list from the cached reads. Dismissing the panel clears
-  // state and stays cleared until a dependency genuinely changes — a
-  // same-valued revalidation changes none of them, so it cannot resurrect the
-  // list. The applications list is invalidated by every apply/status write, so
-  // the bell reflects the new pipeline instead of staying stale.
+  // only rebuilds this list from the cached reads. Seen state is persisted per
+  // user by fingerprint so remounting or revalidating equal data never
+  // resurrects the unread dot until the derived items genuinely change.
   useEffect(() => {
     if (!userId) return
     // Admin notifications are not modelled yet; keep the bell empty rather
     // than calling student-only endpoints with an admin session.
     if (!isStudent) {
+      notificationFingerprintRef.current = ''
       setNotifications([])
       setHasNewNotifications(false)
       return
     }
 
-    // Wait for the shared read to settle so the list is assembled in one pass.
-    if (!applicationsLoaded) return
+    // Wait for both shared reads to settle so the list and seen fingerprint
+    // assemble in one pass without flashing the unread dot or onboarding prompt.
+    if (!applicationsLoaded || creditsLoading) return
 
     const list = []
+    const apps = applicationsList
 
-    // Welcome Notification
-    list.push({
-      id: 'welcome',
-      title: `Welcome to CareerSync`,
-      body: `Ready to accelerate your career? Upload your resume to begin!`,
-      time: 'Just now',
-      type: 'info'
-    })
+    // Welcome notification: only for onboarding students with no applicant
+    // wallet yet (404 -> null) and no tracked applications; never on server error.
+    if (!creditsLoaded && !hasCreditsError && !creditsLoading && apps.length === 0) {
+      list.push({
+        id: 'welcome',
+        title: 'Welcome to CareerSync',
+        body: 'Ready to accelerate your career? Upload your resume to begin!',
+        type: 'info',
+        action: 'dashboard',
+      })
+    }
 
     // Credits Notification
     if (creditsLoaded) {
@@ -216,28 +257,27 @@ export default function DashboardLayout({ children }) {
           id: 'credits-low',
           title: 'Low Credits Warning',
           body: `Only ${creditBalance} credits left. Refill to avoid mock practice interruptions.`,
-          time: '1h ago',
-          type: 'warning'
+          type: 'warning',
+          action: 'credits',
         })
       } else {
         list.push({
           id: 'credits-good',
           title: 'Quota Available',
           body: `You have ${creditBalance} credits available for mock practice.`,
-          time: '2h ago',
-          type: 'success'
+          type: 'success',
+          action: 'credits',
         })
       }
     }
 
-    const apps = applicationsList
     if (apps.length > 0) {
       list.push({
         id: 'apps-count',
         title: 'Application Pipeline Active',
         body: `You are currently tracking ${apps.length} active job applications.`,
-        time: '3h ago',
-        type: 'info'
+        type: 'info',
+        action: 'applications',
       })
 
       const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
@@ -246,15 +286,27 @@ export default function DashboardLayout({ children }) {
           id: 'interviewing-status',
           title: 'Interview Scheduled',
           body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-          time: '1d ago',
-          type: 'interview'
+          type: 'interview',
+          action: 'applications',
         })
       }
     }
 
+    const fingerprint = notificationFingerprint(list)
+    notificationFingerprintRef.current = fingerprint
     setNotifications(list)
-    setHasNewNotifications(list.length > 0)
-  }, [userId, isStudent, creditsLoaded, creditBalance, creditLimit, applicationsLoaded, applicationsList])
+    setHasNewNotifications(list.length > 0 && fingerprint !== readSeenFingerprint(userId))
+  }, [
+    userId,
+    isStudent,
+    creditsLoaded,
+    hasCreditsError,
+    creditsLoading,
+    creditBalance,
+    creditLimit,
+    applicationsLoaded,
+    applicationsList,
+  ])
 
   // Track the notification popover's open state so the bell can expose
   // aria-expanded. The popover itself handles light dismiss and the top layer.
@@ -270,6 +322,35 @@ export default function DashboardLayout({ children }) {
   // driven by React state and the `hidden` attribute instead.
   const supportsPopover =
     typeof window !== 'undefined' && 'popover' in HTMLElement.prototype
+
+  const markNotificationsSeen = () => {
+    if (notificationFingerprintRef.current) {
+      writeSeenFingerprint(userId, notificationFingerprintRef.current)
+    }
+    setHasNewNotifications(false)
+  }
+
+  const closeNotificationsPanel = () => {
+    if (supportsPopover) {
+      try {
+        notificationPanelRef.current?.hidePopover?.()
+      } catch {
+        // Popover may already be closed.
+      }
+    }
+    setNotificationsOpen(false)
+  }
+
+  const handleNotificationClick = (notif) => {
+    closeNotificationsPanel()
+    if (notif.action === 'credits') {
+      setCreditsOpen(true)
+    } else if (notif.action === 'applications') {
+      navigate('/student/applications')
+    } else if (notif.action === 'dashboard') {
+      navigate('/student/dashboard')
+    }
+  }
 
   const handleLogout = () => {
     // The one logout path: it clears the token, the session mirror, both
@@ -338,12 +419,17 @@ export default function DashboardLayout({ children }) {
   const rawPct = limitCredits > 0 ? (currentCredits / limitCredits) * 100 : 0
   const creditPct = Math.min(Math.max(rawPct, 0), 100)
   const walletColor = creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
+  const notificationBellLabel = hasNewNotifications
+    ? (notifications.length > 0
+      ? `Notifications (${notifications.length} unread)`
+      : 'Notifications (unread)')
+    : 'Notifications'
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
       
       {/* --- DESKTOP SIDEBAR --- */}
-      <aside className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
+      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
         
         {/* Brand Header */}
         <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
@@ -360,9 +446,9 @@ export default function DashboardLayout({ children }) {
             aria-expanded={!collapsed}
  className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
           >
-            {collapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+            {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 Expand Sidebar
               </div>
             )}
@@ -385,12 +471,12 @@ export default function DashboardLayout({ children }) {
                   className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
+                <div aria-hidden="true" className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
                   {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
                 </div>
               )}
               <div className={`min-w-0 transition-all duration-300 overflow-hidden ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-sm'}`}>
-                <p className="font-body text-caption font-semibold text-ink truncate">{user.name || 'Alex Chen'}</p>
+                <p className="font-body text-caption font-semibold text-ink truncate">{user.name || user.email || 'Account'}</p>
                 <p className="text-overline text-ink-subtle truncate">{user.role}</p>
               </div>
             </>
@@ -398,11 +484,12 @@ export default function DashboardLayout({ children }) {
           return user.role === 'student' ? (
             <Link
               to="/student/profile"
-              aria-label="Profile settings"
+              aria-label={collapsed ? 'Profile settings' : undefined}
               title={collapsed ? 'Profile settings' : undefined}
               className={`${cardClass} hover:border-hairline-strong`}
             >
               {cardBody}
+              {!collapsed && <span className="sr-only">, Profile settings</span>}
             </Link>
           ) : (
             <div className={cardClass}>{cardBody}</div>
@@ -410,7 +497,7 @@ export default function DashboardLayout({ children }) {
         })()}
 
         {/* Navigation links, grouped by intent */}
-        <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
           {navGroups.map((group, groupIndex) => (
             <div
               key={group.label || `group-${groupIndex}`}
@@ -436,12 +523,12 @@ export default function DashboardLayout({ children }) {
                           : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                       } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
                     >
-                      <Icon className="w-5 h-5 shrink-0" />
+                      <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
                       <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
                         {link.label}
                       </span>
                       {collapsed && (
-                        <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                           {link.label}
                         </div>
                       )}
@@ -460,12 +547,11 @@ export default function DashboardLayout({ children }) {
               type="button"
               onClick={() => setCreditsOpen(true)}
               aria-haspopup="dialog"
-              aria-label="View AI credits"
               className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
             >
               <div className="flex justify-between items-center mb-xs w-full">
-                {!collapsed && <span className="text-overline text-ink-subtle">AI Credits</span>}
-                <Coins className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
+                <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
+                <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
               </div>
               {credits ? (
                 collapsed ? (
@@ -491,7 +577,7 @@ export default function DashboardLayout({ children }) {
             </button>
 
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
               </div>
             )}
@@ -506,14 +592,14 @@ export default function DashboardLayout({ children }) {
           >
             {theme === 'light' ? (
               <>
-                <Moon className="w-5 h-5 shrink-0" />
+                <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
                 <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                   Dark Theme
                 </span>
               </>
             ) : (
               <>
-                <Sun className="w-5 h-5 shrink-0" />
+                <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
                 <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                   Light Theme
                 </span>
@@ -521,7 +607,7 @@ export default function DashboardLayout({ children }) {
             )}
             
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
               </div>
             )}
@@ -531,13 +617,13 @@ export default function DashboardLayout({ children }) {
             onClick={handleLogout}
  className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
-            <LogOut className="w-5 h-5 shrink-0" />
+            <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
             <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
               Logout
             </span>
             
             {collapsed && (
-              <div className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
                 Logout
               </div>
             )}
@@ -599,17 +685,17 @@ export default function DashboardLayout({ children }) {
                 <button
                   type="button"
                   popovertarget={supportsPopover ? 'notifications-panel' : undefined}
-                  aria-label="Notifications"
+                  aria-label={notificationBellLabel}
                   aria-expanded={notificationsOpen}
                   onClick={() => {
-                    setHasNewNotifications(false)
+                    markNotificationsSeen()
                     if (!supportsPopover) setNotificationsOpen((open) => !open)
                   }}
  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
-                  <Bell className="w-5 h-5" />
+                  <Bell aria-hidden="true" className="w-5 h-5" />
                   {hasNewNotifications && (
-                    <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"></span>
+                    <span aria-hidden="true" className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"></span>
                   )}
                 </button>
 
@@ -619,7 +705,7 @@ export default function DashboardLayout({ children }) {
                   id="notifications-panel"
                   ref={notificationPanelRef}
                   popover={supportsPopover ? 'auto' : undefined}
-                  hidden={!supportsPopover && !notificationsOpen ? '' : undefined}
+                  hidden={!supportsPopover && !notificationsOpen}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
@@ -628,7 +714,7 @@ export default function DashboardLayout({ children }) {
                           type="button"
                           onClick={() => {
                             setNotifications([])
-                            setHasNewNotifications(false)
+                            markNotificationsSeen()
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
                         >
@@ -641,20 +727,31 @@ export default function DashboardLayout({ children }) {
                       ) : (
                         <div className="space-y-1">
                           {notifications.map((notif) => {
-                            let typeColor = 'bg-primary-500/10 text-primary'
-                            if (notif.type === 'warning') typeColor = 'bg-warning/10 text-warning'
-                            if (notif.type === 'success') typeColor = 'bg-success/10 text-success'
-                            if (notif.type === 'interview') typeColor = 'bg-primary-500/10 text-primary-700 dark:text-primary-300'
+                            const dotColor = NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info
 
                             return (
- <div key={notif.id} className="p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer">
-                                <div className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${typeColor.split(' ')[1]}`} />
-                                <div className="min-w-0">
-                                  <h4 className="font-body text-caption font-semibold text-ink truncate">{notif.title}</h4>
-                                  <p className="text-[11px] text-ink-muted leading-tight mt-0.5">{notif.body}</p>
-                                  <span className="text-[9px] text-ink-subtle block mt-1">{notif.time}</span>
-                                </div>
-                              </div>
+                              <button
+                                key={notif.id}
+                                type="button"
+                                onClick={() => handleNotificationClick(notif)}
+                                className="w-full text-left p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer group"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}
+                                />
+                                <span className="flex-1 min-w-0">
+                                  <span className="block font-body text-caption font-semibold text-ink truncate">{notif.title}</span>
+                                  <span className="block text-[11px] text-ink-muted leading-tight mt-0.5">{notif.body}</span>
+                                  {notif.time && (
+                                    <span className="text-[9px] text-ink-subtle block mt-1">{notif.time}</span>
+                                  )}
+                                </span>
+                                <ChevronRight
+                                  aria-hidden="true"
+                                  className="w-4 h-4 text-ink-subtle group-hover:text-ink-muted mt-0.5 shrink-0 transition-colors"
+                                />
+                              </button>
                             )
                           })}
                         </div>
@@ -693,15 +790,15 @@ export default function DashboardLayout({ children }) {
         </header>
 
         {/* --- MAIN PAGE PORTAL VIEW --- */}
-        <main
+        <ScrollableRegion
+          as="main"
           id="main-content"
-          tabIndex={-1}
           className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
         >
           <div className="max-w-container-max mx-auto h-full">
             {children}
           </div>
-        </main>
+        </ScrollableRegion>
       </div>
 
       {/* --- MOBILE DRAWER (native modal dialog) --- */}
@@ -731,7 +828,7 @@ export default function DashboardLayout({ children }) {
               </div>
 
               {/* Nav links, grouped by intent */}
-              <nav className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+              <nav aria-label="Mobile navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
                 {navGroups.map((group, groupIndex) => (
                   <div
                     key={group.label || `m-group-${groupIndex}`}
@@ -823,14 +920,18 @@ export default function DashboardLayout({ children }) {
         </dialog>
       )}
 
-      <CreditsDrawer
-        isOpen={creditsOpen}
-        onClose={() => setCreditsOpen(false)}
-        credits={credits}
-        creditsError={creditsError}
-        creditsLoading={creditsLoading}
-        onRetry={refetchCredits}
-      />
+      {creditsOpen && (
+        <Suspense fallback={null}>
+          <CreditsDrawer
+            isOpen={creditsOpen}
+            onClose={() => setCreditsOpen(false)}
+            credits={credits}
+            creditsError={creditsError}
+            creditsLoading={creditsLoading}
+            onRetry={refetchCredits}
+          />
+        </Suspense>
+      )}
 
     </div>
   )
