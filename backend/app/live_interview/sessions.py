@@ -319,7 +319,17 @@ def list_problems(
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}
     order = {row["id"]: index for index, row in enumerate(ranked_all)}
-    rows = db.query(LiveProblem).order_by(LiveProblem.id).all()
+    rows = (
+        db.query(
+            LiveProblem.id,
+            LiveProblem.title,
+            LiveProblem.difficulty,
+            LiveProblem.duration_sec,
+            LiveProblem.mode,
+        )
+        .order_by(LiveProblem.id)
+        .all()
+    )
     rows.sort(key=lambda problem: order.get(problem.id, len(order)))
     ranked = [
         {**by_id[problem.id], "mode": problem.mode or by_id[problem.id]["mode"]}
@@ -632,7 +642,21 @@ def get_live_history(
     """Caller's live sessions, newest first (lobby list)."""
     applicant = _get_applicant(current_user, db)
     rows = (
-        db.query(LiveSession, LiveProblem)
+        db.query(
+            LiveSession.id.label("session_id"),
+            LiveSession.status,
+            LiveSession.mode.label("session_mode"),
+            LiveSession.role_title,
+            LiveSession.role_context,
+            LiveSession.overall_score,
+            LiveSession.created_at,
+            LiveSession.started_at,
+            LiveSession.completed_at,
+            LiveProblem.id.label("problem_id"),
+            LiveProblem.title.label("problem_title"),
+            LiveProblem.difficulty,
+            LiveProblem.mode.label("problem_mode"),
+        )
         .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
         .filter(LiveSession.applicant_id == applicant.id)
         .order_by(LiveSession.created_at.desc())
@@ -641,20 +665,20 @@ def get_live_history(
     )
     return [
         {
-            "session_id": s.id,
-            "status": s.status,
-            "problem_id": p.id,
-            "problem_title": p.title,
-            "difficulty": p.difficulty,
-            "mode": s.mode or p.mode or "coding",
-            "role_title": s.role_title,
-            "role_context": s.role_context,
-            "overall_score": s.overall_score,
-            "created_at": s.created_at.isoformat() if s.created_at else None,
-            "started_at": s.started_at.isoformat() if s.started_at else None,
-            "completed_at": s.completed_at.isoformat() if s.completed_at else None,
+            "session_id": row.session_id,
+            "status": row.status,
+            "problem_id": row.problem_id,
+            "problem_title": row.problem_title,
+            "difficulty": row.difficulty,
+            "mode": row.session_mode or row.problem_mode or "coding",
+            "role_title": row.role_title,
+            "role_context": row.role_context,
+            "overall_score": row.overall_score,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "started_at": row.started_at.isoformat() if row.started_at else None,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None,
         }
-        for s, p in rows
+        for row in rows
     ]
 
 
