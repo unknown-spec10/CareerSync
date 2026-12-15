@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -868,3 +868,73 @@ def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_sessio
     assert latest.transaction_type == "spend"
     assert latest.amount == 0
     assert latest.balance_after == 60
+
+
+def test_admin_list_users_batches_applicant_lookup_queries(auth_client, db_session):
+    """GET /api/admin/users must not run an N+1 applicant query per user."""
+    db = db_session["db"]
+    expected_applicants: dict[int, int | None] = {
+        STUDENT_ID: db_session["applicant_id"],
+        ADMIN_ID: None,
+    }
+    for i in range(20):
+        uid = 1000 + i
+        db.add(
+            User(
+                id=uid,
+                email=f"batchuser{i:02d}@example.com",
+                password_hash="fakehash",
+                role="student",
+                name=f"Batch User {i:02d}",
+                is_active=True,
+                is_verified=True,
+            )
+        )
+    db.flush()
+    for i in range(20):
+        uid = 1000 + i
+        if i % 4 == 0:
+            expected_applicants[uid] = None
+        else:
+            app_row = Applicant(
+                user_id=uid,
+                applicant_id=f"app_batch_{i:02d}",
+                display_name=f"Batch User {i:02d}",
+            )
+            db.add(app_row)
+            db.flush()
+            expected_applicants[uid] = app_row.id
+    db.commit()
+
+    # Preload the admin user so get_current_user does not add an auth SELECT
+    # to the endpoint query count.
+    admin_user = db.query(User).filter(User.id == ADMIN_ID).first()
+    previous_override = app.dependency_overrides[get_current_user]
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+
+    statements: list[str] = []
+
+    def record_query(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record_query)
+    try:
+        # 20-user page: count + users page + single batched applicants lookup <= 3 queries.
+        statements.clear()
+        resp = auth_client.get("/api/admin/users", params={"limit": 20})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["users"]) == 20
+        assert len(statements) <= 3, f"expected <=3 queries, got {len(statements)}: {statements}"
+        for row in body["users"]:
+            assert row["applicant_id"] == expected_applicants[row["id"]]
+
+        # Empty page: count + empty users page == 2 queries (skips applicants query).
+        statements.clear()
+        empty_resp = auth_client.get("/api/admin/users", params={"search": "no_such_user_xyz"})
+        assert empty_resp.status_code == 200
+        assert empty_resp.json() == {"users": [], "total": 0}
+        assert len(statements) == 2, f"expected 2 queries, got {len(statements)}: {statements}"
+    finally:
+        event.remove(engine, "before_cursor_execute", record_query)
+        app.dependency_overrides[get_current_user] = previous_override
