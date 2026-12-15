@@ -721,6 +721,7 @@ def execute_code(
 ):
     """Run code via the runner. Phase 1: no runner configured -> 503 before
     any work (the frontend hides Run off the same flag)."""
+    # Phase 1: validate and copy required fields into plain Python values.
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
@@ -738,21 +739,31 @@ def execute_code(
 
     problem = db.get(LiveProblem, session.problem_id)
     assert problem is not None
-    language = body.language or Notepad(**(session.notepad or {})).code_state.language
-    harness = (problem.test_harness or {}).get(language)
+    language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
+    test_harness = problem.test_harness or {}
+    harness = test_harness.get(language)
     if not harness:
         raise HTTPException(status_code=400, detail=f"no test harness for language '{language}'")
+    harness = str(harness)
+    expected_case_ids = list(test_harness.get("case_ids", []))
 
+    # End the read transaction and return the DB connection to the pool before
+    # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+    db.rollback()
+    db.close()
+
+    # Phase 2: execute code on the runner with no DB connection checked out.
     try:
         result = runner_client.run_code(
             language,
             body.code,
             harness,
-            expected_case_ids=(problem.test_harness or {}).get("case_ids", []),
+            expected_case_ids=expected_case_ids,
         )
     except runner_client.RunnerError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
+    # Phase 3: check out a short-lived connection to persist the run result.
     with edit_notepad(db, session_id) as (_session, fresh):
         fresh.record_run(
             result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
