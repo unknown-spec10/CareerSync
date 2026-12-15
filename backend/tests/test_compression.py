@@ -315,11 +315,12 @@ def test_live_interview_sse_stream_is_not_gzip_compressed(monkeypatch):
         "Consider the time and space complexity for large inputs. " * 4,
         "How would you handle concurrent updates safely? " * 4,
     ]
-    monkeypatch.setattr(
-        llm_router,
-        "generate_chat_completion_stream",
-        lambda **kwargs: iter(long_reply),
-    )
+
+    async def _fake_stream(**_kwargs):
+        for chunk in long_reply:
+            yield chunk
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _fake_stream)
     monkeypatch.setattr(live_turns_module, "SessionLocal", TestingSessionLocal)
     monkeypatch.setattr(settings, "RUNNER_URL", "")
 
