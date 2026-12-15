@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -7,7 +7,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { calculateProfileCompletion } from '../utils/profileCompletion'
-import { useProfileOverview } from '../hooks/useProfileOverview'
+import { hasParsedResumeData, useProfileOverview } from '../hooks/useProfileOverview'
 import { useResumeUpload } from '../hooks/useResumeUpload'
 import { useScorecard } from '../hooks/useScorecard'
 import { usePreviewToken } from '../hooks/usePreviewToken'
@@ -46,6 +46,7 @@ export default function StudentProfile() {
   const [selectedJobId, setSelectedJobId] = useState('')
   const [draftSections, setDraftSections] = useState(null)
   const [pendingUpload, setPendingUpload] = useState(null)
+  const [resumeRevision, setResumeRevision] = useState(0)
 
   const scorecardHeadingRef = useRef(null)
   const scrolledForHashRef = useRef(false)
@@ -117,9 +118,21 @@ export default function StudentProfile() {
     serverExperience,
   ])
 
+  const { refreshResume, refreshRecommendations } = overview
+  const refreshResumeAfterUpload = useCallback(
+    async (options) => {
+      const data = await refreshResume(options)
+      if (hasParsedResumeData(data)) {
+        setResumeRevision((rev) => rev + 1)
+      }
+      return data
+    },
+    [refreshResume]
+  )
+
   const resumeUpload = useResumeUpload({
-    refreshResume: overview.refreshResume,
-    refreshRecommendations: overview.refreshRecommendations,
+    refreshResume: refreshResumeAfterUpload,
+    refreshRecommendations,
   })
   const { clearStatus } = resumeUpload
 
@@ -159,12 +172,14 @@ export default function StudentProfile() {
     resumeUpload.upload(file, options)
   }
 
-  // Grading only starts once a parse has settled: `enabled` stays false while a
-  // poll runs, and `resumeToken` is the payload that settles it.
+  // Start the general scorecard read on mount in parallel with the profile read
+  // whenever no parse is in progress. `resumeRevision` stays stable across the
+  // initial `null -> first loaded resumeData` transition and only increments
+  // when a profile save or resume parse settles.
   const scorecard = useScorecard({
-    enabled: Boolean(resumeData) && !resumeUpload.parsing,
+    enabled: !resumeUpload.parsing,
     jobId: selectedJobId,
-    resumeToken: resumeData,
+    resumeToken: resumeRevision,
   })
 
   const isResumeHash = location.hash === '#resume'
@@ -211,7 +226,7 @@ export default function StudentProfile() {
 
   const preview = usePreviewToken({
     enabled: hasParsedResume && Boolean(resumeData?.resume_filename),
-    resumeToken: resumeData,
+    resumeToken: resumeRevision,
     filename: resumeData?.resume_filename,
   })
   // Opening the preview is a new profile action: any error latched by an
@@ -271,6 +286,7 @@ export default function StudentProfile() {
           // silent-ok: the PATCH already committed
         }
       }
+      setResumeRevision((rev) => rev + 1)
 
       await overview.refreshProfile()
       overview.setProfile((prev) => ({
@@ -368,7 +384,10 @@ export default function StudentProfile() {
             <button
               type="button"
               className="app-btn-primary app-btn-sm"
-              onClick={overview.reload}
+              onClick={() => {
+                overview.reload()
+                setResumeRevision((rev) => rev + 1)
+              }}
             >
               Retry
             </button>
