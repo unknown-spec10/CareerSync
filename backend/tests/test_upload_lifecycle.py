@@ -328,8 +328,7 @@ def test_the_hash_and_the_storage_write_run_off_the_event_loop(monkeypatch, tmp_
 
     ``_store_files`` used to hash a max-size resume and write it to storage inline in
     the async route: ~15 ms on this workstation, all of it with the event loop parked.
-    The hash and the write now run in a worker thread; the duplicate check (the database
-    work) does not.
+    The hash, the write, and the duplicate check now run in worker threads.
 
     The hasher and the storage client sleep, so a loop that is blocked scores zero
     ticks no matter how fast or slow the machine is; a free loop ticks steadily. The
@@ -410,8 +409,8 @@ def test_the_hash_and_the_storage_write_run_off_the_event_loop(monkeypatch, tmp_
     assert storage_threads and all(thread != loop_thread for thread in storage_threads), (
         "the storage write ran on the event-loop thread"
     )
-    assert duplicate_threads == [loop_thread], (
-        "the duplicate check (database work) must stay on the request thread"
+    assert duplicate_threads and all(thread != loop_thread for thread in duplicate_threads), (
+        "the duplicate check ran on the event-loop thread"
     )
     assert stored.resume_hash == hashlib.sha256(payload).hexdigest()
     assert writes == [("resumes/app_loop_offload/cv.pdf", payload)]
@@ -614,3 +613,243 @@ def test_reupload_with_a_new_filename_deletes_the_superseded_object(env):
     directory = env["storage_root"] / "resumes" / applicant_id
     assert not (directory / "old.pdf").exists(), "superseded resume object must be pruned"
     assert (directory / "new.pdf").exists()
+
+
+def test_store_upload_offloads_prior_upload_and_short_circuits_duplicate(env, monkeypatch):
+    """store_upload must run _prior_upload on a worker thread and skip marksheets/metadata on duplicate."""
+    _as(env, STUDENT_A)
+    first = _upload(env)
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+
+    db = env["db"]
+    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            parse_status="accepted",
+        )
+    )
+    db.commit()
+
+    loop_thread = threading.get_ident()
+    prior_threads: list[int] = []
+    real_prior_upload = uploads._prior_upload
+
+    def slow_prior_upload(session, app_row, resume_hash):
+        time.sleep(0.15)
+        prior_threads.append(threading.get_ident())
+        return real_prior_upload(session, app_row, resume_hash)
+
+    marksheets_called = False
+    metadata_called = False
+
+    async def fail_marksheets(*args, **kwargs):
+        nonlocal marksheets_called
+        marksheets_called = True
+        raise AssertionError("_store_marksheets must not run for an accepted duplicate")
+
+    def fail_metadata(*args, **kwargs):
+        nonlocal metadata_called
+        metadata_called = True
+        raise AssertionError("_store_metadata must not run for an accepted duplicate")
+
+    monkeypatch.setattr(uploads, "_prior_upload", slow_prior_upload)
+    monkeypatch.setattr(uploads, "_store_marksheets", fail_marksheets)
+    monkeypatch.setattr(uploads, "_store_metadata", fail_metadata)
+
+    class _MemoryUpload:
+        def __init__(self, filename: str, payload: bytes):
+            self.filename = filename
+            self._payload = payload
+
+        async def read(self):
+            return self._payload
+
+    async def scenario():
+        ticks = 0
+        done = False
+
+        async def ticker():
+            nonlocal ticks
+            while not done:
+                await asyncio.sleep(0.005)
+                if not done:
+                    ticks += 1
+
+        task = asyncio.create_task(ticker())
+        try:
+            stored = await uploads.store_upload(
+                db=db,
+                user_id=STUDENT_A,
+                resume=_MemoryUpload("cv.pdf", PDF_BYTES),
+                marksheets=[_MemoryUpload("marksheet.pdf", MARKSHEET_BYTES)],
+                data_root=env["storage_root"],
+            )
+        finally:
+            done = True
+            await asyncio.gather(task, return_exceptions=True)
+        return stored, ticks
+
+    stored, ticks = asyncio.run(scenario())
+
+    assert stored.duplicate is True
+    assert stored.applicant.applicant_id == first_body["applicant_id"]
+    assert stored.resume_hash == PDF_HASH
+    assert prior_threads and all(tid != loop_thread for tid in prior_threads), (
+        "_prior_upload ran on the event-loop thread"
+    )
+    assert ticks >= 5, f"event loop stalled during _prior_upload (only {ticks} ticks)"
+    assert not marksheets_called
+    assert not metadata_called
+
+
+def test_reupload_without_location_or_preferences_preserves_saved_values(env):
+    """Omitting location/preferences on re-upload must never clear saved profile values."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Pune"]'},
+    )
+    assert first.status_code == 200, first.text
+    applicant_id = first.json()["applicant_id"]
+
+    # Re-upload a new resume without location or preferences (e.g. from My Profile).
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v2.pdf", PDF_BYTES + b" ", "application/pdf"))],
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["applicant_id"] == applicant_id
+
+    db = env["db"]
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    assert applicant.location_city == "Bengaluru"
+    assert applicant.location_state == "Karnataka"
+    assert applicant.preferred_locations == ["Bengaluru", "Pune"]
+
+
+def test_reupload_with_new_location_updates_only_location_and_keeps_preferences(env):
+    """Providing a new location updates location_city/state while keeping preferred_locations."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Remote"]'},
+    )
+    assert first.status_code == 200, first.text
+    applicant_id = first.json()["applicant_id"]
+
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v2.pdf", PDF_BYTES + b" ", "application/pdf"))],
+        data={"location": "Hyderabad, Telangana"},
+    )
+    assert second.status_code == 200, second.text
+
+    db = env["db"]
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    assert applicant.location_city == "Hyderabad"
+    assert applicant.location_state == "Telangana"
+    assert applicant.preferred_locations == ["Bengaluru", "Remote"]
+
+
+def test_persist_parse_result_without_location_preserves_saved_location_and_preferences(env):
+    """Parsing a resume with no location must keep saved location and preferred_locations."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Pune"]'},
+    )
+    assert first.status_code == 200, first.text
+    db = env["db"]
+    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+
+    uploads.persist_parse_result(
+        applicant,
+        {
+            "normalized": {
+                "personal": {"name": "Priya Sharma", "location": "   "},
+                "skills": ["Python"],
+            },
+            "parse_status": "accepted",
+            "needs_review": False,
+        },
+        db,
+    )
+
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(id=applicant.id).one()
+    assert applicant.display_name == "Priya Sharma"
+    assert applicant.location_city == "Bengaluru"
+    assert applicant.location_state == "Karnataka"
+    assert applicant.preferred_locations == ["Bengaluru", "Pune"]
+
+
+def test_reupload_marks_parse_processing_before_returning_and_exposes_parse_updated_at(env):
+    """Re-upload flips existing LLMParsedRecord to processing while keeping prior normalized data."""
+    _as(env, STUDENT_A)
+    first = _upload_named(env, "v1.pdf", PDF_BYTES)
+    assert first.status_code == 200, first.text
+    db = env["db"]
+    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+
+    uploads.persist_parse_result(
+        applicant,
+        {
+            "normalized": {"summary": "Prior summary", "skills": ["Python"]},
+            "parse_status": "accepted",
+            "needs_review": False,
+        },
+        db,
+    )
+
+    before_profile = env["client"].get("/api/student/profile")
+    assert before_profile.status_code == 200
+    before_body = before_profile.json()
+    assert before_body["parse_status"] == "accepted"
+    assert before_body["parse_updated_at"] is not None
+
+    # Re-upload new bytes: parse_status must immediately be 'processing' while summary stays.
+    second = _upload_named(env, "v2.pdf", PDF_BYTES + b" updated")
+    assert second.status_code == 200, second.text
+
+    during_profile = env["client"].get("/api/student/profile")
+    assert during_profile.status_code == 200
+    during_body = during_profile.json()
+    assert during_body["parse_status"] == "processing"
+    assert during_body["parse_updated_at"] is not None
+    assert during_body["summary"] == "Prior summary"
+
+
+def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(env, monkeypatch):
+    """When ASYNC_PARSE_ENABLED is true, upload marks processing and queues exactly one task."""
+    import app.embedding_tasks as embedding_tasks
+
+    queued: list[tuple[str, str]] = []
+
+    def fake_parse_task(applicant_id: str, applicant_dir: str):
+        queued.append((applicant_id, applicant_dir))
+        return {"ok": True, "applicant_id": applicant_id}
+
+    monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", True)
+    monkeypatch.setattr(embedding_tasks, "parse_resume_task", fake_parse_task)
+
+    _as(env, STUDENT_A)
+    resp = _upload_named(env, "async.pdf", PDF_BYTES)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["parse_task_id"] == body["applicant_id"]
+    assert len(queued) == 1
+
+    profile = env["client"].get("/api/student/profile")
+    assert profile.status_code == 200
+    profile_body = profile.json()
+    assert profile_body["parse_status"] == "processing"
+    assert profile_body["parse_updated_at"] is not None

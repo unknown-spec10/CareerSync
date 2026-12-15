@@ -49,7 +49,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | Term | Meaning |
 |---|---|
 | **Job status** | `pending` → `approved` or `rejected`; `expired` once `expires_at` passes. Only `approved` and unexpired jobs are public. |
-| **Application status** | `applied`, `under_review`, `shortlisted`, `interviewing`, `offered`, `accepted`, `rejected`, `withdrawn`. |
+| **Application status** | `applied`, `under_review`, `shortlisted`, `interviewing`, `offered`, `accepted`, `declined`, `rejected`, `withdrawn`. |
 | **`job_metadata`** | Side table for job attributes that do not belong on the listing row. |
 
 ## Recommendations

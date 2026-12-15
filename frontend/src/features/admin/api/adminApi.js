@@ -56,9 +56,22 @@ export const rejectAdminJob = async (jobId, reason) => {
   return response.data
 }
 
-export const getAdminCreditTransactions = async ({ skip = 0, limit = 20, search = '' } = {}) => {
+export const getAdminCreditTransactions = async ({
+  skip = 0,
+  limit = 20,
+  search = '',
+  applicantId,
+  userId,
+} = {}) => {
+  const params = withSearch({ skip, limit }, search)
+  if (applicantId != null) {
+    params.applicant_id = applicantId
+  }
+  if (userId != null) {
+    params.user_id = userId
+  }
   const response = await api.get('/api/admin/credits/transactions', {
-    params: withSearch({ skip, limit }, search),
+    params,
   })
   return response.data
 }

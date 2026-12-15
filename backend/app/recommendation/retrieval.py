@@ -98,7 +98,8 @@ def retrieve_candidate_jobs(
     profile = profile_view.summary_fields(applicant)
     scorer = get_tfidf_scorer(db, active_jobs) if db is not None else _build_scorer(active_jobs)
 
-    scored_all = [(job, scorer.score(profile["skills"], job.id)) for job in active_jobs]
+    scores = scorer.score_many(profile["skills"], [job.id for job in active_jobs])
+    scored_all = list(zip(active_jobs, scores))
     scored_all.sort(key=lambda x: x[1], reverse=True)
 
     passing = [pair for pair in scored_all if passes_hard_filters(profile, pair[0])]

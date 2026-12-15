@@ -68,12 +68,12 @@ export default function Hero() {
               <span>Get Started Free</span>
               <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
             </button>
-            <button type="button"
-              onClick={handleGetStarted}
+            <Link
+              to="/jobs"
               className="inline-flex items-center justify-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-6 py-3.5 text-sm font-semibold text-ink shadow-soft-xs transition-colors duration-300 hover:border-hairline-strong hover:bg-surface-sunken"
             >
-              <span>View Demo</span>
-            </button>
+              <span>Browse Jobs</span>
+            </Link>
           </div>
         </div>
 
@@ -221,16 +221,16 @@ export default function Hero() {
             </div>
           </Reveal>
 
-          {/* Card 4: Portfolio Optimization */}
+          {/* Card 4: ATS Resume Scorecard */}
           <Reveal className="md:col-span-2" delay={0.1}>
             <div className="surface-card surface-card-interactive flex h-full min-h-[260px] flex-col items-center justify-between gap-6 p-7 sm:flex-row">
               <div className="max-w-md space-y-4">
                 <div className="inline-flex rounded-card border border-hairline bg-surface-sunken p-3 text-primary-600 dark:text-primary-400">
                   <Target className="h-5 w-5" />
                 </div>
-                <h3 className="font-display text-title-lg text-ink">Portfolio Optimization</h3>
+                <h3 className="font-display text-title-lg text-ink">ATS Resume Scorecard</h3>
                 <p className="text-body text-ink-muted">
-                  Automatically highlight your strongest projects and contributions to catch the attention of recruiters. Our engine optimizes your narrative for maximum impact.
+                  Get a weighted 0–100 score on your parsed resume, match keywords against real job listings, and review actionable suggestions to strengthen your profile.
                 </p>
               </div>
 
@@ -303,9 +303,14 @@ export default function Hero() {
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-primary-500 dark:text-primary-400" /> 5 credits — refreshing recommendations inside the cooldown</li>
                   </ul>
                 </div>
-                <p className="mt-7 text-caption font-medium text-ink-subtle">
-                  Included with the free demo — no sign-up here. Use Get Started Free above.
-                </p>
+                <button
+                  type="button"
+                  onClick={handleGetStarted}
+                  className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-pill border border-hairline bg-surface-sunken px-5 py-3 text-caption font-semibold text-ink shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong hover:bg-canvas"
+                >
+                  <span>Create Free Account</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
               </div>
             </Reveal>
 
@@ -324,9 +329,14 @@ export default function Hero() {
                     <li className="flex items-center gap-2"><Check className="h-3.5 w-3.5 shrink-0 text-white" /> Switching to Pro tops your balance up to 300 right away</li>
                   </ul>
                 </div>
-                <p className="relative mt-7 text-caption font-medium text-primary-100">
-                  Pro is a free toggle after you enter. Use Get Started Free above.
-                </p>
+                <button
+                  type="button"
+                  onClick={handleGetStarted}
+                  className="relative mt-7 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-primary-100 px-5 py-3 text-caption font-bold text-primary-800 shadow-soft-xs transition-colors duration-200 hover:bg-primary-200 dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
+                >
+                  <span>Try Pro Demo</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
               </div>
             </Reveal>
           </div>
@@ -349,9 +359,22 @@ export default function Hero() {
                 Explore the full demo: resume parsing, job matching, mock interviews and learning paths, all on a seeded dataset.
               </p>
 
-              <p className="mx-auto max-w-md text-caption font-medium text-white/75">
-                Use <strong className="font-semibold text-white">Get Started Free</strong> above to enter the demo.
-              </p>
+              <div className="flex flex-col items-center justify-center gap-3 pt-1 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={handleGetStarted}
+                  className="group inline-flex items-center justify-center gap-2 rounded-pill bg-primary-100 px-6 py-3.5 text-sm font-bold text-primary-800 shadow-soft-sm transition-[transform,background-color] duration-200 hover:-translate-y-0.5 hover:bg-primary-200 dark:bg-primary-400 dark:text-primary-900 dark:hover:bg-primary-300"
+                >
+                  <span>Create Account</span>
+                  <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                </button>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center justify-center rounded-pill border border-primary-600/60 bg-primary-900/50 px-6 py-3.5 text-sm font-semibold text-white transition-colors duration-200 hover:border-primary-400 hover:bg-primary-900/80"
+                >
+                  Log In
+                </Link>
+              </div>
 
               <p className="text-caption font-medium text-white/55">
                 Demo build — free to use, with no payments and no card details.

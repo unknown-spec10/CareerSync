@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo } from 'react'
-import { parseBlocks, tokenizeInline } from '../../../shared/utils/markdownLite'
+import * as markdownLite from '../../../shared/utils/markdownLite'
 
 const PARSE_OPTIONS = {
   blockquotes: true,
@@ -8,6 +8,50 @@ const PARSE_OPTIONS = {
 }
 
 const INLINE_OPTIONS = { links: true }
+
+// Preview cards clamp body text to 3-4 lines (~240-320 visible characters).
+// Bounding both the raw source passed to parseBlocks and the flattened body
+// buffer passed to tokenizeInline ensures long descriptions from any caller
+// (e.g. recommendations) never trigger full-document parsing.
+const PREVIEW_SOURCE_CHAR_BUDGET = 600
+const PREVIEW_BODY_CHAR_BUDGET = 400
+
+function slicePreviewText(value, maxChars) {
+  const input = String(value ?? '')
+  if (input.length <= maxChars) return input
+
+  const window = input.slice(0, maxChars + 1)
+  const wsIndex = window.search(/\s+\S*$/)
+  let cut = wsIndex > 0 ? window.slice(0, wsIndex) : input.slice(0, maxChars)
+
+  // Clean up incomplete inline markdown tokens created by slicing.
+  cut = cut.replace(/\[([^\]]*)\]\([^)]*$/, '$1').replace(/\[([^\]]*)$/, '$1')
+  if ((cut.match(/\*\*/g) || []).length % 2 === 1) {
+    const idx = cut.lastIndexOf('**')
+    cut = cut.slice(0, idx) + cut.slice(idx + 2)
+  }
+  if ((cut.match(/`/g) || []).length % 2 === 1) {
+    const idx = cut.lastIndexOf('`')
+    cut = cut.slice(0, idx) + cut.slice(idx + 1)
+  }
+  return cut.replace(/[\s#*`[(-]+$/, '')
+}
+
+function buildPreviewBody(bodyBlocks, maxChars) {
+  let buffer = ''
+  for (const block of bodyBlocks) {
+    const pieces = block.type === 'list' ? block.items : [block.text]
+    for (const rawPiece of pieces) {
+      const piece = String(rawPiece ?? '').replace(/\s+/g, ' ').trim()
+      if (!piece) continue
+      buffer = buffer ? `${buffer} ${piece}` : piece
+      if (buffer.length >= maxChars) {
+        return slicePreviewText(buffer, maxChars)
+      }
+    }
+  }
+  return buffer
+}
 
 function renderInlineTokens(tokens, { allowLinks = true } = {}) {
   return tokens.map((token, i) => {
@@ -46,20 +90,20 @@ function renderInlineTokens(tokens, { allowLinks = true } = {}) {
 }
 
 const JobDescription = memo(function JobDescription({ children, preview = false }) {
-  const blocks = useMemo(() => parseBlocks(children, PARSE_OPTIONS), [children])
-  const renderText = (text, options) => renderInlineTokens(tokenizeInline(text, INLINE_OPTIONS), options)
+  const blocks = useMemo(() => {
+    const source = preview ? slicePreviewText(children, PREVIEW_SOURCE_CHAR_BUDGET) : children
+    return markdownLite.parseBlocks(source, PARSE_OPTIONS)
+  }, [children, preview])
+
+  const renderText = (text, options) =>
+    renderInlineTokens(markdownLite.tokenizeInline(text, INLINE_OPTIONS), options)
 
   if (preview) {
     if (blocks.length === 0) return null
     const firstIsHeading = blocks[0].type === 'heading'
     const headingText = firstIsHeading ? blocks[0].text : null
     const bodyBlocks = firstIsHeading ? blocks.slice(1) : blocks
-    const bodyText = bodyBlocks
-      .map((block) => (block.type === 'list' ? block.items.join(' ') : block.text))
-      .filter(Boolean)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim()
+    const bodyText = buildPreviewBody(bodyBlocks, PREVIEW_BODY_CHAR_BUDGET)
 
     return (
       <>

@@ -153,7 +153,7 @@ class RateLimiter:
 
     async def acquire(self):
         """Async — await this before every AI API call."""
-        wait = self._reserve_slot()
+        wait = await asyncio.to_thread(self._reserve_slot)
         if wait is not _DB_UNAVAILABLE:
             if wait > 0:
                 logger.debug(f"Rate limiter sleeping {wait:.1f}s")
@@ -161,11 +161,14 @@ class RateLimiter:
             return
 
         async with self._async_lock:
-            wait = self.min_interval - (time.monotonic() - self._last_call_time)
-            if wait > 0:
-                logger.debug(f"Rate limiter sleeping {wait:.1f}s")
-                await asyncio.sleep(wait)
-            self._last_call_time = time.monotonic()
+            now = time.monotonic()
+            next_slot = max(now, self._last_call_time + self.min_interval)
+            wait = next_slot - now
+            self._last_call_time = next_slot
+
+        if wait > 0:
+            logger.debug(f"Rate limiter sleeping {wait:.1f}s")
+            await asyncio.sleep(wait)
 
     def acquire_sync(self):
         """Sync — for non-async callers (backfill scripts, sync background tasks)."""

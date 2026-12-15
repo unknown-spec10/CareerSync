@@ -324,13 +324,29 @@ def _status_cases(env):
             STUDENT_ID,
             "pending",
             400,
-            "Invalid status. Students can only update status to: accepted, rejected, or withdrawn",
+            "Invalid status. Students can only update status to: accepted, declined, or withdrawn",
+        ),
+        (
+            "patch",
+            f"/api/student/applications/{env['application'].id}/status",
+            STUDENT_ID,
+            "rejected",
+            400,
+            "Invalid status. Students can only update status to: accepted, declined, or withdrawn",
         ),
         (
             "patch",
             f"/api/student/applications/{env['application'].id}/status",
             STUDENT_ID,
             "accepted",
+            409,
+            "Can only accept or decline when an offer is active",
+        ),
+        (
+            "patch",
+            f"/api/student/applications/{env['application'].id}/status",
+            STUDENT_ID,
+            "declined",
             409,
             "Can only accept or decline when an offer is active",
         ),
@@ -506,9 +522,9 @@ def test_lost_apply_insert_race_returns_409_and_leaves_one_row(env, monkeypatch)
     assert rows[0].id == winner["row"].id
 
 
-@pytest.mark.parametrize("terminal_status", ["accepted", "rejected"])
+@pytest.mark.parametrize("terminal_status", ["accepted", "declined", "rejected"])
 def test_withdrawal_after_a_terminal_decision_is_409(env, terminal_status):
-    """An accepted/rejected offer is terminal and cannot be withdrawn."""
+    """An accepted/declined/rejected decision is terminal and cannot be withdrawn."""
     application = env["application"]
     application.status = terminal_status
     env["db"].commit()
@@ -522,10 +538,41 @@ def test_withdrawal_after_a_terminal_decision_is_409(env, terminal_status):
     )
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "Cannot withdraw an application that is already accepted or rejected"
+        "Cannot withdraw an application that is already accepted, declined, or rejected"
     )
     env["db"].refresh(application)
     assert application.status == terminal_status
+
+
+def test_declining_an_active_offer_is_200_and_terminal(env):
+    """Students can decline an active offer, and declined is terminal thereafter."""
+    application = env["application"]
+    application.status = "offered"
+    env["db"].commit()
+
+    response = _call(
+        env,
+        "patch",
+        f"/api/student/applications/{application.id}/status",
+        STUDENT_ID,
+        "declined",
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] == "Application status updated to declined"
+    env["db"].refresh(application)
+    assert application.status == "declined"
+
+    for next_status in ("accepted", "declined", "withdrawn"):
+        blocked = _call(
+            env,
+            "patch",
+            f"/api/student/applications/{application.id}/status",
+            STUDENT_ID,
+            next_status,
+        )
+        assert blocked.status_code == 409, f"{next_status}: {blocked.text}"
+        env["db"].refresh(application)
+        assert application.status == "declined"
 
 
 def test_application_status_legal_transition_is_200(env):

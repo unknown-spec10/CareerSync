@@ -66,13 +66,14 @@ const STATUS_LABELS = {
   offered: 'Offer received',
   rejected: 'Not selected',
   accepted: 'Accepted',
+  declined: 'Offer declined',
   withdrawn: 'Withdrawn',
 }
 
 export function mapStatusToColumn(status) {
   if (!status) return 'applied'
   const s = status.toLowerCase()
-  if (s === 'accepted' || s === 'withdrawn') return 'closed'
+  if (s === 'accepted' || s === 'declined' || s === 'withdrawn') return 'closed'
   if (s === 'offered') return 'offered'
   if (s === 'rejected') return 'rejected'
   if (['interview', 'interviewing', 'reviewing', 'under_review', 'shortlisted'].includes(s)) {
@@ -139,7 +140,7 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
-function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWithdraw, statusPending }) {
+function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onWithdraw, statusPending }) {
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -242,7 +243,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
             {isOffered && (
               <div className="flex gap-2">
                 <button type="button"
-                  onClick={() => onStatusChange(app.application_id, 'accepted')}
+                  onClick={() => onOfferDecision?.(app, 'accepted')}
                   disabled={statusPending}
                   aria-busy={statusPending}
                   className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
@@ -250,7 +251,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
                   Accept
                 </button>
                 <button type="button"
-                  onClick={() => onStatusChange(app.application_id, 'rejected')}
+                  onClick={() => onOfferDecision?.(app, 'declined')}
                   disabled={statusPending}
                   aria-busy={statusPending}
                   className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
@@ -300,7 +301,7 @@ export default function ApplicationTracker({
   applications = [],
   loading = false,
   pendingStatusIds,
-  onStatusChange,
+  onOfferDecision,
   onWithdraw,
   onPrepareAI,
 }) {
@@ -344,7 +345,7 @@ export default function ApplicationTracker({
                     laneId={lane.id}
                     index={idx}
                     onPrepareAI={onPrepareAI}
-                    onStatusChange={onStatusChange}
+                    onOfferDecision={onOfferDecision}
                     onWithdraw={onWithdraw}
                     statusPending={pending.has(app.application_id)}
                   />

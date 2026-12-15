@@ -85,16 +85,24 @@ def test_empty_audio_returns_400(env):
     assert response.json()["detail"] == "Empty audio file uploaded."
 
 
-def test_missing_groq_key_returns_503(env, monkeypatch):
+def test_missing_groq_key_returns_503(env, monkeypatch, caplog):
     monkeypatch.setattr(settings, "GROQ_API_KEY", "")
 
-    response = env["client"].post(
-        "/api/interview/transcribe",
-        files={"audio": ("answer.webm", b"\x00" * 1024, "audio/webm")},
-    )
+    with caplog.at_level(logging.WARNING, logger="app.live_interview.transcribe"):
+        response = env["client"].post(
+            "/api/interview/transcribe",
+            files={"audio": ("answer.webm", b"\x00" * 1024, "audio/webm")},
+        )
 
     assert response.status_code == 503, response.text
-    assert "not configured" in response.json()["detail"].lower()
+    detail = response.json()["detail"]
+    assert "not configured" in detail.lower()
+    assert (
+        detail
+        == "Voice transcription is not configured right now. Please type your response instead."
+    )
+    assert "GROQ_API_KEY" not in detail
+    assert any("GROQ_API_KEY" in record.getMessage() for record in caplog.records)
 
 
 def test_oversized_audio_returns_413_without_calling_provider(env, monkeypatch):

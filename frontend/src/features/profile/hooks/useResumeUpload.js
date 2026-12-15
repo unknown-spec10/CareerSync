@@ -45,7 +45,26 @@ const responseMessage = (data) => {
   return ''
 }
 
-export function useResumeUpload({ refreshResume, refreshRecommendations }) {
+const isNewerParseTimestamp = (candidate, baseline) => {
+  if (!candidate || typeof candidate !== 'string') return false
+  if (!baseline || typeof baseline !== 'string') return true
+  const candidateMs = Date.parse(candidate)
+  const baselineMs = Date.parse(baseline)
+  if (!Number.isNaN(candidateMs) && !Number.isNaN(baselineMs)) {
+    if (candidateMs !== baselineMs) return candidateMs > baselineMs
+    return candidate > baseline
+  }
+  return candidate !== baseline
+}
+
+const isCompletedParseStatus = (status) =>
+  status === 'accepted' || status === 'pending_review'
+
+export function useResumeUpload({
+  refreshResume,
+  refreshRecommendations,
+  currentParseUpdatedAt = null,
+}) {
   const [uploading, setUploading] = useState(false)
   const [parsing, setParsing] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
@@ -57,6 +76,9 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
   const uploadInFlightRef = useRef(false)
   // Set on unmount so the parse poll stops instead of firing ~12 more GETs.
   const pollCancelledRef = useRef(false)
+  // Latest known parse_updated_at before an upload begins, used as the poll baseline.
+  const currentParseUpdatedAtRef = useRef(currentParseUpdatedAt)
+  currentParseUpdatedAtRef.current = currentParseUpdatedAt
 
   useEffect(() => {
     // Re-arm on mount (StrictMode remounts in development) and cancel on
@@ -67,39 +89,64 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
     }
   }, [])
 
-  const pollForParsedResume = useCallback(async () => {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-      await wait(POLL_INTERVAL_MS)
-      // Leaving the page must stop the loop: otherwise it keeps running for a
-      // further ~60s, issuing a GET (and a scorecard fetch) on every tick.
-      if (pollCancelledRef.current) return null
-      try {
-        const data = await refreshResume({ reportError: false })
+  const pollForParsedResume = useCallback(
+    async (baselineUpdatedAt = null) => {
+      for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
+        await wait(POLL_INTERVAL_MS)
+        // Leaving the page must stop the loop: otherwise it keeps running for a
+        // further ~60s, issuing a GET (and a scorecard fetch) on every tick.
         if (pollCancelledRef.current) return null
-        if (hasParsedResumeData(data)) {
-          setParsing(false)
-          setStatusType('success')
-          setStatusMessage('Parsing complete. Your profile has been updated.')
-          // Await the caller's refresh so `onParsed` runs against fresh state:
-          // a modal that closes on parse completion must not show the old data.
-          await refreshRecommendations(data?.applicant_id)
-          return data
-        }
-      } catch (err) {
-        // silent-ok: transient poll; the loop retries, then shows the parse-delay notice
-        logApiFailure('Error polling parsed resume data:', err)
-      }
-    }
+        try {
+          const data = await refreshResume({ reportError: false })
+          if (pollCancelledRef.current) return null
 
-    if (pollCancelledRef.current) return null
-    setParsing(false)
-    setStatusType('info')
-    setStatusMessage('Parsing is taking longer than usual. Please refresh after a moment.')
-    return null
-  }, [refreshResume, refreshRecommendations])
+          const parseStatus = data?.parse_status
+          if (parseStatus === 'failed') {
+            setParsing(false)
+            setStatusType('error')
+            setStatusMessage(
+              'We could not parse your new resume. Your previous profile data remains visible — upload a replacement file to try again.'
+            )
+            return null
+          }
+
+          if (parseStatus === 'processing') {
+            continue
+          }
+
+          const settledByStatus =
+            isCompletedParseStatus(parseStatus) &&
+            (baselineUpdatedAt
+              ? isNewerParseTimestamp(data?.parse_updated_at, baselineUpdatedAt)
+              : Boolean(data?.parse_updated_at) || hasParsedResumeData(data))
+          const settledLegacy = !parseStatus && !baselineUpdatedAt && hasParsedResumeData(data)
+
+          if (settledByStatus || settledLegacy) {
+            setParsing(false)
+            setStatusType('success')
+            setStatusMessage('Parsing complete. Your profile has been updated.')
+            // Await the caller's refresh so `onParsed` runs against fresh state:
+            // a modal that closes on parse completion must not show the old data.
+            await refreshRecommendations(data?.applicant_id)
+            return data
+          }
+        } catch (err) {
+          // silent-ok: transient poll; the loop retries, then shows the parse-delay notice
+          logApiFailure('Error polling parsed resume data:', err)
+        }
+      }
+
+      if (pollCancelledRef.current) return null
+      setParsing(false)
+      setStatusType('info')
+      setStatusMessage('Parsing is taking longer than usual. Please refresh after a moment.')
+      return null
+    },
+    [refreshResume, refreshRecommendations]
+  )
 
   const upload = useCallback(
-    async (input, { fields = {}, onParsed } = {}) => {
+    async (input, { fields = {}, onParsed, baselineParseUpdatedAt } = {}) => {
       // The file inputs are disabled while a job is in flight; this catches a
       // second change event queued before that state lands. Two uploads would
       // otherwise run two upload + parse jobs for one file.
@@ -115,6 +162,11 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
       // previous path behind made re-selecting the same file after a failure a
       // no-op; the File is already held above, so the input can be cleared now.
       if (fileInput) fileInput.value = ''
+
+      const baselineUpdatedAt =
+        baselineParseUpdatedAt !== undefined
+          ? baselineParseUpdatedAt
+          : currentParseUpdatedAtRef.current
 
       uploadInFlightRef.current = true
       setUploading(true)
@@ -161,8 +213,19 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
           return
         }
 
-        setStatusMessage('Resume uploaded. Parsing in progress...')
         setParsing(true)
+
+        // When upload storage already queued a background parse (ASYNC_PARSE_ENABLED),
+        // skip the separate POST /parse trigger and poll directly so only one parse runs.
+        if (uploadData.parse_task_id) {
+          setStatusType('info')
+          setStatusMessage('Parsing queued. This may take up to a minute...')
+          const parsed = await pollForParsedResume(baselineUpdatedAt)
+          if (parsed) onParsed?.(parsed)
+          return
+        }
+
+        setStatusMessage('Resume uploaded. Parsing in progress...')
 
         const parseResponse = await api.post(`/parse/${uploadData.applicant_id}`, null, {
           timeout: 120000,
@@ -189,7 +252,7 @@ export function useResumeUpload({ refreshResume, refreshRecommendations }) {
           // success, and `onParsed` fires only when it actually finds the data.
           setStatusType('info')
           setStatusMessage('Parsing queued. This may take up to a minute...')
-          const parsed = await pollForParsedResume()
+          const parsed = await pollForParsedResume(baselineUpdatedAt)
           if (parsed) onParsed?.(parsed)
           return
         }

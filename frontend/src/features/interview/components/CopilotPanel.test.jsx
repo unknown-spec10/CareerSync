@@ -1,0 +1,85 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import CopilotPanel from './CopilotPanel'
+import InterviewerPanel from './InterviewerPanel'
+
+function makeIv(overrides = {}) {
+  return {
+    presence: 'listening',
+    listening: false,
+    micOn: false,
+    transcript: [],
+    copilot: [],
+    copilotBusy: false,
+    notice: '',
+    copilotNotice: '',
+    setCopilotNotice: vi.fn(),
+    draft: '',
+    setDraft: vi.fn(),
+    copilotDraft: '',
+    setCopilotDraft: vi.fn(),
+    queuedCount: 0,
+    interim: '',
+    send: vi.fn(),
+    toggleMic: vi.fn(),
+    activity: vi.fn(),
+    askCopilot: vi.fn(),
+    copySnippet: vi.fn(),
+    ...overrides,
+  }
+}
+
+describe('CopilotPanel error banner and draft binding', () => {
+  it('renders copilotNotice in a role="alert" banner with dismiss control', () => {
+    const setCopilotNotice = vi.fn()
+    const iv = makeIv({
+      copilotNotice: 'Please wait 2s between copilot messages.',
+      setCopilotNotice,
+    })
+
+    render(<CopilotPanel iv={iv} />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Please wait 2s between copilot messages.')
+
+    fireEvent.click(screen.getByRole('button', { name: /dismiss warning/i }))
+    expect(setCopilotNotice).toHaveBeenCalledWith('')
+  })
+
+  it('binds the input to iv.copilotDraft and clears draft on submit', () => {
+    const askCopilot = vi.fn()
+    const setCopilotDraft = vi.fn()
+    const iv = makeIv({
+      copilotDraft: 'Can I use collections.deque instead?',
+      setCopilotDraft,
+      askCopilot,
+    })
+
+    render(<CopilotPanel iv={iv} />)
+
+    const input = screen.getByLabelText('Prompt for AI Assistant')
+    expect(input).toHaveValue('Can I use collections.deque instead?')
+
+    fireEvent.change(input, { target: { value: 'Updated prompt' } })
+    expect(setCopilotDraft).toHaveBeenCalledWith('Updated prompt')
+
+    fireEvent.submit(input.closest('form'))
+    expect(askCopilot).toHaveBeenCalledWith('Can I use collections.deque instead?')
+    expect(setCopilotDraft).toHaveBeenCalledWith('')
+  })
+
+  it('keeps copilotNotice isolated from InterviewerPanel', () => {
+    const iv = makeIv({
+      notice: '',
+      copilotNotice: 'This live session has reached its copilot call limit.',
+    })
+
+    const { rerender } = render(<InterviewerPanel iv={iv} />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    rerender(<CopilotPanel iv={iv} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This live session has reached its copilot call limit.'
+    )
+  })
+})

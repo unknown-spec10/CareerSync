@@ -24,6 +24,7 @@ import { useDialog } from '../../../shared/hooks/useDialog'
 import { useToast } from '../../../shared/hooks/useToast'
 import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
+import { creditActivityLabel } from '../../../shared/utils/credits'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { formatDate, formatDateTime } from '../utils/formatDate'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -143,9 +144,10 @@ export default function AdminUsersPage() {
 
   const openDrawer = async (user) => {
     const requestId = ++drawerRequestRef.current
+    const applicantId = user.applicant_id ?? null
     setDrawerUser(user)
     setDrawerTransactions([])
-    setDrawerApplicantId(null)
+    setDrawerApplicantId(applicantId)
     setDrawerBalance(null)
     setDrawerError('')
     setAdjustError('')
@@ -156,22 +158,15 @@ export default function AdminUsersPage() {
     setDrawerLoading(true)
 
     try {
-      const data = await getAdminCreditTransactions({
-        search: user.email,
-        limit: TRANSACTION_LIMIT,
-      })
+      const data = await getAdminCreditTransactions(
+        applicantId != null
+          ? { applicantId, limit: TRANSACTION_LIMIT }
+          : { userId: user.id, limit: TRANSACTION_LIMIT }
+      )
       if (requestId !== drawerRequestRef.current) return
       const transactions = data?.transactions || []
       setDrawerTransactions(transactions)
-      // A user with no prior ledger row has nothing to derive an applicant id
-      // from. The users list carries the id resolved by latest_applicant_for_user,
-      // so the very first balance grant is possible too.
-      setDrawerApplicantId(
-        transactions.find((tx) => tx.applicant_id != null)?.applicant_id ??
-          user.applicant_id ??
-          null
-      )
-      setDrawerBalance(transactions[0]?.balance_after ?? null)
+      setDrawerBalance(data?.current_credits ?? transactions[0]?.balance_after ?? null)
     } catch (err) {
       if (requestId !== drawerRequestRef.current) return
       // The drawer renders this inline: do not also toast it.
@@ -315,6 +310,7 @@ export default function AdminUsersPage() {
               <tbody>
                 {users.map((user) => {
                   const isSelf = currentUser?.id === user.id
+                  const cannotSelfDeactivate = isSelf && user.is_active
                   return (
                     <tr
                       key={user.id}
@@ -357,13 +353,20 @@ export default function AdminUsersPage() {
                           </button>
                           <button
                             type="button"
+                            disabled={cannotSelfDeactivate}
                             onClick={() => openToggleDialog(user)}
                             aria-label={`${user.is_active ? 'Deactivate' : 'Reactivate'} ${user.email}`}
-                            title={`${user.is_active ? 'Deactivate' : 'Reactivate'} ${user.email}`}
+                            title={
+                              cannotSelfDeactivate
+                                ? 'Cannot deactivate your own account'
+                                : `${user.is_active ? 'Deactivate' : 'Reactivate'} ${user.email}`
+                            }
                             className={`inline-flex h-9 w-9 items-center justify-center rounded-card border transition-colors ${
-                              user.is_active
-                                ? 'border-error/25 bg-error/10 text-error-ink hover:bg-error/15'
-                                : 'border-success/25 bg-success/10 text-success-ink hover:bg-success/15'
+                              cannotSelfDeactivate
+                                ? 'cursor-not-allowed border-hairline bg-surface-sunken text-ink-subtle opacity-50'
+                                : user.is_active
+                                  ? 'border-error/25 bg-error/10 text-error-ink hover:bg-error/15'
+                                  : 'border-success/25 bg-success/10 text-success-ink hover:bg-success/15'
                             }`}
                           >
                             {user.is_active ? (
@@ -593,7 +596,9 @@ export default function AdminUsersPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <AdminStatusBadge status={tx.transaction_type} />
                               <span className="text-[11px] text-ink-muted">
-                                {tx.activity_type || 'adjustment'}
+                                {tx.activity_type && tx.activity_type.trim()
+                                  ? creditActivityLabel(tx.activity_type)
+                                  : 'Adjustment'}
                               </span>
                             </div>
                             <p className="mt-1 truncate text-[11px] text-ink-muted">

@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import {
   Mail, Lock, User, Phone, AlertTriangle,
-  CheckCircle, KeyRound, Sparkles, Sun, Moon, ArrowRight
+  CheckCircle, KeyRound, Sparkles, Sun, Moon, ArrowRight, ArrowLeft
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
@@ -29,11 +30,23 @@ export default function RegisterPage() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const [verificationEmailSent, setVerificationEmailSent] = useState(true)
   const [verificationCode, setVerificationCode] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
 
   // Local Theme Sync (shared hook)
   const { theme, toggleTheme } = useTheme()
+
+  const handleGoogleSignup = () => {
+    window.location.href = oauthRedirectUrl('student')
+  }
+
+  const handleEditEmail = () => {
+    setSuccess(false)
+    setError('')
+    setVerificationCode('')
+    setVerificationEmailSent(true)
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -45,8 +58,9 @@ export default function RegisterPage() {
     const email = formData.email.trim().toLowerCase()
 
     try {
-      await api.post('/api/auth/register', { ...formData, email, role: 'student' })
+      const response = await api.post('/api/auth/register', { ...formData, email, role: 'student' })
       setFormData((prev) => ({ ...prev, email }))
+      setVerificationEmailSent(response?.data?.verification_email_sent !== false)
       setSuccess(true)
       // Don't navigate immediately - let user see the success message and enter code
     } catch (err) {
@@ -84,6 +98,7 @@ export default function RegisterPage() {
 
     try {
       await api.post('/api/auth/resend-verification', { email: formData.email })
+      setVerificationEmailSent(true)
       toast.success('Verification code resent! Check your email.')
     } catch (err) {
       setError(getApiError(err, 'Failed to resend code'))
@@ -101,10 +116,13 @@ export default function RegisterPage() {
         <div className="absolute inset-0 bg-grid-pattern opacity-10 pointer-events-none" />
 
         {/* Logo and Brand */}
-        <div className="z-10 flex items-center space-x-3">
+        <Link
+          to="/"
+          className="z-10 inline-flex items-center space-x-3 w-fit hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 rounded-md"
+        >
           <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-10 h-10 object-contain" />
           <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">CareerSync AI</span>
-        </div>
+        </Link>
 
         {/* Hero Content */}
         <div className="z-10 max-w-lg my-auto space-y-8">
@@ -177,10 +195,13 @@ export default function RegisterPage() {
 
         <div className="w-full max-w-md mx-auto">
           {/* Mobile Logo */}
-          <div className="flex md:hidden items-center space-x-3 mb-8">
+          <Link
+            to="/"
+            className="inline-flex md:hidden items-center space-x-3 mb-8 hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded-md"
+          >
             <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-8 h-8 object-contain" />
             <span className="font-display text-title font-bold tracking-[-0.02em] text-ink">CareerSync AI</span>
-          </div>
+          </Link>
 
           {/* Header */}
           {!success && (
@@ -207,17 +228,38 @@ export default function RegisterPage() {
             <div className="app-reveal space-y-6">
               {/* The form is replaced by this step, so it is the only thing that
                   can tell a screen-reader user the signup landed. */}
-              <div className="text-center" role="status">
-                <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="w-8 h-8 text-success" />
+              {verificationEmailSent ? (
+                <div className="text-center" role="status">
+                  <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
+                    <CheckCircle className="w-8 h-8 text-success" />
+                  </div>
+                  <h2 className="font-display text-title-lg font-bold tracking-[-0.02em] text-ink mb-2">Check Your Email</h2>
+                  <p className="text-body text-ink-muted">
+                    We sent a 6-digit code to{' '}
+                    <span className="font-semibold text-ink">{formData.email}</span>.
+                    <br />Enter it below to verify your account.
+                  </p>
                 </div>
-                <h2 className="font-display text-title-lg font-bold tracking-[-0.02em] text-ink mb-2">Check Your Email</h2>
-                <p className="text-body text-ink-muted">
-                  We sent a 6-digit code to{' '}
-                  <span className="font-semibold text-ink">{formData.email}</span>.
-                  <br />Enter it below to verify your account.
-                </p>
-              </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="text-center" role="status">
+                    <div className="w-16 h-16 bg-warning/10 border border-warning/25 rounded-card flex items-center justify-center mx-auto mb-4">
+                      <AlertTriangle className="w-8 h-8 text-warning-ink" aria-hidden="true" />
+                    </div>
+                    <h2 className="font-display text-title-lg font-bold tracking-[-0.02em] text-ink mb-2">Verify Your Email</h2>
+                  </div>
+                  <div
+                    role="alert"
+                    className="p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
+                  >
+                    <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+                    <span>
+                      Your account was created, but we couldn&apos;t send a verification code to{' '}
+                      <span className="font-semibold">{formData.email}</span>. Check your email address, edit it below, or try resending the code.
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <form onSubmit={handleVerifyCode} className="space-y-4">
                 <FormField
@@ -260,9 +302,28 @@ export default function RegisterPage() {
                 </button>
               </form>
 
-              <p className="text-center text-caption text-ink-subtle">
-                Didn&apos;t receive it? Check your spam folder.
-              </p>
+              {verificationEmailSent && (
+                <p className="text-center text-caption text-ink-subtle">
+                  Didn&apos;t receive it? Check your spam folder.
+                </p>
+              )}
+
+              <div className="pt-2 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-3 text-caption">
+                <button
+                  type="button"
+                  onClick={handleEditEmail}
+                  className="font-semibold text-primary-600 dark:text-primary-400 hover:underline transition-colors cursor-pointer"
+                >
+                  Edit email address
+                </button>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-1.5 font-semibold text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  <span>Back to Sign In</span>
+                </Link>
+              </div>
             </div>
           )}
 
@@ -345,15 +406,63 @@ export default function RegisterPage() {
                   <ArrowRight className="h-5 w-5 shrink-0" />
                 )}
               </button>
+            </form>
+          )}
+
+          {!success && (
+            <>
+              {/* OAuth Divider + Google Signup */}
+              <div className="mt-6">
+                <div className="relative mb-5">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-hairline"></div>
+                  </div>
+                  <div className="relative flex justify-center text-caption">
+                    <span className="px-4 bg-canvas text-ink-subtle font-medium transition-colors">Or continue with</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleGoogleSignup}
+                  disabled={loading}
+                  aria-busy={loading}
+                  className="app-btn-secondary w-full"
+                >
+                  {loading ? (
+                    <Spinner className="h-5 w-5" />
+                  ) : (
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.03 21.14 7.19 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.02A11.98 11.98 0 0 0 0 11.7c0 1.94.46 3.77 1.02 5.45l4.01-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.19 0 3.03 2.86 1.02 6.85l4.01 3.14c.98-2.95 3.73-5.24 6.97-5.24Z"
+                      />
+                    </svg>
+                  )}
+                  <span>Continue with Google</span>
+                </button>
+              </div>
 
               {/* Sign In Link */}
-              <div className="mt-2 text-center text-caption text-ink-muted">
+              <div className="mt-5 text-center text-caption text-ink-muted">
                 Already have an account?{' '}
                 <Link to="/login" className="font-semibold text-primary-600 dark:text-primary-400 hover:underline transition-colors">
                   Sign in here
                 </Link>
               </div>
-            </form>
+            </>
           )}
         </div>
       </div>
