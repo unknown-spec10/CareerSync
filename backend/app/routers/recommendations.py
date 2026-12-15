@@ -5,10 +5,12 @@ import asyncio
 import datetime
 import logging
 import weakref
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import desc, func, null, or_
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,7 @@ from ..db import (
     JobRecommendation,
     LLMParsedRecord,
     SessionLocal,
+    User,
     UserFeedback,
 )
 from ..db.helpers import active_job_criteria
@@ -74,6 +77,39 @@ def _generation_lock(applicant_id: int) -> "asyncio.Lock":
 # at once (the worker, and the event loop if the request is cancelled and dependency
 # teardown closes it). Tests substitute their private sessionmaker here.
 _PIPELINE_SESSION_FACTORY = SessionLocal
+
+
+def _open_worker_session(request_db: Session) -> Session:
+    """Open a dedicated SQLAlchemy session for one worker-thread DB unit.
+
+    Uses ``_PIPELINE_SESSION_FACTORY`` whenever it has been explicitly substituted
+    or already targets the same engine as ``request_db``. When a test overrides only
+    ``get_db`` with a private engine, bind a fresh session to ``request_db``'s
+    engine so worker threads still see the test database without sharing ``request_db``.
+    """
+    if _PIPELINE_SESSION_FACTORY is not SessionLocal:
+        return _PIPELINE_SESSION_FACTORY()
+    get_bind = getattr(request_db, "get_bind", None)
+    request_bind = get_bind() if callable(get_bind) else None
+    factory_bind = (getattr(_PIPELINE_SESSION_FACTORY, "kw", None) or {}).get("bind")
+    if request_bind is not None and request_bind is not factory_bind:
+        return Session(bind=request_bind, autoflush=False)
+    return _PIPELINE_SESSION_FACTORY()
+
+
+def _extract_actor_hint(current_user) -> tuple[int | None, str | None, bool]:
+    """Read ``(user_id, role, needs_lookup)`` without triggering lazy SQL on the event loop."""
+    if current_user is None:
+        return None, None, False
+    state = sa_inspect(current_user, raiseerr=False)
+    if state is not None:
+        loaded = state.dict
+        identity = state.identity
+        user_id = loaded.get("id") if "id" in loaded else (identity[0] if identity else None)
+        if "role" in loaded and user_id is not None:
+            return user_id, loaded["role"], False
+        return user_id, loaded.get("role"), True
+    return getattr(current_user, "id", None), getattr(current_user, "role", None), False
 
 
 router = APIRouter()
@@ -542,110 +578,165 @@ async def generate_recommendations_for_applicant(
     """
     from ..core.credit_service import CreditService, InsufficientCreditsError, commit_credits
 
-    # Validate applicant and parsed data
-    applicant = db.query(Applicant).filter(Applicant.id == applicant_id).first()
-    if not applicant:
-        raise HTTPException(status_code=404, detail=API_MESSAGES["APPLICANT_NOT_FOUND"])
+    # Snapshot plain scalar attributes on the event loop without triggering any
+    # lazy SQL load on the request session if `current_user` is expired.
+    actor_user_id, actor_role, actor_needs_lookup = _extract_actor_hint(current_user)
+    cost = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COST", 5)
 
-    # Owner-only: `authorize_applicant_access` decides admins and the student's own
-    # `applicant.user_id == current_user.id`; `employer_scoped=False` keeps an employer
-    # who received this applicant's application from spending their credits. The check
-    # runs before any charge or write.
-    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+    # Release any read transaction opened by request dependencies (e.g. `get_current_user`)
+    # before worker sessions write, running off the event loop so it never blocks.
+    if callable(getattr(db, "in_transaction", None)) and db.in_transaction():
+        await asyncio.to_thread(db.rollback)
 
-    llm_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).first()
-    )
-    if not llm_record:
-        raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
+    def _preflight_and_snapshot() -> datetime.datetime | None:
+        worker_db = _open_worker_session(db)
+        try:
+            actor = (
+                worker_db.get(User, actor_user_id)
+                if actor_needs_lookup and actor_user_id is not None
+                else SimpleNamespace(id=actor_user_id, role=actor_role)
+            )
+            # Validate applicant and parsed data
+            applicant = worker_db.query(Applicant).filter(Applicant.id == applicant_id).first()
+            if not applicant:
+                raise HTTPException(status_code=404, detail=API_MESSAGES["APPLICANT_NOT_FOUND"])
 
-    # Capture the cooldown BEFORE taking the lock. Two bypass requests arriving
-    # together both read the same stale timestamp here; the one that waits for the
-    # lock must notice that the winner advanced it and return the winner's rows
-    # instead of charging and regenerating a second time (H4 double-spend).
-    initial_last_computed, _init_in_cooldown, _init_expires = cooldown_state(applicant_id, db)
+            # Owner-only: `authorize_applicant_access` decides admins and the student's own
+            # `applicant.user_id == current_user.id`; `employer_scoped=False` keeps an employer
+            # who received this applicant's application from spending their credits. The check
+            # runs before any charge or write.
+            authorize_applicant_access(worker_db, actor, applicant, employer_scoped=False)
+
+            llm_record = (
+                worker_db.query(LLMParsedRecord)
+                .filter(LLMParsedRecord.applicant_id == applicant_id)
+                .first()
+            )
+            if not llm_record:
+                raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
+
+            # Capture the cooldown BEFORE taking the lock. Two bypass requests arriving
+            # together both read the same stale timestamp here; the one that waits for the
+            # lock must notice that the winner advanced it and return the winner's rows
+            # instead of charging and regenerating a second time (H4 double-spend).
+            initial_last_computed, _init_in_cooldown, _init_expires = cooldown_state(
+                applicant_id, worker_db
+            )
+            return initial_last_computed
+        finally:
+            worker_db.close()
+
+    initial_last_computed = await asyncio.to_thread(_preflight_and_snapshot)
 
     # Serialize the whole read-check-charge-rewrite sequence for this applicant.
     lock = _generation_lock(applicant_id)
     async with lock:
-        # Cooldown Check — re-read under the lock so it reflects any generation
-        # that completed while this request was queued.
-        last_computed, in_cooldown, cooldown_expires_at = cooldown_state(applicant_id, db)
 
-        if last_computed is not None and (
-            initial_last_computed is None or last_computed > initial_last_computed
-        ):
-            # The waiting request's stale view is obsolete. Hand back the result
-            # already produced by the lock holder: no charge, no second rewrite.
-            summary_service = CreditService(db)
-            summary = summary_service.get_account_summary(applicant_id)
-            commit_credits(
-                db, context=f"concurrent recommendation summary for applicant {applicant_id}"
-            )
-            count = (
-                db.query(func.count(JobRecommendation.id))
-                .filter(JobRecommendation.applicant_id == applicant_id)
-                .scalar()
-                or 0
-            )
-            logger.info(
-                "✓ Concurrent refresh for applicant %s reused the generation that "
-                "completed while waiting for the lock",
-                applicant_id,
-            )
-            return {
-                "status": "success",
-                "message": "Recommendations already refreshed by a concurrent request",
-                "job_recommendations_count": count,
-                "credits_spent": 0,
-                "credits_left": summary.get("current_credits", 0),
-                "cooldown_active": in_cooldown,
-                "cooldown_expires_at": (
-                    cooldown_expires_at.isoformat() if cooldown_expires_at else None
-                ),
-            }
+        def _prepare_generation() -> tuple[dict | JSONResponse | None, int | None, int]:
+            worker_db = _open_worker_session(db)
+            try:
+                # Cooldown Check — re-read under the lock so it reflects any generation
+                # that completed while this request was queued.
+                last_computed, in_cooldown, cooldown_expires_at = cooldown_state(
+                    applicant_id, worker_db
+                )
 
-        cost = CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COST", 5)
+                if last_computed is not None and (
+                    initial_last_computed is None or last_computed > initial_last_computed
+                ):
+                    # The waiting request's stale view is obsolete. Hand back the result
+                    # already produced by the lock holder: no charge, no second rewrite.
+                    summary_service = CreditService(worker_db)
+                    summary = summary_service.get_account_summary(applicant_id)
+                    commit_credits(
+                        worker_db,
+                        context=f"concurrent recommendation summary for applicant {applicant_id}",
+                    )
+                    count = (
+                        worker_db.query(func.count(JobRecommendation.id))
+                        .filter(JobRecommendation.applicant_id == applicant_id)
+                        .scalar()
+                        or 0
+                    )
+                    logger.info(
+                        "✓ Concurrent refresh for applicant %s reused the generation that "
+                        "completed while waiting for the lock",
+                        applicant_id,
+                    )
+                    return (
+                        {
+                            "status": "success",
+                            "message": "Recommendations already refreshed by a concurrent request",
+                            "job_recommendations_count": count,
+                            "credits_spent": 0,
+                            "credits_left": summary.get("current_credits", 0),
+                            "cooldown_active": in_cooldown,
+                            "cooldown_expires_at": (
+                                cooldown_expires_at.isoformat() if cooldown_expires_at else None
+                            ),
+                        },
+                        None,
+                        0,
+                    )
 
-        credits_spent = 0
-        charge = None
+                if in_cooldown and not bypass_cooldown:
+                    return (
+                        JSONResponse(
+                            status_code=400,
+                            content={
+                                "status": "cooldown",
+                                "last_computed_at": last_computed.isoformat(),
+                                "cooldown_expires_at": cooldown_expires_at.isoformat(),
+                                "bypass_cost": cost,
+                                "detail": (
+                                    "Recommendations were refreshed recently. "
+                                    f"You can wait or spend {cost} credits to bypass."
+                                ),
+                            },
+                        ),
+                        None,
+                        0,
+                    )
 
-        if in_cooldown and not bypass_cooldown:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "status": "cooldown",
-                    "last_computed_at": last_computed.isoformat(),
-                    "cooldown_expires_at": cooldown_expires_at.isoformat(),
-                    "bypass_cost": cost,
-                    "detail": f"Recommendations were refreshed recently. You can wait or spend {cost} credits to bypass.",
-                },
-            )
+                if not in_cooldown:
+                    return None, None, 0
 
-        if in_cooldown:
-            # Charge before the work: the recommendation rows are persisted inside this
-            # request, so charging after generation would hand out paid data unpaid.
-            # `charge_for_attempt` owns the spend and the compensating refund.
-            credit_service = CreditService(db)
-            eligible, msg, _context = credit_service.check_eligibility(
-                applicant_id, "recommendation_refresh", custom_cost=cost
-            )
-            # Eligibility may have staged writes (account/stats creation, a due
-            # refill, counter resets); the service only flushes, so the route commits
-            # — before the 402 return too, preserving the old service-side commit.
-            commit_credits(db, context=f"recommendation eligibility for applicant {applicant_id}")
-            if not eligible:
-                raise HTTPException(status_code=402, detail=msg)
+                # Charge before the work: the recommendation rows are persisted inside this
+                # request, so charging after generation would hand out paid data unpaid.
+                # `reserve_attempt` / `settle_attempt` / `release_attempt` own the spend and
+                # the compensating refund.
+                credit_service = CreditService(worker_db)
+                eligible, msg, _context = credit_service.check_eligibility(
+                    applicant_id, "recommendation_refresh", custom_cost=cost
+                )
+                # Eligibility may have staged writes (account/stats creation, a due
+                # refill, counter resets); the service only flushes, so the route commits
+                # — before the 402 return too, preserving the old service-side commit.
+                commit_credits(
+                    worker_db, context=f"recommendation eligibility for applicant {applicant_id}"
+                )
+                if not eligible:
+                    raise HTTPException(status_code=402, detail=msg)
 
-            charge = credit_service.charge_for_attempt(
-                applicant_id,
-                "recommendation_refresh",
-                cost,
-                description=f"Bypassed recommendations cooldown (charged {cost} credits)",
-                reference_id=applicant_id,
-                reference_type="recommendation_refresh",
-            )
-            credits_spent = cost
+                try:
+                    _transaction, spend_id = credit_service.reserve_attempt(
+                        applicant_id,
+                        "recommendation_refresh",
+                        cost,
+                        description=f"Bypassed recommendations cooldown (charged {cost} credits)",
+                        reference_id=applicant_id,
+                        reference_type="recommendation_refresh",
+                    )
+                except InsufficientCreditsError:
+                    # Race: the balance dropped between the eligibility check and the
+                    # atomic spend — answer with the proper 402, not a 500.
+                    raise HTTPException(
+                        status_code=402,
+                        detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown.",
+                    )
+                return None, spend_id, cost
+            finally:
+                worker_db.close()
 
         def _run_pipeline() -> dict:
             """Open the worker's own session and run the blocking pipeline on it.
@@ -657,10 +748,52 @@ async def generate_recommendations_for_applicant(
             """
             from ..recommendation.service import RecommendationService
 
-            worker_db = _PIPELINE_SESSION_FACTORY()
+            worker_db = _open_worker_session(db)
             try:
                 service = RecommendationService(worker_db)
                 return service.get_recommendations(applicant_id)
+            finally:
+                worker_db.close()
+
+        def _release_charge(spend_id: int, exc: BaseException) -> None:
+            worker_db = _open_worker_session(db)
+            try:
+                CreditService(worker_db).release_attempt(
+                    spend_id,
+                    applicant_id=applicant_id,
+                    activity_type="recommendation_refresh",
+                    cost=cost,
+                    exc=exc,
+                    reference_id=applicant_id,
+                    reference_type="recommendation_refresh",
+                )
+            finally:
+                worker_db.close()
+
+        def _finalize_generation(
+            spend_id: int | None,
+        ) -> tuple[int, bool, datetime.datetime | None]:
+            worker_db = _open_worker_session(db)
+            try:
+                credit_service = CreditService(worker_db)
+                if spend_id is not None:
+                    credit_service.settle_attempt(
+                        spend_id,
+                        applicant_id=applicant_id,
+                        activity_type="recommendation_refresh",
+                    )
+                # Get updated credits summary
+                summary = credit_service.get_account_summary(applicant_id)
+                # The summary may stage a due refill or counter resets; commit it as the old
+                # service-side commit did.
+                commit_credits(
+                    worker_db,
+                    context=f"recommendation credit summary for applicant {applicant_id}",
+                )
+                credits_left = summary.get("current_credits", 0)
+                # Report the cooldown the run just started, not the one it bypassed.
+                _last, cooldown_now, expires_now = cooldown_state(applicant_id, worker_db)
+                return credits_left, cooldown_now, expires_now
             finally:
                 worker_db.close()
 
@@ -674,8 +807,8 @@ async def generate_recommendations_for_applicant(
             refund cannot restore (credits are not data). A legitimate no-candidate
             result persists nothing and therefore keeps the previous rows too.
 
-            The work stays inside the request. On failure it answers 500; the charge
-            taken above is refunded on the way out of the `charge_for_attempt` context.
+            The work stays inside the request. On failure it answers 500; any charge
+            reserved above is refunded before the error propagates.
             """
             try:
                 return await asyncio.to_thread(_run_pipeline)
@@ -688,25 +821,18 @@ async def generate_recommendations_for_applicant(
                 )
                 raise HTTPException(status_code=500, detail="Failed to generate recommendations")
 
-        # End the request's read transaction before the worker session writes. The only
-        # writes staged so far (eligibility/refill) were already committed, and the
-        # bypass is spent on entry just below; this keeps two sessions off one SQLite
-        # connection and makes the hand-off explicit.
-        db.rollback()
+        early_response, spend_id, credits_spent = await asyncio.to_thread(_prepare_generation)
+        if early_response is not None:
+            return early_response
 
-        if charge is None:
+        if spend_id is None:
             result = await _generate_and_persist()
         else:
             try:
-                with charge:
-                    result = await _generate_and_persist()
-            except InsufficientCreditsError:
-                # Race: the balance dropped between the eligibility check and the
-                # atomic spend — answer with the proper 402, not a 500.
-                raise HTTPException(
-                    status_code=402,
-                    detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown.",
-                )
+                result = await _generate_and_persist()
+            except BaseException as exc:
+                await asyncio.shield(asyncio.to_thread(_release_charge, spend_id, exc))
+                raise
 
         # The facade's `total` is the number of rows this run generated (capped at
         # MAX_PERSISTED_RECOMMENDATIONS); the response carries the count, not the list.
@@ -714,16 +840,9 @@ async def generate_recommendations_for_applicant(
 
         logger.info(f"✓ Generated {job_count} job recommendations for applicant {applicant_id}")
 
-        # Get updated credits summary
-        credit_service = CreditService(db)
-        summary = credit_service.get_account_summary(applicant_id)
-        # The summary may stage a due refill or counter resets; commit it as the old
-        # service-side commit did.
-        commit_credits(db, context=f"recommendation credit summary for applicant {applicant_id}")
-        credits_left = summary.get("current_credits", 0)
-
-        # Report the cooldown the run just started, not the one it bypassed.
-        _last, cooldown_now, expires_now = cooldown_state(applicant_id, db)
+        credits_left, cooldown_now, expires_now = await asyncio.to_thread(
+            _finalize_generation, spend_id
+        )
 
         # Return success with metadata and updated balance
         return {

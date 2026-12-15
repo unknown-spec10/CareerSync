@@ -364,9 +364,9 @@ async def _store_files(
     before any other write: a duplicate retry re-stores the resume but writes neither
     the marksheets nor the sidecar, which is the historical order of effects.
 
-    The hash and the resume write are blocking (bytes and storage I/O only), so they run
-    in a worker thread; the duplicate check and every database write stay on the request
-    thread with the request's session.
+    The hash, resume write, and duplicate lookup are blocking (bytes, storage I/O, and
+    SQLAlchemy queries), so they run in worker threads via ``asyncio.to_thread`` to keep
+    the event loop responsive.
     """
     file_name = sanitize_filename(resume.filename or "resume_upload")
     storage_path = _storage_path(applicant_id, file_name, data_root)
@@ -400,7 +400,7 @@ async def _store_files(
         raise UploadError(500, "Failed to save uploaded file") from exc
 
     stored = _StoredFiles(file_name=file_name, storage_path=storage_path, resume_hash=resume_hash)
-    duplicate = resolve_duplicate(resume_hash)
+    duplicate = await asyncio.to_thread(resolve_duplicate, resume_hash)
     if duplicate is not None:
         return stored, duplicate
 
