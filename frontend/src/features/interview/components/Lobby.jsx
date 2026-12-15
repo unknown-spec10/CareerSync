@@ -80,14 +80,79 @@ const EXPECTATIONS = {
   ],
 }
 
-function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
-  const lit = Math.round(level * 8)
+function MicMeter({ onTestVoice }) {
+  const [micTest, setMicTest] = useState('idle')
+  const [lit, setLit] = useState(0)
+  const [db, setDb] = useState('-- dB')
+  const streamRef = useRef(null)
+  const ctxRef = useRef(null)
+  const rafRef = useRef(0)
+  const activeRef = useRef(false)
+
+  const stopMeter = useCallback(() => {
+    activeRef.current = false
+    cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    void ctxRef.current?.close().catch(() => {})
+    ctxRef.current = null
+    setMicTest('idle')
+    setLit(0)
+    setDb('-- dB')
+  }, [])
+
+  const startMeter = useCallback(async () => {
+    if (activeRef.current) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicTest('unsupported')
+      return
+    }
+    activeRef.current = true
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!activeRef.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      streamRef.current = stream
+      const ctx = new AudioContext()
+      ctxRef.current = ctx
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      ctx.createMediaStreamSource(stream).connect(analyser)
+      const samples = new Float32Array(analyser.fftSize)
+      setMicTest('live')
+      const tick = () => {
+        if (!activeRef.current) return
+        analyser.getFloatTimeDomainData(samples)
+        let sum = 0
+        for (const v of samples) sum += v * v
+        const rms = Math.sqrt(sum / samples.length)
+        setLit(Math.round(Math.min(1, rms * 4) * 8))
+        setDb(rms > 0.001 ? `${(20 * Math.log10(rms)).toFixed(0)} dB` : '-- dB')
+        rafRef.current = requestAnimationFrame(tick)
+      }
+      rafRef.current = requestAnimationFrame(tick)
+    } catch {
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+      void ctxRef.current?.close().catch(() => {})
+      ctxRef.current = null
+      if (!activeRef.current) return
+      activeRef.current = false
+      setMicTest('denied')
+    }
+  }, [])
+
+  useEffect(() => () => stopMeter(), [stopMeter])
+
   const message =
-    state === 'live'
+    micTest === 'live'
       ? 'Mic active — say something'
-      : state === 'denied'
+      : micTest === 'denied'
         ? 'Microphone permission denied'
-        : state === 'unsupported'
+        : micTest === 'unsupported'
           ? 'Voice not supported in this browser'
           : 'Voice enabled — run a quick check'
   return (
@@ -109,13 +174,13 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <p
           role={
-            state === 'denied' || state === 'unsupported'
+            micTest === 'denied' || micTest === 'unsupported'
               ? 'alert'
-              : state === 'live'
+              : micTest === 'live'
                 ? 'status'
                 : undefined
           }
-          aria-live={state === 'denied' || state === 'unsupported' ? undefined : 'polite'}
+          aria-live={micTest === 'denied' || micTest === 'unsupported' ? undefined : 'polite'}
           className="text-caption text-ink-muted"
         >
           {message}
@@ -123,13 +188,13 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={state === 'live' ? onStop : onStart}
+            onClick={micTest === 'live' ? stopMeter : () => void startMeter()}
             className="app-btn-secondary app-btn-sm"
           >
-            {state === 'live'
+            {micTest === 'live'
               ? <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               : <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <span>{state === 'live' ? 'Stop Test' : 'Test Mic'}</span>
+            <span>{micTest === 'live' ? 'Stop Test' : 'Test Mic'}</span>
           </button>
           <button type="button" onClick={onTestVoice} className="app-btn-secondary app-btn-sm">
             <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -175,17 +240,11 @@ export default function Lobby({
   const [error, setError] = useState('')
   const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
-  const [micTest, setMicTest] = useState('idle')
-  const [level, setLevel] = useState(0)
-  const [db, setDb] = useState('-- dB')
   const [loadingProblems, setLoadingProblems] = useState(true)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyModeFilter, setHistoryModeFilter] = useState('all')
   const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
   const preferredSlugRef = useRef(initialProblemSlug)
-  const streamRef = useRef(null)
-  const ctxRef = useRef(null)
-  const rafRef = useRef(0)
 
   const refreshResumable = useCallback(async () => {
     try {
@@ -285,49 +344,6 @@ export default function Lobby({
   const discussion = mode === 'discussion'
   // Problem and history reads can fail together; show the shared failure once.
   const loadError = iv.problemsError || iv.historyError
-
-  const stopMeter = useCallback(() => {
-    cancelAnimationFrame(rafRef.current)
-    streamRef.current?.getTracks().forEach((t) => t.stop())
-    streamRef.current = null
-    void ctxRef.current?.close().catch(() => {})
-    ctxRef.current = null
-    setMicTest('idle')
-    setLevel(0)
-    setDb('-- dB')
-  }, [])
-
-  const startMeter = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMicTest('unsupported')
-      return
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      streamRef.current = stream
-      const ctx = new AudioContext()
-      ctxRef.current = ctx
-      const analyser = ctx.createAnalyser()
-      analyser.fftSize = 512
-      ctx.createMediaStreamSource(stream).connect(analyser)
-      const samples = new Float32Array(analyser.fftSize)
-      setMicTest('live')
-      const tick = () => {
-        analyser.getFloatTimeDomainData(samples)
-        let sum = 0
-        for (const v of samples) sum += v * v
-        const rms = Math.sqrt(sum / samples.length)
-        setLevel(Math.min(1, rms * 4))
-        setDb(rms > 0.001 ? `${(20 * Math.log10(rms)).toFixed(0)} dB` : '-- dB')
-        rafRef.current = requestAnimationFrame(tick)
-      }
-      rafRef.current = requestAnimationFrame(tick)
-    } catch {
-      setMicTest('denied')
-    }
-  }, [])
-
-  useEffect(() => () => stopMeter(), [stopMeter])
 
   const onJoinClick = async () => {
     setError('')
@@ -617,14 +633,7 @@ export default function Lobby({
                 </select>
               </label>
             )}
-            <MicMeter
-              state={micTest}
-              level={level}
-              db={db}
-              onStart={() => void startMeter()}
-              onStop={stopMeter}
-              onTestVoice={() => iv.testVoice()}
-            />
+            <MicMeter onTestVoice={iv.testVoice} />
           </div>
 
           {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
