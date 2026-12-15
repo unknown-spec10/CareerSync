@@ -3,6 +3,7 @@
 The machine is pure: phase clocks, directive priority, hint ladder, anti-loop.
 These pin the port so a transcription error fails here, not mid-interview.
 """
+
 from app.live_interview.machine import current_phase, phase_for, select_directive
 from app.live_interview.state import Notepad, Phase
 

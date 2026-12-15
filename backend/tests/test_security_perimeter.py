@@ -7,11 +7,13 @@ Covers:
 - POST /api/applicant/{id}/generate-recommendations
                              : owner student / admin only (the paid refresh is not employer-scoped)
 """
+
 import datetime
 import sys
-import pytest
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -20,14 +22,22 @@ from sqlalchemy.pool import StaticPool
 # Ensure package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app, get_current_user_optional, get_db
-from app.auth import get_current_user
 from app.api_deps import get_db as interview_get_db
+from app.auth import get_current_user
 from app.core.time import utcnow
 from app.db import (
-    Base, User, Applicant, Employer, Job, JobApplication, JobRecommendation,
-    CreditAccount, CreditTransaction, LLMParsedRecord,
+    Applicant,
+    Base,
+    CreditAccount,
+    CreditTransaction,
+    Employer,
+    Job,
+    JobApplication,
+    JobRecommendation,
+    LLMParsedRecord,
+    User,
 )
+from app.main import app, get_current_user_optional, get_db
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -37,10 +47,10 @@ engine = create_engine(
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-OWNER_STUDENT_ID = 1      # student who owns applicant A
-OTHER_STUDENT_ID = 2      # unrelated student
-EMPLOYER_USER_ID = 3      # employer with a job applicant A applied to
-UNRELATED_EMPLOYER_ID = 4 # employer with no relationship to applicant A
+OWNER_STUDENT_ID = 1  # student who owns applicant A
+OTHER_STUDENT_ID = 2  # unrelated student
+EMPLOYER_USER_ID = 3  # employer with a job applicant A applied to
+UNRELATED_EMPLOYER_ID = 4  # employer with no relationship to applicant A
 ADMIN_ID = 5
 
 
@@ -53,10 +63,17 @@ def _make_users(db):
         (ADMIN_ID, "admin@example.com", "admin"),
     ]
     for uid, email, role in specs:
-        db.add(User(
-            id=uid, email=email, password_hash="fakehash",
-            role=role, name=f"User {uid}", is_active=True, is_verified=True,
-        ))
+        db.add(
+            User(
+                id=uid,
+                email=email,
+                password_hash="fakehash",
+                role=role,
+                name=f"User {uid}",
+                is_active=True,
+                is_verified=True,
+            )
+        )
     db.commit()
 
 
@@ -68,11 +85,13 @@ def fixture_db_session():
         _make_users(db)
 
         applicant_a = Applicant(
-            user_id=OWNER_STUDENT_ID, applicant_id="app_owneraaaa",
+            user_id=OWNER_STUDENT_ID,
+            applicant_id="app_owneraaaa",
             display_name="Applicant A",
         )
         applicant_b = Applicant(
-            user_id=OTHER_STUDENT_ID, applicant_id="app_otherbbbb",
+            user_id=OTHER_STUDENT_ID,
+            applicant_id="app_otherbbbb",
             display_name="Applicant B",
         )
         db.add_all([applicant_a, applicant_b])
@@ -114,6 +133,7 @@ def _override_get_db(db_session):
             yield db_session["db"]
         finally:
             pass
+
     return override
 
 
@@ -152,6 +172,7 @@ def login_as(client, user_id):
 # ------------------------------------------------------------------
 # /api/applicant/{id} — ownership matrix
 # ------------------------------------------------------------------
+
 
 def test_applicant_detail_rejects_anonymous(anon_client, db_session):
     aid = db_session["applicant_a_id"]
@@ -213,6 +234,7 @@ def test_applicant_detail_external_uuid_lookup_scoped(auth_client, db_session):
 # /parse/{id} — paid LLM trigger requires ownership
 # ------------------------------------------------------------------
 
+
 def test_parse_rejects_anonymous(anon_client):
     assert anon_client.post("/parse/app_owneraaaa").status_code == 401
 
@@ -235,6 +257,7 @@ def test_parse_owner_passes_guard(auth_client):
     # "not 401/403" would also accept a guard failure reported some other way.
     login_as(auth_client, OWNER_STUDENT_ID)
     from app.config import settings
+
     with patch.object(settings, "STORAGE_BACKEND", "local"):
         resp = auth_client.post("/parse/app_owneraaaa")
     assert resp.status_code == 404, resp.text
@@ -246,6 +269,7 @@ def test_parse_owner_passes_guard(auth_client):
 # their jobs), auth required on upload
 # ------------------------------------------------------------------
 
+
 def test_recommendations_related_employer_allowed(auth_client, db_session):
     login_as(auth_client, EMPLOYER_USER_ID)
     aid = db_session["applicant_a_id"]
@@ -253,9 +277,7 @@ def test_recommendations_related_employer_allowed(auth_client, db_session):
     assert resp.status_code == 200
 
 
-def test_recommendations_employer_hides_competitor_application_status(
-    auth_client, db_session
-):
+def test_recommendations_employer_hides_competitor_application_status(auth_client, db_session):
     """M: an employer's read scope must not expose another employer's pipeline.
 
     `application_status` is built from every application of the applicant. The
@@ -278,12 +300,12 @@ def test_recommendations_employer_hides_competitor_application_status(
     )
     db.add(competitor_job)
     db.flush()
-    db.add(JobApplication(
-        applicant_id=aid, job_id=competitor_job.id, status="interviewing"
-    ))
-    db.add(JobRecommendation(
-        applicant_id=aid, job_id=competitor_job.id, score=0.8, status="recommended"
-    ))
+    db.add(JobApplication(applicant_id=aid, job_id=competitor_job.id, status="interviewing"))
+    db.add(
+        JobRecommendation(
+            applicant_id=aid, job_id=competitor_job.id, score=0.8, status="recommended"
+        )
+    )
     db.commit()
     db.expire_all()
 
@@ -312,13 +334,15 @@ def _seed_paid_refresh_state(db, applicant_id):
     default, so the applicant is inside the 24-hour cooldown and the only way through
     the route is the paid `bypass_cooldown=true` path.
     """
-    db.add(CreditAccount(
-        applicant_id=applicant_id,
-        current_credits=42,
-        total_earned=60,
-        next_refill_at=utcnow() + datetime.timedelta(days=7),
-        weekly_credit_limit=60,
-    ))
+    db.add(
+        CreditAccount(
+            applicant_id=applicant_id,
+            current_credits=42,
+            total_earned=60,
+            next_refill_at=utcnow() + datetime.timedelta(days=7),
+            weekly_credit_limit=60,
+        )
+    )
     db.add(LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}))
     db.commit()
 
@@ -345,29 +369,29 @@ def test_recommendations_employer_cannot_charge_applicant_credits(
     _seed_paid_refresh_state(db, aid)
 
     rec_ids_before = sorted(
-        r.id for r in db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == aid).all()
+        r.id
+        for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
     )
     ledger_before = db.query(CreditTransaction).count()
 
     import app.recommendation.service as rec_service_module
-    monkeypatch.setattr(
-        rec_service_module, "RecommendationService", _FakeRecommendationService
-    )
 
-    resp = auth_client.post(
-        f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true"
-    )
+    monkeypatch.setattr(rec_service_module, "RecommendationService", _FakeRecommendationService)
+
+    resp = auth_client.post(f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true")
     assert resp.status_code == 403
 
     db.expire_all()
     account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
     assert account.current_credits == 42
     assert db.query(CreditTransaction).count() == ledger_before
-    assert sorted(
-        r.id for r in db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == aid).all()
-    ) == rec_ids_before
+    assert (
+        sorted(
+            r.id
+            for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+        )
+        == rec_ids_before
+    )
 
 
 def test_recommendations_owner_student_bypass_charges_own_credits(
@@ -380,35 +404,37 @@ def test_recommendations_owner_student_bypass_charges_own_credits(
     _seed_paid_refresh_state(db, aid)
 
     rec_ids_before = sorted(
-        r.id for r in db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == aid).all()
+        r.id
+        for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
     )
 
     import app.recommendation.service as rec_service_module
-    monkeypatch.setattr(
-        rec_service_module, "RecommendationService", _FakeRecommendationService
-    )
 
-    resp = auth_client.post(
-        f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true"
-    )
+    monkeypatch.setattr(rec_service_module, "RecommendationService", _FakeRecommendationService)
+
+    resp = auth_client.post(f"/api/applicant/{aid}/generate-recommendations?bypass_cooldown=true")
     assert resp.status_code == 200
     assert resp.json()["credits_spent"] == 5
 
     db.expire_all()
     account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
     assert account.current_credits == 37
-    spends = db.query(CreditTransaction).filter(
-        CreditTransaction.activity_type == "recommendation_refresh"
-    ).all()
+    spends = (
+        db.query(CreditTransaction)
+        .filter(CreditTransaction.activity_type == "recommendation_refresh")
+        .all()
+    )
     assert [(t.transaction_type, t.amount) for t in spends] == [("spend", -5)]
     # The route no longer clears rows before generating: the stand-in persists nothing,
     # so the pre-existing row must be untouched. The actual rewrite is
     # `persist_recommendations` inside the facade, pinned by the recommendation suites.
-    assert sorted(
-        r.id for r in db.query(JobRecommendation).filter(
-            JobRecommendation.applicant_id == aid).all()
-    ) == rec_ids_before
+    assert (
+        sorted(
+            r.id
+            for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+        )
+        == rec_ids_before
+    )
 
 
 def test_recommendations_owner_student_allowed(auth_client, db_session):
@@ -434,6 +460,7 @@ def test_upload_rejects_anonymous(anon_client):
 def test_gcs_get_file_url_uses_explicit_signing_credentials(monkeypatch):
     """H9: never fall back to a public bucket URL for a private resume object."""
     import google.auth as google_auth
+
     from app.core import storage as storage_module
 
     client = storage_module.GCSFileStorage.__new__(storage_module.GCSFileStorage)
@@ -475,4 +502,3 @@ def test_gcs_get_file_url_uses_explicit_signing_credentials(monkeypatch):
 
     client.bucket = Bucket(True)
     assert client.get_file_url("resumes/1/cv.pdf") is None
-

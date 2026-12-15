@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, Briefcase, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
+  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
   Play, Scale, Square, Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 
 const LANGS = [
@@ -106,7 +107,19 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
         <span className="w-12 shrink-0 text-right font-mono text-caption tabular-nums text-ink-muted">{db}</span>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-caption text-ink-muted">{message}</p>
+        <p
+          role={
+            state === 'denied' || state === 'unsupported'
+              ? 'alert'
+              : state === 'live'
+                ? 'status'
+                : undefined
+          }
+          aria-live={state === 'denied' || state === 'unsupported' ? undefined : 'polite'}
+          className="text-caption text-ink-muted"
+        >
+          {message}
+        </p>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -135,19 +148,41 @@ function roleSourceLabel(role) {
   return 'Role you chose'
 }
 
-export default function Lobby({ iv, onJoin, jobId = null }) {
-  const [language, setLanguage] = useState('python')
-  const [roleChoice, setRoleChoice] = useState(() => (jobId ? { jobId } : {}))
+function formatSessionDate(iso) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export default function Lobby({
+  iv,
+  onJoin,
+  jobId = null,
+  initialRoleTitle = '',
+  initialMode = null,
+  initialProblemSlug = null,
+  initialLanguage = null,
+}) {
+  const [language, setLanguage] = useState(initialLanguage || 'python')
+  const [roleChoice, setRoleChoice] = useState(() =>
+    jobId ? { jobId } : initialRoleTitle ? { roleTitle: initialRoleTitle } : {}
+  )
   const [roleEditorOpen, setRoleEditorOpen] = useState(false)
   const [customRole, setCustomRole] = useState('')
-  const [mode, setMode] = useState('coding')
+  const [mode, setMode] = useState(initialMode || 'coding')
   const [selectedSlug, setSelectedSlug] = useState('')
   const [error, setError] = useState('')
+  const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
   const [micTest, setMicTest] = useState('idle')
   const [level, setLevel] = useState(0)
   const [db, setDb] = useState('-- dB')
   const [loadingProblems, setLoadingProblems] = useState(true)
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
+  const [historyModeFilter, setHistoryModeFilter] = useState('all')
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
+  const preferredSlugRef = useRef(initialProblemSlug)
   const streamRef = useRef(null)
   const ctxRef = useRef(null)
   const rafRef = useRef(0)
@@ -162,14 +197,26 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   }, [iv])
 
   const applyRole = useCallback(
-    async (next) => {
+    async (next, { preferredMode = null, preferredSlug = null } = {}) => {
       setLoadingProblems(true)
       setRoleChoice(next)
       setRoleEditorOpen(false)
+      preferredSlugRef.current = preferredSlug
       try {
         const data = await iv.loadProblems(next)
-        const nextMode = data?.recommended_mode || 'coding'
+        const rankedList = Array.isArray(data?.ranked) ? data.ranked : []
+        const matchedRow = preferredSlug
+          ? rankedList.find((row) => row.id === preferredSlug) || null
+          : null
+        if (preferredSlug && !matchedRow) {
+          preferredSlugRef.current = null
+        }
+        const nextMode =
+          matchedRow?.mode || preferredMode || data?.recommended_mode || 'coding'
         setMode(nextMode)
+        if (matchedRow) {
+          setSelectedSlug(matchedRow.id)
+        }
       } finally {
         setLoadingProblems(false)
       }
@@ -178,11 +225,23 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
   )
 
   useEffect(() => {
+    if (initialLanguage) setLanguage(initialLanguage)
+  }, [initialLanguage])
+
+  useEffect(() => {
+    const initialChoice = jobId
+      ? { jobId }
+      : initialRoleTitle
+        ? { roleTitle: initialRoleTitle }
+        : {}
     void refreshResumable()
-    void applyRole(jobId ? { jobId } : {})
+    void applyRole(initialChoice, {
+      preferredMode: initialMode,
+      preferredSlug: initialProblemSlug,
+    })
     void iv.refreshHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId])
+  }, [jobId, initialRoleTitle, initialMode, initialProblemSlug])
 
   const rankedForMode = useMemo(
     () => iv.ranked.filter((row) => row.mode === mode),
@@ -192,18 +251,40 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   // The preselection follows the role/mode, not the other way round: a manual
   // pick survives re-renders, but a new role or mode re-ranks the list.
+  // A valid retry problem slug takes precedence once on initial load.
   useEffect(() => {
     if (!rankedForMode.length) {
       setSelectedSlug('')
       return
     }
+    const preferred = preferredSlugRef.current
+    if (preferred) {
+      if (rankedForMode.some((row) => row.id === preferred)) {
+        preferredSlugRef.current = null
+        setSelectedSlug(preferred)
+        return
+      }
+    }
     const top = recommended || rankedForMode[0]
     setSelectedSlug(top.id)
   }, [rankedForMode, recommended])
 
+  const filteredHistory = useMemo(
+    () =>
+      iv.history.filter((row) => {
+        const rowMode = row.mode || 'coding'
+        if (historyModeFilter !== 'all' && rowMode !== historyModeFilter) return false
+        if (historyStatusFilter !== 'all' && row.status !== historyStatusFilter) return false
+        return true
+      }),
+    [iv.history, historyModeFilter, historyStatusFilter]
+  )
+
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
   const discussion = mode === 'discussion'
+  // Problem and history reads can fail together; show the shared failure once.
+  const loadError = iv.problemsError || iv.historyError
 
   const stopMeter = useCallback(() => {
     cancelAnimationFrame(rafRef.current)
@@ -250,6 +331,7 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
 
   const onJoinClick = async () => {
     setError('')
+    setIsCreditError(false)
     if (iv.needsProfile) {
       setError('Add your resume to set up your profile first.')
       return
@@ -271,6 +353,8 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
       })
       onJoin?.(created.session_id)
     } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? null
+      setIsCreditError(status === 402)
       setError(getApiError(err, 'Could not start the interview. Please try again.'))
     }
   }
@@ -345,6 +429,18 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
           clock, or a spoken system-design discussion. Same interviewer, same debrief.
         </p>
       </header>
+
+      {loadError && (
+        <ErrorNotice
+          className="mb-6"
+          title="Interview setup unavailable"
+          message={loadError}
+          onRetry={() => {
+            void applyRole(roleChoice)
+            void iv.refreshHistory()
+          }}
+        />
+      )}
 
       {resumable && (
         <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
@@ -452,6 +548,10 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
               </div>
             ) : loadingProblems ? (
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
+            ) : iv.problemsError ? (
+              <p className="mt-2 text-caption text-ink-muted">
+                The {discussion ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
+              </p>
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -534,7 +634,13 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
             </p>
           )}
 
-          {error && <ErrorNotice className="mb-4" message={error} />}
+          {error && (
+            <ErrorNotice
+              className="mb-4"
+              message={error}
+              action={isCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
+            />
+          )}
 
           <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
             <button
@@ -555,6 +661,124 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
         </section>
 
         <aside className="flex flex-col gap-6">
+          <section aria-labelledby="history-heading" className="surface-card p-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 id="history-heading" className="app-section-title">Recent interviews</h2>
+              <div className="flex items-center gap-3">
+                {iv.history.length > 0 && (
+                  <span className="text-caption tabular-nums text-ink-subtle">
+                    {iv.history.length === 1 ? '1 session' : `${iv.history.length} sessions`}
+                  </span>
+                )}
+                {iv.history.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryModalOpen(true)}
+                    className="text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+                  >
+                    View all ({iv.history.length})
+                  </button>
+                )}
+              </div>
+            </div>
+            {iv.historyError ? (
+              <p className="text-caption text-ink-muted">
+                Recent interviews could not be loaded. Use Retry above.
+              </p>
+            ) : iv.history.length === 0 ? (
+              <EmptyState
+                title="No interviews yet"
+                description="Your first round will appear here with its score and debrief."
+                className="flex flex-col items-start px-0 py-2 text-left"
+              />
+            ) : (
+              <ul className="flex flex-col divide-y divide-hairline">
+                {iv.history.slice(0, 5).map((row) => {
+                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
+                  const isResumable = row.status === 'active' || row.status === 'created'
+                  const isAbandoned = row.status === 'abandoned'
+
+                  if (isAbandoned) {
+                    return (
+                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="min-w-0 text-body text-ink-subtle">
+                            <span className="block truncate">{row.problem_title}</span>
+                            {row.role_title ? (
+                              <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                                {row.role_title}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                          </span>
+                        </div>
+                      </li>
+                    )
+                  }
+
+                  if (isResumable) {
+                    return (
+                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                        <Link
+                          to={`/dashboard/interview/${row.session_id}`}
+                          className="group flex items-center justify-between gap-3"
+                        >
+                          <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                            <span className="block truncate">{row.problem_title}</span>
+                            {row.role_title ? (
+                              <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                                {row.role_title}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2.5">
+                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                            <span className="inline-flex items-center gap-1 text-caption font-semibold text-primary-600 group-hover:underline dark:text-primary-400">
+                              Resume
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            </span>
+                          </span>
+                        </Link>
+                      </li>
+                    )
+                  }
+
+                  return (
+                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                      <Link
+                        to={`/dashboard/interview/results/${row.session_id}`}
+                        className="group flex items-center justify-between gap-3"
+                      >
+                        <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                          <span className="block truncate">{row.problem_title}</span>
+                          {row.role_title ? (
+                            <span className="mt-0.5 block truncate text-caption text-ink-subtle">
+                              {row.role_title}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {row.overall_score != null && (
+                            <span className="text-caption font-semibold tabular-nums text-ink">
+                              {Math.round(row.overall_score * 100)}%
+                            </span>
+                          )}
+                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                          <ChevronRight
+                            className="h-4 w-4 shrink-0 text-ink-subtle transition-colors group-hover:text-ink"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
           <section aria-labelledby="expect-heading" className="surface-card p-6">
             <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
             <ul className="flex flex-col gap-4">
@@ -572,48 +796,82 @@ export default function Lobby({ iv, onJoin, jobId = null }) {
               ))}
             </ul>
           </section>
-
-          <section aria-labelledby="history-heading" className="surface-card p-6">
-            <h2 id="history-heading" className="app-section-title mb-4">Recent interviews</h2>
-            {iv.history.length === 0 ? (
-              <EmptyState
-                title="No interviews yet"
-                description="Your first round will appear here with its score and debrief."
-                className="flex flex-col items-start px-0 py-2 text-left"
-              />
-            ) : (
-              <ul className="flex flex-col divide-y divide-hairline">
-                {iv.history.slice(0, 5).map((row) => {
-                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-                  return (
-                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
-                      <Link
-                        to={`/dashboard/interview/results/${row.session_id}`}
-                        className="group flex items-start justify-between gap-3"
-                      >
-                        <span className="text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
-                          {row.problem_title}
-                          {row.role_title ? (
-                            <span className="mt-0.5 block text-caption text-ink-subtle">{row.role_title}</span>
-                          ) : null}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          {row.overall_score != null && (
-                            <span className="text-caption font-semibold tabular-nums text-ink">
-                              {Math.round(row.overall_score * 100)}%
-                            </span>
-                          )}
-                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
-                        </span>
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
         </aside>
       </div>
+
+      <Modal
+        isOpen={historyModalOpen}
+        onClose={() => setHistoryModalOpen(false)}
+        title="All interviews"
+        size="lg"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by mode"
+              value={historyModeFilter}
+              onChange={(event) => setHistoryModeFilter(event.target.value)}
+              className="app-input-sm w-auto"
+            >
+              <option value="all">All modes</option>
+              <option value="coding">Coding</option>
+              <option value="discussion">System design &amp; discussion</option>
+            </select>
+            <select
+              aria-label="Filter by status"
+              value={historyStatusFilter}
+              onChange={(event) => setHistoryStatusFilter(event.target.value)}
+              className="app-input-sm w-auto"
+            >
+              <option value="all">All statuses</option>
+              {Object.entries(SESSION_STATE).map(([key, info]) => (
+                <option key={key} value={key}>{info.label}</option>
+              ))}
+            </select>
+          </div>
+          <span className="text-caption text-ink-muted tabular-nums">
+            Showing {filteredHistory.length} of {iv.history.length}
+          </span>
+        </div>
+
+        {filteredHistory.length === 0 ? (
+          <p className="py-6 text-center text-body text-ink-muted">
+            No interviews match the selected filters.
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-hairline">
+            {filteredHistory.map((row) => {
+              const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
+              const dateLabel = formatSessionDate(row.completed_at || row.created_at)
+              const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              return (
+                <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                  <Link
+                    to={`/dashboard/interview/results/${row.session_id}`}
+                    onClick={() => setHistoryModalOpen(false)}
+                    className="group flex items-start justify-between gap-3"
+                  >
+                    <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                      <span className="font-medium">{row.problem_title}</span>
+                      <span className="mt-0.5 block text-caption text-ink-subtle">
+                        {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {row.overall_score != null && (
+                        <span className="text-caption font-semibold tabular-nums text-ink">
+                          {Math.round(row.overall_score * 100)}%
+                        </span>
+                      )}
+                      <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                    </span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Modal>
     </div>
   )
 }

@@ -1,8 +1,39 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { Activity, Hand, Mic, Send } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
+import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
+
+const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
+  if (turn.role === 'interviewer') {
+    return (
+      <div className="flex flex-col gap-xs">
+        <div className="flex items-center justify-between gap-sm">
+          <span className="font-body text-caption text-ink-muted">Interviewer</span>
+          <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+        </div>
+        <div className="bg-surface-raised border border-hairline rounded p-md">
+          <Markdown text={turn.text} />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-xs items-end">
+      <div className="flex items-center justify-between gap-sm w-full">
+        <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+        <span className="font-body text-caption text-ink-muted">You</span>
+      </div>
+      <div className="bg-surface-raised border border-hairline rounded p-md max-w-[90%]">
+        <Markdown text={turn.text} />
+      </div>
+    </div>
+  )
+})
 
 export default function InterviewerPanel({ iv }) {
   const feedRef = useRef(null)
@@ -17,9 +48,9 @@ export default function InterviewerPanel({ iv }) {
   const micButton = iv.listening
     ? { label: 'Listening… tap to stop', Icon: Activity, cls: 'border-interactive-purple/60 text-interactive-purple' }
     : iv.presence === 'thinking'
-      ? { label: 'Click to Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning' }
+      ? { label: 'Click to Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
       : iv.presence === 'speaking'
-        ? { label: 'Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning' }
+        ? { label: 'Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
         : iv.micOn
           ? { label: 'Tap to Talk', Icon: Mic, cls: 'border-interactive-purple/60 text-interactive-purple' }
           : { label: 'Enable Mic — or type below', Icon: Mic, cls: '' }
@@ -43,7 +74,7 @@ export default function InterviewerPanel({ iv }) {
                   : 'bg-ink-subtle'
           }`}
         />
-        <span className="font-body text-caption text-ink-muted">{STATUS_LABEL[iv.presence]}</span>
+        <span role="status" className="font-body text-caption text-ink-muted">{STATUS_LABEL[iv.presence]}</span>
         {iv.presence === 'thinking' && (
           <span className="ml-auto inline-flex items-center gap-[3px]" aria-hidden="true">
             <span className="w-1 h-1 rounded-full bg-primary typing-dot" />
@@ -65,51 +96,36 @@ export default function InterviewerPanel({ iv }) {
       {/* Transcript feed — passive (not a live region): token deltas would
           spam assistive tech; completed replies are announced centrally or
           spoken via synthesis instead. */}
-      <div
+      <ScrollableRegion
         ref={feedRef}
+        label="Interviewer transcript"
         onScroll={iv.activity}
         className="flex-1 min-h-0 overflow-y-auto p-lg flex flex-col gap-md"
       >
         {iv.notice && (
-          <div className="border border-warning/40 bg-warning/10 rounded p-md font-body text-body text-ink text-pretty">
+          <StatusBanner
+            tone="warning"
+            unstyled
+            className="border border-warning/40 bg-warning/10 rounded p-md font-body text-body text-ink text-pretty"
+          >
             {iv.notice}
-          </div>
+          </StatusBanner>
         )}
-        {iv.transcript.map((turn) =>
-          turn.role === 'interviewer' ? (
-            <div key={turn.id} className="flex flex-col gap-xs">
-              <div className="flex items-center justify-between gap-sm">
-                <span className="font-body text-caption text-ink-muted">Interviewer</span>
-                <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
-              </div>
-              <div className="bg-surface-raised border border-hairline rounded p-md">
-                <Markdown text={turn.text} />
-              </div>
-            </div>
-          ) : (
-            <div key={turn.id} className="flex flex-col gap-xs items-end">
-              <div className="flex items-center justify-between gap-sm w-full">
-                <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
-                <span className="font-body text-caption text-ink-muted">You</span>
-              </div>
-              <div className="bg-surface-raised border border-hairline rounded p-md max-w-[90%]">
-                <Markdown text={turn.text} />
-              </div>
-            </div>
-          ),
-        )}
-      </div>
+        {iv.transcript.map((turn) => (
+          <TranscriptTurn key={turn.id} turn={turn} />
+        ))}
+      </ScrollableRegion>
 
       {/* Input footer — typing is never lost: replies sent mid-stream are
           queued and flushed by the hook as soon as the turn completes. */}
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md flex flex-col gap-sm">
         {iv.queuedCount > 0 && (
-          <p className="font-body text-caption text-interactive-purple px-xs">
+          <p role="status" className="font-body text-caption text-interactive-purple px-xs">
             {iv.queuedCount} queued — sends next
           </p>
         )}
         {iv.interim && (
-          <p className="font-body text-body text-ink-muted italic truncate px-xs">
+          <p role="status" className="font-body text-body text-ink-muted italic truncate px-xs">
             “{iv.interim}”
           </p>
         )}
@@ -130,7 +146,10 @@ export default function InterviewerPanel({ iv }) {
             iv.setDraft('');
           }}
         >
-          <input
+          <FormField
+            label="Interview response"
+            srOnlyLabel
+            wrapperClassName="flex-1"
             type="text"
             value={iv.draft}
             onChange={(e) => {
@@ -138,7 +157,7 @@ export default function InterviewerPanel({ iv }) {
               iv.activity();
             }}
             placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
-            className="flex-1 rounded bg-canvas border border-hairline px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
           />
           <button
             type="submit"

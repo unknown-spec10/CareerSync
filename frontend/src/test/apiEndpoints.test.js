@@ -63,7 +63,7 @@ describe('non-axios endpoint registry', () => {
       'src/features/interview/pages/InterviewResultsPage.jsx',
     ]
     for (const file of transports) {
-      expect(source(file), `${file} must use fetchEndpoint`).not.toMatch(/fetch\(\s*apiUrl\(/)
+      expect(source(file), `${file} must use endpointUrl from the endpoint registry`).not.toMatch(/fetch\(\s*apiUrl\(/)
     }
   })
 

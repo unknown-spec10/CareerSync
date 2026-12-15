@@ -106,8 +106,10 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    `started_at`. Idempotent on ACTIVE; 409 from any later state.
 4. **Events** — `POST /{id}/events` (ACTIVE only) appends durable
    `LiveSessionEvent` rows and applies them to the Notepad through
-   `edit_notepad`: `CODE_SNAPSHOT` (code/language/diff summary),
-   `AI_ASSIST_USED` (paste queues `AUDIT_AI_CODE`), `CODE_RUN` (run streak).
+   `edit_notepad`: `CODE_SNAPSHOT` (code/language/diff summary) and
+   `AI_ASSIST_USED` (paste queues `AUDIT_AI_CODE`). `CODE_RUN` events are
+   server-recorded only via `POST /{id}/execute` and rejected with 422 if
+   submitted by a client.
 5. **Turn** — `POST /{id}/turn` (SSE) holds a per-session turn lock for the
    whole stream. Preparation applies any barge-in annotation, advances the
    phase clock, selects exactly one directive via `machine.py`, commits the
@@ -169,8 +171,11 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    `overall_score = mean(rubric of that mode)/5`, status READY, and
    `completed_at`, then returns immediately — AI Guru regeneration is deferred
    to `GET /ai-guru` so debrief polling never waits on an extra LLM call. The
-   response carries `mode` and `role` so the results page renders its header
-   and rubric without a second read. Failure stores a retryable
+   response carries `mode`, `role`, `problem` (`id`, `title`, `difficulty`,
+   `mode`), `language`, `final_code` (from the session Notepad), and
+   chronological `transcript` turns (`MM:SS` elapsed timestamps) so the results
+   page renders its header, rubric, transcript, and code/notes tabs without a
+   second read or schema migration. Failure stores a retryable
    `{error, _eval_attempts}` row; `POST /{id}/retry-eval` resets it (409
    unless an error row exists). Poll sequentially client-side: the frontend
    schedules each 1.5s tick after the prior response settles, with a 130s
@@ -243,7 +248,7 @@ the debrief via the adapters) is unchanged in shape.
 
 Tunables live in `backend/app/config.py` (code constants) and the Settings
 class (env). `LIVE_INTERVIEW_CONFIG`: duration 2700s, turn/copilot pacing
-2s, max 200 turns/session, debrief 4000 tokens / 120s, SSE 120s with 15s
+2s, max 200 turns/session, max 50 copilot calls/session, debrief 4000 tokens / 120s, SSE 120s with 15s
 heartbeat. Start caps reuse `INTERVIEW_LIMITS` (`SESSION_START_*`) counted
 over live sessions. `CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10` (flat,
 activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`

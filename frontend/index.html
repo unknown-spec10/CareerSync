@@ -6,17 +6,13 @@
     <link rel="apple-touch-icon" sizes="128x128" href="/logo-128.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- Both schemes are supported; "light dark" means follow the OS. The
-         blocking script below pins a stored override before first paint so the
-         wrong scheme never flashes. It is a same-origin file, not inline,
-         because the deployed CSP is script-src 'self'. -->
+         inline script below pins a stored override before first paint so the
+         wrong scheme never flashes without an extra network request. Its
+         SHA-256 digest is allowlisted in frontend/nginx.conf script-src. -->
     <meta name="color-scheme" content="light dark" />
-    <script src="/theme-init.js"></script>
+    <script>(function(){try{var t=window.localStorage.getItem('theme');if(t!=='light'&&t!=='dark')return;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.setAttribute('content',t);document.documentElement.classList.toggle('dark',t==='dark')}catch(e){}})();</script>
     <title>CareerSync AI - Smart Resume Analysis & College Recommendations</title>
     <meta name="description" content="AI-powered resume parsing and career guidance platform. Upload your resume and get personalized college and job recommendations." />
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="root"></div>

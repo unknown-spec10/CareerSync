@@ -24,7 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-There is **no CI**. The pytest and Vitest commands below are the release check; run them.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, and frontend lint/test/build on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
 
 ## Commands
 
@@ -32,7 +32,7 @@ Backend, from `backend/`:
 
 ```powershell
 python -m venv .venv; .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements.lock
 python -m app.db.alembic_bootstrap       # once per database; the container entrypoint does it
 uvicorn app.main:app --reload --port 8000
 
@@ -41,25 +41,67 @@ python -m scripts.set_demo_password data/demo.db "your-password"   # positional 
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 
-Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run build`, `npm run lint`, `npm test`.
+Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
+`npm run audit:feedback`, `npm run audit:failures`, `npm run build`.
 
-Tests — the release gate. Install `backend/requirements-dev.txt` first; the pins there
-(`bcrypt`, plus the optional runtime deps) are what make the suite meaningful.
+Release gate checks (identical to `.github/workflows/release-cloudrun.yml`). Install
+`backend/requirements-dev.txt` first; the pins there (`bcrypt`, plus the optional runtime deps)
+are what make the backend suite meaningful.
+
+Lockfiles (regenerate for Linux Python 3.11 whenever `backend/requirements.txt` or
+`backend/requirements-dev.txt` changes):
+
+```bash
+docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pipefail -c "
+  pip install --no-cache-dir -q pip-tools &&
+  pip-compile --no-emit-index-url --strip-extras --output-file=requirements.lock requirements.txt &&
+  pip-compile --no-emit-index-url --strip-extras -c requirements.lock --output-file=requirements-dev.lock requirements-dev.txt
+"
+```
+
 
 ```powershell
+# Backend + docs guard (from backend/)
 cd backend
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.lock
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
+pytest tests/test_docs.py -q
 
-cd frontend; npm test
+# Frontend release gates (from frontend/; install Chromium once with `npx playwright install chromium`)
+cd frontend
+npm ci
+npm run lint
+npm test
+npm run audit:feedback
+npm run audit:failures
+npm run build
+```
+
+Verify Python 3.11 parity and both container images locally (matching CI):
+
+```bash
+# Python 3.11 backend test run in Linux container
+docker run --rm -v "$(pwd):/repo" -w /repo/backend \
+  -e CI_SKIP_DB_VALIDATION=true \
+  -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
+  python:3.11-slim bash -euo pipefail -c "
+    pip install --no-cache-dir -r requirements-dev.lock &&
+    pytest tests/ -q --ignore=tests/test_api.py
+  "
+
+# Container builds (same targets as .github/workflows/container-and-python-ci.yml)
+docker build -t careersync-backend backend/
+docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
 ```
 
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
 what each file protects: [`docs/operations/testing.md`](docs/operations/testing.md).
 
-Docs, from `backend/`:
+Docs, from `backend/` (`tests/test_docs.py` also runs inside the full `backend-tests` suite):
 
 ```powershell
 python scripts/docs_guard.py --write   # regenerate docs/reference/api.md after route changes
@@ -111,7 +153,9 @@ Violating one of these is a bug even if the feature appears to work.
 ## Code style
 
 **Python** — relative imports inside `app`; type hints on every signature; 4-space indent,
-~100 columns; no formatter is enforced, match the surrounding file.
+100 columns. Linting and formatting are enforced by Ruff (`backend/pyproject.toml`, Python 3.11
+target) via `ruff check .`, `ruff format --check .`, and the root `.pre-commit-config.yaml`
+(`pre-commit install` once per clone).
 
 ## Code Quality & Maintainability
 

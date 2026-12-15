@@ -4,6 +4,7 @@ The offline parser must still answer with a failed result when the only file in
 an applicant directory cannot be read, so a broken PDF cannot masquerade as a
 parseable resume with no content.
 """
+
 import sys
 from pathlib import Path
 from unittest.mock import patch

@@ -1,6 +1,7 @@
 """Live-interview evaluation pure logic — ported Cadence facts checks + the
 Phase 1 execution_enabled guard, overall-score mapping, and JSON parsing.
 """
+
 import pytest
 
 from app.live_interview.evaluation import check_hard_facts, overall_score, parse_json_object
@@ -16,7 +17,13 @@ def _debrief_payload(**overrides):
             for name in ("problem_solving", "code_quality", "communication", "ai_collaboration")
         },
         "key_moments": [
-            {"id": "m1", "timestamp": "02:00", "headline": "Approach sketched", "code_diff": "", "note": "Clear start."}
+            {
+                "id": "m1",
+                "timestamp": "02:00",
+                "headline": "Approach sketched",
+                "code_diff": "",
+                "note": "Clear start.",
+            }
         ],
         "study_plan": [{"title": "Eviction", "detail": "Rehearse boundary cases."}],
     }
@@ -25,47 +32,93 @@ def _debrief_payload(**overrides):
 
 
 def test_check_hard_facts_clean_pass():
-    ctx = {"total_runs": 4, "best_passed": 3, "total_cases": 4, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx = {
+        "total_runs": 4,
+        "best_passed": 3,
+        "total_cases": 4,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     assert check_hard_facts(_debrief_payload(), ctx) == []
 
 
 def test_check_hard_facts_execution_grounding():
-    ctx0 = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx0 = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     praised = _debrief_payload()
     praised.rubric["code_quality"].score = 5  # top of scale, but nothing ever ran
     issues = check_hard_facts(praised, ctx0)
     assert any("execution grounding" in i for i in issues)
 
-    claimed_all_passed = _debrief_payload(executive_summary="The candidate ran a solution where all tests passed.")
+    claimed_all_passed = _debrief_payload(
+        executive_summary="The candidate ran a solution where all tests passed."
+    )
     assert any("execution grounding" in i for i in check_hard_facts(claimed_all_passed, ctx0))
 
-    ctx_ran = {"total_runs": 3, "best_passed": 2, "total_cases": 4, "copilot_calls": 0, "ai_pasted_count": 0}
-    never_ran = _debrief_payload(executive_summary="The candidate never ran code during the session.")
+    ctx_ran = {
+        "total_runs": 3,
+        "best_passed": 2,
+        "total_cases": 4,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
+    never_ran = _debrief_payload(
+        executive_summary="The candidate never ran code during the session."
+    )
     assert any("never run" in i for i in check_hard_facts(never_ran, ctx_ran))
 
 
 def test_execution_grounding_skipped_when_execution_disabled():
     # Phase 1 ships Run-less: a zero run count is the deployment's choice,
     # never the candidate's fault — in either direction of the claim.
-    ctx0 = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx0 = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     praised = _debrief_payload()
     praised.rubric["code_quality"].score = 5
     assert check_hard_facts(praised, ctx0, execution_enabled=False) == []
 
-    claimed = _debrief_payload(executive_summary="The candidate ran a solution where all tests passed.")
+    claimed = _debrief_payload(
+        executive_summary="The candidate ran a solution where all tests passed."
+    )
     assert check_hard_facts(claimed, ctx0, execution_enabled=False) == []
 
-    ctx_ran = {"total_runs": 3, "best_passed": 2, "total_cases": 4, "copilot_calls": 0, "ai_pasted_count": 0}
-    never_ran = _debrief_payload(executive_summary="The candidate never ran code during the session.")
+    ctx_ran = {
+        "total_runs": 3,
+        "best_passed": 2,
+        "total_cases": 4,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
+    never_ran = _debrief_payload(
+        executive_summary="The candidate never ran code during the session."
+    )
     assert check_hard_facts(never_ran, ctx_ran, execution_enabled=False) == []
 
 
 def test_other_grounding_still_applies_when_execution_disabled():
     # The guard is scoped to execution claims only: copilot grounding and
     # rubric sanity must keep firing with the runner off.
-    ctx = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 2, "ai_pasted_count": 2}
+    ctx = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 2,
+        "ai_pasted_count": 2,
+    }
     ignored = _debrief_payload()
-    ignored.rubric["ai_collaboration"].summary = "The candidate worked independently without assistance."
+    ignored.rubric[
+        "ai_collaboration"
+    ].summary = "The candidate worked independently without assistance."
     issues = check_hard_facts(ignored, ctx, execution_enabled=False)
     assert any("copilot grounding" in i for i in issues)
 
@@ -75,12 +128,26 @@ def test_other_grounding_still_applies_when_execution_disabled():
 
 
 def test_check_hard_facts_copilot_grounding():
-    ctx_pasted = {"total_runs": 2, "best_passed": 1, "total_cases": 4, "copilot_calls": 2, "ai_pasted_count": 2}
+    ctx_pasted = {
+        "total_runs": 2,
+        "best_passed": 1,
+        "total_cases": 4,
+        "copilot_calls": 2,
+        "ai_pasted_count": 2,
+    }
     ignored = _debrief_payload()
-    ignored.rubric["ai_collaboration"].summary = "The candidate worked independently without assistance."
+    ignored.rubric[
+        "ai_collaboration"
+    ].summary = "The candidate worked independently without assistance."
     assert any("copilot grounding" in i for i in check_hard_facts(ignored, ctx_pasted))
 
-    ctx_none = {"total_runs": 2, "best_passed": 1, "total_cases": 4, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx_none = {
+        "total_runs": 2,
+        "best_passed": 1,
+        "total_cases": 4,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     hallucinated = _debrief_payload(
         executive_summary="The candidate relied heavily on AI assistance for the core algorithm."
     )
@@ -88,7 +155,13 @@ def test_check_hard_facts_copilot_grounding():
 
 
 def test_check_hard_facts_rubric_sanity():
-    ctx = {"total_runs": 2, "best_passed": 1, "total_cases": 4, "copilot_calls": 1, "ai_pasted_count": 0}
+    ctx = {
+        "total_runs": 2,
+        "best_passed": 1,
+        "total_cases": 4,
+        "copilot_calls": 1,
+        "ai_pasted_count": 0,
+    }
     payload = _debrief_payload()
     payload.rubric["communication"].score = 6  # above max=5
     payload.rubric["problem_solving"].summary = "   "
@@ -142,9 +215,10 @@ def test_parse_json_object_rejects_truncated_and_non_object():
     with pytest.raises(ValueError, match="invalid JSON"):
         parse_json_object('{"a": 1')  # truncated mid-object (length cap)
     with pytest.raises(ValueError, match="invalid JSON"):
-        parse_json_object('[1, 2, 3]')
+        parse_json_object("[1, 2, 3]")
     with pytest.raises(ValueError, match="invalid JSON"):
         parse_json_object("")
+
 
 # ---------------------------------------------------------------------------
 # Discussion mode: rubric vocabulary and grounding
@@ -164,7 +238,13 @@ def _discussion_payload(**overrides):
             )
         },
         "key_moments": [
-            {"id": "m1", "timestamp": "02:00", "headline": "Scoped the system", "code_diff": "", "note": "Clear start."}
+            {
+                "id": "m1",
+                "timestamp": "02:00",
+                "headline": "Scoped the system",
+                "code_diff": "",
+                "note": "Clear start.",
+            }
         ],
         "study_plan": [{"title": "Queues", "detail": "Rehearse backpressure trade-offs."}],
     }
@@ -173,7 +253,13 @@ def _discussion_payload(**overrides):
 
 
 def test_discussion_rubric_is_required_instead_of_the_coding_one():
-    ctx = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     assert check_hard_facts(_discussion_payload(), ctx, mode="discussion") == []
 
     # A coding rubric is not a discussion debrief: the four required keys are
@@ -184,7 +270,13 @@ def test_discussion_rubric_is_required_instead_of_the_coding_one():
 
 
 def test_discussion_skips_execution_and_copilot_grounding():
-    ctx = {"total_runs": 0, "best_passed": 0, "total_cases": 0, "copilot_calls": 0, "ai_pasted_count": 0}
+    ctx = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
     # Claims that would fail coding grounding are irrelevant here: no code ran
     # and no assistant existed.
     payload = _discussion_payload(

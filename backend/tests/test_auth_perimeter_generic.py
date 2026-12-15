@@ -12,6 +12,7 @@ Role-agnostic routes (plain ``get_current_user``) have no wrong role by design;
 they are still covered by the anonymous check, and a separate assertion makes
 sure no ``require_role`` route escapes this file.
 """
+
 from __future__ import annotations
 
 import re
@@ -119,10 +120,17 @@ def client():
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
     try:
-        db.add(User(
-            id=EMPLOYER_ID, email="perimeter@example.com", password_hash="x",
-            role="employer", name="Perimeter", is_active=True, is_verified=True,
-        ))
+        db.add(
+            User(
+                id=EMPLOYER_ID,
+                email="perimeter@example.com",
+                password_hash="x",
+                role="employer",
+                name="Perimeter",
+                is_active=True,
+                is_verified=True,
+            )
+        )
         db.commit()
     finally:
         db.close()

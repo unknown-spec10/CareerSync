@@ -2,6 +2,7 @@ import {
   Search,
   FilterX
 } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
 
 // Compact single-row filter toolbar for the jobs listing.
 // Controlled entirely via props; owns no state.
@@ -23,8 +24,11 @@ export default function FilterBar({
   updateFilter,
   resetFilters,
   activeFilterCount,
-  showApplicantFeatures
+  showApplicantFeatures,
+  savedCount = 0
 }) {
+  const isSavedTab = Boolean(filters.saved_only)
+
   return (
     // Sticky "curtain" wrapper: this outer div is the ONLY sticky element. It
     // docks flush under the header (DashboardLayout keeps the header OUTSIDE
@@ -47,64 +51,108 @@ export default function FilterBar({
       data-testid="jobs-filter-toolbar"
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >
-      <div className="surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto] lg:items-center">
+      <div
+        className={`surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:items-center ${
+          showApplicantFeatures
+            ? 'lg:grid-cols-[auto_minmax(0,1fr)_8rem_9rem_10rem_auto]'
+            : 'lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto]'
+        }`}
+      >
+        {showApplicantFeatures && (
+          <div
+            role="tablist"
+            aria-label="Filter saved recommendations"
+            className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSavedTab}
+              onClick={() => updateFilter('saved_only', false)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                !isSavedTab
+                  ? 'bg-primary-600 text-white shadow-soft-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              All Matches
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSavedTab}
+              onClick={() => updateFilter('saved_only', true)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                isSavedTab
+                  ? 'bg-primary-600 text-white shadow-soft-xs'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              Saved ({savedCount})
+            </button>
+          </div>
+        )}
         {/* Keyword search: covers titles, companies, descriptions AND skills
             (merged union of the old `q` + `skills` fields). Full width on its
             own row below lg, the flexible track from lg. */}
-        <div className="relative col-span-2 min-w-0 lg:col-span-1">
-          <Search className="w-4 h-4 text-ink-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            aria-label="Keyword search"
-            placeholder="Keyword, title, company, or skills"
-            value={filters.q}
-            onChange={(e) => updateFilter('q', e.target.value)}
-            className="app-input-sm pl-9 pr-3"
-          />
-        </div>
+        <FormField
+          label="Keyword search"
+          labelClassName="mb-1 block text-xs font-medium text-ink-muted"
+          wrapperClassName="col-span-2 min-w-0 lg:col-span-1"
+          type="text"
+          startIcon={<Search className="w-4 h-4" />}
+          placeholder="Keyword, title, company, or skills"
+          value={filters.q}
+          onChange={(e) => updateFilter('q', e.target.value)}
+          className="app-input-sm pl-9 pr-3"
+        />
 
         {/* Location filter */}
-        <div className="relative col-span-1 min-w-0">
-          <input
-            type="text"
-            aria-label="Location filter"
-            placeholder="Location"
-            value={filters.location}
-            onChange={(e) => updateFilter('location', e.target.value)}
-            className="app-input-sm w-full"
-          />
-        </div>
+        <FormField
+          label="Location"
+          labelClassName="mb-1 block text-xs font-medium text-ink-muted"
+          wrapperClassName="col-span-1 min-w-0"
+          type="text"
+          placeholder="Location"
+          value={filters.location}
+          onChange={(e) => updateFilter('location', e.target.value)}
+          className="app-input-sm w-full"
+        />
 
         {/* Work Type Selection */}
-        <div className="relative col-span-1 min-w-0">
-          <select
-            aria-label="Work type filter"
-            value={filters.work_type}
-            onChange={(e) => updateFilter('work_type', e.target.value)}
-            className="app-input-sm w-full"
-          >
-            <option value="">All Work Types</option>
-            <option value="remote">Remote</option>
-            <option value="on-site">On-site</option>
-            <option value="hybrid">Hybrid</option>
-          </select>
-        </div>
+        <FormField
+          as="select"
+          label="Work type"
+          aria-label="Work type filter"
+          labelClassName="mb-1 block text-xs font-medium text-ink-muted"
+          wrapperClassName="col-span-1 min-w-0"
+          value={filters.work_type}
+          onChange={(e) => updateFilter('work_type', e.target.value)}
+          className="app-input-sm w-full"
+        >
+          <option value="">All Work Types</option>
+          <option value="remote">Remote</option>
+          <option value="on-site">On-site</option>
+          <option value="hybrid">Hybrid</option>
+        </FormField>
 
         {/* Sorting */}
-        <div className="relative col-span-1 min-w-0">
-          <select
-            aria-label="Sort jobs"
-            value={filters.sort}
-            onChange={(e) => updateFilter('sort', e.target.value)}
-            className="app-input-sm w-full"
-          >
-            {showApplicantFeatures && (
-              <option value="relevance">Sort: Relevance</option>
-            )}
-            <option value="recent">Sort: Recent</option>
-            <option value="title">Sort: A-Z</option>
-          </select>
-        </div>
+        <FormField
+          as="select"
+          label="Sort"
+          aria-label="Sort jobs"
+          labelClassName="mb-1 block text-xs font-medium text-ink-muted"
+          wrapperClassName="col-span-1 min-w-0"
+          value={filters.sort}
+          onChange={(e) => updateFilter('sort', e.target.value)}
+          className="app-input-sm w-full"
+        >
+          {showApplicantFeatures && (
+            <option value="relevance">Sort: Relevance</option>
+          )}
+          <option value="recent">Sort: Recent</option>
+          <option value="title">Sort: A-Z</option>
+        </FormField>
 
         {/* Reset: icon-button, always visible; disabled with no active
             filters. The count badge is the compact active-filter indication
@@ -115,7 +163,7 @@ export default function FilterBar({
           disabled={activeFilterCount === 0}
           title={activeFilterCount > 0 ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}` : 'No active filters'}
           aria-label="Reset filters"
-          className="relative col-span-1 inline-flex items-center justify-center justify-self-end p-2 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="relative col-span-1 inline-flex h-9 w-9 items-center justify-center justify-self-end rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <FilterX className="w-4 h-4" />
           {activeFilterCount > 0 && (

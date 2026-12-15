@@ -17,12 +17,12 @@ Run standalone::
 
     cd backend && pytest tests/test_docs.py -q
 """
+
 from __future__ import annotations
 
 import importlib.util
 import sys
 from pathlib import Path
-from typing import List, Tuple
 
 import pytest
 
@@ -95,14 +95,14 @@ def _write(path: Path, text: str) -> Path:
     return path
 
 
-def _fake_repo(root: Path) -> Tuple[Path, Path]:
+def _fake_repo(root: Path) -> tuple[Path, Path]:
     """Create ``root/backend/app/main.py`` plus an empty ``root/docs``; return docs/page."""
     _write(root / "backend" / "app" / "main.py", "app = None\n")
     docs = root / "docs"
     return docs, docs / "guide" / "setup.md"
 
 
-def _errors(problems: List[guard.Problem]) -> List[guard.Problem]:
+def _errors(problems: list[guard.Problem]) -> list[guard.Problem]:
     return [p for p in problems if p.level == "error"]
 
 
@@ -128,7 +128,7 @@ def test_check_reports_fabricated_documentation_drift(tmp_path: Path) -> None:
     assert not [p for p in problems if p.level != "error"]
     on_page = [p for p in errors if p.where == page]
 
-    def messages(fragment: str) -> List[guard.Problem]:
+    def messages(fragment: str) -> list[guard.Problem]:
         return [p for p in on_page if fragment in p.message]
 
     assert messages("p1_22_missing_module.py"), (
@@ -136,20 +136,22 @@ def test_check_reports_fabricated_documentation_drift(tmp_path: Path) -> None:
         + "\n".join(str(p) for p in problems)
     )
     assert messages("dead relative link: no_such_page.md"), (
-        "check() did not report the dead relative link:\n"
-        + "\n".join(str(p) for p in problems)
+        "check() did not report the dead relative link:\n" + "\n".join(str(p) for p in problems)
     )
     assert [p for p in messages("p1_22_bare_module.py")], (
         "check() did not report the backticked form of the bare path"
     )
-    assert [p for p in errors if p.where == orphan and "not linked from docs/README.md"
-            in p.message], "check() did not report the page absent from the wiki index"
+    assert [
+        p for p in errors if p.where == orphan and "not linked from docs/README.md" in p.message
+    ], "check() did not report the page absent from the wiki index"
 
     lines = page.read_text(encoding="utf-8").splitlines()
-    bare_only = next(i for i, line in enumerate(lines, 1)
-                     if "p1_22_bare_module.py" in line and "`" not in line)
-    backticked = next(i for i, line in enumerate(lines, 1)
-                      if "p1_22_bare_module.py" in line and "`" in line)
+    bare_only = next(
+        i for i, line in enumerate(lines, 1) if "p1_22_bare_module.py" in line and "`" not in line
+    )
+    backticked = next(
+        i for i, line in enumerate(lines, 1) if "p1_22_bare_module.py" in line and "`" in line
+    )
     real = next(i for i, line in enumerate(lines, 1) if "backend/app/main.py" in line)
     assert not [p for p in on_page if p.line == bare_only], (
         "an unbackticked path must not be treated as a documentation reference"
@@ -171,13 +173,7 @@ def test_paths_inside_fenced_code_blocks_are_validated_intentionally(tmp_path: P
     token = "backend/app/p1_22_in_fence.py"
     page = _write(
         docs / "snippet.md",
-        "# Snippet\n"
-        "\n"
-        "```text\n"
-        f"`{token}`\n"
-        "```\n"
-        "\n"
-        f"Outside the fence: `{token}`.\n",
+        f"# Snippet\n\n```text\n`{token}`\n```\n\nOutside the fence: `{token}`.\n",
     )
 
     errors = _errors(guard.check(docs_root=docs, repo_root=tmp_path, check_api=False))

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import Interview from '../components/Interview'
 import useLiveInterview from '../hooks/useLiveInterview'
@@ -39,10 +39,10 @@ export default function InterviewSessionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return (
-    <Interview
-      iv={iv}
-      onEnded={() => navigate(`/dashboard/interview/results/${sessionId}`)}
-    />
+  const handleEnded = useCallback(
+    () => navigate(`/dashboard/interview/results/${sessionId}`),
+    [navigate, sessionId]
   )
+
+  return <Interview iv={iv} onEnded={handleEnded} />
 }

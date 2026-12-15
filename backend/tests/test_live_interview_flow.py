@@ -5,12 +5,15 @@ Provider calls are stubbed at the llm_router singleton (turns/debrief modules
 hold the same object); SessionLocal in turns is patched to the test engine
 because streams persist through a fresh session by design.
 """
+
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -23,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.api_deps import get_db as live_get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
-from app.config import settings  # noqa: E402
+from app.config import LIVE_INTERVIEW_CONFIG, settings  # noqa: E402
 from app.core.credit_service import CreditService  # noqa: E402
 from app.core.llm_router import llm_router  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
@@ -33,17 +36,17 @@ from app.db import (  # noqa: E402
     CreditAccount,
     Employer,
     Job,
-    LLMParsedRecord,
     LiveDebrief,
     LiveSession,
     LiveSessionEvent,
     LiveTurn,
+    LLMParsedRecord,
     User,
 )
-from app.main import app, get_db  # noqa: E402
 from app.live_interview import sessions as live_sessions_module  # noqa: E402
 from app.live_interview import turns as live_turns_module  # noqa: E402
 from app.live_interview.seed import seed_live_problems  # noqa: E402
+from app.main import app, get_db  # noqa: E402
 
 STUDENT_ID = 1
 OTHER_ID = 2
@@ -68,43 +71,76 @@ def _dispose_db():
 def env(monkeypatch):
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add_all([
-        User(id=STUDENT_ID, email="student@example.com", password_hash="x", role="student",
-             name="Student", is_active=True, is_verified=True),
-        User(id=OTHER_ID, email="other@example.com", password_hash="x", role="student",
-             name="Other", is_active=True, is_verified=True),
-    ])
+    db.add_all(
+        [
+            User(
+                id=STUDENT_ID,
+                email="student@example.com",
+                password_hash="x",
+                role="student",
+                name="Student",
+                is_active=True,
+                is_verified=True,
+            ),
+            User(
+                id=OTHER_ID,
+                email="other@example.com",
+                password_hash="x",
+                role="student",
+                name="Other",
+                is_active=True,
+                is_verified=True,
+            ),
+        ]
+    )
     db.commit()
-    applicant = Applicant(user_id=STUDENT_ID, applicant_id="app_live_student", display_name="Student")
+    applicant = Applicant(
+        user_id=STUDENT_ID, applicant_id="app_live_student", display_name="Student"
+    )
     other = Applicant(user_id=OTHER_ID, applicant_id="app_live_other", display_name="Other")
     db.add_all([applicant, other])
     db.commit()
     db.refresh(applicant)
     db.refresh(other)
     for app_row in (applicant, other):
-        db.add(CreditAccount(
-            applicant_id=app_row.id, current_credits=60, weekly_credit_limit=60,
-            total_earned=60, total_spent=0, is_premium=False,
-            last_refill_at=utcnow(), next_refill_at=utcnow() + datetime.timedelta(days=7),
-        ))
-    db.add(LLMParsedRecord(
-        applicant_id=applicant.id,
-        normalized={
-            "personal": {"name": "Student"},
-            "skills": [{"name": "Cache", "level": "intermediate"}],
-            # Mid-level: the resume hint's difficulty band allows easy+medium,
-            # so the "Cache" skill suggests the (medium) LRU problem below.
-            "total_experience": "3",
-            "education": [], "experience": [], "projects": [],
-        },
-        raw_llm_output={}, parse_status="accepted", needs_review=False,
-    ))
+        db.add(
+            CreditAccount(
+                applicant_id=app_row.id,
+                current_credits=60,
+                weekly_credit_limit=60,
+                total_earned=60,
+                total_spent=0,
+                is_premium=False,
+                last_refill_at=utcnow(),
+                next_refill_at=utcnow() + datetime.timedelta(days=7),
+            )
+        )
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            normalized={
+                "personal": {"name": "Student"},
+                "skills": [{"name": "Cache", "level": "intermediate"}],
+                # Mid-level: the resume hint's difficulty band allows easy+medium,
+                # so the "Cache" skill suggests the (medium) LRU problem below.
+                "total_experience": "3",
+                "education": [],
+                "experience": [],
+                "projects": [],
+            },
+            raw_llm_output={},
+            parse_status="accepted",
+            needs_review=False,
+        )
+    )
     db.commit()
     seed_live_problems(db)
 
     monkeypatch.setattr(settings, "RUNNER_URL", "")
     monkeypatch.setattr(live_turns_module, "SessionLocal", TestingSessionLocal)
-    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr(
+        live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: {"ok": True}
+    )
 
     holder = {"user": db.query(User).filter(User.id == STUDENT_ID).first()}
     previous_overrides = dict(app.dependency_overrides)
@@ -139,7 +175,9 @@ def _credits(db, applicant_id) -> int:
 
 
 def _create(client, slug="rate-limiter", language="python"):
-    return client.post("/api/live-interview/sessions", json={"problem_slug": slug, "language": language})
+    return client.post(
+        "/api/live-interview/sessions", json={"problem_slug": slug, "language": language}
+    )
 
 
 def _started_session(env, slug="rate-limiter", language="python"):
@@ -152,8 +190,10 @@ def _started_session(env, slug="rate-limiter", language="python"):
 
 
 def _fake_stream(chunks):
-    def fake(**_kwargs):
-        yield from chunks
+    async def fake(**_kwargs):
+        for chunk in chunks:
+            yield chunk
+
     return fake
 
 
@@ -164,10 +204,24 @@ def _debrief_payload(**overrides):
             "problem_solving": {"score": 4, "max": 5, "summary": "Sound approach."},
             "code_quality": {"score": 5, "max": 5, "summary": "Clean implementation."},
             "communication": {"score": 5, "max": 5, "summary": "Clear explanations."},
-            "ai_collaboration": {"score": 2, "max": 5, "summary": "No assistant usage observed in this session."},
+            "ai_collaboration": {
+                "score": 2,
+                "max": 5,
+                "summary": "No assistant usage observed in this session.",
+            },
         },
-        "key_moments": [{"id": "m1", "timestamp": "03:00", "headline": "Chose deque", "code_diff": "", "note": "Good."}],
-        "study_plan": [{"title": "Verify AI snippets", "detail": "State complexity before copying."}],
+        "key_moments": [
+            {
+                "id": "m1",
+                "timestamp": "03:00",
+                "headline": "Chose deque",
+                "code_diff": "",
+                "note": "Good.",
+            }
+        ],
+        "study_plan": [
+            {"title": "Verify AI snippets", "detail": "State complexity before copying."}
+        ],
     }
     base.update(overrides)
     return base
@@ -176,6 +230,7 @@ def _debrief_payload(**overrides):
 # ---------------------------------------------------------------------------
 # Create / credits / reuse
 # ---------------------------------------------------------------------------
+
 
 def test_create_charges_flat_10_and_created_reuse_updates_problem(env):
     client = env["client"]
@@ -255,13 +310,24 @@ def test_problems_listing_suggests_from_resume_without_gating(env):
     assert response.status_code == 200, response.text
     body = response.json()
     assert {p["id"] for p in body["problems"]} == {
-        "rate-limiter", "lru-cache", "merge-intervals",
-        "word-frequency", "bracket-validation", "top-k-stream",
-        "event-bus", "build-order", "ttl-lru-cache", "preemptive-scheduler",
-        "streaming-median", "top-customers", "ring-buffer",
+        "rate-limiter",
+        "lru-cache",
+        "merge-intervals",
+        "word-frequency",
+        "bracket-validation",
+        "top-k-stream",
+        "event-bus",
+        "build-order",
+        "ttl-lru-cache",
+        "preemptive-scheduler",
+        "streaming-median",
+        "top-customers",
+        "ring-buffer",
         # Discussion scenarios share the bank, the picker is mode-aware.
-        "notification-webhook-system", "rag-pipeline-architecture",
-        "realtime-dashboard-architecture", "production-latency-incident",
+        "notification-webhook-system",
+        "rag-pipeline-architecture",
+        "realtime-dashboard-architecture",
+        "production-latency-incident",
     }
     assert body["execution_enabled"] is False
     # Mid-level record + "Cache" skill -> the medium LRU problem.
@@ -307,8 +373,9 @@ def test_resume_hint_respects_the_experience_band(env):
         db.commit()
 
 
-def _add_job(db, *, title, required_skills, status="approved",
-             expires=None, employer_name="Bridge Corp"):
+def _add_job(
+    db, *, title, required_skills, status="approved", expires=None, employer_name="Bridge Corp"
+):
     """One approved, unexpired employer-owned job row for the bridge tests."""
     employer = Employer(company_name=employer_name)
     db.add(employer)
@@ -390,19 +457,37 @@ def test_problems_hidden_or_unknown_jobs_are_not_suggestible(env):
 # Events, turn, copilot
 # ---------------------------------------------------------------------------
 
+
 def test_events_turn_copilot_and_pacing(env, monkeypatch):
     sid = _started_session(env)
     client = env["client"]
     db = env["db"]
 
-    events = client.post(f"/api/live-interview/{sid}/events", json={"events": [
-        {"type": "CODE_SNAPSHOT", "code": "class RateLimiter: ...", "language": "python", "diff_summary": "+1"},
-    ]})
+    events = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "CODE_SNAPSHOT",
+                    "code": "class RateLimiter: ...",
+                    "language": "python",
+                    "diff_summary": "+1",
+                },
+            ]
+        },
+    )
     assert events.status_code == 200, events.text
 
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Hello. ", "Walk me through the eviction."]))
+    monkeypatch.setattr(
+        llm_router,
+        "agenerate_chat_completion_stream",
+        _fake_stream(["Hello. ", "Walk me through the eviction."]),
+    )
 
-    turn = client.post(f"/api/live-interview/{sid}/turn", json={"trigger": "USER_MESSAGE", "text": "I would use a deque."})
+    turn = client.post(
+        f"/api/live-interview/{sid}/turn",
+        json={"trigger": "USER_MESSAGE", "text": "I would use a deque."},
+    )
     assert turn.status_code == 200, turn.text
     text = turn.text
     assert "event: state_sync" in text
@@ -412,7 +497,7 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     turn_id = None
     for line in text.splitlines():
         if line.startswith("data: ") and "turn_id" in line:
-            turn_id = json.loads(line[len("data: "):])["turn_id"]
+            turn_id = json.loads(line[len("data: ") :])["turn_id"]
     assert turn_id
 
     db.expire_all()
@@ -428,21 +513,32 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     for past_turn in turns:
         past_turn.ts = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
-    barge = client.post(f"/api/live-interview/{sid}/turn", json={
-        "trigger": "USER_MESSAGE", "text": "cutting in",
-        "barge_in": {"interrupted_turn_id": turn_id, "heard_text": "Hello."},
-    })
+    barge = client.post(
+        f"/api/live-interview/{sid}/turn",
+        json={
+            "trigger": "USER_MESSAGE",
+            "text": "cutting in",
+            "barge_in": {"interrupted_turn_id": turn_id, "heard_text": "Hello."},
+        },
+    )
     assert barge.status_code == 200, barge.text
     db.expire_all()
     first_reply = db.query(LiveTurn).filter_by(id=int(turn_id)).first()
     assert first_reply.text == "Hello. [INTERRUPTED BY CANDIDATE]"
 
     # Copilot: completes, logs usage; immediate repeat is paced.
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Check the empty case."]))
-    copilot = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "how do I bound memory?"})
+    monkeypatch.setattr(
+        llm_router, "agenerate_chat_completion_stream", _fake_stream(["Check the empty case."])
+    )
+    copilot = client.post(
+        f"/api/live-interview/{sid}/copilot", json={"prompt": "how do I bound memory?"}
+    )
     assert copilot.status_code == 200, copilot.text
     assert "event: complete" in copilot.text
-    assert client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "again"}).status_code == 429
+    assert (
+        client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "again"}).status_code
+        == 429
+    )
 
     db.expire_all()
     stored = db.get(LiveSession, sid)
@@ -455,11 +551,11 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     client = env["client"]
     db = env["db"]
 
-    def slow_stream(**_kwargs):
+    async def slow_stream(**_kwargs):
         yield "Opening. "
         yield "Second sentence here."
 
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", slow_stream)
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", slow_stream)
     with client.stream("POST", f"/api/live-interview/{sid}/turn", json={"text": "hi"}) as resp:
         first_lines = []
         for line in resp.iter_lines():
@@ -474,20 +570,239 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     for turn in db.query(LiveTurn).filter_by(session_id=sid).all():
         turn.ts = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
-    monkeypatch.setattr(llm_router, "generate_chat_completion_stream", _fake_stream(["Follow-up."]))
+    monkeypatch.setattr(
+        llm_router, "agenerate_chat_completion_stream", _fake_stream(["Follow-up."])
+    )
     follow = client.post(f"/api/live-interview/{sid}/turn", json={"text": "continue"})
     assert follow.status_code == 200, follow.text
     assert "event: turn_complete" in follow.text
+
+
+def test_copilot_concurrent_requests_serialize_and_reject_with_429(env, monkeypatch):
+    sid = _started_session(env)
+    db = env["db"]
+
+    release_stream = threading.Event()
+    calls = {"n": 0}
+    calls_lock = threading.Lock()
+    rejected = {"n": 0}
+    rejected_lock = threading.Lock()
+    barrier = threading.Barrier(4)
+    statuses: list[int] = []
+    statuses_lock = threading.Lock()
+
+    async def slow_copilot_stream(**_kwargs):
+        with calls_lock:
+            calls["n"] += 1
+        while not release_stream.is_set():
+            await asyncio.sleep(0.01)
+        yield "Try a deque."
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", slow_copilot_stream)
+
+    def send_copilot(idx: int) -> None:
+        c = TestClient(app)
+        barrier.wait()
+        resp = c.post(f"/api/live-interview/{sid}/copilot", json={"prompt": f"hint {idx}"})
+        with statuses_lock:
+            statuses.append(resp.status_code)
+        if resp.status_code == 429:
+            with rejected_lock:
+                rejected["n"] += 1
+                if rejected["n"] >= 3:
+                    release_stream.set()
+
+    threads = [threading.Thread(target=send_copilot, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+        assert not t.is_alive()
+
+    assert sorted(statuses) == [200, 429, 429, 429]
+    assert calls["n"] == 1
+
+    db.expire_all()
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+    assert events[0].payload == {"chars": len("Try a deque.")}
+    stored = db.get(LiveSession, sid)
+    assert len(stored.notepad["copilot_log"]) == 1
+
+    # Backdate pacing and confirm the lock was released cleanly.
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(
+        llm_router, "agenerate_chat_completion_stream", _fake_stream(["Next hint."])
+    )
+    follow = env["client"].post(f"/api/live-interview/{sid}/copilot", json={"prompt": "next"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_aborted_stream_releases_lock_and_enforces_pacing(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    async def slow_stream(**_kwargs):
+        yield "First chunk. "
+        await asyncio.sleep(30)
+        yield "Second chunk."
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", slow_stream)
+    with client.stream(
+        "POST", f"/api/live-interview/{sid}/copilot", json={"prompt": "hint"}
+    ) as resp:
+        assert resp.status_code == 200
+        saw_token = False
+        for line in resp.iter_lines():
+            if "event: token" in line:
+                saw_token = True
+                break
+    assert saw_token
+
+    # Aborted stream recorded its pacing event before streaming started and
+    # released the lock in finally: immediate retry hits 2s pacing, not lock.
+    immediate = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "retry"})
+    assert immediate.status_code == 429
+    assert "wait" in immediate.json()["detail"].lower()
+
+    db.expire_all()
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["copilot_log"] == []
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+
+    # After the 2s pacing window, a follow-up request succeeds.
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(
+        llm_router, "agenerate_chat_completion_stream", _fake_stream(["Recovered."])
+    )
+    follow = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "after abort"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_provider_error_releases_lock_and_enforces_pacing(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    async def failing_stream(**_kwargs):
+        raise RuntimeError("provider unavailable")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", failing_stream)
+    resp = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "help"})
+    assert resp.status_code == 200
+    assert "event: error" in resp.text
+
+    # Lock released in finally; pacing row still blocks an immediate retry.
+    immediate = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "retry"})
+    assert immediate.status_code == 429
+    assert "wait" in immediate.json()["detail"].lower()
+
+    db.expire_all()
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["copilot_log"] == []
+    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    assert len(events) == 1
+
+    events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+    monkeypatch.setattr(
+        llm_router, "agenerate_chat_completion_stream", _fake_stream(["Back online."])
+    )
+    follow = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "try again"})
+    assert follow.status_code == 200, follow.text
+    assert "event: complete" in follow.text
+
+
+def test_copilot_per_session_call_cap_returns_429(env, monkeypatch):
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_COPILOT_CALLS_PER_SESSION", 2)
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _fake_stream(["Hint."]))
+    for i in range(2):
+        resp = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": f"hint {i}"})
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+            ev.created_at = utcnow() - datetime.timedelta(seconds=10)
+        db.commit()
+
+    capped = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": "over cap"})
+    assert capped.status_code == 429
+    assert "limit" in capped.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------
 # Execute gate
 # ---------------------------------------------------------------------------
 
+
 def test_execute_503_when_runner_unset(env):
     sid = _started_session(env)
-    response = env["client"].post(f"/api/live-interview/{sid}/execute", json={"code": "x = 1", "language": "python"})
+    response = env["client"].post(
+        f"/api/live-interview/{sid}/execute", json={"code": "x = 1", "language": "python"}
+    )
     assert response.status_code == 503, response.text
+
+
+def test_events_rejects_client_code_run(env):
+    from app.live_interview.debrief import build_grading_context
+    from app.live_interview.state import Notepad
+
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    # Confirm /execute is disabled (503) when RUNNER_URL is unset
+    exec_resp = client.post(
+        f"/api/live-interview/{sid}/execute",
+        json={"code": "pass", "language": "python"},
+    )
+    assert exec_resp.status_code == 503, exec_resp.text
+
+    # Single forged CODE_RUN event must be rejected with 422
+    forged = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={"events": [{"type": "CODE_RUN", "passed": 4, "failed": 0, "exec_time_ms": 10}]},
+    )
+    assert forged.status_code == 422, forged.text
+
+    # Mixed batch with a valid CODE_SNAPSHOT and a forged CODE_RUN must reject the whole batch
+    mixed = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "CODE_SNAPSHOT",
+                    "code": "forged_snapshot()",
+                    "language": "python",
+                    "diff_summary": "+1",
+                },
+                {"type": "CODE_RUN", "passed": 4, "failed": 0, "exec_time_ms": 10},
+            ]
+        },
+    )
+    assert mixed.status_code == 422, mixed.text
+
+    db.expire_all()
+    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == 0
+    stored = db.get(LiveSession, sid)
+    assert stored.notepad["execution_state"]["total_runs"] == 0
+    assert stored.notepad["execution_state"]["consecutive_failures"] == 0
+    assert stored.notepad["code_state"]["current_code"] != "forged_snapshot()"
+
+    grading_ctx = build_grading_context(db, stored, Notepad(**(stored.notepad or {})))
+    assert grading_ctx["total_runs"] == 0
+    assert grading_ctx["best_passed"] == 0
+    assert grading_ctx["total_cases"] == 0
 
 
 def test_execute_with_runner_records_run(env, monkeypatch):
@@ -497,13 +812,17 @@ def test_execute_with_runner_records_run(env, monkeypatch):
     def fake_run(language, code, harness, timeout_ms=None, expected_case_ids=None):
         assert expected_case_ids  # host-side validation suite is passed through
         return {
-            "passed": 0, "failed": 3, "exec_time_ms": 12,
+            "passed": 0,
+            "failed": 3,
+            "exec_time_ms": 12,
             "cases": [{"name": "basic_burst", "passed": False, "error": "boom"}],
             "console_output": "out",
         }
 
     monkeypatch.setattr(live_sessions_module.runner_client, "run_code", fake_run)
-    response = env["client"].post(f"/api/live-interview/{sid}/execute", json={"code": "x = 1", "language": "python"})
+    response = env["client"].post(
+        f"/api/live-interview/{sid}/execute", json={"code": "x = 1", "language": "python"}
+    )
     assert response.status_code == 200, response.text
     assert response.json()["should_trigger_interviewer"] is False  # 1st failure
 
@@ -517,6 +836,7 @@ def test_execute_with_runner_records_run(env, monkeypatch):
 # ---------------------------------------------------------------------------
 # End + poll-driven debrief
 # ---------------------------------------------------------------------------
+
 
 def test_end_then_debrief_poll_grades_ready_and_maps_overall(env, monkeypatch):
     sid = _started_session(env)
@@ -585,6 +905,51 @@ def test_debrief_errors_attempt_budget_then_retry(env, monkeypatch):
     assert ready.json()["status"] == "READY"
 
 
+def test_debrief_not_ended_for_created_and_active_without_grading(env, monkeypatch):
+    client = env["client"]
+    calls = {"n": 0}
+
+    def fail_if_called(**_kwargs):
+        calls["n"] += 1
+        raise AssertionError("grading must not run for non-evaluating sessions")
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fail_if_called)
+
+    created = client.post(
+        "/api/live-interview/sessions", json={"problem_slug": "lru-cache", "language": "python"}
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+
+    res_created = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res_created.status_code == 200, res_created.text
+    body_created = res_created.json()
+    assert body_created["status"] == "NOT_ENDED"
+    assert body_created["session_status"] == "created"
+    assert calls["n"] == 0
+
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+    res_active = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res_active.status_code == 200, res_active.text
+    body_active = res_active.json()
+    assert body_active["status"] == "NOT_ENDED"
+    assert body_active["session_status"] == "active"
+    assert calls["n"] == 0
+
+
+def test_debrief_abandoned_and_retry_eval_409(env):
+    sid = _started_session(env)
+    client = env["client"]
+    assert client.post(f"/api/live-interview/{sid}/abandon").status_code == 200
+
+    res = client.get(f"/api/live-interview/{sid}/debrief")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "ABANDONED"
+
+    retry = client.post(f"/api/live-interview/{sid}/retry-eval")
+    assert retry.status_code == 409
+
+
 def test_history_lists_sessions(env):
     sid = _started_session(env, "lru-cache", "cpp")
     rows = env["client"].get("/api/live-interview/history").json()
@@ -603,8 +968,10 @@ def test_problems_returns_the_role_and_ranked_reasons(env):
     job = _add_job(
         db,
         title="Backend Engineer",
-        required_skills=[{"name": "Redis", "level": "advanced"},
-                         {"name": "REST APIs", "level": "advanced"}],
+        required_skills=[
+            {"name": "Redis", "level": "advanced"},
+            {"name": "REST APIs", "level": "advanced"},
+        ],
     )
 
     body = env["client"].get(f"/api/live-interview/problems?job_id={job.id}").json()
@@ -623,9 +990,7 @@ def test_problems_returns_the_role_and_ranked_reasons(env):
 
 
 def test_manual_role_ranks_the_bank_for_that_role(env):
-    body = env["client"].get(
-        "/api/live-interview/problems?role_title=Frontend%20Engineer"
-    ).json()
+    body = env["client"].get("/api/live-interview/problems?role_title=Frontend%20Engineer").json()
 
     assert body["role"]["source"] == "manual"
     assert body["role"]["title"] == "Frontend Engineer"
@@ -707,14 +1072,10 @@ def test_discussion_mode_creates_with_notes_and_blocks_code_tools(env):
 
     sid = body["session_id"]
     assert env["client"].post(f"/api/live-interview/{sid}/start").status_code == 200
-    copilot = env["client"].post(
-        f"/api/live-interview/{sid}/copilot", json={"prompt": "help"}
-    )
+    copilot = env["client"].post(f"/api/live-interview/{sid}/copilot", json={"prompt": "help"})
     assert copilot.status_code == 400
     assert "discussion" in copilot.json()["detail"].lower()
-    execute = env["client"].post(
-        f"/api/live-interview/{sid}/execute", json={"code": "print(1)"}
-    )
+    execute = env["client"].post(f"/api/live-interview/{sid}/execute", json={"code": "print(1)"})
     assert execute.status_code == 400
     assert "discussion" in execute.json()["detail"].lower()
 
@@ -777,9 +1138,135 @@ def test_debrief_poll_names_the_mode_and_role(env):
     sid = created.json()["session_id"]
 
     body = env["client"].get(f"/api/live-interview/{sid}/debrief").json()
-    assert body["status"] == "PENDING"
+    assert body["status"] == "NOT_ENDED"
+    assert body["session_status"] == "created"
     assert body["mode"] == "discussion"
     assert body["role"]["title"] == "Platform / DevOps Engineer"
+
+
+def test_debrief_ready_returns_problem_code_and_transcript_without_mutating_stored_payload(
+    env, monkeypatch
+):
+    sid = _started_session(env, "rate-limiter", "javascript")
+    client = env["client"]
+    db = env["db"]
+
+    stored = db.get(LiveSession, sid)
+    base_ts = stored.started_at
+    db.add_all(
+        [
+            LiveTurn(
+                session_id=sid,
+                role="interviewer",
+                text="Walk me through your rate limiter design.",
+                ts=base_ts + datetime.timedelta(seconds=72),
+            ),
+            LiveTurn(
+                session_id=sid,
+                role="candidate",
+                text="I will use a sliding window counter.",
+                ts=base_ts + datetime.timedelta(seconds=125),
+            ),
+        ]
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(_debrief_payload())},
+    )
+
+    final_js = "function allowRequest(userId) {\n  return true;\n}\n"
+    assert (
+        client.post(f"/api/live-interview/{sid}/end", json={"final_code": final_js}).status_code
+        == 200
+    )
+
+    # First GET grades inline and returns review data alongside rubric.
+    first = client.get(f"/api/live-interview/{sid}/debrief")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "READY"
+    assert body["problem"] == {
+        "id": "rate-limiter",
+        "title": "Design a Sliding-Window Rate Limiter",
+        "difficulty": "medium",
+        "mode": "coding",
+    }
+    assert body["language"] == "javascript"
+    assert body["final_code"] == final_js
+    assert body["transcript"] == [
+        {"role": "interviewer", "text": "Walk me through your rate limiter design.", "ts": "01:12"},
+        {"role": "candidate", "text": "I will use a sliding window counter.", "ts": "02:05"},
+    ]
+
+    # Stored LiveDebrief.payload stays strictly DebriefPayload (no migration needed).
+    db.expire_all()
+    debrief_row = db.get(LiveDebrief, sid)
+    assert "transcript" not in debrief_row.payload
+    assert "final_code" not in debrief_row.payload
+
+    # Subsequent GET (cached / legacy READY row path) returns the same review data.
+    cached = client.get(f"/api/live-interview/{sid}/debrief")
+    assert cached.status_code == 200
+    cached_body = cached.json()
+    assert cached_body["problem"]["id"] == "rate-limiter"
+    assert cached_body["language"] == "javascript"
+    assert cached_body["final_code"] == final_js
+    assert cached_body["transcript"] == body["transcript"]
+
+
+def test_debrief_ready_returns_discussion_notes_and_enforces_ownership(env, monkeypatch):
+    client = env["client"]
+    db = env["db"]
+
+    created = client.post(
+        "/api/live-interview/sessions",
+        json={"problem_slug": "rag-pipeline-architecture", "role_title": "ML / AI Engineer"},
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+
+    notes = "Requirements:\n- Hybrid BM25 + vector search\n- Offline eval set\n"
+    assert (
+        client.post(f"/api/live-interview/{sid}/end", json={"final_code": notes}).status_code == 200
+    )
+
+    discussion_payload = {
+        "executive_summary": "Clear system framing.",
+        "rubric": {
+            "problem_framing": {"score": 4, "max": 5, "summary": "Good scope."},
+            "architecture_depth": {"score": 4, "max": 5, "summary": "Solid retrieval."},
+            "tradeoffs_edge_cases": {"score": 3, "max": 5, "summary": "Mentioned latency."},
+            "communication": {"score": 5, "max": 5, "summary": "Clear."},
+        },
+        "key_moments": [],
+        "study_plan": [{"title": "Eval harness", "detail": "Measure recall@k."}],
+    }
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(discussion_payload)},
+    )
+
+    resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "READY"
+    assert body["mode"] == "discussion"
+    assert body["language"] == "notes"
+    assert body["final_code"] == notes
+    assert body["problem"]["id"] == "rag-pipeline-architecture"
+    assert body["problem"]["mode"] == "discussion"
+
+    # Unknown session ID -> 404 before ownership.
+    assert client.get(f"/api/live-interview/{uuid.uuid4()}/debrief").status_code == 404
+
+    # Another student's session -> 403.
+    env["holder"]["user"] = db.query(User).filter(User.id == OTHER_ID).first()
+    assert client.get(f"/api/live-interview/{sid}/debrief").status_code == 403
 
 
 def test_debrief_poll_commits_ready_without_calling_ai_guru(env, monkeypatch):
@@ -818,7 +1305,10 @@ def test_grade_debrief_commits_read_transaction_before_llm_calls(env, monkeypatc
     from app.live_interview import debrief as live_debrief_module
 
     sid = _started_session(env)
-    assert env["client"].post(f"/api/live-interview/{sid}/end", json={}).json()["status"] == "evaluating"
+    assert (
+        env["client"].post(f"/api/live-interview/{sid}/end", json={}).json()["status"]
+        == "evaluating"
+    )
 
     db = TestingSessionLocal()
     try:
@@ -847,4 +1337,3 @@ def test_grade_debrief_commits_read_transaction_before_llm_calls(env, monkeypatc
         )
     finally:
         db.close()
-

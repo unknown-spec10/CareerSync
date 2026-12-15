@@ -80,4 +80,21 @@ describe('Toast', () => {
     act(() => { vi.advanceTimersByTime(1) })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('invokes the action callback and closes the toast when clicked', () => {
+    const onClose = vi.fn()
+    const onUndo = vi.fn()
+    render(
+      <Toast
+        message="Role hidden from recommendations"
+        duration={5000}
+        action={{ label: 'Undo', onClick: onUndo }}
+        onClose={onClose}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

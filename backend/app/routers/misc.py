@@ -1,27 +1,18 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
-from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import RedirectResponse, FileResponse
-from ..config import settings
+
+import logging
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse
+
 from ..auth import (
     get_current_user,
 )
-from pathlib import Path
-import logging
+from ..config import resolve_storage_path, settings
 
 logger = logging.getLogger(__name__)
-
-
-def _get_repo_root() -> Path:
-    """Get the repository root directory (project root)."""
-    return Path(__file__).resolve().parents[2]
-
-
-def _resolve_storage_path_root() -> Path:
-    p = Path(settings.FILE_STORAGE_PATH)
-    if p.is_absolute():
-        return p.resolve()
-    return (_get_repo_root() / p).resolve()
 
 
 router = APIRouter()
@@ -38,7 +29,7 @@ _PUBLIC_STATIC_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
 @router.get("/static/{file_path:path}")
-async def serve_static_file(file_path: str, current_user=Depends(get_current_user)):
+def serve_static_file(file_path: str, current_user=Depends(get_current_user)):
     """Serve explicitly public files from storage (avatars).
 
     Authenticated: every caller presents a valid, non-revoked Bearer token
@@ -48,16 +39,16 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
     cannot confirm that an applicant's resume exists. The policy runs before the
     GCS redirect too, so no signed URL is minted for a private object.
     """
-    from fastapi.responses import RedirectResponse, FileResponse
     _require_safe_static_path(file_path)
     if not _is_public_static_path(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     if (settings.STORAGE_BACKEND or "local").lower() == "gcs":
         from ..core.storage import get_storage_client
+
         storage = get_storage_client()
         return RedirectResponse(url=storage.get_file_url(file_path))
     else:
-        base = _resolve_storage_path_root()
+        base = resolve_storage_path(settings.FILE_STORAGE_PATH)
         local_path = (base / file_path).resolve()
         # Containment twice: inside the storage root, and inside the public tree
         # (the second catches an avatars/ symlink that points at private files).
@@ -69,8 +60,11 @@ async def serve_static_file(file_path: str, current_user=Depends(get_current_use
             raise HTTPException(status_code=404, detail="File not found")
 
         import mimetypes
+
         media_type, _ = mimetypes.guess_type(str(local_path))
-        return FileResponse(path=str(local_path), media_type=media_type or "application/octet-stream")
+        return FileResponse(
+            path=str(local_path), media_type=media_type or "application/octet-stream"
+        )
 
 
 def _is_public_static_path(file_path: str) -> bool:

@@ -40,16 +40,16 @@ the classification, but it can never leak into a prompt.
 
 This module is pure standard-library Python: no LLM, no network, no database.
 """
+
 from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Optional, Tuple
 
 # The fixed whitelist of canonical roles. Historically these were exactly
 # the keys of the retired offline question bank; they remain the only values
 # a prompt may see (resume/AI-Guru role resolution).
-CANONICAL_ROLES: Tuple[str, ...] = (
+CANONICAL_ROLES: tuple[str, ...] = (
     "Software Engineer",
     "Frontend Developer",
     "Backend Developer",
@@ -66,7 +66,7 @@ DEFAULT_ROLE = "General"
 
 # (alias, canonical role) in EXPLICIT precedence order — see the module
 # docstring. Composite roles come first; the generic "developer" family last.
-_ALIASES: Tuple[Tuple[str, str], ...] = (
+_ALIASES: tuple[tuple[str, str], ...] = (
     ("full stack", "Software Engineer"),
     ("fullstack", "Software Engineer"),
     ("frontend", "Frontend Developer"),
@@ -98,7 +98,7 @@ _ALIASES: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _normalize(value: Optional[str]) -> str:
+def _normalize(value: str | None) -> str:
     """Fold case/accents and turn all punctuation into spaces; never extract."""
     if not isinstance(value, str):
         return ""
@@ -106,7 +106,7 @@ def _normalize(value: Optional[str]) -> str:
     return " ".join("".join(ch if ch.isalnum() else " " for ch in folded).split())
 
 
-def resolve_role(value: Optional[str]) -> str:
+def resolve_role(value: str | None) -> str:
     """Classify ``value`` into one canonical role; never return ``value``.
 
     Idempotent by construction: every canonical output either matches its own

@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, cast
 
 from .config import settings
 from .core.semantic_matching import SemanticMatcher
@@ -21,7 +21,7 @@ from .db import Applicant, Job, LLMParsedRecord, SessionLocal
 logger = logging.getLogger(__name__)
 
 
-def _mark_parse_failed(db, applicant_id: str, applicant: Optional[Applicant]) -> None:
+def _mark_parse_failed(db, applicant_id: str, applicant: Applicant | None) -> None:
     """Record a parse failure on the existing record, in a fresh transaction.
 
     ``parse_resume_task`` commits the ``processing`` state before it does any work, so a
@@ -52,25 +52,26 @@ def _mark_parse_failed(db, applicant_id: str, applicant: Optional[Applicant]) ->
         logger.exception("Could not mark the parse as failed for %s", applicant_id)
 
 
-def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
+def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
     """Parse resume, persist normalized output, and chain embedding→recommendation tasks.
-    
+
     Uses the redesigned async pipeline (run_parse_async) with a DB session for
     two-pass skill normalization. Only triggers recommendations for AUTO_ACCEPT parses.
     """
     import asyncio
-    from .resume.parse_service import ResumeParserService
+
     from .config import (
         PARSE_STATUS_ACCEPTED,
         PARSE_STATUS_PROCESSING,
     )
-
     from .core.storage import get_local_directory
+
     # Lazy, like the imports above: importing the upload module at module scope closed a
     # cycle (embedding_tasks → resume.uploads → tasks.dispatch → embedding_tasks). The
     # package import keeps the dependency a call-time lookup, which also means tests can
     # patch `app.resume.uploads.persist_parse_result` and be seen.
     from .resume import uploads
+    from .resume.parse_service import ResumeParserService
 
     db = SessionLocal()
     applicant = None
@@ -82,9 +83,9 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             return {"ok": False, "reason": "applicant_not_found", "applicant_id": applicant_id}
 
         # Mark parse as in-progress — ensure frontend polling returns 'processing' not 'not_started'
-        llm_record_existing = db.query(LLMParsedRecord).filter(
-            LLMParsedRecord.applicant_id == applicant.id
-        ).first()
+        llm_record_existing = (
+            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+        )
         if llm_record_existing:
             llm_record_existing.parse_status = PARSE_STATUS_PROCESSING
             db.commit()
@@ -111,12 +112,14 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
                 # failed used to bypass the exception handler below and leave the record
                 # saying "still running" forever.
                 _mark_parse_failed(db, applicant_id, applicant)
-                return {"ok": False, "reason": "applicant_dir_not_found", "applicant_id": applicant_id}
+                return {
+                    "ok": False,
+                    "reason": "applicant_dir_not_found",
+                    "applicant_id": applicant_id,
+                }
 
             # Run the new async pipeline in a fresh event loop (we're in a sync background thread)
-            parsed_result = asyncio.run(
-                parser.run_parse_async(str(p), applicant_id, db_session=db)
-            )
+            parsed_result = asyncio.run(parser.run_parse_async(str(p), applicant_id, db_session=db))
 
         # Unrecognised skills are appended to the curation queue by the parser. They are
         # deliberately NOT expanded into the taxonomy here: that requires outbound Google
@@ -144,6 +147,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
             # the same two variants twice.
             try:
                 from .recommendation.precompute import ensure_applicant_embeddings
+
                 ensure_applicant_embeddings(applicant, db)
             except Exception as e:
                 logger.warning(f"Applicant embedding precompute failed: {e}")
@@ -193,9 +197,9 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> Dict[str, Any]:
 
 
 def generate_recommendations_task(
-    embedding_result: Optional[Dict[str, Any]],
+    embedding_result: dict[str, Any] | None,
     applicant_db_id: int,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Generate and persist recommendations after embedding step."""
     from .recommendation.service import get_recommendations as facade_get_recommendations
 
@@ -218,7 +222,7 @@ def _hash_payload(payload: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _applicant_variant_hashes(db, applicant_db_id: int) -> Dict[str, Optional[str]]:
+def _applicant_variant_hashes(db, applicant_db_id: int) -> dict[str, str | None]:
     """Map stored ``embedding_model`` label → ``source_hash`` for one applicant.
 
     Used to tell an actual rewrite from a cache hit, since the precompute owner reports
@@ -234,8 +238,8 @@ def _applicant_variant_hashes(db, applicant_db_id: int) -> Dict[str, Optional[st
     return {label: source_hash for label, source_hash in rows}
 
 
-def _normalize_skill_names(skills: List[Any]) -> List[str]:
-    names: List[str] = []
+def _normalize_skill_names(skills: list[Any]) -> list[str]:
+    names: list[str] = []
     for item in skills or []:
         if isinstance(item, dict):
             raw = str(item.get("name", "")).strip()
@@ -248,7 +252,7 @@ def _normalize_skill_names(skills: List[Any]) -> List[str]:
 
 
 def _build_job_payload(job: Job) -> str:
-    raw_required = cast(List[Any], job.required_skills or [])
+    raw_required = cast(list[Any], job.required_skills or [])
     required = _normalize_skill_names(raw_required)
     city = (job.location_city or "").strip()
     state = (job.location_state or "").strip()
@@ -264,7 +268,7 @@ def _build_job_payload(job: Job) -> str:
     )
 
 
-def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
+def generate_job_embedding_task(job_id: int) -> dict[str, Any]:
     """Generate and persist a job embedding asynchronously."""
     from .db import JobEmbedding
 
@@ -277,7 +281,9 @@ def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
         payload = _build_job_payload(job)
         payload_hash = _hash_payload(payload)
 
-        existing: Optional[JobEmbedding] = db.query(JobEmbedding).filter(JobEmbedding.job_id == job_id).first()
+        existing: JobEmbedding | None = (
+            db.query(JobEmbedding).filter(JobEmbedding.job_id == job_id).first()
+        )
         if existing is not None and cast(str, existing.source_hash) == payload_hash:
             return {"ok": True, "status": "skipped", "job_id": job_id}
 
@@ -308,6 +314,7 @@ def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
         # at posting time so ranking reads stored vectors per request.
         try:
             from .recommendation.precompute import ensure_job_embeddings
+
             ensure_job_embeddings(job, db)
         except Exception as e:
             logger.warning(f"Job embedding precompute failed (job_id={job_id}): {e}")
@@ -316,7 +323,7 @@ def generate_job_embedding_task(job_id: int) -> Dict[str, Any]:
         db.close()
 
 
-def generate_resume_embedding_task(applicant_db_id: int) -> Dict[str, Any]:
+def generate_resume_embedding_task(applicant_db_id: int) -> dict[str, Any]:
     """Embed and persist the applicant's two cached variants, via the one owner.
 
     ``applicant_embeddings.embedding_model`` is the cache variant ("document" /
@@ -335,7 +342,11 @@ def generate_resume_embedding_task(applicant_db_id: int) -> Dict[str, Any]:
 
         parsed = applicant.parsed_record
         if not parsed or not parsed.normalized:
-            return {"ok": False, "reason": "parsed_record_not_found", "applicant_id": applicant_db_id}
+            return {
+                "ok": False,
+                "reason": "parsed_record_not_found",
+                "applicant_id": applicant_db_id,
+            }
 
         before = _applicant_variant_hashes(db, applicant_db_id)
         status = ensure_applicant_embeddings(applicant, db)

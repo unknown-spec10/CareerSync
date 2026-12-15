@@ -69,7 +69,10 @@ def compute_academic_fit(education_items: list, job) -> float:
             logger.warning(
                 "Unreadable CGPA data for job %s (job min_cgpa=%r, applicant grade=%r): "
                 "%s — scoring academic fit as 0.5 (cannot verify).",
-                getattr(job, "id", None), raw_min_cgpa, grade, exc,
+                getattr(job, "id", None),
+                raw_min_cgpa,
+                grade,
+                exc,
             )
             return 0.5
     return 0.8
@@ -86,10 +89,10 @@ def aggregate_scores(
     opportunity_multiplier: float,
     personalization_multiplier: float,
     embedding_fallback: bool = False,
-    embedding_fallback_reason: str | None = None
+    embedding_fallback_reason: str | None = None,
 ) -> tuple[float, dict]:
     """Pure function to aggregate individual scoring tiers into a final matched score."""
-    
+
     # 1. Base semantic understanding (Tiers 1 + 2 + 5)
     if embedding_fallback:
         combined_skill_score = tfidf_score
@@ -98,32 +101,34 @@ def aggregate_scores(
         # Fallback to TF-IDF if either score is None (unexpected)
         s_score = semantic_skill_score if semantic_skill_score is not None else tfidf_score
         d_score = doc_similarity if doc_similarity is not None else tfidf_score
-        
+
         combined_skill_score = (0.4 * tfidf_score) + (0.6 * s_score)
         semantic_understanding = (0.5 * combined_skill_score) + (0.5 * d_score)
 
     # 2. Base weighted scoring (Weights sum to 1.0)
     interview_taken = interview_score is not None
-    interview_val = float(interview_score) if interview_taken and interview_score is not None else 0.0
+    interview_val = (
+        float(interview_score) if interview_taken and interview_score is not None else 0.0
+    )
     # overall_score is already 0.0-1.0. The 10% weight below applies to this value:
     # a 0.9 interview contributes ~0.09, not ~0.009.
     interview_boost = interview_val
 
     if interview_taken:
         base_score = (
-            0.45 * semantic_understanding +
-            0.20 * location_score +
-            0.15 * experience_fit +
-            0.10 * academic_score +
-            0.10 * interview_boost
+            0.45 * semantic_understanding
+            + 0.20 * location_score
+            + 0.15 * experience_fit
+            + 0.10 * academic_score
+            + 0.10 * interview_boost
         )
     else:
         # Redistribute interview weight when interview is missing
         base_score = (
-            0.50 * semantic_understanding +
-            0.25 * location_score +
-            0.15 * experience_fit +
-            0.10 * academic_score
+            0.50 * semantic_understanding
+            + 0.25 * location_score
+            + 0.15 * experience_fit
+            + 0.10 * academic_score
         )
 
     # 3. Apply multipliers (opportunity_multiplier: 0.5-1.0, personalization_multiplier: 0.7-1.3)
@@ -136,7 +141,9 @@ def aggregate_scores(
     # 4. Construct score breakdown dictionary for caching/debugging
     score_breakdown = {
         "tfidf_score": round(tfidf_score, 3),
-        "semantic_skill_score": round(semantic_skill_score, 3) if semantic_skill_score is not None else None,
+        "semantic_skill_score": round(semantic_skill_score, 3)
+        if semantic_skill_score is not None
+        else None,
         "combined_skill_score": round(combined_skill_score, 3),
         "doc_similarity": round(doc_similarity, 3) if doc_similarity is not None else None,
         "semantic_understanding": round(semantic_understanding, 3),
@@ -150,7 +157,7 @@ def aggregate_scores(
         "personalization_multiplier": round(personalization_multiplier, 3),
         "final_score": round(final_score, 3),
         "embedding_fallback": embedding_fallback,
-        "embedding_fallback_reason": embedding_fallback_reason
+        "embedding_fallback_reason": embedding_fallback_reason,
     }
 
     return final_score, score_breakdown

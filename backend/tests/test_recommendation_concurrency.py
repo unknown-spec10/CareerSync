@@ -13,6 +13,7 @@ Two mechanisms now cover it:
 * a unique index on `(applicant_id, job_id)`, created by `ensure_schema_shims()`, is the
   backstop if a second process ever exists.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -26,14 +27,20 @@ from sqlalchemy.orm import sessionmaker
 
 import app.recommendation.service as recommendation_service_module
 import app.routers.recommendations as reco_router
-from app.routers.recommendations import _generation_lock
 from app.core.time import utcnow
 from app.db import (
-    Applicant, Base, CreditAccount, CreditTransaction, Employer, Job,
-    JobRecommendation, LLMParsedRecord, User,
+    Applicant,
+    Base,
+    CreditAccount,
+    CreditTransaction,
+    Employer,
+    Job,
+    JobRecommendation,
+    LLMParsedRecord,
+    User,
 )
 from app.db.helpers import ensure_schema_shims
-
+from app.routers.recommendations import _generation_lock
 
 # --------------------------------------------------------------- the lock
 
@@ -70,9 +77,9 @@ def test_the_lock_serializes_overlapping_work():
 @pytest.fixture()
 def scratch_db():
     """Schema without the shims, so a test can create duplicates first."""
-    engine = create_engine("sqlite://", future=True)
+    engine = create_engine("sqlite://")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine, future=True)()
+    session = sessionmaker(bind=engine)()
     try:
         yield engine, session
     finally:
@@ -87,9 +94,15 @@ def _recommendation(session, applicant_id: int, job_id: int):
 
 def _indexes(engine):
     with engine.connect() as connection:
-        return [row[0] for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='index' "
-                 "AND tbl_name='job_recommendations'"))]
+        return [
+            row[0]
+            for row in connection.execute(
+                text(
+                    "SELECT name FROM sqlite_master WHERE type='index' "
+                    "AND tbl_name='job_recommendations'"
+                )
+            )
+        ]
 
 
 def test_duplicate_recommendation_rows_are_rejected_after_the_shim(scratch_db):
@@ -150,29 +163,45 @@ def route_db(tmp_path):
     Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     db = Session()
     user = User(
-        id=1, email="owner@example.com", password_hash="x", role="student",
-        name="Owner", is_active=True, is_verified=True,
+        id=1,
+        email="owner@example.com",
+        password_hash="x",
+        role="student",
+        name="Owner",
+        is_active=True,
+        is_verified=True,
     )
     applicant = Applicant(
-        user_id=1, applicant_id="app_concurrent0001", display_name="Owner",
+        user_id=1,
+        applicant_id="app_concurrent0001",
+        display_name="Owner",
     )
     db.add_all([user, applicant])
     db.flush()
     db.add(LLMParsedRecord(applicant_id=applicant.id, raw_llm_output={}, normalized={}))
-    db.add(CreditAccount(
-        applicant_id=applicant.id, current_credits=20, total_earned=20, total_spent=0,
-        next_refill_at=utcnow() + datetime.timedelta(days=7),
-    ))
+    db.add(
+        CreditAccount(
+            applicant_id=applicant.id,
+            current_credits=20,
+            total_earned=20,
+            total_spent=0,
+            next_refill_at=utcnow() + datetime.timedelta(days=7),
+        )
+    )
     employer = Employer(company_name="Concurrent Co")
     db.add(employer)
     db.flush()
     job = Job(employer_id=employer.id, title="Dev", status="approved")
     db.add(job)
     db.flush()
-    db.add(JobRecommendation(
-        applicant_id=applicant.id, job_id=job.id, score=0.5,
-        computed_at=utcnow() - datetime.timedelta(hours=1),
-    ))
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=job.id,
+            score=0.5,
+            computed_at=utcnow() - datetime.timedelta(hours=1),
+        )
+    )
     db.commit()
     previous_factory = reco_router._PIPELINE_SESSION_FACTORY
     reco_router._PIPELINE_SESSION_FACTORY = Session
@@ -210,15 +239,15 @@ def test_two_concurrent_bypass_requests_spend_once(route_db, monkeypatch):
             self.db.query(JobRecommendation).filter(
                 JobRecommendation.applicant_id == applicant_id
             ).delete()
-            self.db.add(JobRecommendation(
-                applicant_id=applicant_id, job_id=job.id, score=0.5, computed_at=utcnow()
-            ))
+            self.db.add(
+                JobRecommendation(
+                    applicant_id=applicant_id, job_id=job.id, score=0.5, computed_at=utcnow()
+                )
+            )
             self.db.commit()
             return {"total": 1}
 
-    monkeypatch.setattr(
-        recommendation_service_module, "RecommendationService", BarrierService
-    )
+    monkeypatch.setattr(recommendation_service_module, "RecommendationService", BarrierService)
 
     async def scenario():
         reco_router._GENERATION_LOCKS.clear()
@@ -257,15 +286,18 @@ def test_two_concurrent_bypass_requests_spend_once(route_db, monkeypatch):
     assert calls["count"] == 1, "the stale request regenerated a second time"
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(
-        CreditAccount.applicant_id == applicant.id
-    ).one()
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
     assert account.current_credits == 15, "20 -> 15, charged exactly once"
-    spends = db.query(CreditTransaction).filter(
-        CreditTransaction.activity_type == "recommendation_refresh",
-        CreditTransaction.transaction_type == "spend",
-    ).all()
+    spends = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.activity_type == "recommendation_refresh",
+            CreditTransaction.transaction_type == "spend",
+        )
+        .all()
+    )
     assert len(spends) == 1
-    assert db.query(JobRecommendation).filter(
-        JobRecommendation.applicant_id == applicant.id
-    ).count() == 1
+    assert (
+        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).count()
+        == 1
+    )

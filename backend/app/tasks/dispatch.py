@@ -9,7 +9,6 @@ There is no external queue to fall back to, and no queue to configure.
 import json
 import logging
 from pathlib import Path
-from typing import Optional
 
 from fastapi import BackgroundTasks
 
@@ -35,7 +34,7 @@ class ParseInputTooLarge(Exception):
         )
 
 
-def _pointed_resume(directory: Path) -> Optional[Path]:
+def _pointed_resume(directory: Path) -> Path | None:
     """The file named by metadata.json's resume_file pointer, if it still exists."""
     meta_path = directory / "metadata.json"
     try:
@@ -52,7 +51,7 @@ def _pointed_resume(directory: Path) -> Optional[Path]:
     return None
 
 
-def text_resume_over_limit(applicant_dir: str) -> Optional[int]:
+def text_resume_over_limit(applicant_dir: str) -> int | None:
     """Character count of an oversized stored ``.txt`` resume, or ``None``.
 
     The offline parser reads a text resume whole (ingest → segment → fuzzy skill
@@ -106,7 +105,7 @@ def text_resume_over_limit(applicant_dir: str) -> Optional[int]:
 def dispatch_parse_task(
     applicant_id: str,
     applicant_dir: str,
-    background_tasks: Optional[BackgroundTasks] = None,
+    background_tasks: BackgroundTasks | None = None,
 ) -> str:
     """Schedule a resume parse and return the identifier reported to the client.
 

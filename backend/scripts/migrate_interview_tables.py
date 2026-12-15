@@ -10,21 +10,25 @@ Usage (from app/ with venv active):
 
 DANGER: All existing interview data will be permanently lost.
 """
-import sys
+
 import os
+import sys
 
 # Add parent to path so we can import the package
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.db import engine, Base
-from app.db import (
-    InterviewSession,
-    InterviewQuestion,
-    InterviewAnswer,
-)
-from sqlalchemy import text, inspect
-
 import logging
+
+from sqlalchemy import inspect, text
+
+from app.db import (
+    Base,
+    InterviewAnswer,
+    InterviewQuestion,
+    InterviewSession,
+    engine,
+)
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -73,7 +77,7 @@ def migrate():
 
         # Drop ENUMs that may conflict with new schema
         old_enums = [
-            "interview_type",          # session_type enum
+            "interview_type",  # session_type enum
             "session_mode",
             "session_status",
             "difficulty_level",

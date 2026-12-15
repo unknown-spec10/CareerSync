@@ -13,7 +13,8 @@ Every backend consumer (routers/recommendations.py, embedding_tasks.py,
 routers/resume.py, routers/applications.py, seed scripts) goes through
 get_recommendations(). The 24-hour cooldown stays enforced in the router.
 """
-from typing import Any, Dict, List, Optional
+
+from typing import Any
 
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,12 +23,12 @@ from .persistence import fetch_interview_score
 from .presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
-    MORE_MATCHES_MAX_LIMIT,
     PRESENT_PURPOSES,
-    PRESENT_TOP_N_BY_PURPOSE,
-    present_top_n,
     split_present,
 )
+from .presentation import MORE_MATCHES_MAX_LIMIT as MORE_MATCHES_MAX_LIMIT
+from .presentation import PRESENT_TOP_N_BY_PURPOSE as PRESENT_TOP_N_BY_PURPOSE
+from .presentation import present_top_n as present_top_n
 from .ranking import compute_ranked_for_applicant
 from .reranking import (
     TOP_N_EXPLANATIONS,
@@ -48,7 +49,7 @@ def get_recommendations(
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Compute/refresh, persist (jobs only), and return recommendations."""
     if purpose not in PRESENT_PURPOSES:
         raise ValueError(f"Unknown recommendation purpose: {purpose!r}")
@@ -68,15 +69,19 @@ def get_recommendations(
     if not ranked:
         return _response(split_present([], purpose, more_offset, more_limit), purpose)
 
-    reranked = rerank_scored(applicant, ranked, db, purpose=rerank_purpose,
-                             interview_score=interview_score)
+    reranked = rerank_scored(
+        applicant, ranked, db, purpose=rerank_purpose, interview_score=interview_score
+    )
     # Bound what this run stores and serves: the top `MAX_PERSISTED_RECOMMENDATIONS`
     # by rerank order. Everything a client can page to today is below the cap.
     reranked = reranked[:MAX_PERSISTED_RECOMMENDATIONS]
     lightweight = purpose == "digest"
     reranked = attach_explanations(
-        applicant, reranked, db,
-        top_n=TOP_N_EXPLANATIONS, lightweight=lightweight,
+        applicant,
+        reranked,
+        db,
+        top_n=TOP_N_EXPLANATIONS,
+        lightweight=lightweight,
     )
     # Persistence is the jobs run's job. `browse` shares the jobs rerank weights
     # but is still a read: persisting it would rewrite the applicant's rows and
@@ -88,11 +93,13 @@ def get_recommendations(
     return _present(applicant_id, db, reranked, purpose, more_offset, more_limit)
 
 
-def _shape_entry(entry: Dict, employers: Dict[int, Optional[Employer]], purpose: str) -> Dict[str, Any]:
+def _shape_entry(
+    entry: dict, employers: dict[int, Employer | None], purpose: str
+) -> dict[str, Any]:
     """Shape one reranked entry into the API response contract (fields unchanged)."""
     job = entry["job"]
     employer = employers.get(job.id)
-    rec: Dict[str, Any] = {
+    rec: dict[str, Any] = {
         "id": job.id,
         "job_id": job.id,
         "title": job.title,
@@ -115,7 +122,7 @@ def _shape_entry(entry: Dict, employers: Dict[int, Optional[Employer]], purpose:
     return rec
 
 
-def _response(split: Dict[str, Any], purpose: str) -> Dict[str, Any]:
+def _response(split: dict[str, Any], purpose: str) -> dict[str, Any]:
     """The one recommendation response shape: top slice + paged remainder + counts.
 
     The ranked list is never repeated under a second key — that duplicated the
@@ -134,17 +141,20 @@ def _response(split: Dict[str, Any], purpose: str) -> Dict[str, Any]:
 
 
 def _present(
-    applicant_id: int, db: Session, reranked: List[Dict], purpose: str,
+    applicant_id: int,
+    db: Session,
+    reranked: list[dict],
+    purpose: str,
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Shape reranked entries into the API response contract.
 
     The full shaped list is split into `recommended` (top slice) + paged
     `more_matches`; callers page the remainder rather than receiving it twice.
     """
     job_ids = [e["job"].id for e in reranked]
-    employers: Dict[int, Optional[Employer]] = {}
+    employers: dict[int, Employer | None] = {}
     if job_ids:
         jobs = db.query(Job).options(joinedload(Job.employer)).filter(Job.id.in_(job_ids)).all()
         employers = {j.id: getattr(j, "employer", None) for j in jobs}
@@ -158,12 +168,13 @@ def request_recommendations_async(
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Background-task entry point: opens its own session (never a request db)."""
     db = SessionLocal()
     try:
-        return get_recommendations(applicant_id, db, purpose=purpose,
-                                   more_offset=more_offset, more_limit=more_limit)
+        return get_recommendations(
+            applicant_id, db, purpose=purpose, more_offset=more_offset, more_limit=more_limit
+        )
     finally:
         db.close()
 
@@ -175,12 +186,15 @@ class RecommendationFacade:
         self.db = db
 
     def get_recommendations(
-        self, applicant_id: int, purpose: str = "jobs",
+        self,
+        applicant_id: int,
+        purpose: str = "jobs",
         more_offset: int = 0,
         more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-    ) -> Dict[str, Any]:
-        return get_recommendations(applicant_id, self.db, purpose=purpose,
-                                   more_offset=more_offset, more_limit=more_limit)
+    ) -> dict[str, Any]:
+        return get_recommendations(
+            applicant_id, self.db, purpose=purpose, more_offset=more_offset, more_limit=more_limit
+        )
 
 
 # Backwards-compatible alias: RecommendationService(db).get_recommendations(id)

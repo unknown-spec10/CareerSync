@@ -13,6 +13,7 @@ so a handler writing to a stream the platform cannot encode (a Windows console
 or pipe whose code page is cp1252) cannot raise mid-``emit`` and drop the
 record. Escapes decode back to the original text in Cloud Logging.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -42,9 +43,9 @@ class JsonFormatter(logging.Formatter):
             # already omit query strings.
             message = re.sub(r"\?[^\s\"']+", "?<redacted>", message)
         payload = {
-            "timestamp": datetime.datetime.now(
-                datetime.timezone.utc
-            ).isoformat().replace("+00:00", "Z"),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z"),
             "severity": record.levelname,
             "logger": record.name,
             "message": message,

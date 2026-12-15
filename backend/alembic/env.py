@@ -8,14 +8,16 @@ target). ``alembic.ini`` is therefore safe to commit with no credentials in it.
 SQLite gets ``render_as_batch=True`` so future ``ALTER TABLE`` migrations are
 rewritten as create-copy-drop-rename. The flag is harmless on Postgres.
 """
+
 from __future__ import annotations
 
 import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from alembic import context
 from sqlalchemy import create_engine, pool
+
+from alembic import context
 
 # backend/ is the import root when Alembic runs from the backend directory, but
 # `alembic -c backend/alembic.ini` from the repo root must work too.

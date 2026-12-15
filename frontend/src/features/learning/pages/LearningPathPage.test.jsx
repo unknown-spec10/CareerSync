@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import LearningPathPage from './LearningPathPage'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -301,5 +302,156 @@ describe('LearningPathPage — honest media CTA contract', () => {
     // Absence of videos must be stated, not papered over by project/practice
     // items or by the generic "no items were returned" card.
     expect(screen.getByText(/no videos available/i)).toBeInTheDocument()
+  })
+
+  it('renders an Open Course external link when a course has url but no video_id', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'System Design & SQL Prep',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [
+          {
+            title: 'Designing Data-Intensive Systems Guide',
+            url: 'https://example.com/ddia-guide',
+            focus_skills: ['System Design'],
+          },
+          {
+            title: 'Unlinked Reading',
+            focus_skills: ['SQL'],
+          },
+        ],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+    renderPath()
+
+    const link = await screen.findByRole('link', { name: /open course/i })
+    expect(link).toHaveAttribute('href', 'https://example.com/ddia-guide')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(screen.getByText('Unlinked Reading')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /open course/i })).toHaveLength(1)
+  })
+
+  it('toggles item completion optimistically, persists via PATCH, and rolls back on error', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'System Design & SQL Prep',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [
+          { title: 'SQL Indexing', url: 'https://example.com/sql' },
+        ],
+        recommended_projects: [
+          { title: 'Build Rate Limiter', description: 'Token bucket.' },
+        ],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+    api.patch.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'System Design & SQL Prep',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: ['course:0'],
+        recommended_courses: [
+          { title: 'SQL Indexing', url: 'https://example.com/sql' },
+        ],
+        recommended_projects: [
+          { title: 'Build Rate Limiter', description: 'Token bucket.' },
+        ],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+
+    renderPath('1')
+    expect(await screen.findByText('0 of 2 items completed')).toBeInTheDocument()
+
+    const firstCheckbox = screen.getByRole('checkbox', { name: /mark step 01 sql indexing as completed/i })
+    await user.click(firstCheckbox)
+
+    expect(api.patch).toHaveBeenCalledWith('/api/learning-paths/1/progress', {
+      item_key: 'course:0',
+      completed: true,
+    })
+    expect(await screen.findByText('1 of 2 items completed')).toBeInTheDocument()
+    expect(screen.getByText('50%')).toBeInTheDocument()
+    expect(screen.getByText('In Progress')).toBeInTheDocument()
+
+    // Now simulate an API failure on the second checkbox -> should roll back and show toast.
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Progress save failed' } },
+    })
+    const secondCheckbox = screen.getByRole('checkbox', {
+      name: /mark step 02 build rate limiter as completed/i,
+    })
+    await user.click(secondCheckbox)
+
+    expect(await screen.findByText('Progress save failed')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(secondCheckbox).not.toBeChecked()
+    })
+    expect(screen.getByText('1 of 2 items completed')).toBeInTheDocument()
+  })
+
+  it('supports inline title editing via PATCH /api/learning-paths/{path_id}', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'SQL Learning Path',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+    api.patch.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'System Design & SQL Interview Prep',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+
+    renderPath('1')
+    expect(await screen.findByRole('heading', { name: 'SQL Learning Path' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /edit learning path title/i }))
+    const input = screen.getByRole('textbox', { name: /learning path title/i })
+    await user.clear(input)
+    await user.type(input, 'System Design & SQL Interview Prep')
+    await user.click(screen.getByRole('button', { name: /^save$/i }))
+
+    expect(api.patch).toHaveBeenCalledWith('/api/learning-paths/1', {
+      title: 'System Design & SQL Interview Prep',
+    })
+    expect(
+      await screen.findByRole('heading', { name: 'System Design & SQL Interview Prep' })
+    ).toBeInTheDocument()
   })
 })

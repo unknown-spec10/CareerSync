@@ -175,11 +175,77 @@ describe('ApplicationTracker — status-change boundary', () => {
     expect(within(offered).getByRole('button', { name: 'Decline' })).toBeDisabled()
   })
 
-  it('leaves non-offer lanes without status actions', () => {
+  it('leaves non-offer lanes without Accept/Decline actions', () => {
     renderTracker({ onStatusChange })
 
     expect(within(lane('Applied')).queryByRole('button', { name: 'Accept' })).toBeNull()
     expect(within(lane('Closed')).queryByRole('button', { name: 'Decline' })).toBeNull()
     expect(within(lane('Applied')).getByRole('link', { name: /view details/i })).toBeInTheDocument()
+  })
+
+  it('renders Withdraw on active lanes only and reports it through onWithdraw without patching', async () => {
+    const onWithdraw = vi.fn()
+    renderTracker({ onWithdraw })
+
+    await userEvent.click(within(lane('Applied')).getByRole('button', { name: 'Withdraw' }))
+    expect(onWithdraw).toHaveBeenLastCalledWith(applications[1])
+
+    await userEvent.click(within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' }))
+    expect(onWithdraw).toHaveBeenLastCalledWith(applications[0])
+
+    await userEvent.click(within(lane('Offered')).getByRole('button', { name: 'Withdraw' }))
+    expect(onWithdraw).toHaveBeenLastCalledWith(applications[2])
+
+    expect(onWithdraw).toHaveBeenCalledTimes(3)
+    expect(within(lane('Rejected')).queryByRole('button', { name: 'Withdraw' })).toBeNull()
+    expect(within(lane('Closed')).queryByRole('button', { name: 'Withdraw' })).toBeNull()
+    expect(api.patch).not.toHaveBeenCalled()
+  })
+
+  it('disables Withdraw while an application status write is pending', () => {
+    renderTracker({ pendingStatusIds: new Set([71, 72, 73]) })
+
+    expect(within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+    expect(within(lane('Applied')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+    expect(within(lane('Offered')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+  })
+
+  it('links card titles and View Details to /job/:jobId across all lanes when job_id exists', () => {
+    renderTracker()
+
+    const expected = [
+      { laneName: 'Applied', title: 'Backend Dev', href: '/job/12' },
+      { laneName: 'Interviewing', title: 'Frontend Dev', href: '/job/11' },
+      { laneName: 'Offered', title: 'Fullstack Dev', href: '/job/13' },
+      { laneName: 'Rejected', title: 'Data Eng', href: '/job/14' },
+    ]
+
+    expected.forEach(({ laneName, title, href }) => {
+      const region = lane(laneName)
+      expect(within(region).getByRole('link', { name: title })).toHaveAttribute('href', href)
+      expect(within(region).getByRole('link', { name: /view details/i })).toHaveAttribute('href', href)
+    })
+
+    const closed = lane('Closed')
+    expect(within(closed).getByRole('link', { name: 'Platform Eng' })).toHaveAttribute('href', '/job/15')
+    expect(within(closed).getByRole('link', { name: 'Mobile Dev' })).toHaveAttribute('href', '/job/16')
+    const closedDetailsLinks = within(closed).getAllByRole('link', { name: /view details/i })
+    expect(closedDetailsLinks.map((link) => link.getAttribute('href'))).toEqual(['/job/15', '/job/16'])
+  })
+
+  it('omits job links when job_id is absent', () => {
+    const withoutJobIds = [
+      { id: 1, application_id: 81, job_title: 'Orphan Applied', company: 'A', status: 'applied' },
+      { id: 2, application_id: 82, job_title: 'Orphan Interview', company: 'B', status: 'interview' },
+      { id: 3, application_id: 83, job_title: 'Orphan Offered', company: 'C', status: 'offered' },
+      { id: 4, application_id: 84, job_title: 'Orphan Rejected', company: 'D', status: 'rejected' },
+      { id: 5, application_id: 85, job_title: 'Orphan Closed', company: 'E', status: 'withdrawn' },
+    ]
+    renderTracker({ applications: withoutJobIds })
+
+    expect(screen.queryByRole('link', { name: /view details/i })).toBeNull()
+    withoutJobIds.forEach(({ job_title }) => {
+      expect(screen.getByText(job_title).closest('a')).toBeNull()
+    })
   })
 })

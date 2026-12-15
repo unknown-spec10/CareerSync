@@ -7,6 +7,7 @@ and ``POST /api/interview/transcribe`` (transcribe.py, own prefix). The
 learning-path trigger stays on the legacy prefix inside
 app.learning.router.
 """
+
 from fastapi import APIRouter
 
 from .sessions import legacy_ai_guru_router
@@ -20,4 +21,10 @@ router.include_router(turns_router)
 router.include_router(legacy_ai_guru_router)
 router.include_router(transcribe_router)
 
-__all__ = ["router", "sessions_router", "turns_router", "legacy_ai_guru_router", "transcribe_router"]
+__all__ = [
+    "router",
+    "sessions_router",
+    "turns_router",
+    "legacy_ai_guru_router",
+    "transcribe_router",
+]

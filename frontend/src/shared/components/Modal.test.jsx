@@ -205,6 +205,33 @@ describe('Modal — native dialog contract', () => {
     await userEvent.click(screen.getByRole('dialog'))
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('makes the modal body keyboard-focusable only when its content overflows', () => {
+    render(
+      <Modal isOpen onClose={() => {}} title="Long Policy">
+        <p>Scrollable terms</p>
+      </Modal>
+    )
+
+    const body = screen.getByText('Scrollable terms').closest('[data-scrollable-region]')
+    expect(body).toBeInTheDocument()
+    // Non-overflowing body does not add an unnecessary Tab stop or region landmark.
+    expect(body).not.toHaveAttribute('tabindex')
+    expect(body).not.toHaveAttribute('role')
+
+    Object.defineProperty(body, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 900 })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    expect(body).toHaveAttribute('tabindex', '0')
+    expect(body).toHaveAttribute('role', 'region')
+    expect(body).toHaveAttribute(
+      'aria-labelledby',
+      screen.getByRole('heading', { name: 'Long Policy' }).id
+    )
+  })
 })
 
 describe('Modal — deferred close event under StrictMode', () => {

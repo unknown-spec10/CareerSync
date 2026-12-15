@@ -6,9 +6,9 @@ Ownership mirrors the old interview package (student role, applicant-scoped,
 eligibility check -> persist -> charge_for_success, delete-on-charge-failure.
 Grading runs inline inside GET /debrief polls — no post-response tasks.
 """
+
 import logging
 import re
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session as DBSession
@@ -46,7 +46,6 @@ from .problems import (
 )
 from .schemas import (
     AiAssistUsedEvent,
-    CodeRunEvent,
     CodeSnapshotEvent,
     CreateSession,
     EndRequest,
@@ -103,10 +102,7 @@ def _clean_role_skills(raw: object) -> list[str]:
 def _skill_names(raw: object) -> list[str]:
     if not isinstance(raw, list):
         return []
-    return [
-        str(s.get("name", "")) if isinstance(s, dict) else str(s)
-        for s in raw
-    ]
+    return [str(s.get("name", "")) if isinstance(s, dict) else str(s) for s in raw]
 
 
 def _resolve_job_role(job: Job) -> dict:
@@ -122,7 +118,7 @@ def _resolve_job_role(job: Job) -> dict:
     }
 
 
-def _catalog_role(title: str) -> Optional[dict]:
+def _catalog_role(title: str) -> dict | None:
     """Exact catalog hit (case-insensitive); free text keeps its own title."""
     for name, spec in ROLE_CATALOG.items():
         if name.lower() == str(title or "").strip().lower():
@@ -137,7 +133,7 @@ def _catalog_role(title: str) -> Optional[dict]:
     return None
 
 
-def _manual_role(role_title: object, role_skills: object = None) -> Optional[dict]:
+def _manual_role(role_title: object, role_skills: object = None) -> dict | None:
     title = _clean_role_text(role_title)
     if not title:
         return None
@@ -155,7 +151,7 @@ def _manual_role(role_title: object, role_skills: object = None) -> Optional[dic
     }
 
 
-def _resume_role(applicant) -> Optional[dict]:
+def _resume_role(applicant) -> dict | None:
     """The resume's target role as a role context, or None.
 
     Only the displayed/ranked role: whether the *suggested problem* is in the
@@ -187,7 +183,7 @@ def _resume_role(applicant) -> Optional[dict]:
         return None
 
 
-def _role_out(role: Optional[dict]) -> Optional[RoleOut]:
+def _role_out(role: dict | None) -> RoleOut | None:
     if not role:
         return None
     return RoleOut(
@@ -199,7 +195,7 @@ def _role_out(role: Optional[dict]) -> Optional[RoleOut]:
     )
 
 
-def _session_role(session: LiveSession) -> Optional[RoleOut]:
+def _session_role(session: LiveSession) -> RoleOut | None:
     ctx = session.role_context or {}
     if not ctx and not session.role_title:
         return None
@@ -228,15 +224,15 @@ def _later_rows(db: DBSession, rows: list[dict]) -> None:
 
 def _problem_out(problem: LiveProblem) -> ProblemOut:
     return ProblemOut(
-        id=problem.id, title=problem.title,
-        statement=problem.statement, difficulty=problem.difficulty,
+        id=problem.id,
+        title=problem.title,
+        statement=problem.statement,
+        difficulty=problem.difficulty,
         mode=problem.mode or "coding",
     )
 
 
-def _created_response(
-    session: LiveSession, problem: LiveProblem, language: str
-) -> SessionCreated:
+def _created_response(session: LiveSession, problem: LiveProblem, language: str) -> SessionCreated:
     return SessionCreated(
         session_id=session.id,
         status=session.status,
@@ -250,7 +246,7 @@ def _created_response(
     )
 
 
-def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
+def _suggested_slug(applicant, db: DBSession) -> str | None:
     """Soft lobby hint from the parsed resume (Decision 5): a suggestion,
     never a gate — and never a mislevelled one. The matched problem must
     sit inside the caller's experience band (the same junior/mid/senior
@@ -282,9 +278,9 @@ def _suggested_slug(applicant, db: DBSession) -> Optional[str]:
 def list_problems(
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
-    job_id: Optional[int] = None,
-    role_title: Optional[str] = None,
-    role_skills: Optional[str] = None,
+    job_id: int | None = None,
+    role_title: str | None = None,
+    role_skills: str | None = None,
 ):
     """Bank + role ranking for the role-first lobby.
 
@@ -300,11 +296,7 @@ def list_problems(
     job = None
     role = None
     if job_id is not None:
-        job = (
-            db.query(Job)
-            .filter(Job.id == job_id, *active_job_criteria(utcnow()))
-            .first()
-        )
+        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -380,11 +372,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # student actually chose, so a role-less create behaves as before.
     role = None
     if data.job_id is not None:
-        job = (
-            db.query(Job)
-            .filter(Job.id == data.job_id, *active_job_criteria(utcnow()))
-            .first()
-        )
+        job = db.query(Job).filter(Job.id == data.job_id, *active_job_criteria(utcnow())).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -393,8 +381,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     role_context = None
     if role is not None:
         role_context = {
-            key: role.get(key)
-            for key in ("job_id", "title", "company", "skills", "source")
+            key: role.get(key) for key in ("job_id", "title", "company", "skills", "source")
         }
 
     # Reuse CREATED or ACTIVE (Phase 3 guard): refreshing between create and
@@ -432,9 +419,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
                 existing.role_source = role_context.get("source") if role_context else None
                 existing.role_title = role_context.get("title") if role_context else None
                 existing.role_context = role_context
-                existing.notepad = Notepad(
-                    code_state=CodeState(language=language)
-                ).model_dump(mode="json")
+                existing.notepad = Notepad(code_state=CodeState(language=language)).model_dump(
+                    mode="json"
+                )
                 db.commit()
                 db.refresh(existing)
             return _created_response(existing, problem, language)
@@ -479,7 +466,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             description=f"Started live interview ({problem.id}, {mode}, {language})",
         )
     except Exception:
-        logger.error("Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True)
+        logger.error(
+            "Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True
+        )
         try:
             db.rollback()
             unpaid = db.get(LiveSession, session_id)
@@ -488,7 +477,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
                 db.commit()
         except Exception:
             db.rollback()
-            logger.exception("Could not delete unpaid live session %s after a failed charge", session_id)
+            logger.exception(
+                "Could not delete unpaid live session %s after a failed charge", session_id
+            )
         raise HTTPException(
             status_code=402, detail="Could not charge credits for this session. Please try again."
         )
@@ -535,6 +526,42 @@ def start_session(
     }
 
 
+def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
+    def turn_ts(ts) -> str:
+        e = 0
+        if session.started_at is not None and ts is not None:
+            e = max(0, int((ts - session.started_at).total_seconds()))
+        return f"{e // 60:02d}:{e % 60:02d}"
+
+    return [
+        {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
+        for t in db.query(LiveTurn)
+        .filter(LiveTurn.session_id == session.id)
+        .order_by(LiveTurn.id)
+        .all()
+    ]
+
+
+def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
+    problem = db.get(LiveProblem, session.problem_id)
+    notepad = Notepad(**(session.notepad or {}))
+    return {
+        "problem": (
+            {
+                "id": problem.id,
+                "title": problem.title,
+                "difficulty": problem.difficulty,
+                "mode": problem.mode or "coding",
+            }
+            if problem
+            else None
+        ),
+        "language": notepad.code_state.language,
+        "final_code": notepad.code_state.current_code,
+        "transcript": _session_transcript(db, session),
+    }
+
+
 @router.get("/active")
 def get_active_session(
     db: DBSession = Depends(get_db),
@@ -561,19 +588,7 @@ def get_active_session(
     if session.started_at is not None:
         elapsed = max(0, int((utcnow() - session.started_at).total_seconds()))
 
-    def turn_ts(ts) -> str:
-        e = 0
-        if session.started_at is not None:
-            e = max(0, int((ts - session.started_at).total_seconds()))
-        return f"{e // 60:02d}:{e % 60:02d}"
-
-    transcript = [
-        {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
-        for t in db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
-        .order_by(LiveTurn.id)
-        .all()
-    ]
+    transcript = _session_transcript(db, session)
     role_out = _session_role(session)
     return {
         "status": session.status,
@@ -645,7 +660,9 @@ def get_live_history(
 
 
 def _record_ai_usage(notepad: Notepad, event: AiAssistUsedEvent) -> None:
-    entry = CopilotEntry(ts=event.ts, prompt=event.prompt, snippet_copied=event.pasted, audited=False)
+    entry = CopilotEntry(
+        ts=event.ts, prompt=event.prompt, snippet_copied=event.pasted, audited=False
+    )
     if event.pasted:
         for prev in reversed(notepad.copilot_log):
             if prev.prompt == event.prompt:
@@ -674,7 +691,11 @@ def post_events(
                 status_code=409, detail=f"Live session is {session.status}, not active."
             )
         for event in body.events:
-            db.add(LiveSessionEvent(session_id=session_id, type=event.type, payload=event.model_dump(mode="json")))
+            db.add(
+                LiveSessionEvent(
+                    session_id=session_id, type=event.type, payload=event.model_dump(mode="json")
+                )
+            )
             if isinstance(event, CodeSnapshotEvent):
                 notepad.code_state.current_code = event.code
                 notepad.code_state.last_diff_summary = event.diff_summary
@@ -682,8 +703,6 @@ def post_events(
                     notepad.code_state.language = event.language
             elif isinstance(event, AiAssistUsedEvent):
                 _record_ai_usage(notepad, event)
-            elif isinstance(event, CodeRunEvent):
-                notepad.record_run(event.passed, event.failed, event.exec_time_ms, event.error_summary)
     return {"ok": True}
 
 
@@ -712,7 +731,9 @@ def execute_code(
             detail="Code execution is not available in discussion mode.",
         )
     if session.status != "active":
-        raise HTTPException(status_code=409, detail=f"Live session is {session.status}, not active.")
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
     if not execution_enabled():
         raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
@@ -734,7 +755,9 @@ def execute_code(
         raise HTTPException(status_code=502, detail=str(exc))
 
     with edit_notepad(db, session_id) as (_session, fresh):
-        fresh.record_run(result["passed"], result["failed"], result["exec_time_ms"], _run_error(result))
+        fresh.record_run(
+            result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
+        )
         db.add(
             LiveSessionEvent(
                 session_id=session_id,
@@ -772,7 +795,7 @@ def end_session(
     return result
 
 
-def _error_attempts(row: Optional[LiveDebrief]) -> int:
+def _error_attempts(row: LiveDebrief | None) -> int:
     if row is None:
         return 0
     try:
@@ -808,7 +831,20 @@ def get_debrief(
 
     row = db.get(LiveDebrief, session.id)
     if row is not None and "error" not in (row.payload or {}):
-        return {"session_id": session.id, "status": "READY", **_session_context(session), **(row.payload or {})}
+        return {
+            "session_id": session.id,
+            "status": "READY",
+            **_session_context(session),
+            **_debrief_review_data(db, session),
+            **(row.payload or {}),
+        }
+    if session.status in ("created", "active"):
+        return {
+            "session_id": session.id,
+            "status": "NOT_ENDED",
+            "session_status": session.status,
+            **_session_context(session),
+        }
     if session.status != "evaluating":
         return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
 
@@ -831,11 +867,21 @@ def get_debrief(
             payload_obj = grade_debrief(db, session)
         except DebriefGradeError as exc:
             _store_error(db, sid, str(exc), attempts + 1)
-            return {"session_id": sid, "status": "ERROR", **session_ctx, "message": str(exc)[:500]}
+            return {
+                "session_id": sid,
+                "status": "ERROR",
+                **session_ctx,
+                "message": str(exc)[:500],
+            }
         except Exception:
             logger.exception("live debrief grading crashed for %s", sid)
             _store_error(db, sid, "evaluation crashed unexpectedly", attempts + 1)
-            return {"session_id": sid, "status": "ERROR", **session_ctx, "message": "evaluation crashed unexpectedly"}
+            return {
+                "session_id": sid,
+                "status": "ERROR",
+                **session_ctx,
+                "message": "evaluation crashed unexpectedly",
+            }
 
         payload = payload_obj.model_dump(mode="json")
         # Re-fetch in a short, fresh transaction after grade_debrief committed
@@ -849,15 +895,24 @@ def get_debrief(
             db.flush()
         db.add(LiveDebrief(session_id=sid, payload=payload))
         db.flush()
-        fresh_session.overall_score = rubric_overall_score(payload_obj, fresh_session.mode or "coding")
+        fresh_session.overall_score = rubric_overall_score(
+            payload_obj, fresh_session.mode or "coding"
+        )
         fresh_session.status = "ready"
         fresh_session.completed_at = utcnow()
         session_ctx = _session_context(fresh_session)
+        review_data = _debrief_review_data(db, fresh_session)
         db.commit()
     finally:
         lock.release()
 
-    return {"session_id": sid, "status": "READY", **session_ctx, **payload}
+    return {
+        "session_id": sid,
+        "status": "READY",
+        **session_ctx,
+        **review_data,
+        **payload,
+    }
 
 
 @router.post("/{session_id}/retry-eval")
@@ -881,7 +936,7 @@ def retry_evaluation(
     return {"session_id": session.id, "status": session.status}
 
 
-def _latest_scored_session(db: DBSession, applicant_id: int) -> Optional[LiveSession]:
+def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:
     return (
         db.query(LiveSession)
         .filter(
@@ -937,9 +992,7 @@ def _ai_guru_profile(db: DBSession, current_user):
                 "message": "Complete at least one live interview session to unlock AI Guru.",
             }
 
-        regenerated = generate_live_ai_guru_profile(
-            applicant_id, db, latest_session_id=latest.id
-        )
+        regenerated = generate_live_ai_guru_profile(applicant_id, db, latest_session_id=latest.id)
         if regenerated:
             return regenerated
         # Generation is best-effort: never hide an existing profile behind an error.

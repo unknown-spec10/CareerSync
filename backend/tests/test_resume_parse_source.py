@@ -17,6 +17,7 @@ The route tests drive the queued branch (``ASYNC_PARSE_ENABLED=true``) with the
 worker patched, so the throttle is proven without running a parse: a 200 here
 means the request reached dispatch, a 429 means it did not.
 """
+
 from __future__ import annotations
 
 import json
@@ -108,10 +109,17 @@ def parse_env(monkeypatch, tmp_path):
     """Private engine + storage root; the parse is queued, never executed."""
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
-    db.add(User(
-        id=STUDENT_ID, email="parse@example.com", password_hash="x", role="student",
-        name="Parse Student", is_active=True, is_verified=True,
-    ))
+    db.add(
+        User(
+            id=STUDENT_ID,
+            email="parse@example.com",
+            password_hash="x",
+            role="student",
+            name="Parse Student",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     applicant = Applicant(
         user_id=STUDENT_ID, applicant_id=APPLICANT_KEY, display_name="Parse Student"
     )

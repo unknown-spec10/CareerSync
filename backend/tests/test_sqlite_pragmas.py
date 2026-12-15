@@ -6,12 +6,11 @@ run keeps a bounded WAL instead of letting it grow without a consumer. The gate
 is the presence of ``LITESTREAM_REPLICA_URL``, which the Cloud Run deploy sets
 and a local shell normally does not.
 """
+
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-
-import pytest
 
 from app.db.helpers import _apply_sqlite_pragmas
 

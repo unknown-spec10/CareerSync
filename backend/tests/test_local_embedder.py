@@ -6,10 +6,11 @@ cache reuse, dim-mismatch cosine guard, precompute wiring, end-to-end
 ranking without the TF-IDF fallback flag, and the applicant cache's variant
 key (``applicant_embeddings.embedding_model``).
 """
+
 import datetime
 import hashlib
-import sys
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -23,8 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.config import settings  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
-from app.db import Applicant, Base, JobEmbedding  # noqa: E402
-from app.db import ApplicantEmbedding, LLMParsedRecord  # noqa: E402
+from app.db import Applicant, ApplicantEmbedding, Base, LLMParsedRecord  # noqa: E402  # noqa: E402
 from app.recommendation.embedder import (  # noqa: E402
     EMBEDDING_DIM,
     Embedder,
@@ -106,9 +106,7 @@ def test_legacy_1536_dim_cache_treated_as_miss():
     q.first.side_effect = [legacy_row, None]
 
     embedder = Embedder(mock_db)
-    vector = embedder.get_applicant_embedding(
-        applicant=applicant, text=text, suffix="_skills"
-    )
+    vector = embedder.get_applicant_embedding(applicant=applicant, text=text, suffix="_skills")
     assert len(vector) == 384
     persisted = mock_db.add.call_args[0][0]
     assert isinstance(persisted, ApplicantEmbedding)
@@ -146,7 +144,7 @@ def test_tolerant_vector_processor_reads_json_lists():
 
     # result_processor() needs a real dialect, not the string "default".
     # SQLite is representative here: the demo DB stores vectors as JSON text.
-    proc = _vector_column().type.result_processor(sa_sqlite.dialect(), None)
+    proc = _vector_column().column.type.result_processor(sa_sqlite.dialect(), None)
     decoded = proc("[0.1, 0.2]")
     assert decoded == [0.1, 0.2]
     assert all(isinstance(value, float) for value in decoded)
@@ -244,9 +242,10 @@ def test_ranking_uses_local_model_without_fallback():
     ctx.temporal_scorer = TemporalScorer()
     ctx.document_scorer = DocumentScorer(ctx.embedder)
 
-    with patch.object(
-        PersonalizationScorer, "get_multiplier", return_value=1.0
-    ), patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0):
+    with (
+        patch.object(PersonalizationScorer, "get_multiplier", return_value=1.0),
+        patch.object(TemporalScorer, "opportunity_multiplier", return_value=1.0),
+    ):
         breakdown = score_pair(applicant, FakeJob(), mock_db, ctx, 0.8, None)
 
     assert breakdown["embedding_fallback"] is False
@@ -506,3 +505,386 @@ def test_offline_explanation_does_not_read_the_applicant_vector():
 
     session.query.assert_not_called()
     assert "Python" in text and "React" in text
+
+
+# ---------------------------------------------------------------------------
+# Batch job embedding preloading in rank_candidates
+# ---------------------------------------------------------------------------
+
+
+def _seed_ranking_db(db, job_specs):
+    """Seed one employer, one parsed applicant, and approved jobs in SQLite."""
+    from app.db import Employer, Job
+
+    employer = Employer(company_name="Batch Co")
+    db.add(employer)
+    db.flush()
+
+    applicant = Applicant(
+        applicant_id="app_batch_preload",
+        display_name="Batch Candidate",
+        location_city="Bengaluru",
+        location_state="Karnataka",
+    )
+    db.add(applicant)
+    db.flush()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized={
+                "personal": {"name": "Batch Candidate", "location": "Bengaluru, Karnataka"},
+                "skills": [{"name": "Python"}, {"name": "Django"}, {"name": "PostgreSQL"}],
+                "experience": [
+                    {
+                        "role": "Backend Engineer",
+                        "company": "Acme",
+                        "description": "Built REST APIs with Python and PostgreSQL",
+                    }
+                ],
+                "education": [{"degree": "B.Tech", "field": "CSE", "cgpa": 8.5}],
+            },
+        )
+    )
+
+    jobs = []
+    for title, description, skills in job_specs:
+        jobs.append(
+            Job(
+                employer_id=employer.id,
+                title=title,
+                description=description,
+                required_skills=[{"name": s} for s in skills],
+                location_city="Bengaluru",
+                location_state="Karnataka",
+                work_type="remote",
+                min_experience_years=0.0,
+                status="approved",
+                expires_at=utcnow() + datetime.timedelta(days=30),
+            )
+        )
+    db.add_all(jobs)
+    db.commit()
+    return applicant, jobs
+
+
+@pytest.fixture(name="ranking_sqlite")
+def fixture_ranking_sqlite():
+    """Private in-memory SQLite engine + session with SQL statement capture."""
+    from sqlalchemy import event
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    statements: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _record_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    session = factory()
+    try:
+        yield SimpleNamespace(engine=engine, session=session, statements=statements)
+    finally:
+        session.close()
+        Base.metadata.drop_all(bind=engine)
+
+
+def test_embed_batch_matches_single_embed_and_chunks():
+    """embed_batch matches embed() across chunk boundaries and rejects empty inputs."""
+    from app.recommendation import embedder as embedder_module
+
+    embedder = Embedder(make_mock_db())
+    assert embedder.embed_batch([]) == []
+
+    texts = [
+        "Python, Django, PostgreSQL",
+        "React, TypeScript, CSS",
+        "Docker, Kubernetes, Terraform",
+        "PyTorch, NumPy, SQL",
+        "Go, gRPC, Redis",
+    ]
+    instruction = "Represent this job posting for candidate matching:"
+    encoder = embedder_module._get_model()
+
+    with patch.object(encoder, "encode_batch", wraps=encoder.encode_batch) as spy:
+        batched = embedder.embed_batch(texts, instruction=instruction, batch_size=2)
+
+    # 5 texts with batch_size=2 -> 3 bounded chunks (2, 2, 1)
+    assert spy.call_count == 3
+    assert [len(call.args[0]) for call in spy.call_args_list] == [2, 2, 1]
+    assert len(batched) == len(texts)
+
+    for text, batch_vec in zip(texts, batched):
+        single_vec = embedder.embed(text, instruction=instruction)
+        assert len(batch_vec) == EMBEDDING_DIM
+        assert batch_vec == pytest.approx(single_vec, abs=1e-4)
+
+    with pytest.raises(GeminiEmbeddingUnavailable):
+        embedder.embed_batch(["Python", "   "], instruction=instruction)
+
+
+def test_rank_candidates_batch_preload_query_and_commit_counts(ranking_sqlite):
+    """rank_candidates uses 1 SELECT and <=1 commit for job_embeddings_cache on cold/warm runs."""
+    from app.db import JobEmbeddingsCache
+    from app.recommendation import embedder as embedder_module
+    from app.recommendation.precompute import ensure_applicant_embeddings
+    from app.recommendation.ranking import RankingContext, rank_candidates
+
+    db = ranking_sqlite.session
+    job_specs = [
+        (
+            f"Backend Engineer {i}",
+            f"Build Python APIs service #{i}",
+            ("Python", "Django", f"Skill{i}"),
+        )
+        for i in range(10)
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+    # Pre-warm applicant embeddings so query/commit counts isolate job_embeddings_cache.
+    ensure_applicant_embeddings(applicant, db)
+
+    candidates = [(job, 0.5 + 0.01 * idx) for idx, job in enumerate(jobs)]
+    encoder = embedder_module._get_model()
+
+    # --- Cold cache run ---
+    ranking_sqlite.statements.clear()
+    commit_count = 0
+    real_commit = db.commit
+
+    def _counting_commit():
+        nonlocal commit_count
+        commit_count += 1
+        return real_commit()
+
+    with (
+        patch.object(db, "commit", side_effect=_counting_commit),
+        patch.object(encoder, "encode_batch", wraps=encoder.encode_batch) as batch_spy,
+        patch.object(encoder, "encode", wraps=encoder.encode) as single_spy,
+    ):
+        cold_ranked = rank_candidates(applicant, candidates, db, interview_score=None)
+
+    job_cache_selects = [
+        s
+        for s in ranking_sqlite.statements
+        if s.lstrip().upper().startswith("SELECT") and "job_embeddings_cache" in s.lower()
+    ]
+    assert len(job_cache_selects) == 1
+    assert commit_count == 1
+    assert batch_spy.call_count == 1  # 20 payloads fit in one batch of 32
+    assert single_spy.call_count == 0
+    assert len(cold_ranked) == 10
+    assert all(breakdown["embedding_fallback"] is False for _, breakdown, _ in cold_ranked)
+    assert db.query(JobEmbeddingsCache).count() == 20
+
+    # --- Warm cache run (fresh RankingContext / fresh Embedder) ---
+    ranking_sqlite.statements.clear()
+    commit_count = 0
+    warm_ctx = RankingContext(db, applicant.id)
+
+    with (
+        patch.object(db, "commit", side_effect=_counting_commit),
+        patch.object(encoder, "encode_batch", wraps=encoder.encode_batch) as batch_spy,
+        patch.object(encoder, "encode", wraps=encoder.encode) as single_spy,
+    ):
+        warm_ranked = rank_candidates(applicant, candidates, db, ctx=warm_ctx, interview_score=None)
+
+    warm_selects = [
+        s
+        for s in ranking_sqlite.statements
+        if s.lstrip().upper().startswith("SELECT") and "job_embeddings_cache" in s.lower()
+    ]
+    assert len(warm_selects) == 1
+    assert commit_count == 0
+    assert batch_spy.call_count == 0
+    assert single_spy.call_count == 0
+    assert [j.id for j, _, _ in warm_ranked] == [j.id for j, _, _ in cold_ranked]
+    for (_, cold_b, cold_pct), (_, warm_b, warm_pct) in zip(cold_ranked, warm_ranked):
+        assert warm_pct == pytest.approx(cold_pct, abs=1e-6)
+        assert warm_b["final_score"] == pytest.approx(cold_b["final_score"], abs=1e-6)
+
+
+def test_rank_candidates_score_parity_with_unbatched_scoring(ranking_sqlite):
+    """Batch preloading produces the same ranking and scores as unbatched score_pair."""
+    from app.db import JobEmbeddingsCache
+    from app.recommendation.ranking import RankingContext, rank_candidates, score_pair
+
+    db = ranking_sqlite.session
+    job_specs = [
+        (
+            "Python Backend Developer",
+            "Build REST APIs with Python Django PostgreSQL",
+            ("Python", "Django", "PostgreSQL"),
+        ),
+        (
+            "Frontend React Engineer",
+            "Build React SPA interfaces with TypeScript",
+            ("React", "TypeScript"),
+        ),
+        (
+            "Data Platform Engineer",
+            "Design SQL ETL pipelines and Python services",
+            ("Python", "SQL", "PostgreSQL"),
+        ),
+        (
+            "DevOps Engineer",
+            "Manage Kubernetes clusters and CI pipelines",
+            ("Docker", "Kubernetes"),
+        ),
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+    candidates = [(job, 0.4 + 0.1 * idx) for idx, job in enumerate(jobs)]
+
+    # Unbatched baseline on a cold cache (no preload).
+    unbatched_ctx = RankingContext(db, applicant.id)
+    unbatched = []
+    for job, tfidf_score in candidates:
+        breakdown = score_pair(applicant, job, db, unbatched_ctx, tfidf_score, None)
+        unbatched.append((job, breakdown, breakdown["final_score"] * 100))
+    unbatched.sort(key=lambda x: x[2], reverse=True)
+
+    # Clear job cache and run batched rank_candidates from cold cache.
+    db.query(JobEmbeddingsCache).delete()
+    db.commit()
+
+    batched = rank_candidates(applicant, candidates, db, interview_score=None)
+
+    assert [j.id for j, _, _ in batched] == [j.id for j, _, _ in unbatched]
+    for (_, b_break, b_pct), (_, u_break, u_pct) in zip(batched, unbatched):
+        assert b_break["embedding_fallback"] == u_break["embedding_fallback"] is False
+        assert b_break["semantic_skill_score"] == pytest.approx(
+            u_break["semantic_skill_score"], abs=1e-4
+        )
+        assert b_break["doc_similarity"] == pytest.approx(u_break["doc_similarity"], abs=1e-4)
+        assert b_break["final_score"] == pytest.approx(u_break["final_score"], abs=1e-4)
+        assert b_pct == pytest.approx(u_pct, abs=1e-2)
+
+
+def test_rank_candidates_preload_empty_skills_fallback_isolated(ranking_sqlite):
+    """A job with empty required_skills falls back to TF-IDF without affecting other jobs."""
+    from app.recommendation.ranking import rank_candidates
+
+    db = ranking_sqlite.session
+    job_specs = [
+        ("Python Backend Developer", "Build REST APIs with Python Django", ("Python", "Django")),
+        ("Generalist Role", "Cross-functional role without listed skills", ()),
+        ("Database Engineer", "PostgreSQL performance tuning", ("PostgreSQL", "SQL")),
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+    empty_job_id = jobs[1].id
+    candidates = [(job, 0.5) for job in jobs]
+
+    ranked = rank_candidates(applicant, candidates, db, interview_score=None)
+    by_id = {job.id: breakdown for job, breakdown, _ in ranked}
+
+    assert len(by_id) == 3
+    assert by_id[empty_job_id]["embedding_fallback"] is True
+    assert by_id[jobs[0].id]["embedding_fallback"] is False
+    assert by_id[jobs[2].id]["embedding_fallback"] is False
+
+
+def test_rank_candidates_preload_replaces_stale_1536_dim_rows(ranking_sqlite):
+    """Preload treats legacy 1536-dim job_embeddings_cache rows as misses and replaces them."""
+    from app.db import JobEmbeddingsCache
+    from app.recommendation.ranking import rank_candidates
+    from app.recommendation.scorers.semantic_scorer import build_job_skills_payload
+
+    db = ranking_sqlite.session
+    job_specs = [
+        ("Python Backend Developer", "Build REST APIs with Python Django", ("Python", "Django")),
+        ("Data Engineer", "SQL ETL pipelines", ("SQL", "PostgreSQL")),
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+
+    stale_job = jobs[0]
+    stale_hash = Embedder._source_hash(build_job_skills_payload(stale_job))
+    db.add(
+        JobEmbeddingsCache(
+            job_id=stale_job.id,
+            source_hash=stale_hash,
+            embedding=[0.25] * 1536,
+        )
+    )
+    db.commit()
+
+    candidates = [(job, 0.6) for job in jobs]
+    ranked = rank_candidates(applicant, candidates, db, interview_score=None)
+
+    assert all(breakdown["embedding_fallback"] is False for _, breakdown, _ in ranked)
+    refreshed = (
+        db.query(JobEmbeddingsCache)
+        .filter(
+            JobEmbeddingsCache.job_id == stale_job.id,
+            JobEmbeddingsCache.source_hash == stale_hash,
+        )
+        .one()
+    )
+    assert len(refreshed.embedding) == EMBEDDING_DIM
+
+
+def test_preload_job_embeddings_commit_failure_rolls_back_and_keeps_cache(ranking_sqlite):
+    """A DB commit error during preload rolls back while preserving in-memory job vectors."""
+    from app.recommendation.precompute import ensure_applicant_embeddings
+    from app.recommendation.ranking import RankingContext, rank_candidates
+    from app.recommendation.scorers.document_scorer import build_job_document_payload
+    from app.recommendation.scorers.semantic_scorer import build_job_skills_payload
+
+    db = ranking_sqlite.session
+    job_specs = [
+        ("Python Backend Developer", "Build REST APIs with Python Django", ("Python", "Django")),
+        ("Database Engineer", "PostgreSQL optimization", ("PostgreSQL", "SQL")),
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+    ensure_applicant_embeddings(applicant, db)
+
+    ctx = RankingContext(db, applicant.id)
+
+    with (
+        patch.object(db, "commit", side_effect=RuntimeError("disk full")),
+        patch.object(db, "rollback", wraps=db.rollback) as rollback_spy,
+    ):
+        ctx.embedder.preload_job_embeddings(
+            jobs, (build_job_skills_payload, build_job_document_payload)
+        )
+
+    assert rollback_spy.call_count == 1
+    assert len(ctx.embedder._job_cache) == 4
+
+    # Subsequent rank_candidates reuses _job_cache with zero job_embeddings_cache SELECTs.
+    ranking_sqlite.statements.clear()
+    ranked = rank_candidates(applicant, [(j, 0.5) for j in jobs], db, ctx=ctx, interview_score=None)
+    job_cache_selects = [
+        s
+        for s in ranking_sqlite.statements
+        if s.lstrip().upper().startswith("SELECT") and "job_embeddings_cache" in s.lower()
+    ]
+    assert len(job_cache_selects) == 0
+    assert all(breakdown["embedding_fallback"] is False for _, breakdown, _ in ranked)
+
+
+def test_rank_candidates_preload_model_failure_falls_back_per_job(ranking_sqlite):
+    """If batch encoding fails during preload, rank_candidates falls back to TF-IDF per job."""
+    from app.recommendation.ranking import rank_candidates
+
+    db = ranking_sqlite.session
+    job_specs = [
+        ("Python Backend Developer", "Build REST APIs with Python Django", ("Python", "Django")),
+        ("Database Engineer", "PostgreSQL optimization", ("PostgreSQL", "SQL")),
+    ]
+    applicant, jobs = _seed_ranking_db(db, job_specs)
+    candidates = [(job, 0.5) for job in jobs]
+
+    with (
+        patch.object(
+            Embedder, "embed_batch", side_effect=GeminiEmbeddingUnavailable("onnx failure")
+        ),
+        patch.object(Embedder, "embed", side_effect=GeminiEmbeddingUnavailable("onnx failure")),
+    ):
+        ranked = rank_candidates(applicant, candidates, db, interview_score=None)
+
+    assert len(ranked) == 2
+    assert all(breakdown["embedding_fallback"] is True for _, breakdown, _ in ranked)

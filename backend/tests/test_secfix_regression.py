@@ -2,6 +2,7 @@
 
 (The abandon-beacon HMAC tests retired with the written-interview flow at
 the Phase 5 cutover; live abandon uses normal Bearer auth.)"""
+
 import sys
 from pathlib import Path
 
@@ -13,12 +14,12 @@ from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.main import app
+from app.api_deps import get_db
+from app.api_deps import get_db as interview_get_db
 from app.auth import get_current_user
 from app.config import settings
-from app.db import Base, User, Applicant
-from app.api_deps import get_db as interview_get_db
-from app.api_deps import get_db
+from app.db import Applicant, Base, User
+from app.main import app
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -35,13 +36,20 @@ def fixture_db_session(tmp_path):
     db = TestingSessionLocal()
     try:
         user = User(
-            id=1, email="secfix@example.com", password_hash="x",
-            role="student", name="Secfix", is_active=True, is_verified=True,
+            id=1,
+            email="secfix@example.com",
+            password_hash="x",
+            role="student",
+            name="Secfix",
+            is_active=True,
+            is_verified=True,
         )
         db.add(user)
         db.flush()
         applicant = Applicant(
-            user_id=1, applicant_id="app_secfix", display_name="Secfix",
+            user_id=1,
+            applicant_id="app_secfix",
+            display_name="Secfix",
         )
         db.add(applicant)
         db.commit()
@@ -75,6 +83,7 @@ def fixture_teardown():
 
 
 # --- 1. Static path traversal -------------------------------------------
+
 
 def test_static_rejects_unauthenticated(db_session, teardown_overrides):
     client = _client(db_session)
@@ -167,9 +176,11 @@ def test_static_gcs_denies_private_prefix_before_redirect(
 
 # --- media safety ---------------------------------------------------------
 
+
 def test_avatar_rejects_mislabeled_executable(db_session, teardown_overrides):
     import io
     from unittest.mock import MagicMock, patch
+
     from app.api_deps import get_db as deps_get_db
 
     user = db_session["db"].query(User).filter_by(id=1).first()
@@ -191,5 +202,3 @@ def test_avatar_rejects_mislabeled_executable(db_session, teardown_overrides):
         )
     assert resp.status_code == 400
     assert "Invalid image format" in resp.json()["detail"]
-
-

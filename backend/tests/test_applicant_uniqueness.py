@@ -12,6 +12,7 @@ Two mechanisms cover it:
   `ensure_schema_shims()` for databases that predate the declaration;
 * `latest_applicant_for_user()`, the single resolver every caller now uses.
 """
+
 from __future__ import annotations
 
 import sys
@@ -28,8 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.db import Applicant, Base, User  # noqa: E402
 from app.db.helpers import ensure_schema_shims, latest_applicant_for_user  # noqa: E402
 
-engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
-                       poolclass=StaticPool)
+engine = create_engine(
+    "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -37,10 +39,28 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 def db():
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()
-    session.add(User(id=1, email="u1@example.com", password_hash="x", role="student",
-                     name="U1", is_active=True, is_verified=True))
-    session.add(User(id=2, email="u2@example.com", password_hash="x", role="student",
-                     name="U2", is_active=True, is_verified=True))
+    session.add(
+        User(
+            id=1,
+            email="u1@example.com",
+            password_hash="x",
+            role="student",
+            name="U1",
+            is_active=True,
+            is_verified=True,
+        )
+    )
+    session.add(
+        User(
+            id=2,
+            email="u2@example.com",
+            password_hash="x",
+            role="student",
+            name="U2",
+            is_active=True,
+            is_verified=True,
+        )
+    )
     session.commit()
     try:
         yield session
@@ -61,10 +81,12 @@ def test_a_user_cannot_have_two_profiles(db):
 
 def test_unowned_profiles_are_still_allowed(db):
     """The index is partial: legacy rows with no user must survive, several of them."""
-    db.add_all([
-        Applicant(user_id=None, applicant_id="app_orphan1", display_name="Orphan 1"),
-        Applicant(user_id=None, applicant_id="app_orphan2", display_name="Orphan 2"),
-    ])
+    db.add_all(
+        [
+            Applicant(user_id=None, applicant_id="app_orphan1", display_name="Orphan 1"),
+            Applicant(user_id=None, applicant_id="app_orphan2", display_name="Orphan 2"),
+        ]
+    )
     db.commit()  # must not raise
 
     assert db.query(Applicant).filter(Applicant.user_id.is_(None)).count() == 2
@@ -72,8 +94,12 @@ def test_unowned_profiles_are_still_allowed(db):
 
 def test_the_index_is_declared_on_the_model(db):
     with engine.connect() as connection:
-        names = [row[0] for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'"))]
+        names = [
+            row[0]
+            for row in connection.execute(
+                text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'")
+            )
+        ]
     assert "uq_applicants_user_id" in names, names
 
 
@@ -82,15 +108,23 @@ def test_the_shim_recreates_a_missing_index(db):
     with engine.begin() as connection:
         connection.execute(text("DROP INDEX IF EXISTS uq_applicants_user_id"))
     with engine.connect() as connection:
-        names = [row[0] for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'"))]
+        names = [
+            row[0]
+            for row in connection.execute(
+                text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'")
+            )
+        ]
     assert "uq_applicants_user_id" not in names
 
     ensure_schema_shims(engine)
 
     with engine.connect() as connection:
-        names = [row[0] for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'"))]
+        names = [
+            row[0]
+            for row in connection.execute(
+                text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='applicants'")
+            )
+        ]
     assert "uq_applicants_user_id" in names
 
 

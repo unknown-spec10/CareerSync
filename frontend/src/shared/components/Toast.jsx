@@ -15,7 +15,7 @@ const colors = {
   info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300'
 }
 
-export function Toast({ message, type = 'info', duration = 3000, onClose }) {
+export function Toast({ message, type = 'info', duration = 3000, action = null, onClose }) {
   const Icon = icons[type] || Info
   const [paused, setPaused] = useState(false)
 
@@ -37,6 +37,18 @@ export function Toast({ message, type = 'info', duration = 3000, onClose }) {
     >
       <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
       <p className="flex-1 text-sm font-medium">{message}</p>
+      {action?.label && typeof action?.onClick === 'function' && (
+        <button
+          type="button"
+          onClick={() => {
+            action.onClick()
+            onClose()
+          }}
+          className="flex-shrink-0 rounded-card px-2 py-1 text-xs font-bold underline-offset-2 hover:underline focus:outline-none"
+        >
+          {action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={onClose}
@@ -115,6 +127,7 @@ export function ToastContainer({ toasts = [], removeToast }) {
             message={toast.message}
             type={toast.type}
             duration={toast.duration}
+            action={toast.action}
             onClose={() => removeToast(toast.id)}
           />
         ))}

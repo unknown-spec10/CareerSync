@@ -12,6 +12,7 @@ Everything runs on a private in-memory engine with `embedding_tasks.SessionLocal
 patched, and the route coroutines are awaited directly: no `TestClient`, so no app
 startup and no shared state.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -111,7 +112,10 @@ def db(monkeypatch, tmp_path):
     """Private engine + storage root, with the task's session factory redirected."""
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()
-    for user_id, email in ((OWNER_ID, "owner@example.com"), (SECOND_OWNER_ID, "second@example.com")):
+    for user_id, email in (
+        (OWNER_ID, "owner@example.com"),
+        (SECOND_OWNER_ID, "second@example.com"),
+    ):
         session.add(
             User(
                 id=user_id,
@@ -244,9 +248,7 @@ def test_both_paths_persist_identical_state_for_pending_review(
         .one()
     )
     sync_record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == sync_applicant.id)
-        .one()
+        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == sync_applicant.id).one()
     )
 
     for field in PERSISTED_FIELDS:
@@ -266,11 +268,7 @@ def test_both_paths_persist_identical_state_for_pending_review(
 
     # The human_reviews row the sync path used to skip.
     for applicant in (background_applicant, sync_applicant):
-        reviews = (
-            db.query(HumanReview)
-            .filter(HumanReview.applicant_id == applicant.id)
-            .all()
-        )
+        reviews = db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).all()
         assert len(reviews) == 1, "one review row per pending_review parse"
         assert reviews[0].field == "parse_confidence"
         flagged = json.loads(reviews[0].original_value)
@@ -329,15 +327,10 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
     ]
 
     db.expire_all()
-    assert (
-        db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).count()
-        == 0
-    )
+    assert db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).count() == 0
 
 
-def test_sync_parse_failure_response_carries_a_failed_status(
-    db, owner, monkeypatch, tmp_path
-):
+def test_sync_parse_failure_response_carries_a_failed_status(db, owner, monkeypatch, tmp_path):
     """A sync failure answers 200 with `{ok: false, reason}` and must also say `failed`.
 
     The client distinguishes "queued" from a finished parse by the top-level `status`; a
@@ -404,22 +397,14 @@ def test_upload_creates_the_credit_account_from_config(db, owner, monkeypatch, t
     body = json.loads(response.body)
     assert body["status"] == "ok"
 
-    account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == body["db_id"])
-        .one()
-    )
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == body["db_id"]).one()
     assert account.current_credits == 17, "must come from CREDIT_CONFIG, not the literal 60"
     assert account.total_earned == 17
     assert account.total_spent == 0
     assert account.weekly_credit_limit == 17
 
     # The inline bootstrap omitted this row entirely; the service creates it.
-    stats = (
-        db.query(CreditUsageStats)
-        .filter(CreditUsageStats.account_id == account.id)
-        .one()
-    )
+    stats = db.query(CreditUsageStats).filter(CreditUsageStats.account_id == account.id).one()
     assert stats.credits_used_today == 0
 
     refill_window = account.next_refill_at - account.last_refill_at

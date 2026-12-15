@@ -22,7 +22,6 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from pdf2image import convert_from_path  # type: ignore
@@ -52,11 +51,12 @@ class TesseractOCR(OCRService):
     def ocr_image(self, path: str) -> str:
         try:
             import pytesseract  # lazy: only needed if tesseract binary is installed
+
             return pytesseract.image_to_string(path)
         except Exception as e:
             raise RuntimeError(f"Tesseract OCR failed: {e}") from e
 
-    def ocr_pdf_pages(self, path: str) -> Dict[int, str]:
+    def ocr_pdf_pages(self, path: str) -> dict[int, str]:
         # Same cap as the primary path: 300 DPI page images are the memory risk.
         pages = convert_from_path(path, first_page=1, last_page=MAX_OCR_PAGES)
         ocr_text = {}
@@ -80,6 +80,7 @@ def _rapidocr():
     global _rapid_ocr
     if _rapid_ocr is None:
         from rapidocr_onnxruntime import RapidOCR
+
         _rapid_ocr = RapidOCR()
     return _rapid_ocr
 
@@ -88,13 +89,13 @@ def _rapidocr():
 class OCRPageResult:
     page_no: int
     text: str
-    confidence: float   # 0.0–1.0 mean recognition confidence for the page
-    engine: str         # 'rapidocr' | 'tesseract'
+    confidence: float  # 0.0–1.0 mean recognition confidence for the page
+    engine: str  # 'rapidocr' | 'tesseract'
 
 
 @dataclass
 class OCRResult:
-    pages: Dict[int, OCRPageResult] = field(default_factory=dict)
+    pages: dict[int, OCRPageResult] = field(default_factory=dict)
     mean_confidence: float = 0.0
 
 
@@ -102,13 +103,19 @@ class OCRResult:
 # Image cleanup: grayscale → adaptive threshold → deskew
 # ─────────────────────────────────────────────────────────────
 
+
 def clean_image(img: Image.Image) -> np.ndarray:
     """Render-ready cleanup. Single-purpose: return a binary deskewed array."""
     import cv2
 
     gray = np.array(img.convert("L"))
     binary = cv2.adaptiveThreshold(
-        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10,
+        gray,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        31,
+        10,
     )
     coords = np.column_stack(np.where(binary < 128))
     if len(coords) > 100:
@@ -118,8 +125,11 @@ def clean_image(img: Image.Image) -> np.ndarray:
             h, w = binary.shape
             matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
             binary = cv2.warpAffine(
-                binary, matrix, (w, h),
-                flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE,
+                binary,
+                matrix,
+                (w, h),
+                flags=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_REPLICATE,
             )
     return binary
 
@@ -128,7 +138,8 @@ def clean_image(img: Image.Image) -> np.ndarray:
 # OCR engines: RapidOCR primary, TesseractOCR fallback
 # ─────────────────────────────────────────────────────────────
 
-def _rapidocr_array(arr: np.ndarray) -> Tuple[str, float]:
+
+def _rapidocr_array(arr: np.ndarray) -> tuple[str, float]:
     results, _ = _rapidocr()(arr)
     if not results:
         return "", 0.0
@@ -143,7 +154,7 @@ def _rapidocr_array(arr: np.ndarray) -> Tuple[str, float]:
     return text, (sum(confs) / len(confs) if confs else 0.0)
 
 
-def ocr_image_file(image_path: str) -> Tuple[str, float, str]:
+def ocr_image_file(image_path: str) -> tuple[str, float, str]:
     """
     OCR a single image file. Returns (text, confidence, engine).
     RapidOCR first; TesseractOCR on failure/empty output.
@@ -167,7 +178,7 @@ def ocr_image_file(image_path: str) -> Tuple[str, float, str]:
     return text.strip(), _TESSERACT_FALLBACK_CONFIDENCE, "tesseract"
 
 
-def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OCRResult:
+def ocr_scanned_pages(pdf_path: str, page_nos: list[int] | None = None) -> OCRResult:
     """
     Render the requested PDF pages at 300 DPI and OCR them.
 
@@ -183,7 +194,8 @@ def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OC
     if len(targets) > MAX_OCR_PAGES:
         logger.warning(
             "preprocess_ocr: %s requested page(s); capping at %d.",
-            len(targets), MAX_OCR_PAGES,
+            len(targets),
+            MAX_OCR_PAGES,
         )
         targets = targets[:MAX_OCR_PAGES]
 
@@ -196,19 +208,25 @@ def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OC
             # frame in memory at 300 DPI simultaneously.
             try:
                 images = convert_from_path(
-                    pdf_path, dpi=OCR_DPI, first_page=page_no, last_page=page_no,
+                    pdf_path,
+                    dpi=OCR_DPI,
+                    first_page=page_no,
+                    last_page=page_no,
                 )
             except Exception as e:
                 logger.warning(
                     "preprocess_ocr: page %s render failed for %s: %s",
-                    page_no, pdf_path, e,
+                    page_no,
+                    pdf_path,
+                    e,
                 )
                 continue
 
             if not images:
                 logger.warning(
                     "preprocess_ocr: page %s is past the end of %s; skipping.",
-                    page_no, pdf_path,
+                    page_no,
+                    pdf_path,
                 )
                 continue
 
@@ -222,7 +240,9 @@ def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OC
             except Exception as e:
                 logger.warning(
                     "preprocess_ocr: page %s OCR failed for %s: %s",
-                    page_no, pdf_path, e,
+                    page_no,
+                    pdf_path,
+                    e,
                 )
                 continue
             finally:
@@ -233,8 +253,10 @@ def ocr_scanned_pages(pdf_path: str, page_nos: Optional[List[int]] = None) -> OC
                 images.clear()
 
             result.pages[page_no] = OCRPageResult(
-                page_no=page_no, text=text,
-                confidence=round(conf, 4), engine=engine,
+                page_no=page_no,
+                text=text,
+                confidence=round(conf, 4),
+                engine=engine,
             )
 
     confs = [p.confidence for p in result.pages.values() if p.text.strip()]
