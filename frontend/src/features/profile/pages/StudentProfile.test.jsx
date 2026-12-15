@@ -728,4 +728,130 @@ describe('StudentProfile', () => {
       )
     })
   })
+
+  const pickCalendarDate = async (user, trigger, { month, year, dayLabel }) => {
+    await user.click(trigger)
+    const calendar = screen.getByRole('dialog')
+    if (year) await user.selectOptions(within(calendar).getByLabelText('Year'), String(year))
+    if (month) await user.selectOptions(within(calendar).getByLabelText('Month'), String(month))
+    await user.click(within(calendar).getByRole('button', { name: dayLabel }))
+  }
+
+  it('uses themed calendar pickers for education/experience and stores ISO dates plus Present', async () => {
+    const user = userEvent.setup()
+    api.patch.mockImplementation((_url, payload) =>
+      Promise.resolve({
+        data: {
+          ...parsedResume,
+          skills: payload.skills,
+          education: payload.education,
+          experience: payload.experience,
+        },
+      })
+    )
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    // Existing legacy parsed dates open in normalized, themed calendars.
+    await user.click(screen.getByRole('button', { name: 'Edit MIT' }))
+    const eduForm = screen.getByLabelText('Institution').closest('form')
+    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
+    expect(eduStart).toHaveTextContent('Jan 1, 2018')
+    expect(eduEnd).toHaveTextContent('Jan 1, 2022')
+
+    await pickCalendarDate(user, eduStart, {
+      month: 8,
+      year: 2018,
+      dayLabel: 'Aug 15, 2018',
+    })
+    await pickCalendarDate(user, eduEnd, {
+      month: 5,
+      year: 2022,
+      dayLabel: 'May 10, 2022',
+    })
+    await user.click(within(eduForm).getByRole('button', { name: /^update$/i }))
+    expect(screen.getByText('Aug 15, 2018 - May 10, 2022')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /add experience/i }))
+    const expForm = screen.getByLabelText('Job Title').closest('form')
+    await user.type(screen.getByLabelText('Job Title'), 'Intern')
+    await user.type(screen.getByLabelText('Company'), 'FinStack')
+    const expStart = within(expForm).getByRole('button', { name: /start date/i })
+    await pickCalendarDate(user, expStart, {
+      month: 5,
+      year: 2025,
+      dayLabel: 'May 1, 2025',
+    })
+    await user.click(within(expForm).getByLabelText('I currently work here'))
+    expect(within(expForm).getByRole('button', { name: /end date/i })).toBeDisabled()
+    await user.click(within(expForm).getByRole('button', { name: /^add$/i }))
+
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          education: expect.arrayContaining([
+            expect.objectContaining({
+              institution: 'MIT',
+              start_date: '2018-08-15',
+              end_date: '2022-05-10',
+            }),
+          ]),
+          experience: expect.arrayContaining([
+            expect.objectContaining({
+              title: 'Intern',
+              company: 'FinStack',
+              start_date: '2025-05-01',
+              end_date: 'Present',
+            }),
+          ]),
+        })
+      )
+    })
+  })
+
+  it('disables end dates earlier than the start date in the calendar', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /add education/i }))
+    const eduForm = screen.getByLabelText('Institution').closest('form')
+    await user.type(screen.getByLabelText('Institution'), 'New College')
+    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    await pickCalendarDate(user, eduStart, {
+      month: 5,
+      year: 2025,
+      dayLabel: 'May 10, 2025',
+    })
+
+    const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
+    await user.click(eduEnd)
+    const endCalendar = screen.getByRole('dialog', { name: 'End Date calendar' })
+    expect(within(endCalendar).getByRole('button', { name: 'May 9, 2025' })).toBeDisabled()
+    expect(within(endCalendar).getByRole('button', { name: 'May 10, 2025' })).toBeEnabled()
+    await user.click(within(endCalendar).getByRole('button', { name: 'May 20, 2025' }))
+    await user.click(within(eduForm).getByRole('button', { name: /^add$/i }))
+    expect(screen.getByText('New College')).toBeInTheDocument()
+    expect(screen.getByText('May 10, 2025 - May 20, 2025')).toBeInTheDocument()
+  })
+
+  it('surfaces the backend detail when saving the profile fails', async () => {
+    const user = userEvent.setup()
+    api.patch.mockRejectedValue({
+      response: { status: 422, data: { detail: 'Experience title and company must not be blank' } },
+    })
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+
+    expect(
+      await screen.findByText('Experience title and company must not be blank')
+    ).toBeInTheDocument()
+  })
 })

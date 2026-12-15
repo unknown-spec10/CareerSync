@@ -219,6 +219,64 @@ def test_inline_edit_clears_needs_review_and_preserves_candidate_profile(make_cl
     assert refreshed_applicant.candidate_profile == ai_guru_profile
 
 
+def test_inline_save_preserves_legacy_parsed_entries_with_missing_fields(make_client, db_session):
+    applicant = Applicant(
+        user_id=2001,
+        applicant_id="app_" + "b" * 32,
+        display_name="New Student",
+    )
+    db_session.add(applicant)
+    db_session.flush()
+    legacy_education = [
+        {"institution": None, "degree": "BCA", "start_year": "2022", "end_year": "2026"}
+    ]
+    legacy_experience = [
+        {
+            "title": "Backend Developer Intern",
+            "company": None,
+            "start_date": "Aug 2026",
+            "end_date": "Present",
+            "responsibilities": ["Maintained client backends."],
+        }
+    ]
+    parsed = LLMParsedRecord(
+        applicant_id=applicant.id,
+        raw_llm_output={"source": "rule_parser"},
+        normalized={
+            "personal": {"name": "New Student"},
+            "skills": ["Python"],
+            "education": legacy_education,
+            "experience": legacy_experience,
+        },
+        parse_status="accepted",
+    )
+    db_session.add(parsed)
+    db_session.commit()
+
+    client = make_client(2001)
+    with (
+        patch("app.recommendation.precompute.ensure_applicant_embeddings"),
+        patch("app.embedding_tasks.generate_recommendations_task"),
+    ):
+        response = client.patch(
+            "/api/student/profile",
+            json={
+                "personal": {"name": "Updated Student", "location": "Kolkata"},
+                "skills": ["Python", "FastAPI"],
+                "education": legacy_education,
+                "experience": legacy_experience,
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["skills"] == ["Python", "FastAPI"]
+    assert data["personal_info"]["location"] == "Kolkata"
+    assert data["education"][0]["degree"] == "BCA"
+    assert data["experience"][0]["title"] == "Backend Developer Intern"
+    assert data["experience"][0]["company"] is None
+
+
 def test_patch_student_profile_rejects_non_student_and_invalid_payloads(make_client):
     employer_client = make_client(2002)
     forbidden = employer_client.patch("/api/student/profile", json={"skills": ["Python"]})
@@ -233,6 +291,12 @@ def test_patch_student_profile_rejects_non_student_and_invalid_payloads(make_cli
         json={"education": [{"institution": "   "}]},
     )
     assert blank_institution.status_code == 422
+
+    blank_experience = student_client.patch(
+        "/api/student/profile",
+        json={"experience": [{"title": "Intern", "company": "   "}]},
+    )
+    assert blank_experience.status_code == 422
 
     script_payload = student_client.patch(
         "/api/student/profile",

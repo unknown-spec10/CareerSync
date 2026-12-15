@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+import DateRangeFields from './DateRangeFields'
+import {
+  formatDateForDisplay,
+  isPresentDate,
+  isValidDateRange,
+  toDateInputValue,
+} from '../utils/dates'
 
 const EMPTY_EDUCATION = {
   institution: '',
@@ -7,6 +14,7 @@ const EMPTY_EDUCATION = {
   field: '',
   start_date: '',
   end_date: '',
+  end_present: false,
 }
 
 /**
@@ -44,12 +52,14 @@ export default function EducationSection({
   const openEditForm = (idx) => {
     const item = education[idx] || {}
     setEditingIndex(idx)
+    const endPresent = isPresentDate(item.end_date)
     setDraft({
       institution: item.institution || '',
       degree: item.degree || '',
       field: item.field || '',
-      start_date: item.start_date || '',
-      end_date: item.end_date || '',
+      start_date: toDateInputValue(item.start_date),
+      end_date: endPresent ? '' : toDateInputValue(item.end_date),
+      end_present: endPresent,
     })
     setValidationError('')
     setFormOpen(true)
@@ -69,14 +79,20 @@ export default function EducationSection({
       setValidationError('Institution is required.')
       return
     }
+    const startDate = draft.start_date.trim()
+    const endDate = draft.end_present ? 'Present' : draft.end_date.trim()
+    if (!draft.end_present && !isValidDateRange(startDate, endDate)) {
+      setValidationError('End date cannot be earlier than start date.')
+      return
+    }
     const existing = editingIndex !== null ? education[editingIndex] || {} : {}
     const entry = {
       ...existing,
       institution,
       degree: draft.degree.trim(),
       field: draft.field.trim(),
-      start_date: draft.start_date.trim(),
-      end_date: draft.end_date.trim(),
+      start_date: startDate,
+      end_date: endDate,
     }
     if (editingIndex !== null) {
       onUpdate?.(editingIndex, entry)
@@ -110,7 +126,10 @@ export default function EducationSection({
       {education && education.length > 0 ? (
         <div className="space-y-4">
           {education.map((edu, idx) => {
-            const dates = [edu.start_date, edu.end_date].filter(Boolean).join(' - ')
+            const dates = [edu.start_date, edu.end_date]
+              .map(formatDateForDisplay)
+              .filter(Boolean)
+              .join(' - ')
             const degreeLine = [edu.degree, edu.field].filter(Boolean).join(' - ')
             return (
               <div
@@ -159,6 +178,7 @@ export default function EducationSection({
       {editing && formOpen && (
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="mt-4 rounded-card border border-hairline bg-surface-raised p-5 space-y-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -204,32 +224,20 @@ export default function EducationSection({
                 className="app-input"
               />
             </div>
-            <div>
-              <label htmlFor="edu-start-date" className="app-label block mb-1.5">
-                Start Date
-              </label>
-              <input
-                id="edu-start-date"
-                type="text"
-                value={draft.start_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, start_date: e.target.value }))}
-                placeholder="e.g. Aug 2022"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="edu-end-date" className="app-label block mb-1.5">
-                End Date
-              </label>
-              <input
-                id="edu-end-date"
-                type="text"
-                value={draft.end_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, end_date: e.target.value }))}
-                placeholder="e.g. May 2026"
-                className="app-input"
-              />
-            </div>
+            <DateRangeFields
+              idPrefix="edu"
+              startDate={draft.start_date}
+              endDate={draft.end_date}
+              endPresent={draft.end_present}
+              presentLabel="I am currently studying here"
+              onStartChange={(value) =>
+                setDraft((prev) => ({ ...prev, start_date: value }))
+              }
+              onEndChange={(value) => setDraft((prev) => ({ ...prev, end_date: value }))}
+              onEndPresentChange={(checked) =>
+                setDraft((prev) => ({ ...prev, end_present: checked }))
+              }
+            />
           </div>
           {validationError && (
             <p role="alert" className="text-caption text-error-ink font-medium">

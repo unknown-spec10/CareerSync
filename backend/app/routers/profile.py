@@ -64,6 +64,43 @@ def _clean_nested_dict(entry: dict[str, Any], max_length: int = 2000) -> dict[st
     return cleaned
 
 
+def _existing_list(normalized: dict[str, Any], key: str) -> list[Any]:
+    value = normalized.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _clean_profile_entries(
+    items: list[Any],
+    existing: list[Any],
+    required_fields: tuple[str, ...],
+    max_length: int,
+    missing_detail: str,
+) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        raw = item.model_dump(exclude_none=True)
+        entry = _clean_nested_dict(raw, max_length=max_length)
+        if all(entry.get(field) for field in required_fields):
+            cleaned.append(entry)
+            continue
+
+        # Parsed resumes can store legacy rows with a missing required field
+        # (for example `company: null`). The inline editor sends the full list
+        # back on every profile save, so preserve such a row instead of failing
+        # the whole PATCH. A new or explicitly cleared entry is still refused.
+        legacy = existing[idx] if idx < len(existing) and isinstance(existing[idx], dict) else None
+        legacy_missing = legacy is not None and not all(
+            isinstance(legacy.get(field), str) and legacy.get(field).strip()
+            for field in required_fields
+        )
+        if legacy_missing:
+            cleaned.append(_clean_nested_dict({**legacy, **raw}, max_length=max_length))
+            continue
+
+        raise HTTPException(status_code=422, detail=missing_detail)
+    return cleaned
+
+
 def _build_student_profile_response(
     applicant: Applicant,
     parsed: LLMParsedRecord | None,
@@ -279,29 +316,23 @@ def update_student_profile(
 
     if payload.education is not None:
         edited_fields.append("education")
-        cleaned_education: list[dict[str, Any]] = []
-        for item in payload.education:
-            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=1000)
-            if not entry_dict.get("institution"):
-                raise HTTPException(
-                    status_code=422,
-                    detail="Education institution must not be blank",
-                )
-            cleaned_education.append(entry_dict)
-        normalized["education"] = cleaned_education
+        normalized["education"] = _clean_profile_entries(
+            payload.education,
+            _existing_list(normalized, "education"),
+            ("institution",),
+            max_length=1000,
+            missing_detail="Education institution must not be blank",
+        )
 
     if payload.experience is not None:
         edited_fields.append("experience")
-        cleaned_experience: list[dict[str, Any]] = []
-        for item in payload.experience:
-            entry_dict = _clean_nested_dict(item.model_dump(exclude_none=True), max_length=2000)
-            if not entry_dict.get("title") or not entry_dict.get("company"):
-                raise HTTPException(
-                    status_code=422,
-                    detail="Experience title and company must not be blank",
-                )
-            cleaned_experience.append(entry_dict)
-        normalized["experience"] = cleaned_experience
+        normalized["experience"] = _clean_profile_entries(
+            payload.experience,
+            _existing_list(normalized, "experience"),
+            ("title", "company"),
+            max_length=2000,
+            missing_detail="Experience title and company must not be blank",
+        )
 
     if payload.projects is not None:
         edited_fields.append("projects")

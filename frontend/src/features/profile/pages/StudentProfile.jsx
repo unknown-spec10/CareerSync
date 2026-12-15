@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
+import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
@@ -283,7 +284,7 @@ export default function StudentProfile() {
       }
     } catch (err) {
       logApiFailure('Error updating profile:', err)
-      toast.error('Failed to update profile')
+      toast.error(getApiError(err, 'Failed to update profile'))
     } finally {
       savingProfileRef.current = false
       setSavingProfile(false)
