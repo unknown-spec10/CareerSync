@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Eye, Send } from 'lucide-react'
+import { memo, useCallback, useEffect, useRef } from 'react'
+import { AlertTriangle, Eye, Send, X } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -28,7 +29,7 @@ const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
 })
 
 export default function CopilotPanel({ iv }) {
-  const [prompt, setPrompt] = useState('')
+  const prompt = iv.copilotDraft ?? ''
   const threadRef = useRef(null)
   // While a reply is pending, the last message is the candidate's prompt —
   // show a typing bubble until the first streamed token creates the reply.
@@ -80,13 +81,34 @@ export default function CopilotPanel({ iv }) {
         )}
       </ScrollableRegion>
 
+      {iv.copilotNotice && (
+        <StatusBanner
+          tone="warning"
+          unstyled
+          className="shrink-0 border-t border-warning/40 bg-warning/10 px-md py-sm flex items-center justify-between gap-sm font-body text-body text-ink"
+        >
+          <div className="flex items-center gap-sm min-w-0">
+            <AlertTriangle size={16} className="shrink-0 text-warning-ink" aria-hidden="true" />
+            <span className="text-pretty">{iv.copilotNotice}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss warning"
+            onClick={() => iv.setCopilotNotice?.('')}
+            className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded text-ink-muted hover:text-ink hover:bg-warning/20 transition-colors"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </StatusBanner>
+      )}
+
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md">
         <form
           className="flex items-center gap-xs"
           onSubmit={(e) => {
             e.preventDefault();
             void iv.askCopilot(prompt);
-            setPrompt('');
+            iv.setCopilotDraft?.('');
           }}
         >
           <FormField
@@ -96,7 +118,7 @@ export default function CopilotPanel({ iv }) {
             type="text"
             value={prompt}
             onChange={(e) => {
-              setPrompt(e.target.value);
+              iv.setCopilotDraft?.(e.target.value);
               iv.activity();
             }}
             disabled={iv.copilotBusy}

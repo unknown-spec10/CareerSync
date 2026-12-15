@@ -448,3 +448,199 @@ describe('useLiveInterview clock store and hidden-tab timer pause', () => {
     }
   })
 })
+
+describe('useLiveInterview copilot error handling and prompt rollback', () => {
+  const makeHttpError = (status, detail) =>
+    Object.assign(new Error(`HTTP ${status}`), {
+      status,
+      response: { status, data: { detail } },
+    })
+
+  it.each([
+    ['pacing', 'Please wait 2s between copilot messages.'],
+    ['session cap', 'This live session has reached its copilot call limit.'],
+    ['concurrency', 'A copilot request is already in progress for this session.'],
+  ])(
+    'surfaces HTTP 429 %s detail in copilotNotice, announces it, isolates interviewer notice, and rolls back prompt',
+    async (_label, detail) => {
+      const { result } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      streamNamedSse.mockRejectedValueOnce(makeHttpError(429, detail))
+
+      await act(async () => {
+        await result.current.askCopilot('Can I use collections.deque instead?')
+      })
+
+      expect(result.current.copilotNotice).toBe(detail)
+      expect(result.current.announcement).toBe(detail)
+      expect(result.current.notice).toBe('')
+      expect(result.current.copilot).toEqual([])
+      expect(result.current.copilotDraft).toBe('Can I use collections.deque instead?')
+      expect(result.current.copilotBusy).toBe(false)
+    }
+  )
+
+  it('rolls back optimistic prompt and restores draft on pre-stream SSE error frame', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('error', { message: 'The assistant is unreachable right now.' })
+    })
+
+    await act(async () => {
+      await result.current.askCopilot('How does heapq work?')
+    })
+
+    expect(result.current.copilotNotice).toBe('The assistant is unreachable right now.')
+    expect(result.current.announcement).toBe('The assistant is unreachable right now.')
+    expect(result.current.notice).toBe('')
+    expect(result.current.copilot).toEqual([])
+    expect(result.current.copilotDraft).toBe('How does heapq work?')
+  })
+
+  it('preserves partial assistant reply and user message if SSE error arrives after tokens', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('token', { delta: 'Use a min-heap ' })
+      onEvent('token', { delta: 'with heapq.heappush.' })
+      onEvent('error', { message: 'The assistant is unreachable right now.' })
+    })
+
+    await act(async () => {
+      await result.current.askCopilot('How does heapq work?')
+    })
+
+    expect(result.current.copilotNotice).toBe('The assistant is unreachable right now.')
+    expect(result.current.announcement).toBe('The assistant is unreachable right now.')
+    expect(result.current.notice).toBe('')
+    expect(result.current.copilot).toHaveLength(2)
+    expect(result.current.copilot[0]).toMatchObject({ role: 'user', text: 'How does heapq work?' })
+    expect(result.current.copilot[1]).toMatchObject({
+      role: 'assistant',
+      text: 'Use a min-heap with heapq.heappush.',
+    })
+    expect(result.current.copilotDraft).toBe('')
+  })
+
+  it('rolls back optimistic prompt and uses fallback copy on network error', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    streamNamedSse.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    await act(async () => {
+      await result.current.askCopilot('Check edge cases for empty input')
+    })
+
+    expect(result.current.copilotNotice).toBe('The AI assistant is unreachable right now.')
+    expect(result.current.announcement).toBe('The AI assistant is unreachable right now.')
+    expect(result.current.notice).toBe('')
+    expect(result.current.copilot).toEqual([])
+    expect(result.current.copilotDraft).toBe('Check edge cases for empty input')
+  })
+
+  it('does not overwrite copilotDraft during rollback if candidate already typed a new prompt', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    let rejectStream
+    streamNamedSse.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectStream = reject })
+    )
+
+    let pendingPromise
+    act(() => {
+      pendingPromise = result.current.askCopilot('original prompt')
+    })
+
+    act(() => {
+      result.current.setCopilotDraft('new prompt in progress')
+    })
+
+    await act(async () => {
+      rejectStream(makeHttpError(429, 'Please wait 2s between copilot messages.'))
+      await pendingPromise
+    })
+
+    expect(result.current.copilot).toEqual([])
+    expect(result.current.copilotDraft).toBe('new prompt in progress')
+    expect(result.current.copilotNotice).toBe('Please wait 2s between copilot messages.')
+  })
+
+  it('clears copilotNotice on next askCopilot, resumeFrom, and reset, and ignores AbortError', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    streamNamedSse.mockRejectedValueOnce(makeHttpError(429, 'Please wait 2s between copilot messages.'))
+    await act(async () => {
+      await result.current.askCopilot('first')
+    })
+    expect(result.current.copilotNotice).toBe('Please wait 2s between copilot messages.')
+
+    // Cleared at start of next askCopilot
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('token', { delta: 'ok' })
+    })
+    await act(async () => {
+      await result.current.askCopilot('second')
+    })
+    expect(result.current.copilotNotice).toBe('')
+
+    // Cleared in resumeFrom
+    act(() => {
+      result.current.notifyCopilot('stale error')
+    })
+    expect(result.current.copilotNotice).toBe('stale error')
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+    expect(result.current.copilotNotice).toBe('')
+
+    // Cleared in reset
+    act(() => {
+      result.current.notifyCopilot('another error')
+      result.current.setCopilotDraft('draft text')
+    })
+    act(() => {
+      result.current.reset()
+    })
+    expect(result.current.copilotNotice).toBe('')
+    expect(result.current.copilotDraft).toBe('')
+
+    // AbortError does not set copilotNotice or roll back
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+    const abortErr = new Error('Aborted')
+    abortErr.name = 'AbortError'
+    streamNamedSse.mockRejectedValueOnce(abortErr)
+    await act(async () => {
+      await result.current.askCopilot('aborted prompt')
+    })
+    expect(result.current.copilotNotice).toBe('')
+    expect(result.current.copilot).toHaveLength(1)
+    expect(result.current.copilot[0]).toMatchObject({ role: 'user', text: 'aborted prompt' })
+  })
+})

@@ -50,6 +50,7 @@ export default function useLiveInterview() {
   const [micOn, setMicOn] = useState(false)
   const [speakerOn, setSpeakerOn] = useState(true)
   const [notice, setNotice] = useState('')
+  const [copilotNotice, setCopilotNotice] = useState('')
   const [announcement, setAnnouncement] = useState('')
   const [ended, setEnded] = useState(false)
   const [queuedCount, setQueuedCount] = useState(0)
@@ -57,6 +58,7 @@ export default function useLiveInterview() {
   const [interim, setInterim] = useState('')
   const [sttSupported] = useState(() => BrowserSTT.isSupported())
   const [draft, setDraft] = useState('')
+  const [copilotDraft, setCopilotDraft] = useState('')
   const [problems, setProblems] = useState([])
   const [ranked, setRanked] = useState([])
   const [roles, setRoles] = useState([])
@@ -111,6 +113,11 @@ export default function useLiveInterview() {
 
   const notify = useCallback((text) => {
     setNotice(text)
+    setAnnouncement(text)
+  }, [])
+
+  const notifyCopilot = useCallback((text) => {
+    setCopilotNotice(text)
     setAnnouncement(text)
   }, [])
 
@@ -438,6 +445,7 @@ export default function useLiveInterview() {
       setPhase(state.phase)
       setPresence('listening')
       setNotice('')
+      setCopilotNotice('')
       setAnnouncement('')
       setTranscript(
         (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
@@ -602,11 +610,20 @@ export default function useLiveInterview() {
     if (!sid || !trimmed || copilotBusyRef.current || modeRef.current === 'discussion') return
     copilotBusyRef.current = true
     setCopilotBusy(true)
-    setCopilot((t) => [...t, { id: ++idRef.current, role: 'user', text: trimmed }])
+    setCopilotNotice('')
+    const userMsgId = ++idRef.current
+    setCopilot((t) => [...t, { id: userMsgId, role: 'user', text: trimmed }])
     const ac = new AbortController()
     copilotAbortRef.current = ac
     let acc = ''
     let msgId = 0
+    let rolledBack = false
+    const rollbackIfPreStream = () => {
+      if (msgId !== 0 || rolledBack) return
+      rolledBack = true
+      setCopilot((t) => t.filter((m) => m.id !== userMsgId))
+      setCopilotDraft((current) => (current ? current : trimmed))
+    }
     try {
       await streamNamedSse(
         'liveCopilot',
@@ -628,20 +645,24 @@ export default function useLiveInterview() {
                 setCopilot((t) => t.map((m) => (m.id === id ? { ...m, text } : m)))
               }
             } else if (event === 'error') {
-              setNotice(String(data.message ?? 'The AI assistant is unreachable right now.'))
+              rollbackIfPreStream()
+              notifyCopilot(String(data.message ?? 'The AI assistant is unreachable right now.'))
             }
           },
         }
       )
     } catch (err) {
-      if (err?.name !== 'AbortError') setNotice('The AI assistant is unreachable right now.')
+      if (err?.name !== 'AbortError') {
+        rollbackIfPreStream()
+        notifyCopilot(getApiError(err, 'The AI assistant is unreachable right now.'))
+      }
     } finally {
       copilotBusyRef.current = false
       copilotAbortRef.current = null
       setCopilotBusy(false)
       lastActivityRef.current = Date.now()
     }
-  }, [])
+  }, [notifyCopilot])
 
   const copySnippet = useCallback(
     async (prompt, text) => {
@@ -737,6 +758,8 @@ export default function useLiveInterview() {
     setCopilot([])
     setRunResult(null)
     setNotice('')
+    setCopilotNotice('')
+    setCopilotDraft('')
     setMicOn(false)
     setListening(false)
     setInterim('')
@@ -837,6 +860,8 @@ export default function useLiveInterview() {
     micOn,
     speakerOn,
     notice,
+    copilotNotice,
+    setCopilotNotice,
     announcement,
     ended,
     queuedCount,
@@ -845,6 +870,8 @@ export default function useLiveInterview() {
     sttSupported,
     draft,
     setDraft,
+    copilotDraft,
+    setCopilotDraft,
     executionEnabled,
     problems,
     ranked,
@@ -860,6 +887,7 @@ export default function useLiveInterview() {
     historyError,
     activity,
     notify,
+    notifyCopilot,
     clock,
     join,
     resumeFrom,
