@@ -665,4 +665,45 @@ describe('StudentDashboard — interview readiness card', () => {
     const manualStepLink = screen.getByRole('link', { name: /build manually/i })
     expect(manualStepLink).toHaveAttribute('href', '/student/profile?setup=manual')
   })
+
+  it('renders Recent Applications with human-readable labels and a neutral Offer declined badge', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, company: 'Datadog', job_title: 'Systems Engineer', status: 'declined' },
+              { id: 2, company: 'Notion', job_title: 'Backend Developer', status: 'rejected' },
+              { id: 3, company: 'Stripe', job_title: 'Frontend Engineer', status: 'under_review' },
+            ],
+          },
+        })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    const declinedBadge = await screen.findByText('Offer declined')
+    expect(declinedBadge).toBeInTheDocument()
+    expect(declinedBadge.className).toMatch(/bg-surface-sunken/)
+    expect(declinedBadge.className).toMatch(/text-ink-muted/)
+    expect(screen.getByText('Not selected')).toBeInTheDocument()
+    expect(screen.getByText('Under review')).toBeInTheDocument()
+    expect(screen.queryByText('under_review')).not.toBeInTheDocument()
+    expect(screen.queryByText('declined')).not.toBeInTheDocument()
+  })
 })
