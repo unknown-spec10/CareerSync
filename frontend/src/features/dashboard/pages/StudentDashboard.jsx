@@ -652,18 +652,24 @@ export default function StudentDashboard() {
               ) : (
                 <div className="divide-y divide-hairline">
                   {jobApplications.slice(0, 3).map((app, index) => {
-                    const status = app.status || 'applied'
-                    let tone = 'info'
-                    let dotColor = 'bg-primary-600'
-                    if (status.toLowerCase() === 'interviewing') {
-                      tone = 'warning'
-                      dotColor = 'bg-warning'
-                    } else if (status.toLowerCase() === 'accepted') {
-                      tone = 'success'
-                      dotColor = 'bg-success'
-                    } else if (status.toLowerCase() === 'rejected') {
-                      tone = 'neutral'
-                      dotColor = 'bg-ink-subtle'
+                    const statusKey = String(app.status || 'applied').toLowerCase()
+                    const statusStyles = {
+                      applied: { label: 'Applied', tone: 'info', dotColor: 'bg-primary-600' },
+                      under_review: { label: 'Under review', tone: 'info', dotColor: 'bg-primary-600' },
+                      reviewing: { label: 'Under review', tone: 'info', dotColor: 'bg-primary-600' },
+                      shortlisted: { label: 'Shortlisted', tone: 'info', dotColor: 'bg-primary-600' },
+                      interviewing: { label: 'Interviewing', tone: 'warning', dotColor: 'bg-warning' },
+                      interview: { label: 'Interviewing', tone: 'warning', dotColor: 'bg-warning' },
+                      offered: { label: 'Offer received', tone: 'success', dotColor: 'bg-success' },
+                      accepted: { label: 'Accepted', tone: 'success', dotColor: 'bg-success' },
+                      declined: { label: 'Offer declined', tone: 'neutral', dotColor: 'bg-ink-subtle' },
+                      rejected: { label: 'Not selected', tone: 'danger', dotColor: 'bg-error' },
+                      withdrawn: { label: 'Withdrawn', tone: 'neutral', dotColor: 'bg-ink-subtle' },
+                    }
+                    const { label, tone, dotColor } = statusStyles[statusKey] || {
+                      label: statusKey.replace(/_/g, ' '),
+                      tone: 'info',
+                      dotColor: 'bg-primary-600',
                     }
 
                     const hasJobId = app.job_id != null && app.job_id !== ''
@@ -681,7 +687,7 @@ export default function StudentDashboard() {
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <StatusBadge size="xs" tone={tone} label={status} className="shrink-0" />
+                          <StatusBadge size="xs" tone={tone} label={label} className="shrink-0" />
                           {hasJobId && (
                             <ChevronRight
                               className="w-4 h-4 text-ink-subtle group-hover:text-ink transition-colors shrink-0"

@@ -689,30 +689,30 @@ def update_student_job_application_status(
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    valid_statuses = ["accepted", "rejected", "withdrawn"]
+    valid_statuses = ["accepted", "declined", "withdrawn"]
     if status not in valid_statuses:
         raise HTTPException(
             status_code=400,
-            detail="Invalid status. Students can only update status to: accepted, rejected, or withdrawn",
+            detail="Invalid status. Students can only update status to: accepted, declined, or withdrawn",
         )
 
     old_status = getattr(application, "status", "applied")
 
     # Simple validation: can only accept/decline if status was 'offered'
     # or withdraw at any non-terminal state
-    if status in ["accepted", "rejected"] and old_status != "offered":
+    if status in ("accepted", "declined") and old_status != "offered":
         # The request is well-formed but conflicts with the row's current state.
         raise HTTPException(
             status_code=409, detail="Can only accept or decline when an offer is active"
         )
 
-    # An accepted/rejected offer is terminal: it cannot be withdrawn. Without
-    # this guard a student could undo a decision the employer has already
-    # acted on. The conflict is about the row's state, so it is a 409.
-    if status == "withdrawn" and old_status in ("accepted", "rejected"):
+    # An accepted/declined/rejected decision is terminal: it cannot be withdrawn.
+    # Without this guard a student could undo a finalized offer or employer decision.
+    # The conflict is about the row's state, so it is a 409.
+    if status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
         raise HTTPException(
             status_code=409,
-            detail="Cannot withdraw an application that is already accepted or rejected",
+            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
         )
 
     application.status = status  # type: ignore
