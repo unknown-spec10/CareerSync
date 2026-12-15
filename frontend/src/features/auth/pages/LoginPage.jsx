@@ -292,10 +292,13 @@ export default function LoginPage() {
         <div className="absolute inset-0 bg-grid-pattern opacity-10 pointer-events-none" />
         
         {/* Logo and Brand */}
-        <div className="z-10 flex items-center space-x-3">
+        <Link
+          to="/"
+          className="z-10 inline-flex items-center space-x-3 w-fit hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 rounded-md"
+        >
           <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-10 h-10 object-contain" />
           <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">CareerSync AI</span>
-        </div>
+        </Link>
 
         {/* Feature Highlights */}
         <div className="z-10 max-w-lg my-auto space-y-8">
@@ -367,10 +370,13 @@ export default function LoginPage() {
 
         <div className="w-full max-w-md mx-auto">
           {/* Logo visible only on mobile/tablet */}
-          <div className="flex md:hidden items-center space-x-3 mb-8">
+          <Link
+            to="/"
+            className="inline-flex md:hidden items-center space-x-3 mb-8 hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded-md"
+          >
             <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-8 h-8 object-contain" />
             <span className="font-display text-title font-bold text-ink tracking-[-0.02em]">CareerSync AI</span>
-          </div>
+          </Link>
 
           <div className="mb-8">
             <p className="eyebrow mb-2">Student Portal</p>

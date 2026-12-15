@@ -417,3 +417,72 @@ def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, en
 
     response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
     assert response.status_code == 429
+
+
+# ---------------------------------------------------------------------------
+# 7. Registration surfaces verification_email_sent without blocking signup
+# ---------------------------------------------------------------------------
+
+
+def test_register_reports_verification_email_sent_true(client):
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": "delivered@example.com",
+            "password": "strongpassword123",
+            "name": "Delivered User",
+            "role": "student",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "delivered@example.com"
+    assert body["is_verified"] is False
+    assert body["verification_email_sent"] is True
+
+
+def test_register_reports_verification_email_sent_false_on_smtp_failure(client, env, monkeypatch):
+    import app.email_verification as email_verification
+
+    monkeypatch.setattr(email_verification, "send_verification_code_email", lambda **_: False)
+
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": "failed-smtp@example.com",
+            "password": "strongpassword123",
+            "name": "Failed SMTP User",
+            "role": "student",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "failed-smtp@example.com"
+    assert body["verification_email_sent"] is False
+    assert env["db"].query(User).filter(User.email == "failed-smtp@example.com").first() is not None
+
+
+def test_register_reports_verification_email_sent_false_on_smtp_exception(client, env, monkeypatch):
+    import app.email_verification as email_verification
+
+    def _boom(**_):
+        raise RuntimeError("SMTP unavailable")
+
+    monkeypatch.setattr(email_verification, "send_verification_code_email", _boom)
+
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": "exception-smtp@example.com",
+            "password": "strongpassword123",
+            "name": "Exception SMTP User",
+            "role": "student",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "exception-smtp@example.com"
+    assert body["verification_email_sent"] is False
+    assert (
+        env["db"].query(User).filter(User.email == "exception-smtp@example.com").first() is not None
+    )

@@ -33,7 +33,7 @@ from ...auth import (
 )
 from ...config import settings
 from ...db.helpers import latest_applicant_for_user
-from ...schemas import Token, UserRegister, UserResponse
+from ...schemas import Token, UserRegister, UserRegisterResponse, UserResponse
 from ...utils import sanitize_filename, sanitize_text, validate_email
 from ..deps import (
     _clear_code_attempts,
@@ -103,7 +103,7 @@ router = APIRouter(route_class=CodedRefusalRoute)
 # ============================================================
 
 
-@router.post("/api/auth/register", response_model=UserResponse)
+@router.post("/api/auth/register", response_model=UserRegisterResponse)
 def register(user_data: UserRegister, request: Request, db: Session = Depends(get_db)):
     """Register a new user and send verification email"""
 
@@ -185,9 +185,14 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 
     # Send verification email (non-blocking - don't fail registration if email fails).
     # The message is HTML, so escape the raw stored name for this one boundary.
+    email_sent = False
     try:
-        email_sent = send_verification_code_email(
-            to_email=user_data.email, code=base_code, user_name=sanitize_text(name, max_length=200)
+        email_sent = bool(
+            send_verification_code_email(
+                to_email=user_data.email,
+                code=base_code,
+                user_name=sanitize_text(name, max_length=200),
+            )
         )
         if not email_sent:
             logger.warning(f"Failed to send verification email to {user_data.email}")
@@ -197,7 +202,9 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
     db.commit()
 
     logger.info(f"New user registered: {new_user.email} as {new_user.role}")
-    return new_user
+    response = UserRegisterResponse.model_validate(new_user)
+    response.verification_email_sent = email_sent
+    return response
 
 
 @router.post("/api/auth/login", response_model=Token)
@@ -249,7 +256,7 @@ def login(
     if not getattr(user, "is_verified", False):
         refuse_login(
             "email_not_verified",
-            "Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification.",
+            "Email not verified. Enter your verification code or request a new one on the verification page.",
         )
 
     # A successful login clears the address's failed-attempt counter.
