@@ -49,6 +49,10 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UserRegisterResponse(UserResponse):
+    verification_email_sent: bool = True
+
+
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int

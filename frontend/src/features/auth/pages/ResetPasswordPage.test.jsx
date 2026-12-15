@@ -220,4 +220,20 @@ describe('ResetPasswordPage — code + new password contract', () => {
     )
     expect(api.post).toHaveBeenCalledTimes(1)
   })
+
+  it('surfaces backend 429 rate-limit error message when resending a reset code', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: { status: 429, data: { detail: 'Too many requests. Try again later.' } },
+    })
+    renderReset()
+
+    await user.click(screen.getByRole('button', { name: /resend/i }))
+
+    expect(await screen.findByText('Too many requests. Try again later.')).toBeInTheDocument()
+    expect(screen.queryByText('Failed to resend code')).not.toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/api/auth/forgot-password', {
+      email: 'student@example.com',
+    })
+  })
 })

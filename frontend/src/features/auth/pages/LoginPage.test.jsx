@@ -204,6 +204,15 @@ describe('LoginPage — credential login contract', () => {
     expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
   })
 
+  it('renders desktop and mobile CareerSync AI brand headers as links to /', () => {
+    renderLogin()
+    const brandLinks = screen.getAllByRole('link', { name: /careersync ai/i })
+    expect(brandLinks).toHaveLength(2)
+    for (const link of brandLinks) {
+      expect(link).toHaveAttribute('href', '/')
+    }
+  })
+
   it('remember-me persists only the email for prefill when checked', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({

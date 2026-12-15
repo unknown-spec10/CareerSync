@@ -145,7 +145,7 @@ export default function ResetPasswordPage() {
       await api.post('/api/auth/forgot-password', { email: sanitizedEmail })
       toast.success('New reset code sent! Check your email.')
     } catch (err) {
-      toast.error('Failed to resend code')
+      toast.error(getApiError(err, 'Failed to resend code'))
     } finally {
       resendingRef.current = false
       setResending(false)
