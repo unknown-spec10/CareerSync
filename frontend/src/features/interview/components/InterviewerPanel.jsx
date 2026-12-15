@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react'
-import { Activity, Hand, Mic, Send } from 'lucide-react'
+import { Activity, Hand, Loader2, Mic, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
@@ -45,15 +45,22 @@ export default function InterviewerPanel({ iv }) {
     if (el) el.scrollTop = el.scrollHeight
   }, [iv.transcript])
 
-  const micButton = iv.listening
-    ? { label: 'Listening… tap to stop', Icon: Activity, cls: 'border-interactive-purple/60 text-interactive-purple' }
-    : iv.presence === 'thinking'
-      ? { label: 'Click to Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
-      : iv.presence === 'speaking'
-        ? { label: 'Interrupt', Icon: Hand, cls: 'border-warning/60 text-warning-ink' }
-        : iv.micOn
-          ? { label: 'Tap to Talk', Icon: Mic, cls: 'border-interactive-purple/60 text-interactive-purple' }
-          : { label: 'Enable Mic — or type below', Icon: Mic, cls: '' }
+  const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
+  const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
+
+  const micButton = voiceStatus === 'starting'
+    ? { label: 'Requesting mic…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
+    : voiceStatus === 'transcribing'
+      ? { label: 'Transcribing…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
+      : voiceStatus === 'recording' || iv.listening
+        ? { label: 'Listening… tap to stop', Icon: Activity, spin: false, cls: 'border-interactive-purple/60 text-interactive-purple' }
+        : iv.presence === 'thinking'
+          ? { label: 'Click to Interrupt', Icon: Hand, spin: false, cls: 'border-warning/60 text-warning-ink' }
+          : iv.presence === 'speaking'
+            ? { label: 'Interrupt', Icon: Hand, spin: false, cls: 'border-warning/60 text-warning-ink' }
+            : iv.micOn
+              ? { label: 'Tap to Talk', Icon: Mic, spin: false, cls: 'border-interactive-purple/60 text-interactive-purple' }
+              : { label: 'Enable Mic — or type below', Icon: Mic, spin: false, cls: '' }
   const MicIcon = micButton.Icon
 
   return (
@@ -129,13 +136,18 @@ export default function InterviewerPanel({ iv }) {
             “{iv.interim}”
           </p>
         )}
+        <span role="status" className="sr-only">
+          {voiceBusy ? micButton.label : ''}
+        </span>
         <button
           type="button"
           onClick={iv.toggleMic}
-          aria-pressed={iv.listening}
+          disabled={voiceBusy}
+          aria-busy={voiceBusy}
+          aria-pressed={!voiceBusy && (voiceStatus === 'recording' || iv.listening)}
           className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded bg-canvas border border-hairline font-body text-body transition-colors ${micButton.cls}`}
         >
-          <MicIcon size={18} aria-hidden="true" />
+          <MicIcon size={18} className={micButton.spin ? 'animate-spin shrink-0' : 'shrink-0'} aria-hidden="true" />
           <span>{micButton.label}</span>
         </button>
         <form
