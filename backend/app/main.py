@@ -149,6 +149,13 @@ async def lifespan(_app: FastAPI):
     yield
 
     try:
+        from .live_interview.runner_client import close_runner_client
+
+        close_runner_client()
+    except Exception:
+        logger.warning("close_runner_client() during shutdown failed", exc_info=True)
+
+    try:
         # Close pooled connections; Litestream owns the final WAL flush. Never run
         # a manual checkpoint or VACUUM here (it would race the replicator). The
         # CI engine is a shared in-memory StaticPool fixture — disposing it would
