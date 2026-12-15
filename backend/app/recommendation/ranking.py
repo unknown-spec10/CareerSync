@@ -26,7 +26,7 @@ from .aggregator import (
     compute_location_match,
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
-from .explainer import generate_employer_match_analysis, generate_explanation
+from .explainer import generate_combined_match_explanations
 
 # Persistence-side helper: the interview-domain read used by the scoring stage.
 # The bounded explanation-retry write lives in .persistence too, but its owner is
@@ -316,14 +316,15 @@ def ensure_applicant_job_recommendation(
         user_skills = profile_view.skills(applicant)
         breakdown = score_pair(applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id))
 
-        explanation, explanation_source = generate_explanation(applicant, job, breakdown, db=db)
+        combined = generate_combined_match_explanations(applicant, job, breakdown, db=db)
+        explanation = combined["explanation"]
+        explanation_source = combined["explanation_source"]
         breakdown["explanation_source"] = explanation_source
         display = display_score(breakdown["final_score"])
 
-        analysis = generate_employer_match_analysis(applicant, job, breakdown, db=db)
-        employer_reasons = analysis.get("reasons")
-        employer_gaps = analysis.get("gaps")
-        analysis_source = analysis.get("source", "offline_fallback")
+        employer_reasons = combined["employer_reasons"]
+        employer_gaps = combined["employer_gaps"]
+        analysis_source = combined.get("employer_analysis_source", "offline_fallback")
 
         is_fallback = (
             explanation_source == "offline_fallback" or analysis_source == "offline_fallback"
