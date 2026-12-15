@@ -235,6 +235,7 @@ export function useProfileOverview({ editing = false }) {
       resumeData,
       recommendations,
       hasParsedResume: hasParsedResumeData(resumeData),
+      hasResumeFile: Boolean(resumeData?.resume_filename),
     },
     setProfile,
     setResumeData,

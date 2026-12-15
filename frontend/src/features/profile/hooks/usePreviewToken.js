@@ -9,7 +9,7 @@ const buildPreviewUrl = (token) => resumePreviewUrl(token)
 const buildDownloadUrl = () => resumeDownloadUrl()
 
 /**
- * usePreviewToken — mint/refresh the short-lived resume preview token and drive
+ * usePreviewToken - mint/refresh the short-lived resume preview token and drive
  * the preview toggle and the download anchor.
  *
  * `<iframe>` cannot send an Authorization header, and the backend rejects
@@ -19,6 +19,7 @@ const buildDownloadUrl = () => resumeDownloadUrl()
  * the 4-minute freshness window. Downloads stay Bearer-authenticated via
  * `download()` and never wait for a preview token.
  *
+ * When `enabled` is false (no parsed resume file) no request is made at all.
  * When `enabled` becomes false or `resumeToken` advances (a new resume settles
  * or profile edits save), any cached token is cleared and the preview closes.
  */
@@ -32,23 +33,28 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
   const tokenRef = useRef({ value: '', fetchedAt: 0 })
   const generationRef = useRef(0)
 
-  const refresh = useCallback(async ({ force = false } = {}) => {
-    const cached = tokenRef.current
-    const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
-    if (!force && isFresh) return cached.value
+  const refresh = useCallback(
+    async ({ force = false } = {}) => {
+      if (!enabled) return ''
 
-    const generation = generationRef.current
-    const response = await api.post('/api/student/resume/preview-token', null, {
-      invalidateCache: false,
-    })
-    const value = response.data?.preview_token
-    if (!value) throw new Error('The server did not return a preview token')
+      const cached = tokenRef.current
+      const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
+      if (!force && isFresh) return cached.value
 
-    if (generation !== generationRef.current) return null
-    tokenRef.current = { value, fetchedAt: Date.now() }
-    setToken(tokenRef.current)
-    return value
-  }, [])
+      const generation = generationRef.current
+      const response = await api.post('/api/student/resume/preview-token', null, {
+        invalidateCache: false,
+      })
+      const value = response.data?.preview_token
+      if (!value) throw new Error('The server did not return a preview token')
+
+      if (generation !== generationRef.current) return null
+      tokenRef.current = { value, fetchedAt: Date.now() }
+      setToken(tokenRef.current)
+      return value
+    },
+    [enabled]
+  )
 
   useEffect(() => {
     generationRef.current += 1
@@ -59,11 +65,15 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
   }, [enabled, resumeToken])
 
   const toggle = useCallback(async () => {
+    if (!enabled) {
+      setShowPreview(false)
+      return
+    }
+
     if (showPreview) {
       setShowPreview(false)
       return
     }
-    if (!enabled) return
 
     setLoading(true)
     try {

@@ -163,12 +163,18 @@ def _build_student_profile_response(
         person_name = personal_info.get("name") if isinstance(personal_info, dict) else None
         if person_name and top_skills:
             summary = f"{person_name} with skills in {', '.join(top_skills)}."
-        elif person_name:
-            summary = f"{person_name}'s resume has been parsed successfully."
         elif top_skills:
-            summary = f"Parsed skills include {', '.join(top_skills)}."
-        else:
+            summary = (
+                f"Parsed skills include {', '.join(top_skills)}."
+                if resume_filename
+                else f"Skills include {', '.join(top_skills)}."
+            )
+        elif resume_filename and person_name:
+            summary = f"{person_name}'s resume has been parsed successfully."
+        elif resume_filename:
             summary = "Resume parsed successfully."
+        else:
+            summary = None
 
     profile_pic = getattr(current_user, "profile_picture_url", None)
     if profile_pic:
@@ -446,6 +452,7 @@ def get_student_resume_scorecard(
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
     current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
 
@@ -454,6 +461,18 @@ def mint_resume_preview_token(
     ``/api/student/resume/preview?token=<preview-token>``. Long-lived session
     JWTs are NOT accepted in the URL.
     """
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+
+    upload = (
+        db.query(Upload)
+        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+        .first()
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+
     from ..auth import create_access_token as _create_token
 
     preview_token = _create_token(

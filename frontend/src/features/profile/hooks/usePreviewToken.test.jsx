@@ -128,4 +128,23 @@ describe('usePreviewToken', () => {
     expect(api.post).toHaveBeenCalledTimes(3)
     expect(result.current.data.previewUrl).toContain('token=tok-v3')
   })
+
+  it('performs zero network requests and keeps showPreview false when disabled', async () => {
+    const { result } = renderHook(() =>
+      usePreviewToken({ enabled: false, resumeToken: null, filename: null })
+    )
+
+    expect(result.current.data.showPreview).toBe(false)
+    expect(result.current.data.previewUrl).toBe('')
+    expect(api.post).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.toggle()
+    })
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(result.current.data.showPreview).toBe(false)
+    expect(result.current.data.previewUrl).toBe('')
+    expect(result.current.error).toBe('')
+  })
 })
