@@ -6,7 +6,10 @@ import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
-import { calculateProfileCompletion } from '../utils/profileCompletion'
+import {
+  extractEducationCgpa,
+  getProfileCompletionBreakdown,
+} from '../utils/profileCompletion'
 import { hasParsedResumeData, useProfileOverview } from '../hooks/useProfileOverview'
 import { useResumeUpload } from '../hooks/useResumeUpload'
 import { useScorecard } from '../hooks/useScorecard'
@@ -91,11 +94,7 @@ export default function StudentProfile() {
     [resumeData?.experience]
   )
 
-  useEffect(() => {
-    if (!autoEditRequested || initialEditAppliedRef.current || loading || loadingResumeData) {
-      return
-    }
-    initialEditAppliedRef.current = true
+  const startEditing = useCallback(() => {
     draftBeforeEditRef.current = {
       full_name: profile.full_name,
       phone: profile.phone,
@@ -108,9 +107,6 @@ export default function StudentProfile() {
     })
     setEditing(true)
   }, [
-    autoEditRequested,
-    loading,
-    loadingResumeData,
     profile.full_name,
     profile.phone,
     profile.location,
@@ -130,6 +126,14 @@ export default function StudentProfile() {
     },
     [refreshResume]
   )
+
+  useEffect(() => {
+    if (!autoEditRequested || initialEditAppliedRef.current || loading || loadingResumeData) {
+      return
+    }
+    initialEditAppliedRef.current = true
+    startEditing()
+  }, [autoEditRequested, loading, loadingResumeData, startEditing])
 
   const resumeUpload = useResumeUpload({
     refreshResume: refreshResumeAfterUpload,
@@ -313,17 +317,7 @@ export default function StudentProfile() {
   const toggleEditing = () => {
     clearStatus()
     if (!editing) {
-      draftBeforeEditRef.current = {
-        full_name: profile.full_name,
-        phone: profile.phone,
-        location: profile.location,
-      }
-      setDraftSections({
-        skills: [...serverSkills],
-        education: serverEducation.map((item) => ({ ...item })),
-        experience: serverExperience.map((item) => ({ ...item })),
-      })
-      setEditing(true)
+      startEditing()
       return
     }
     const snapshot = draftBeforeEditRef.current
@@ -334,6 +328,25 @@ export default function StudentProfile() {
     if (autoEditRequested) {
       setSearchParams({}, { replace: true })
     }
+  }
+
+  const handleJumpToSection = (anchor) => {
+    clearStatus()
+    if (!editing) {
+      startEditing()
+    }
+    const targetId = typeof anchor === 'string' ? anchor.replace(/^#/, '') : ''
+    if (!targetId) return
+    const sectionEl = document.getElementById(targetId)
+    if (!sectionEl || typeof sectionEl.scrollIntoView !== 'function') return
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    sectionEl.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
   }
 
   const updateDraftSection = (sectionKey, updater) => {
@@ -411,21 +424,21 @@ export default function StudentProfile() {
     phone: profile.phone || resumeData?.personal_info?.phone || '',
     location: profile.location || resumeData?.personal_info?.location || '',
   }
-  const profileCompletion = calculateProfileCompletion({
+  const derivedCgpa =
+    extractEducationCgpa(activeEducation) ??
+    (activeEducation.length === 0 ? profile.cgpa : null)
+  const { percentage: profileCompletion, missingItems } = getProfileCompletionBreakdown({
     personal_info: mergedPersonalInfo,
     skills: activeSkills,
     education: activeEducation,
     experience: activeExperience,
-    projects: resumeData?.projects || [],
-    certifications: resumeData?.certifications || [],
-    cgpa: profile.cgpa,
-    jee_rank: profile.jee_rank || resumeData?.jee_rank,
+    cgpa: derivedCgpa,
   })
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-6 pt-6 pb-12">
+      <div className={`max-w-7xl mx-auto px-6 pt-6 ${editing ? 'pb-28' : 'pb-12'}`}>
         <ProfileHeader
           profile={profile}
           editing={editing}
@@ -438,6 +451,8 @@ export default function StudentProfile() {
           statusMessage={uploadSurface === 'header' ? resumeUpload.data.statusMessage : ''}
           statusType={resumeUpload.data.statusType}
           completion={profileCompletion}
+          missingItems={missingItems}
+          onJumpToSection={handleJumpToSection}
           completionLoading={loading || loadingResumeData}
           onProfilePictureChange={(url) => {
             clearStatus()
@@ -525,6 +540,45 @@ export default function StudentProfile() {
           <p>© 2026 CareerSync AI. Empowering students with intelligent guidance.</p>
         </footer>
       </div>
+
+      {editing && (
+        <div
+          role="region"
+          aria-label="Unsaved profile changes"
+          className="sticky bottom-0 z-30 border-t border-hairline bg-surface-raised/95 backdrop-blur shadow-soft-lg"
+        >
+          <div className="max-w-7xl mx-auto px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="w-2 h-2 rounded-pill bg-primary-500 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="text-body text-ink-muted">
+                {savingProfile ? 'Saving profile changes…' : 'Editing profile · Unsaved changes'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleEditing}
+                disabled={savingProfile}
+                className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleUpdateProfile}
+                disabled={savingProfile}
+                aria-busy={savingProfile}
+                className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(pendingUpload)}

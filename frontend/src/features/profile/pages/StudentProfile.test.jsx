@@ -426,7 +426,7 @@ describe('StudentProfile', () => {
 
     // Save profile edits -> scorecard refreshes once, preview closes & cached token invalidates.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(
@@ -569,7 +569,7 @@ describe('StudentProfile', () => {
     await user.type(nameInput, 'Grace Hopper')
     expect(screen.getByDisplayValue('Grace Hopper')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
 
     // Cancel discards the edit: the disabled inputs show what was on screen
     // before editing started, not the abandoned draft.
@@ -580,7 +580,7 @@ describe('StudentProfile', () => {
 
     // …and a later Save must persist the restored value, never the discarded one.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -645,7 +645,7 @@ describe('StudentProfile', () => {
     const locationInput = screen.getByLabelText('Location')
     await user.clear(locationInput)
     await user.type(locationInput, 'Chennai')
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -689,7 +689,7 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
     await user.clear(nameInput)
     await user.type(nameInput, malicious)
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -768,14 +768,14 @@ describe('StudentProfile', () => {
 
   it('opens directly in edit mode for ?setup=manual and ?edit=true', async () => {
     const first = renderPage(['/student/profile?setup=manual'])
-    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /add education/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /add experience/i })).toBeEnabled()
     expect(screen.getByLabelText('Add a skill')).toBeInTheDocument()
     first.unmount()
 
     renderPage(['/student/profile?edit=true'])
-    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
   })
 
   it('adds, edits, and deletes skills, education, and experience inline and discards on Cancel', async () => {
@@ -811,7 +811,7 @@ describe('StudentProfile', () => {
     expect(screen.getByText('Stanford University')).toBeInTheDocument()
 
     // Cancel discards all section edits
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
     expect(screen.queryByText('TypeScript')).not.toBeInTheDocument()
     expect(screen.getByText('React')).toBeInTheDocument()
     expect(screen.queryByText('Stanford University')).not.toBeInTheDocument()
@@ -824,7 +824,7 @@ describe('StudentProfile', () => {
     await user.type(expTitle, 'Intern')
     await user.type(screen.getByLabelText('Company'), 'FinStack')
     await user.click(within(expTitle.closest('form')).getByRole('button', { name: /^add$/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -940,7 +940,7 @@ describe('StudentProfile', () => {
     expect(within(expForm).getByRole('button', { name: /end date/i })).toBeDisabled()
     await user.click(within(expForm).getByRole('button', { name: /^add$/i }))
 
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/student/profile',
@@ -999,7 +999,7 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     expect(
       await screen.findByText('Experience title and company must not be blank')
@@ -1087,5 +1087,109 @@ describe('StudentProfile', () => {
     expect(within(resumeSection).getByRole('link', { name: /download/i })).toBeInTheDocument()
     expect(within(resumeSection).getByRole('button', { name: /replace resume/i })).toBeInTheDocument()
     expect(within(resumeSection).queryByText('No resume file attached')).not.toBeInTheDocument()
+  })
+
+  it('reaches 100% completeness immediately when parsed resume includes education[].cgpa and all editable sections', async () => {
+    resumePayload = {
+      ...parsedResume,
+      education: [{ ...parsedResume.education[0], cgpa: '8.9 / 10' }],
+      skills: [
+        'Python',
+        'React',
+        'TypeScript',
+        'SQL',
+        'Docker',
+        'FastAPI',
+        'Git',
+        'Linux',
+        'REST',
+        'Testing',
+      ],
+      experience: [
+        parsedResume.experience[0],
+        { title: 'Intern', company: 'Beta Labs', start_date: '2021', end_date: '2022' },
+      ],
+    }
+
+    renderPage()
+    expect(await screen.findByText('100%')).toBeInTheDocument()
+    expect(screen.getByText(/profile complete!/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add cgpa/i })).not.toBeInTheDocument()
+  })
+
+  it('jumps to the target section and activates edit mode when a missing-item link is clicked', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewMock = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false })
+
+    try {
+      renderPage()
+      await screen.findByDisplayValue('Ada Lovelace')
+
+      const cgpaLink = screen.getByRole('button', { name: 'Add CGPA (Education)' })
+      await user.click(cgpaLink)
+
+      expect(screen.getByRole('region', { name: /unsaved profile changes/i })).toBeInTheDocument()
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('shows a sticky bottom bar while editing, disables Save while saving, and restores snapshot on Cancel', async () => {
+    const user = userEvent.setup()
+    let resolvePatch
+    api.patch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+
+    renderPage()
+    const nameInput = await screen.findByDisplayValue('Ada Lovelace')
+
+    // Hidden when not editing
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    expect(within(stickyBar).getByText(/editing profile · unsaved changes/i)).toBeInTheDocument()
+
+    // Modify name and click Cancel on sticky bar -> restores snapshot
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Katherine Johnson')
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+
+    expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    // Re-enter edit mode and save via sticky bar -> Save Changes is disabled while in-flight
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const activeStickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    const stickySaveBtn = within(activeStickyBar).getByRole('button', { name: /save changes/i })
+
+    await user.click(stickySaveBtn)
+    expect(stickySaveBtn).toBeDisabled()
+
+    await act(async () => {
+      resolvePatch({ data: parsedResume })
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('region', { name: /unsaved profile changes/i })
+      ).not.toBeInTheDocument()
+    })
   })
 })

@@ -3,6 +3,7 @@ import api from '../../../shared/api/api'
 import { loadCurrentUser } from '../../../shared/api/queries'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { extractEducationCgpa } from '../utils/profileCompletion'
 
 const EMPTY_PROFILE = {
   full_name: '',
@@ -26,6 +27,7 @@ const fromResume = (resumeData) => ({
   phone: resumeData?.personal_info?.phone || '',
   location: resumeData?.personal_info?.location || '',
   jee_rank: resumeData?.jee_rank ?? null,
+  cgpa: resumeData?.cgpa || extractEducationCgpa(resumeData?.education),
   skills: Array.isArray(resumeData?.skills) ? resumeData.skills : [],
 })
 
@@ -43,7 +45,7 @@ const toProfile = (user, resumeData) => {
     email: user.email || fallback.email,
     phone: user.phone || fallback.phone,
     jee_rank: user.jee_rank || fallback.jee_rank,
-    cgpa: user.cgpa || null,
+    cgpa: user.cgpa || fallback.cgpa || null,
     location: user.location || fallback.location,
     skills: Array.isArray(user.skills) && user.skills.length > 0 ? user.skills : fallback.skills,
     profile_picture_url: user.profile_picture_url || '',
