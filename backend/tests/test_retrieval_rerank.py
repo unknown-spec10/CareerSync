@@ -457,16 +457,22 @@ def _explanation_entry(job_id: int) -> dict:
 
 
 def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypatch):
-    """No NULL explanation is persisted, and only the top N make a call."""
+    """No NULL explanation is persisted, and only the top N make a batched call."""
     from app.recommendation import reranking as reranking_module
 
-    calls = []
+    batch_calls = []
+    single_calls = []
 
-    def fake_explanation(applicant, job, breakdown, db=None):
-        calls.append(job.id)
+    def fake_batch(applicant, items, db=None):
+        batch_calls.append([job.id for job, _ in items])
+        return {job.id: ("LLM sentence", "opencode") for job, _ in items}
+
+    def fake_single(applicant, job, breakdown, db=None):
+        single_calls.append(job.id)
         return "LLM sentence", "opencode"
 
-    monkeypatch.setattr(reranking_module, "generate_explanation", fake_explanation)
+    monkeypatch.setattr(reranking_module, "generate_explanations_batch", fake_batch)
+    monkeypatch.setattr(reranking_module, "generate_explanation", fake_single)
     mock_db = MagicMock()
     mock_db.query.return_value.filter.return_value.all.return_value = []
     applicant = make_applicant(["Python"])
@@ -474,7 +480,8 @@ def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypat
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
 
-    assert calls == [1, 2, 3, 4, 5]
+    assert batch_calls == [[1, 2, 3, 4, 5]]
+    assert single_calls == []
     assert all(entry["explanation"] for entry in out)
     assert out[5]["explanation_source"] == "offline_fallback"
     assert out[5]["is_fallback"] is True
