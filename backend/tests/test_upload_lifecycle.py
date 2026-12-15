@@ -614,3 +614,152 @@ def test_reupload_with_a_new_filename_deletes_the_superseded_object(env):
     directory = env["storage_root"] / "resumes" / applicant_id
     assert not (directory / "old.pdf").exists(), "superseded resume object must be pruned"
     assert (directory / "new.pdf").exists()
+
+
+def test_reupload_without_location_or_preferences_preserves_saved_values(env):
+    """Omitting location/preferences on re-upload must never clear saved profile values."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Pune"]'},
+    )
+    assert first.status_code == 200, first.text
+    applicant_id = first.json()["applicant_id"]
+
+    # Re-upload a new resume without location or preferences (e.g. from My Profile).
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v2.pdf", PDF_BYTES + b" ", "application/pdf"))],
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["applicant_id"] == applicant_id
+
+    db = env["db"]
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    assert applicant.location_city == "Bengaluru"
+    assert applicant.location_state == "Karnataka"
+    assert applicant.preferred_locations == ["Bengaluru", "Pune"]
+
+
+def test_reupload_with_new_location_updates_only_location_and_keeps_preferences(env):
+    """Providing a new location updates location_city/state while keeping preferred_locations."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Remote"]'},
+    )
+    assert first.status_code == 200, first.text
+    applicant_id = first.json()["applicant_id"]
+
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v2.pdf", PDF_BYTES + b" ", "application/pdf"))],
+        data={"location": "Hyderabad, Telangana"},
+    )
+    assert second.status_code == 200, second.text
+
+    db = env["db"]
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    assert applicant.location_city == "Hyderabad"
+    assert applicant.location_state == "Telangana"
+    assert applicant.preferred_locations == ["Bengaluru", "Remote"]
+
+
+def test_persist_parse_result_without_location_preserves_saved_location_and_preferences(env):
+    """Parsing a resume with no location must keep saved location and preferred_locations."""
+    _as(env, STUDENT_A)
+    first = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("v1.pdf", PDF_BYTES, "application/pdf"))],
+        data={"location": "Bengaluru, Karnataka", "preferences": '["Bengaluru", "Pune"]'},
+    )
+    assert first.status_code == 200, first.text
+    db = env["db"]
+    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+
+    uploads.persist_parse_result(
+        applicant,
+        {
+            "normalized": {
+                "personal": {"name": "Priya Sharma", "location": "   "},
+                "skills": ["Python"],
+            },
+            "parse_status": "accepted",
+            "needs_review": False,
+        },
+        db,
+    )
+
+    db.expire_all()
+    applicant = db.query(Applicant).filter_by(id=applicant.id).one()
+    assert applicant.display_name == "Priya Sharma"
+    assert applicant.location_city == "Bengaluru"
+    assert applicant.location_state == "Karnataka"
+    assert applicant.preferred_locations == ["Bengaluru", "Pune"]
+
+
+def test_reupload_marks_parse_processing_before_returning_and_exposes_parse_updated_at(env):
+    """Re-upload flips existing LLMParsedRecord to processing while keeping prior normalized data."""
+    _as(env, STUDENT_A)
+    first = _upload_named(env, "v1.pdf", PDF_BYTES)
+    assert first.status_code == 200, first.text
+    db = env["db"]
+    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+
+    uploads.persist_parse_result(
+        applicant,
+        {
+            "normalized": {"summary": "Prior summary", "skills": ["Python"]},
+            "parse_status": "accepted",
+            "needs_review": False,
+        },
+        db,
+    )
+
+    before_profile = env["client"].get("/api/student/profile")
+    assert before_profile.status_code == 200
+    before_body = before_profile.json()
+    assert before_body["parse_status"] == "accepted"
+    assert before_body["parse_updated_at"] is not None
+
+    # Re-upload new bytes: parse_status must immediately be 'processing' while summary stays.
+    second = _upload_named(env, "v2.pdf", PDF_BYTES + b" updated")
+    assert second.status_code == 200, second.text
+
+    during_profile = env["client"].get("/api/student/profile")
+    assert during_profile.status_code == 200
+    during_body = during_profile.json()
+    assert during_body["parse_status"] == "processing"
+    assert during_body["parse_updated_at"] is not None
+    assert during_body["summary"] == "Prior summary"
+
+
+def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(env, monkeypatch):
+    """When ASYNC_PARSE_ENABLED is true, upload marks processing and queues exactly one task."""
+    import app.embedding_tasks as embedding_tasks
+
+    queued: list[tuple[str, str]] = []
+
+    def fake_parse_task(applicant_id: str, applicant_dir: str):
+        queued.append((applicant_id, applicant_dir))
+        return {"ok": True, "applicant_id": applicant_id}
+
+    monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", True)
+    monkeypatch.setattr(embedding_tasks, "parse_resume_task", fake_parse_task)
+
+    _as(env, STUDENT_A)
+    resp = _upload_named(env, "async.pdf", PDF_BYTES)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["parse_task_id"] == body["applicant_id"]
+    assert len(queued) == 1
+
+    profile = env["client"].get("/api/student/profile")
+    assert profile.status_code == 200
+    profile_body = profile.json()
+    assert profile_body["parse_status"] == "processing"
+    assert profile_body["parse_updated_at"] is not None

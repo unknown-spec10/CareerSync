@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Download, Eye, FileText, Upload } from 'lucide-react'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
+import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import ScorecardSection from './ScorecardSection'
 
@@ -18,8 +19,10 @@ export default function ResumeSection({
   loadingResumeData,
   uploading,
   parsing,
+  parseStatus = null,
   statusMessage,
   statusType,
+  hasActiveUploadStatus = false,
   onUpload,
   scorecard,
   selectedJobId,
@@ -30,6 +33,39 @@ export default function ResumeSection({
   showBackToDashboard = false,
   scorecardHeadingRef,
 }) {
+  const isServerProcessing = parseStatus === 'processing'
+  const isServerFailed = parseStatus === 'failed'
+  const uploadBusy = uploading || parsing || isServerProcessing
+
+  const resumeBanner = (() => {
+    if (statusMessage) {
+      return {
+        tone: statusType || 'info',
+        message: statusMessage,
+        spinning: (uploading || parsing) && statusType !== 'error',
+      }
+    }
+    if (parsing || (!hasActiveUploadStatus && isServerProcessing)) {
+      const filename = resumeData?.resume_filename
+      return {
+        tone: 'info',
+        message: filename
+          ? `Updating your profile from ${filename}. Your saved location and job preferences are preserved.`
+          : 'Updating your profile from your uploaded resume. Your saved location and job preferences are preserved.',
+        spinning: true,
+      }
+    }
+    if (!hasActiveUploadStatus && isServerFailed) {
+      return {
+        tone: 'error',
+        message:
+          'We could not parse your latest resume upload. Your previous profile data remains visible — upload a replacement file to try again.',
+        spinning: false,
+      }
+    }
+    return null
+  })()
+
   return (
     <section id="resume" className="surface-card p-8 scroll-mt-24">
       {showBackToDashboard && (
@@ -50,9 +86,16 @@ export default function ResumeSection({
         <h3 className="app-section-title">Resume</h3>
       </div>
 
-      {statusMessage && (
-        <StatusBanner tone={statusType || 'info'} className="mb-6">
-          {statusMessage}
+      {resumeBanner && (
+        <StatusBanner tone={resumeBanner.tone} className="mb-6">
+          <div className="flex items-start gap-2.5">
+            {resumeBanner.tone === 'error' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : resumeBanner.spinning ? (
+              <Spinner className="mt-0.5 h-4 w-4 shrink-0" />
+            ) : null}
+            <span>{resumeBanner.message}</span>
+          </div>
         </StatusBanner>
       )}
 
@@ -166,11 +209,11 @@ export default function ResumeSection({
           <FileUploadButton
             accept=".pdf,.docx,.txt"
             onChange={onUpload}
-            disabled={uploading || parsing}
+            disabled={uploadBusy}
             aria-label="Upload Resume"
             className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
           >
-            <Upload className="w-4 h-4" aria-hidden="true" />
+            {uploadBusy ? <Spinner className="w-4 h-4" /> : <Upload className="w-4 h-4" aria-hidden="true" />}
             Upload Resume
           </FileUploadButton>
         </div>

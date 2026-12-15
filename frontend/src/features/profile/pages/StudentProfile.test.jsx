@@ -728,4 +728,54 @@ describe('StudentProfile', () => {
       )
     })
   })
+
+  it('shows inline processing banners and keeps existing resume data visible when profile loads with parse_status processing', async () => {
+    meResponse = { ...me, location: 'Bengaluru, Karnataka' }
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: 'Priya_Sharma_Resume_2026.pdf',
+      parse_status: 'processing',
+      parse_updated_at: '2026-12-15T10:00:00.000Z',
+    }
+
+    renderPage()
+
+    expect(await screen.findByText('Bengaluru, Karnataka')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Updating your profile from Priya_Sharma_Resume_2026\.pdf\. Your saved location and job preferences are preserved\./i
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Resume parsing is in progress/i)).toBeInTheDocument()
+
+    // Previous resume summary and ATS scorecard remain visible while parsing.
+    expect(screen.getByText(parsedResume.summary)).toBeInTheDocument()
+    expect(await screen.findByText(/78/)).toBeInTheDocument()
+
+    // Upload Resume button is disabled while processing.
+    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    expect(uploadInput).toBeDisabled()
+  })
+
+  it('shows inline failed banners and keeps previous resume data visible when profile loads with parse_status failed', async () => {
+    resumePayload = {
+      ...parsedResume,
+      parse_status: 'failed',
+      parse_updated_at: '2026-12-15T10:00:00.000Z',
+    }
+
+    renderPage()
+
+    expect(await screen.findByText(parsedResume.summary)).toBeInTheDocument()
+    expect(
+      screen.getByText(/We could not parse your latest resume upload/i).closest('[role="alert"]')
+    ).not.toBeNull()
+    expect(
+      screen.getByText(/Your latest resume upload failed to parse/i).closest('[role="alert"]')
+    ).not.toBeNull()
+
+    // Upload Resume button remains enabled so the student can upload a replacement file.
+    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    expect(uploadInput).not.toBeDisabled()
+  })
 })
