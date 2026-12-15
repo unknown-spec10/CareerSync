@@ -1,12 +1,17 @@
 import logging
 import os
 import shutil
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
+from typing import Any
 
 from ..config import resolve_storage_path, settings
 from .interfaces import FileStorage
 
 logger = logging.getLogger(__name__)
+_CACHE_INIT_LOCK = threading.Lock()
 
 
 class LocalFileStorage(FileStorage):
@@ -122,6 +127,8 @@ class LocalFileStorage(FileStorage):
 class GCSFileStorage(FileStorage):
     """Google Cloud Storage (GCS) implementation of FileStorage."""
 
+    _SIGNED_URL_CACHE_MAX_ENTRIES = 1024
+
     def __init__(self):
         try:
             from google.cloud import storage as gcs
@@ -138,6 +145,92 @@ class GCSFileStorage(FileStorage):
 
         self.gcs_client = gcs.Client(**client_kwargs)
         self.bucket = self.gcs_client.bucket(self.bucket_name)
+        self._ensure_cache_state()
+
+    def _ensure_cache_state(self) -> None:
+        """Lazily initialize cache and lock state (supports __new__-based test instances)."""
+        if getattr(self, "_cache_lock", None) is not None:
+            return
+        with _CACHE_INIT_LOCK:
+            if getattr(self, "_cache_lock", None) is None:
+                self._cache_lock = threading.Lock()
+            if getattr(self, "_signed_url_cache", None) is None:
+                self._signed_url_cache: OrderedDict[tuple[int, str, int], tuple[str, float]] = (
+                    OrderedDict()
+                )
+            if not hasattr(self, "_signing_creds"):
+                self._signing_creds: Any = None
+            if not hasattr(self, "_auth_request"):
+                self._auth_request: Any = None
+
+    def _get_signing_credentials(self) -> Any:
+        """Return cached default credentials, refreshing only when missing a token or expired."""
+        from google import auth as google_auth
+        from google.auth.transport import requests as google_requests
+
+        self._ensure_cache_state()
+        with self._cache_lock:
+            creds = self._signing_creds
+            auth_request = self._auth_request
+
+        if creds is None:
+            creds, _ = google_auth.default()
+            with self._cache_lock:
+                if self._signing_creds is None:
+                    self._signing_creds = creds
+                else:
+                    creds = self._signing_creds
+
+        needs_refresh = not getattr(creds, "token", None) or bool(getattr(creds, "expired", False))
+        if needs_refresh:
+            if auth_request is None:
+                auth_request = google_requests.Request()
+                with self._cache_lock:
+                    if self._auth_request is None:
+                        self._auth_request = auth_request
+                    else:
+                        auth_request = self._auth_request
+            creds.refresh(auth_request)
+
+        return creds
+
+    def _get_cached_signed_url(self, cache_key: tuple[int, str, int]) -> str | None:
+        self._ensure_cache_state()
+        now = time.monotonic()
+        with self._cache_lock:
+            entry = self._signed_url_cache.get(cache_key)
+            if entry is None:
+                return None
+            url, deadline = entry
+            if now < deadline:
+                self._signed_url_cache.move_to_end(cache_key)
+                return url
+            del self._signed_url_cache[cache_key]
+            return None
+
+    def _set_cached_signed_url(
+        self,
+        cache_key: tuple[int, str, int],
+        url: str,
+        expires_in: int,
+    ) -> None:
+        ttl = min(expires_in // 3, max(0, expires_in - 60))
+        if ttl <= 0:
+            return
+        self._ensure_cache_state()
+        deadline = time.monotonic() + ttl
+        with self._cache_lock:
+            self._signed_url_cache[cache_key] = (url, deadline)
+            self._signed_url_cache.move_to_end(cache_key)
+            while len(self._signed_url_cache) > self._SIGNED_URL_CACHE_MAX_ENTRIES:
+                self._signed_url_cache.popitem(last=False)
+
+    def _invalidate_signed_url(self, remote_path: str) -> None:
+        self._ensure_cache_state()
+        with self._cache_lock:
+            stale_keys = [key for key in self._signed_url_cache if key[1] == remote_path]
+            for key in stale_keys:
+                del self._signed_url_cache[key]
 
     def upload_file(self, local_path: str, remote_path: str, is_public: bool = False) -> str:
         import mimetypes
@@ -149,6 +242,7 @@ class GCSFileStorage(FileStorage):
 
         try:
             blob.upload_from_filename(local_path)
+            self._invalidate_signed_url(remote_path)
             if is_public:
                 try:
                     blob.make_public()
@@ -181,6 +275,7 @@ class GCSFileStorage(FileStorage):
                 blob.upload_from_file(io.BytesIO(file_bytes))
             else:
                 blob.upload_from_file(fileobj)
+            self._invalidate_signed_url(remote_path)
 
             if is_public:
                 try:
@@ -205,6 +300,7 @@ class GCSFileStorage(FileStorage):
         try:
             blob = self.bucket.blob(remote_path)
             blob.delete()
+            self._invalidate_signed_url(remote_path)
         except Exception as e:
             logger.error(f"GCS delete_file error: {e}")
             raise
@@ -250,9 +346,14 @@ class GCSFileStorage(FileStorage):
             )
             return False, "storage unavailable"
 
-    def signed_url(self, remote_path: str, expires_in: int = 900):
+    def signed_url(self, remote_path: str, expires_in: int = 900) -> str | None:
         """Short-lived direct URL, or None when the object is missing or signing fails."""
         from datetime import timedelta
+
+        cache_key = (id(self.bucket), remote_path, expires_in)
+        cached = self._get_cached_signed_url(cache_key)
+        if cached is not None:
+            return cached
 
         blob = self.bucket.blob(remote_path)
         try:
@@ -261,14 +362,9 @@ class GCSFileStorage(FileStorage):
             # Workload/service-account credentials from the metadata server carry
             # a token but no private key, so the signature has to come from the
             # IAM SignBlob API: pass the identity and its access token explicitly.
-            from google import auth as google_auth
-            from google.auth.transport import requests as google_requests
-
-            creds, _ = google_auth.default()
-            if not getattr(creds, "token", None):
-                creds.refresh(google_requests.Request())
+            creds = self._get_signing_credentials()
             sa_email = getattr(creds, "service_account_email", None)
-            return blob.generate_signed_url(
+            url = blob.generate_signed_url(
                 expiration=timedelta(seconds=expires_in),
                 version="v4",
                 service_account_email=sa_email,
@@ -277,6 +373,10 @@ class GCSFileStorage(FileStorage):
         except Exception as exc:  # noqa: BLE001
             logger.info("signed URL unavailable for %s: %s", remote_path, exc)
             return None
+
+        if url:
+            self._set_cached_signed_url(cache_key, url, expires_in)
+        return url
 
     def list_files(self, prefix: str) -> list[str]:
         try:
