@@ -162,7 +162,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
   return (
     <div
       className={`app-reveal relative overflow-hidden surface-card p-4 transition-all duration-200 group cursor-default hover:border-hairline-strong ${
-        isRejected ? 'opacity-70 dark:opacity-60' : ''
+        isRejected ? 'bg-surface-sunken shadow-none' : ''
       }`}
       style={{ '--reveal-delay': `${index * 50}ms` }}
     >
