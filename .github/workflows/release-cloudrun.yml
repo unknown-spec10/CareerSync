@@ -112,6 +112,57 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Run Playwright E2E smoke tests
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          rm -f /tmp/e2e-results.json /tmp/vite-preview.log
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/vite-preview.log 2>&1 &
+          PREVIEW_PID=$!
+          cleanup() {
+            kill -TERM -- -"$PREVIEW_PID" 2>/dev/null || true
+            wait "$PREVIEW_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4173 || true)"
+            if [ "$status" = "200" ]; then
+              echo "Vite preview responded HTTP 200 on attempt $attempt"
+              ready=true
+              break
+            fi
+            if ! kill -0 "$PREVIEW_PID" 2>/dev/null; then
+              echo "Vite preview exited prematurely" >&2
+              cat /tmp/vite-preview.log >&2 || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != "true" ]; then
+            echo "Vite preview did not respond HTTP 200 in time (last status: ${status:-none})" >&2
+            cat /tmp/vite-preview.log >&2 || true
+            exit 1
+          fi
+
+          E2E_BASE_URL=http://127.0.0.1:4173 PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/e2e-results.json \
+            npm run test:e2e -- --reporter=list,json
+
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("/tmp/e2e-results.json", "utf8"));
+            const stats = report.stats || {};
+            const expected = Number(stats.expected || 0);
+            const skipped = Number(stats.skipped || 0);
+            const unexpected = Number(stats.unexpected || 0);
+            if (unexpected > 0 || skipped > 0 || expected === 0) {
+              console.error(`E2E gate failed: expected=${expected}, skipped=${skipped}, unexpected=${unexpected}`);
+              process.exit(1);
+            }
+          '
+
   build-api:
     name: Build and attest API image
     needs:

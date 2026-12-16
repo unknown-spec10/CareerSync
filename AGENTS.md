@@ -24,7 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, and frontend lint/test/build on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, `frontend-checks` (lint, unit tests, static `audit:feedback`, build), and parallel `frontend-browser-checks` (`audit:failures` and `test:e2e` against `vite preview`) on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
 
 ## Commands
 
@@ -42,7 +42,8 @@ python scripts/init_db.py                                          # DESTRUCTIVE
 ```
 
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
-`npm run audit:feedback`, `npm run audit:failures`, `npm run build`.
+`npm run audit:feedback`, `npm run audit:failures`, `npm run build`, `npm run preview`,
+`npm run test:e2e`.
 
 Release gate checks (identical to `.github/workflows/release-cloudrun.yml`, which shares
 `.github/workflows/_verify-backend.yml` with `.github/workflows/ci.yml`). Install
@@ -80,6 +81,9 @@ npm test
 npm run audit:feedback
 npm run audit:failures
 npm run build
+# In one terminal: npm run preview -- --host 127.0.0.1 --port 4173
+# In another terminal:
+$env:E2E_BASE_URL="http://127.0.0.1:4173"; npm run test:e2e
 ```
 
 Verify Python 3.11 parity (including lockfile drift) and both container images locally (matching CI and release):
