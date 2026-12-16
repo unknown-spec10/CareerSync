@@ -253,4 +253,18 @@ describe('ApplicationTracker — status-change boundary', () => {
       expect(screen.getByText(job_title).closest('a')).toBeNull()
     })
   })
+
+  it('de-emphasizes rejected cards with opaque sunken surfaces instead of container opacity', () => {
+    renderTracker()
+
+    const rejectedCard = within(lane('Rejected')).getByText('Data Eng').closest('.surface-card')
+    expect(rejectedCard).not.toBeNull()
+    expect(rejectedCard).toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(rejectedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+
+    const appliedCard = within(lane('Applied')).getByText('Backend Dev').closest('.surface-card')
+    expect(appliedCard).not.toBeNull()
+    expect(appliedCard).not.toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(appliedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
 })

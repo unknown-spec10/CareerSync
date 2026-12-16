@@ -176,4 +176,25 @@ describe('UpgradePage — honest plan surface', () => {
     expect(skeleton).toHaveClass('lg:grid-cols-2', 'max-w-4xl')
     expect(skeleton.children).toHaveLength(2)
   })
+
+  it('de-emphasizes the Free Tier card with an opaque sunken surface instead of opacity for Pro users', async () => {
+    api.get.mockResolvedValueOnce({ data: { is_premium: true, current_credits: 300, weekly_limit: 300 } })
+    renderUpgrade()
+
+    const freeHeading = await screen.findByRole('heading', { name: /free student/i })
+    const freeCard = freeHeading.closest('.surface-card')
+    expect(freeCard).not.toBeNull()
+    expect(freeCard).toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(freeCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
+
+  it('keeps the Free Tier card raised and opaque when Free Tier is the active plan', async () => {
+    renderUpgrade()
+
+    const freeHeading = await screen.findByRole('heading', { name: /free student/i })
+    const freeCard = freeHeading.closest('.surface-card')
+    expect(freeCard).not.toBeNull()
+    expect(freeCard).not.toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(freeCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
 })
