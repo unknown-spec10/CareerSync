@@ -24,7 +24,6 @@ import {
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
 import { useRecommendations } from '../../recommendations/hooks/useRecommendations'
-import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
 import api from '../../../shared/api/api'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -40,8 +39,8 @@ import JobDescription from '../components/JobDescription'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
+import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
-import Spinner from '../../../shared/components/Spinner'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -66,8 +65,6 @@ export default function JobsPage() {
   const selectedEmployer = selectedJobDetails?.employer ?? null
   const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
   const [showUploadModal, setShowUploadModal] = useState(false)
-  const [selectedResume, setSelectedResume] = useState(null)
-  const [uploadError, setUploadError] = useState(null)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -215,56 +212,22 @@ export default function JobsPage() {
     fetchJobs,
   } = useJobs({ enabled: !isPersonalizedMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
 
-  const resumeUpload = useResumeUpload({
-    refreshResume: useCallback(
-      async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
-      []
-    ),
-    refreshRecommendations: useCallback(async () => {
-      await fetchRecommendations()
-      refetchApplications()
-    }, [fetchRecommendations, refetchApplications]),
-  })
-  const { statusMessage: uploadStatusMessage, statusType: uploadStatusType } = resumeUpload.data
-  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
-  const resumeUploadRef = useRef(resumeUpload)
-  resumeUploadRef.current = resumeUpload
+  const refreshResume = useCallback(
+    async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+    []
+  )
+  const refreshRecommendations = useCallback(async () => {
+    await fetchRecommendations()
+    refetchApplications()
+  }, [fetchRecommendations, refetchApplications])
 
   const openUploadModal = useCallback(() => {
-    setSelectedResume(null)
-    setUploadError(null)
-    resumeUploadRef.current.reset()
     setShowUploadModal(true)
   }, [])
 
   const closeUploadModal = useCallback(() => {
-    setSelectedResume(null)
-    setUploadError(null)
-    resumeUploadRef.current.reset()
     setShowUploadModal(false)
   }, [])
-
-  const handleResumeUploadSubmit = async (e) => {
-    e.preventDefault()
-    setUploadError(null)
-
-    if (!selectedResume) {
-      setUploadError('Please select a resume file')
-      return
-    }
-
-    const form = e.currentTarget
-    const fields = {}
-    const location = form.querySelector('input[name="location"]')?.value
-    const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
-    if (location) fields.location = location
-    if (jeeRank) fields.jee_rank = jeeRank
-
-    await resumeUpload.upload(selectedResume, {
-      fields,
-      onParsed: closeUploadModal,
-    })
-  }
 
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
@@ -1150,68 +1113,15 @@ export default function JobsPage() {
         </Modal>
       )}
 
-      <Modal
+      <ResumeUploadModal
         isOpen={showUploadModal}
         onClose={closeUploadModal}
-        size="md"
-        title="Upload Resume"
-      >
-        <form onSubmit={handleResumeUploadSubmit} noValidate className="space-y-4">
-          {uploadError && (
-            <div
-              role="alert"
-              className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
-            >
-              {uploadError}
-            </div>
-          )}
-          {uploadStatusMessage && (
-            <div
-              role={uploadStatusType === 'error' ? 'alert' : 'status'}
-              className={`rounded-card border p-3 text-caption font-semibold ${
-                uploadStatusType === 'success'
-                  ? 'border-success/25 bg-success/10 text-success-ink'
-                  : uploadStatusType === 'error'
-                    ? 'bg-error/10 text-error-ink border-error/25'
-                    : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
-              }`}
-            >
-              {uploadStatusMessage}
-            </div>
-          )}
-          <div>
-            <label htmlFor="jobs-resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
-            <input
-              id="jobs-resume-file"
-              type="file"
-              name="resume"
-              required
-              accept=".pdf,.docx,.txt"
-              className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
-              onChange={(e) => setSelectedResume(e.target.files[0])}
-            />
-          </div>
-          {selectedResume && (
-            <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
-              <span>Selected: {selectedResume.name}</span>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            <input name="location" placeholder="Preferred Location" className="app-input" />
-            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
-          </div>
-          <button
-            type="submit"
-            className="app-btn-primary w-full"
-            disabled={uploadBusy}
-            aria-busy={uploadBusy}
-          >
-            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
-            <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
-          </button>
-        </form>
-      </Modal>
+        refreshResume={refreshResume}
+        refreshRecommendations={refreshRecommendations}
+        fileInputId="jobs-resume-file"
+        includeJeeRank={true}
+        noValidate={true}
+      />
 
       <BypassModal
         open={showBypassModal}
