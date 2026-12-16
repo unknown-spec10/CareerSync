@@ -3,6 +3,8 @@
 
 import datetime as dt
 import logging
+import threading
+import weakref
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -35,11 +37,26 @@ from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
 from ..schemas import StudentProfileResponse, StudentProfileUpdateRequest
 from .auth.session import clean_profile_text
-from .deps import authorize_applicant_access
+from .deps import authorize_applicant_access, rate_limit
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+_RECOMMENDATION_LOCKS: "weakref.WeakValueDictionary[int, threading.Lock]" = (
+    weakref.WeakValueDictionary()
+)
+_RECOMMENDATION_LOCKS_GUARD = threading.Lock()
+
+
+def _recommendation_lock(applicant_id: int) -> threading.Lock:
+    """Return the process-wide thread lock serializing recommendation refreshes per applicant."""
+    with _RECOMMENDATION_LOCKS_GUARD:
+        lock = _RECOMMENDATION_LOCKS.get(applicant_id)
+        if lock is None:
+            lock = threading.Lock()
+            _RECOMMENDATION_LOCKS[applicant_id] = lock
+        return lock
 
 
 def _split_location(location: str) -> tuple[str, str | None]:
@@ -241,6 +258,7 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
 
 @router.patch("/api/student/profile", response_model=StudentProfileResponse)
 def update_student_profile(
+    request: Request,
     payload: StudentProfileUpdateRequest,
     current_user: User = Depends(require_role("student")),
     db: Session = Depends(get_db),
@@ -250,8 +268,11 @@ def update_student_profile(
     Supports manual onboarding without an uploaded resume by upserting the
     ``Applicant``, ``CreditAccount``, and ``LLMParsedRecord`` rows when absent.
     Leaves ``Applicant.candidate_profile`` untouched (owned by AI Guru).
-    Refreshes embeddings and recommendations synchronously inside the request.
+    Refreshes embeddings synchronously and triggers recommendation generation only
+    when the applicant is not in the 24-hour recommendation cooldown.
     """
+    rate_limit(request, max_requests=10, window=60, key=f"user:{current_user.id}")
+
     user = db.query(User).filter(User.id == current_user.id).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
@@ -400,8 +421,13 @@ def update_student_profile(
 
     try:
         from ..embedding_tasks import generate_recommendations_task
+        from .recommendations import cooldown_state
 
-        generate_recommendations_task(None, applicant.id)
+        with _recommendation_lock(applicant.id):
+            db.commit()
+            _last_computed, in_cooldown, _expires_at = cooldown_state(applicant.id, db)
+            if not in_cooldown:
+                generate_recommendations_task(None, applicant.id)
     except Exception as exc:
         logger.warning("Recommendation refresh failed after profile edit: %s", exc)
 

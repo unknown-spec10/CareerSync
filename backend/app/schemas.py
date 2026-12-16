@@ -296,7 +296,7 @@ class StudentExperienceEntry(BaseModel):
     start_date: str | None = Field(None, max_length=64)
     end_date: str | None = Field(None, max_length=64)
     description: str | None = Field(None, max_length=2000)
-    responsibilities: list[str] | None = None
+    responsibilities: list[str] | None = Field(None, max_length=30)
 
     model_config = ConfigDict(extra="allow")
 
@@ -305,11 +305,11 @@ class StudentProfileUpdateRequest(BaseModel):
     """Inline edit and manual onboarding payload for PATCH /api/student/profile."""
 
     personal: StudentPersonalInfoInput | None = None
-    skills: list[str | dict[str, Any]] | None = None
-    education: list[StudentEducationEntry] | None = None
-    experience: list[StudentExperienceEntry] | None = None
-    projects: list[dict[str, Any]] | None = None
-    certifications: list[str | dict[str, Any]] | None = None
+    skills: list[str | dict[str, Any]] | None = Field(None, max_length=100)
+    education: list[StudentEducationEntry] | None = Field(None, max_length=20)
+    experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
+    projects: list[dict[str, Any]] | None = Field(None, max_length=30)
+    certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
     summary: str | None = Field(None, max_length=3000)
 
 
