@@ -22,6 +22,7 @@ from fastapi import (
     status,
 )
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -33,7 +34,7 @@ from ...auth import (
 )
 from ...config import settings
 from ...db.helpers import latest_applicant_for_user
-from ...schemas import Token, UserRegister, UserResponse
+from ...schemas import Token, UserRegister, UserRegisterResponse, UserResponse
 from ...utils import sanitize_filename, sanitize_text, validate_email
 from ..deps import (
     _clear_code_attempts,
@@ -103,7 +104,7 @@ router = APIRouter(route_class=CodedRefusalRoute)
 # ============================================================
 
 
-@router.post("/api/auth/register", response_model=UserResponse)
+@router.post("/api/auth/register", response_model=UserRegisterResponse)
 def register(user_data: UserRegister, request: Request, db: Session = Depends(get_db)):
     """Register a new user and send verification email"""
 
@@ -139,7 +140,7 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 
     # Check if email already exists
     try:
-        existing_user = db.query(User).filter(User.email == email).first()
+        existing_user = db.scalars(select(User).where(User.email == email)).first()
         if existing_user:
             raise HTTPException(status_code=400, detail="Email already registered")
     except HTTPException:
@@ -185,9 +186,14 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 
     # Send verification email (non-blocking - don't fail registration if email fails).
     # The message is HTML, so escape the raw stored name for this one boundary.
+    email_sent = False
     try:
-        email_sent = send_verification_code_email(
-            to_email=user_data.email, code=base_code, user_name=sanitize_text(name, max_length=200)
+        email_sent = bool(
+            send_verification_code_email(
+                to_email=user_data.email,
+                code=base_code,
+                user_name=sanitize_text(name, max_length=200),
+            )
         )
         if not email_sent:
             logger.warning(f"Failed to send verification email to {user_data.email}")
@@ -197,7 +203,9 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
     db.commit()
 
     logger.info(f"New user registered: {new_user.email} as {new_user.role}")
-    return new_user
+    response = UserRegisterResponse.model_validate(new_user)
+    response.verification_email_sent = email_sent
+    return response
 
 
 @router.post("/api/auth/login", response_model=Token)
@@ -222,7 +230,7 @@ def login(
         refuse_login("login_locked", "Too many failed login attempts. Try again later.")
 
     # Find user
-    user = db.query(User).filter(User.email == email).first()
+    user = db.scalars(select(User).where(User.email == email)).first()
     if not user:
         _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")
@@ -249,7 +257,7 @@ def login(
     if not getattr(user, "is_verified", False):
         refuse_login(
             "email_not_verified",
-            "Email not verified. Enter your verification code or request a new one via /api/auth/resend-verification.",
+            "Email not verified. Enter your verification code or request a new one on the verification page.",
         )
 
     # A successful login clears the address's failed-attempt counter.
@@ -338,11 +346,14 @@ def deactivate_account(current_user=Depends(get_current_user), db: Session = Dep
 
 @router.post("/api/auth/profile/picture")
 async def upload_profile_picture(
+    request: Request,
     file: UploadFile = File(...),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
     from ...core.storage import get_storage_client
     from ..media import avatar_key, avatar_object_key, avatar_public_url
 
@@ -354,13 +365,22 @@ async def upload_profile_picture(
             detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",
         )
 
-    # 2. Validate file size (max 2MB)
+    # 2. Validate file size (max 2MB) before reading bytes into memory
     max_size_bytes = 2 * 1024 * 1024
-    content = await file.read()
-    if len(content) > max_size_bytes:
+
+    def _measure_size() -> int:
+        file.file.seek(0, 2)
+        size = file.file.tell()
+        file.file.seek(0)
+        return size
+
+    file_size = await asyncio.to_thread(_measure_size)
+    if file_size > max_size_bytes:
         raise HTTPException(status_code=400, detail="File size exceeds maximum limit of 2MB")
+
     # 2b. Magic-bytes sniffing: extension alone is not trustworthy.
-    if not _looks_like_image(content, file_ext):
+    header = await file.read(12)
+    if not _looks_like_image(header, file_ext):
         raise HTTPException(
             status_code=400,
             detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",

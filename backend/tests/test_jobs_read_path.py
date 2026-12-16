@@ -35,7 +35,7 @@ from app.api_deps import get_db
 from app.core.time import utcnow
 from app.db import Base, Employer, Job
 from app.db.helpers import active_job_criteria, ensure_schema_shims
-from app.routers.jobs import get_job_details, get_jobs, router
+from app.routers.jobs import MAX_SKILL_FILTERS, get_job_details, get_jobs, router
 
 
 def _seed(session, count: int) -> None:
@@ -224,8 +224,24 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
     assert "ORDER BY" not in count_sql.upper()
 
     # EXPLAIN cannot run bound parameters, so compile the route's hot query literally.
+    from sqlalchemy import func
+
     hot_page = (
-        session.query(Job)
+        session.query(
+            Job.id,
+            Job.title,
+            Employer.company_name.label("company_name"),
+            Job.location_city,
+            Job.location_state,
+            Job.work_type,
+            Job.min_experience_years,
+            Job.min_cgpa,
+            func.substr(Job.description, 1, 450).label("description_prefix"),
+            Job.required_skills,
+            Job.created_at,
+            Job.expires_at,
+        )
+        .outerjoin(Employer, Job.employer_id == Employer.id)
         .filter(*active_job_criteria(utcnow()))
         .order_by(desc(Job.created_at))
         .offset(0)
@@ -240,3 +256,386 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
 
     session.close()
     engine.dispose()
+
+
+# ------------------------------------------------------------------ list projection & previews
+
+
+def test_list_count_avoids_employer_join_and_page_projects_only_card_columns(tmp_path):
+    """Without `q`, COUNT(*) must not touch `employers`, and the page query must project only card columns."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'projection.db'}")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    _seed(session, 25)
+
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        payload = get_jobs(db=session, skip=0, limit=20)
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    assert payload["total"] == 25
+    assert len(payload["jobs"]) == 20
+
+    count_sql = next(stmt for stmt in statements if "count(*)" in stmt.lower())
+    assert "employers" not in count_sql.lower(), count_sql
+    assert "join" not in count_sql.lower(), count_sql
+    assert "order by" not in count_sql.lower(), count_sql
+
+    page_sql = next(
+        stmt for stmt in statements if "limit" in stmt.lower() and "jobs.id" in stmt.lower()
+    )
+    select_clause = page_sql.lower().split(" from ")[0]
+    assert "employers.company_name" in select_clause, select_clause
+    assert "substr(jobs.description" in select_clause, select_clause
+    # Unused columns from Job and Employer must not be projected.
+    for unused_col in (
+        "jobs.optional_skills",
+        "jobs.rejection_reason",
+        "jobs.reviewed_by",
+        "jobs.reviewed_at",
+        "jobs.updated_at",
+        "employers.website",
+        "employers.location_city",
+        "employers.user_id",
+    ):
+        assert unused_col not in select_clause, (
+            f"Unexpected column {unused_col} in: {select_clause}"
+        )
+
+    session.close()
+    engine.dispose()
+
+
+def test_list_returns_bounded_markdown_previews_while_detail_and_search_use_full_description():
+    """List descriptions are <= 300 chars with intact headings; detail and `q` search use full text."""
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    employer = Employer(company_name="Nebula Systems")
+    session.add(employer)
+    session.commit()
+    session.refresh(employer)
+
+    full_description = (
+        "### Role Overview\n"
+        "We are looking for a highly skilled **Distributed Systems Engineer** to build "
+        "fault-tolerant APIs with `FastAPI` and [cloud pipelines](https://example.com/pipelines). "
+        "You will design observable microservices, mentor junior engineers, and collaborate "
+        "across product and infrastructure teams to ship reliable releases every week. "
+        "Additional responsibilities include tuning database queries, reviewing architecture "
+        "proposals, and maintaining high availability across regions. "
+        "Secret late keyword: QUANTUM_LATE_TOKEN_9981."
+    )
+    assert len(full_description) > 450
+
+    job = Job(
+        employer_id=employer.id,
+        title="Distributed Systems Engineer",
+        description=full_description,
+        location_city="Seattle",
+        location_state="WA",
+        work_type="remote",
+        min_experience_years=3,
+        required_skills=["Python", "FastAPI", "SQL"],
+        status="approved",
+        created_at=utcnow(),
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def _override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    test_client = TestClient(app)
+
+    try:
+        list_resp = test_client.get("/api/jobs?skip=0&limit=20")
+        assert list_resp.status_code == 200
+        items = list_resp.json()["jobs"]
+        assert len(items) == 1
+        preview = items[0]["description"]
+        assert len(preview) <= 300
+        assert preview.startswith("### Role Overview\n")
+        assert preview.count("**") % 2 == 0
+        assert preview.count("`") % 2 == 0
+        assert "QUANTUM_LATE_TOKEN_9981" not in preview
+
+        # Detail endpoint still returns the complete, untruncated description.
+        detail_resp = test_client.get(f"/api/job/{job.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["job"]["description"] == full_description
+
+        # Search `q` still matches text past character 300 in Job.description.
+        search_resp = test_client.get("/api/jobs", params={"q": "QUANTUM_LATE_TOKEN_9981"})
+        assert search_resp.status_code == 200
+        assert search_resp.json()["total"] == 1
+        assert search_resp.json()["jobs"][0]["id"] == job.id
+
+        # Search `q` by company name still works via Employer.
+        company_resp = test_client.get("/api/jobs", params={"q": "Nebula"})
+        assert company_resp.status_code == 200
+        assert company_resp.json()["total"] == 1
+        assert company_resp.json()["jobs"][0]["company"] == "Nebula Systems"
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_twenty_job_benchmark_payload_stays_within_raw_and_gzip_budgets():
+    """20 active jobs with ~1,375-char descriptions stay under 16,500 raw and 2,100 gzipped bytes."""
+    import gzip
+    import json
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    now = utcnow()
+    for i in range(20):
+        emp = Employer(company_name=f"TechCorp {i:02d} Labs")
+        session.add(emp)
+        session.flush()
+        body = (
+            f"### Role Overview\n"
+            f"We are hiring **Engineer {i:02d}** to design scalable platform services for "
+            f"domain-{i:02d} workloads. "
+            + (
+                f"Team {i:02d} owns telemetry, API gateways, storage engines, and release "
+                f"automation across multi-region clusters. "
+            )
+            * 11
+        )
+        # Ensure each seeded description is ~1,375 characters like production data.
+        body = body[:1375]
+        session.add(
+            Job(
+                employer_id=emp.id,
+                title=f"Software Engineer {i:02d}",
+                description=body,
+                location_city="San Francisco",
+                location_state="CA",
+                work_type="hybrid",
+                min_experience_years=2,
+                min_cgpa=3.2,
+                required_skills=["Python", "FastAPI", "SQL", "Docker", "React"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=i),
+            )
+        )
+    session.commit()
+
+    payload = get_jobs(db=session, skip=0, limit=20)
+    raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    gz_bytes = gzip.compress(raw_bytes)
+
+    assert len(payload["jobs"]) == 20
+    assert all(len(item["description"]) <= 300 for item in payload["jobs"])
+    assert len(raw_bytes) < 16_500, f"Raw payload too large: {len(raw_bytes)} bytes"
+    assert len(gz_bytes) < 2_100, f"Gzipped payload too large: {len(gz_bytes)} bytes"
+
+    session.close()
+    engine.dispose()
+
+
+# ------------------------------------------------------------------ filter bounds & LIKE escaping
+
+
+def _build_filter_test_client():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    emp_normal = Employer(company_name="Acme Corp")
+    emp_special = Employer(company_name="100% Real_Tech")
+    session.add_all([emp_normal, emp_special])
+    session.flush()
+
+    now = utcnow()
+    session.add_all(
+        [
+            Job(
+                employer_id=emp_normal.id,
+                title="Backend Python Engineer",
+                description="Build APIs with FastAPI and SQL.",
+                location_city="Austin",
+                location_state="TX",
+                work_type="remote",
+                required_skills=["Python", "FastAPI", "SQL"],
+                status="approved",
+                created_at=now,
+            ),
+            Job(
+                employer_id=emp_normal.id,
+                title="Frontend React Engineer",
+                description="Build dashboards with React.",
+                location_city="Boston",
+                location_state="MA",
+                work_type="hybrid",
+                required_skills=["React", "JavaScript"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=1),
+            ),
+            Job(
+                employer_id=emp_special.id,
+                title="100% Remote C_Sharp Engineer",
+                description="Work on 50% discount_engine pipelines.",
+                location_city="New_York",
+                location_state="100%",
+                work_type="on-site",
+                required_skills=["C_Sharp", "50%ML"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=2),
+            ),
+        ]
+    )
+    session.commit()
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def _override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    return engine, session, TestClient(app)
+
+
+def test_skills_filtering_deduplicates_ignores_empty_segments_and_caps_tokens():
+    engine, session, test_client = _build_filter_test_client()
+    try:
+        # Normal multi-skill filtering succeeds.
+        ok = test_client.get("/api/jobs", params={"skills": "python,SQL"})
+        assert ok.status_code == 200
+        assert ok.json()["total"] == 1
+        assert ok.json()["jobs"][0]["title"] == "Backend Python Engineer"
+
+        # Empty segments from repeated commas are ignored and do not reject.
+        empty_commas = test_client.get("/api/jobs", params={"skills": ",,,, , ,"})
+        assert empty_commas.status_code == 200
+        assert empty_commas.json()["total"] == 3
+
+        padded = test_client.get("/api/jobs", params={"skills": ",python,,,sql,"})
+        assert padded.status_code == 200
+        assert padded.json()["total"] == 1
+
+        # Case-insensitive duplicates deduplicate before building SQL predicates.
+        statements: list[str] = []
+
+        def _capture(_conn, _cursor, statement, _params, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _capture)
+        try:
+            dedup = test_client.get(
+                "/api/jobs",
+                params={"skills": ",".join(["python", "Python", " PYTHON "] * 5)},
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture)
+
+        assert dedup.status_code == 200
+        assert dedup.json()["total"] == 1
+        count_sql = next(stmt for stmt in statements if "count(*)" in stmt.lower())
+        assert count_sql.lower().count("like") == 1, count_sql
+
+        # Exactly MAX_SKILL_FILTERS distinct tokens is allowed.
+        at_cap = test_client.get(
+            "/api/jobs",
+            params={"skills": ",".join(f"s{i}" for i in range(MAX_SKILL_FILTERS))},
+        )
+        assert at_cap.status_code == 200
+
+        # More than MAX_SKILL_FILTERS distinct tokens returns HTTP 400.
+        over_cap = test_client.get(
+            "/api/jobs",
+            params={"skills": ",".join(f"s{i}" for i in range(MAX_SKILL_FILTERS + 1))},
+        )
+        assert over_cap.status_code == 400
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("param", "value"),
+    [
+        ("skills", ",".join(["a"] * 1200)),
+        ("skills", "x" * 501),
+        ("q", "x" * 201),
+        ("location", "x" * 121),
+        ("work_type", "x" * 51),
+    ],
+)
+def test_oversized_filter_query_params_return_422(client, param, value):
+    response = client.get("/api/jobs", params={param: value})
+    assert response.status_code == 422, response.text
+
+
+def test_like_wildcards_in_filters_match_literally():
+    engine, session, test_client = _build_filter_test_client()
+    try:
+        # `%` and `_` in q must not match every row.
+        q_pct = test_client.get("/api/jobs", params={"q": "%"})
+        assert q_pct.status_code == 200
+        assert [j["title"] for j in q_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        q_underscore = test_client.get("/api/jobs", params={"q": "_"})
+        assert q_underscore.status_code == 200
+        assert [j["title"] for j in q_underscore.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        # `%` and `_` in location match literally.
+        loc_pct = test_client.get("/api/jobs", params={"location": "%"})
+        assert loc_pct.status_code == 200
+        assert [j["title"] for j in loc_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        loc_underscore = test_client.get("/api/jobs", params={"location": "New_York"})
+        assert loc_underscore.status_code == 200
+        assert [j["title"] for j in loc_underscore.json()["jobs"]] == [
+            "100% Remote C_Sharp Engineer"
+        ]
+
+        loc_non_matching_wildcard = test_client.get("/api/jobs", params={"location": "Aust_n"})
+        assert loc_non_matching_wildcard.status_code == 200
+        assert loc_non_matching_wildcard.json()["total"] == 0
+
+        # `%` and `_` in skills match literally.
+        skill_pct = test_client.get("/api/jobs", params={"skills": "%"})
+        assert skill_pct.status_code == 200
+        assert [j["title"] for j in skill_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        skill_underscore = test_client.get("/api/jobs", params={"skills": "c_sharp"})
+        assert skill_underscore.status_code == 200
+        assert [j["title"] for j in skill_underscore.json()["jobs"]] == [
+            "100% Remote C_Sharp Engineer"
+        ]
+
+        skill_non_matching_wildcard = test_client.get("/api/jobs", params={"skills": "pyth_n"})
+        assert skill_non_matching_wildcard.status_code == 200
+        assert skill_non_matching_wildcard.json()["total"] == 0
+    finally:
+        session.close()
+        engine.dispose()

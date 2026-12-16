@@ -3,6 +3,7 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -318,12 +319,18 @@ describe('StudentProfile', () => {
     expect(screen.queryByText('No resume uploaded yet')).not.toBeInTheDocument()
   })
 
-  it('keeps the download anchor Bearer-only and puts the minted token in the preview URL', async () => {
+  it('keeps the download anchor Bearer-only and mints the preview token on demand with invalidateCache: false', async () => {
     const user = userEvent.setup()
     renderPage()
 
     const download = await screen.findByRole('link', { name: /download/i })
-    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token')
+    // Preview token must NOT be minted eagerly on mount.
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+      expect.anything(),
+      expect.anything()
+    )
+    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
 
     // The anchor cannot send a header; its click handler downloads through the
     // authenticated client, so neither preview token nor session JWT is in href.
@@ -334,10 +341,155 @@ describe('StudentProfile', () => {
 
     await user.click(screen.getByRole('button', { name: /view preview/i }))
 
+    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token', null, {
+      invalidateCache: false,
+    })
+
     const iframe = await screen.findByTitle('Resume Preview')
     const src = iframe.getAttribute('src')
     expect(src).toContain(`token=${PREVIEW_TOKEN}`)
     expect(src).not.toContain(SESSION_JWT)
+  })
+
+  it('dispatches GET /api/student/resume/scorecard on mount before GET /api/student/profile resolves and fetches it once', async () => {
+    let resolveProfile
+    const profilePromise = new Promise((resolve) => {
+      resolveProfile = resolve
+    })
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: meResponse })
+      if (url === '/api/student/profile') return profilePromise
+      if (url === '/api/student/resume/scorecard') {
+        return Promise.resolve({ data: scorecardPayload })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_matches: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+
+    // Scorecard GET starts on mount even while /api/student/profile is still pending.
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(1)
+    })
+
+    // Resolving /api/student/profile transitions resumeData null -> parsedResume
+    // without triggering a duplicate scorecard fetch or an eager preview-token POST.
+    await act(async () => {
+      resolveProfile({ data: parsedResume })
+    })
+
+    expect(await screen.findByText('ATS Resume Grader')).toBeInTheDocument()
+    expect(screen.getByText('78%')).toBeInTheDocument()
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the empty state when there is no parsed resume and the speculative scorecard returns 404', async () => {
+    resumePayload = {}
+    scorecardQueue = [
+      () => Promise.reject({ response: { status: 404, data: { detail: 'No parsed resume found' } } }),
+    ]
+
+    renderPage()
+
+    expect(await screen.findByText('No resume uploaded yet')).toBeInTheDocument()
+    expect(screen.queryByText('No parsed resume found')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the scorecard once and invalidates a minted preview token after saving profile edits', async () => {
+    const user = userEvent.setup()
+    api.post
+      .mockResolvedValueOnce({ data: { preview_token: 'tok-before-save' } })
+      .mockResolvedValueOnce({ data: { preview_token: 'tok-after-save' } })
+    api.patch.mockResolvedValue({ data: { ...parsedResume, skills: ['Python', 'React', 'Go'] } })
+
+    renderPage()
+    await screen.findByText('ATS Resume Grader')
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+
+    // Mint a preview token before editing.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-before-save'
+    )
+
+    // Save profile edits -> scorecard refreshes once, preview closes & cached token invalidates.
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(2)
+    })
+    expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
+
+    // Reopening preview mints a fresh token rather than reusing tok-before-save.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-after-save'
+    )
+  })
+
+  it('refreshes the scorecard once and invalidates a minted preview token after a new resume parses', async () => {
+    const user = userEvent.setup()
+    let previewPostCount = 0
+    api.post.mockImplementation((url) => {
+      if (url === '/api/student/resume/preview-token') {
+        previewPostCount += 1
+        return Promise.resolve({ data: { preview_token: `tok-upload-${previewPostCount}` } })
+      }
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+      }
+      if (url.startsWith('/parse/')) {
+        return Promise.resolve({ data: { status: 'completed' } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+    await screen.findByText('ATS Resume Grader')
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+    ).toHaveLength(1)
+
+    // Open preview before uploading a new resume.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-upload-1'
+    )
+
+    // Upload a new resume -> scorecard refreshes once after parse settles & preview token resets.
+    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    fireEvent.change(input, {
+      target: { files: [new File(['resume'], 'updated.pdf', { type: 'application/pdf' })] },
+    })
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      ).toHaveLength(2)
+    })
+    expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
+
+    // Reopening preview mints a new token.
+    await user.click(screen.getByRole('button', { name: /view preview/i }))
+    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
+      'token=tok-upload-2'
+    )
   })
 
   it('shows the ATS scorecard failure inline with Retry instead of hiding the grader', async () => {
@@ -418,7 +570,7 @@ describe('StudentProfile', () => {
     await user.type(nameInput, 'Grace Hopper')
     expect(screen.getByDisplayValue('Grace Hopper')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
 
     // Cancel discards the edit: the disabled inputs show what was on screen
     // before editing started, not the abandoned draft.
@@ -429,7 +581,7 @@ describe('StudentProfile', () => {
 
     // …and a later Save must persist the restored value, never the discarded one.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -494,7 +646,7 @@ describe('StudentProfile', () => {
     const locationInput = screen.getByLabelText('Location')
     await user.clear(locationInput)
     await user.type(locationInput, 'Chennai')
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -538,7 +690,7 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
     await user.clear(nameInput)
     await user.type(nameInput, malicious)
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -617,14 +769,14 @@ describe('StudentProfile', () => {
 
   it('opens directly in edit mode for ?setup=manual and ?edit=true', async () => {
     const first = renderPage(['/student/profile?setup=manual'])
-    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /add education/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /add experience/i })).toBeEnabled()
     expect(screen.getByLabelText('Add a skill')).toBeInTheDocument()
     first.unmount()
 
     renderPage(['/student/profile?edit=true'])
-    expect(await screen.findByRole('button', { name: /save changes/i })).toBeInTheDocument()
+    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
   })
 
   it('adds, edits, and deletes skills, education, and experience inline and discards on Cancel', async () => {
@@ -660,7 +812,7 @@ describe('StudentProfile', () => {
     expect(screen.getByText('Stanford University')).toBeInTheDocument()
 
     // Cancel discards all section edits
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
     expect(screen.queryByText('TypeScript')).not.toBeInTheDocument()
     expect(screen.getByText('React')).toBeInTheDocument()
     expect(screen.queryByText('Stanford University')).not.toBeInTheDocument()
@@ -673,7 +825,7 @@ describe('StudentProfile', () => {
     await user.type(expTitle, 'Intern')
     await user.type(screen.getByLabelText('Company'), 'FinStack')
     await user.click(within(expTitle.closest('form')).getByRole('button', { name: /^add$/i }))
-    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -688,7 +840,7 @@ describe('StudentProfile', () => {
     })
   })
 
-  it('prompts with ConfirmDialog before uploading a resume when manual edits exist', async () => {
+  it('protects manual edits by default and sends sync_profile=false from the Add Resume modal', async () => {
     const user = userEvent.setup()
     resumePayload = {
       ...parsedResume,
@@ -696,7 +848,234 @@ describe('StudentProfile', () => {
     }
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+        return Promise.resolve({
+          data: {
+            applicant_id: parsedResume.applicant_id,
+            upload_id: 22,
+            label: 'ML CV',
+            is_primary: false,
+            profile_synced: false,
+          },
+        })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+
+    // Protection banner is visible in the Resume section
+    expect(screen.getByText(/master profile protected/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /add resume/i }))
+    const syncCheckbox = await screen.findByLabelText(/also update my master profile/i)
+    expect(syncCheckbox).not.toBeChecked()
+
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.change(screen.getByLabelText(/resume label/i), {
+      target: { value: 'ML CV' },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/upload/resume',
+        expect.any(FormData),
+        expect.any(Object)
+      )
+    })
+    const formData = api.post.mock.calls.find(([u]) => u === '/api/upload/resume')[1]
+    expect(formData.get('label')).toBe('ML CV')
+    expect(formData.get('sync_profile')).toBe('false')
+    expect(api.post).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^\/parse\//),
+      expect.anything(),
+      expect.anything()
+    )
+  })
+
+  const pickCalendarDate = async (user, trigger, { month, year, dayLabel }) => {
+    await user.click(trigger)
+    const calendar = screen.getByRole('dialog')
+    if (year) await user.selectOptions(within(calendar).getByLabelText('Year'), String(year))
+    if (month) await user.selectOptions(within(calendar).getByLabelText('Month'), String(month))
+    await user.click(within(calendar).getByRole('button', { name: dayLabel }))
+  }
+
+  it('uses themed calendar pickers for education/experience and stores ISO dates plus Present', async () => {
+    const user = userEvent.setup()
+    api.patch.mockImplementation((_url, payload) =>
+      Promise.resolve({
+        data: {
+          ...parsedResume,
+          skills: payload.skills,
+          education: payload.education,
+          experience: payload.experience,
+        },
+      })
+    )
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    // Existing legacy parsed dates open in normalized, themed calendars.
+    await user.click(screen.getByRole('button', { name: 'Edit MIT' }))
+    const eduForm = screen.getByLabelText('Institution').closest('form')
+    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
+    expect(eduStart).toHaveTextContent('Jan 1, 2018')
+    expect(eduEnd).toHaveTextContent('Jan 1, 2022')
+
+    await pickCalendarDate(user, eduStart, {
+      month: 8,
+      year: 2018,
+      dayLabel: 'Aug 15, 2018',
+    })
+    await pickCalendarDate(user, eduEnd, {
+      month: 5,
+      year: 2022,
+      dayLabel: 'May 10, 2022',
+    })
+    await user.click(within(eduForm).getByRole('button', { name: /^update$/i }))
+    expect(screen.getByText('Aug 15, 2018 - May 10, 2022')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /add experience/i }))
+    const expForm = screen.getByLabelText('Job Title').closest('form')
+    await user.type(screen.getByLabelText('Job Title'), 'Intern')
+    await user.type(screen.getByLabelText('Company'), 'FinStack')
+    const expStart = within(expForm).getByRole('button', { name: /start date/i })
+    await pickCalendarDate(user, expStart, {
+      month: 5,
+      year: 2025,
+      dayLabel: 'May 1, 2025',
+    })
+    await user.click(within(expForm).getByLabelText('I currently work here'))
+    expect(within(expForm).getByRole('button', { name: /end date/i })).toBeDisabled()
+    await user.click(within(expForm).getByRole('button', { name: /^add$/i }))
+
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/profile',
+        expect.objectContaining({
+          education: expect.arrayContaining([
+            expect.objectContaining({
+              institution: 'MIT',
+              start_date: '2018-08-15',
+              end_date: '2022-05-10',
+            }),
+          ]),
+          experience: expect.arrayContaining([
+            expect.objectContaining({
+              title: 'Intern',
+              company: 'FinStack',
+              start_date: '2025-05-01',
+              end_date: 'Present',
+            }),
+          ]),
+        })
+      )
+    })
+  })
+
+  it('disables end dates earlier than the start date in the calendar', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /add education/i }))
+    const eduForm = screen.getByLabelText('Institution').closest('form')
+    await user.type(screen.getByLabelText('Institution'), 'New College')
+    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    await pickCalendarDate(user, eduStart, {
+      month: 5,
+      year: 2025,
+      dayLabel: 'May 10, 2025',
+    })
+
+    const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
+    await user.click(eduEnd)
+    const endCalendar = screen.getByRole('dialog', { name: 'End Date calendar' })
+    expect(within(endCalendar).getByRole('button', { name: 'May 9, 2025' })).toBeDisabled()
+    expect(within(endCalendar).getByRole('button', { name: 'May 10, 2025' })).toBeEnabled()
+    await user.click(within(endCalendar).getByRole('button', { name: 'May 20, 2025' }))
+    await user.click(within(eduForm).getByRole('button', { name: /^add$/i }))
+    expect(screen.getByText('New College')).toBeInTheDocument()
+    expect(screen.getByText('May 10, 2025 - May 20, 2025')).toBeInTheDocument()
+  })
+
+  it('surfaces the backend detail when saving the profile fails', async () => {
+    const user = userEvent.setup()
+    api.patch.mockRejectedValue({
+      response: { status: 422, data: { detail: 'Experience title and company must not be blank' } },
+    })
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(
+      await screen.findByText('Experience title and company must not be blank')
+    ).toBeInTheDocument()
+  })
+
+  it('renders ATS grader and inline Upload Resume card with no fake file card or preview token call for manual profiles', async () => {
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: null,
+      summary: 'Ada Lovelace with skills in Python, React.',
+      llm_provenance: { manual_edit: true, source: 'manual' },
+    }
+
+    renderPage()
+
+    const resumeSection = await waitFor(() => {
+      const el = document.getElementById('resume')
+      expect(el).not.toBeNull()
+      expect(within(el).getByText('ATS Resume Grader')).toBeInTheDocument()
+      return el
+    })
+
+    expect(within(resumeSection).getByText('Ada Lovelace with skills in Python, React.')).toBeInTheDocument()
+    expect(within(resumeSection).getByText('No resume file attached')).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+
+    expect(within(resumeSection).queryByText('Your uploaded resume')).not.toBeInTheDocument()
+    expect(within(resumeSection).queryByRole('button', { name: /view preview/i })).not.toBeInTheDocument()
+    expect(within(resumeSection).queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
+  })
+
+  it('uploads a resume from #resume on a manual profile via Add Resume modal and shows file card with Add Resume', async () => {
+    const user = userEvent.setup()
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: null,
+      llm_provenance: { manual_edit: true, source: 'manual' },
+    }
+
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        resumePayload = {
+          ...parsedResume,
+          resume_filename: 'ada_cv.pdf',
+          llm_provenance: { manual_edit: false, source: 'resume' },
+        }
+        return Promise.resolve({
+          data: {
+            applicant_id: parsedResume.applicant_id,
+            upload_id: 11,
+            label: 'Ada CV',
+            is_primary: true,
+            profile_synced: true,
+          },
+        })
       }
       if (url.startsWith('/parse/')) {
         return Promise.resolve({ data: { status: 'completed' } })
@@ -708,24 +1087,220 @@ describe('StudentProfile', () => {
     })
 
     renderPage()
-    await screen.findByDisplayValue('Ada Lovelace')
 
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    fireEvent.change(input, {
-      target: { files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })] },
+    const resumeSection = await waitFor(() => {
+      const el = document.getElementById('resume')
+      expect(el).not.toBeNull()
+      expect(within(el).getByText('No resume file attached')).toBeInTheDocument()
+      return el
     })
 
-    // Upload is held until the user confirms the dialog
-    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
+    await user.click(within(resumeSection).getByRole('button', { name: /upload resume/i }))
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'ada_cv.pdf', { type: 'application/pdf' })] },
+    })
+    await user.click(screen.getByLabelText(/also update my master profile/i))
+    fireEvent.submit(screen.getByRole('button', { name: /upload & update profile/i }).closest('form'))
 
-    await user.click(screen.getByRole('button', { name: /upload & replace/i }))
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith(
-        '/api/upload/resume',
-        expect.any(FormData),
-        expect.any(Object)
-      )
+      expect(within(resumeSection).getByText(/ada_cv\.pdf/i)).toBeInTheDocument()
     })
+    expect(within(resumeSection).getByRole('button', { name: /view preview/i })).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('link', { name: /download/i })).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('button', { name: /add resume/i })).toBeInTheDocument()
+    expect(within(resumeSection).queryByText('No resume file attached')).not.toBeInTheDocument()
+  })
+
+  it('reaches 100% completeness immediately when parsed resume includes education[].cgpa and all editable sections', async () => {
+    resumePayload = {
+      ...parsedResume,
+      education: [{ ...parsedResume.education[0], cgpa: '8.9 / 10' }],
+      skills: [
+        'Python',
+        'React',
+        'TypeScript',
+        'SQL',
+        'Docker',
+        'FastAPI',
+        'Git',
+        'Linux',
+        'REST',
+        'Testing',
+      ],
+      experience: [
+        parsedResume.experience[0],
+        { title: 'Intern', company: 'Beta Labs', start_date: '2021', end_date: '2022' },
+      ],
+    }
+
+    renderPage()
+    expect(await screen.findByText('100%')).toBeInTheDocument()
+    expect(screen.getByText(/profile complete!/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add cgpa/i })).not.toBeInTheDocument()
+  })
+
+  it('jumps to the target section and activates edit mode when a missing-item link is clicked', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewMock = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false })
+
+    try {
+      renderPage()
+      await screen.findByDisplayValue('Ada Lovelace')
+
+      const cgpaLink = screen.getByRole('button', { name: 'Add CGPA (Education)' })
+      await user.click(cgpaLink)
+
+      expect(screen.getByRole('region', { name: /unsaved profile changes/i })).toBeInTheDocument()
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('shows a sticky bottom bar while editing, disables Save while saving, and restores snapshot on Cancel', async () => {
+    const user = userEvent.setup()
+    let resolvePatch
+    api.patch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+
+    renderPage()
+    const nameInput = await screen.findByDisplayValue('Ada Lovelace')
+
+    // Hidden when not editing
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    expect(within(stickyBar).getByText(/editing profile · unsaved changes/i)).toBeInTheDocument()
+
+    // Modify name and click Cancel on sticky bar -> restores snapshot
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Katherine Johnson')
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+
+    expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    // Re-enter edit mode and save via sticky bar -> Save Changes is disabled while in-flight
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const activeStickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    const stickySaveBtn = within(activeStickyBar).getByRole('button', { name: /save changes/i })
+
+    await user.click(stickySaveBtn)
+    expect(stickySaveBtn).toBeDisabled()
+
+    await act(async () => {
+      resolvePatch({ data: parsedResume })
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('region', { name: /unsaved profile changes/i })
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('shows inline processing banners and keeps existing resume data visible when profile loads with parse_status processing', async () => {
+    meResponse = { ...me, location: 'Bengaluru, Karnataka' }
+    resumePayload = {
+      ...parsedResume,
+      resume_filename: 'Priya_Sharma_Resume_2026.pdf',
+      parse_status: 'processing',
+      parse_updated_at: '2026-12-15T10:00:00.000Z',
+    }
+
+    renderPage()
+
+    expect(await screen.findByText('Bengaluru, Karnataka')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Updating your profile from Priya_Sharma_Resume_2026\.pdf\. Your saved location and job preferences are preserved\./i
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Resume parsing is in progress/i)).toBeInTheDocument()
+
+    // Previous resume summary and ATS scorecard remain visible while parsing.
+    expect(screen.getByText(parsedResume.summary)).toBeInTheDocument()
+    expect(await screen.findByText(/78/)).toBeInTheDocument()
+
+    // Upload Resume button is disabled while processing.
+    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    expect(uploadInput).toBeDisabled()
+  })
+
+  it('shows inline failed banners and keeps previous resume data visible when profile loads with parse_status failed', async () => {
+    resumePayload = {
+      ...parsedResume,
+      parse_status: 'failed',
+      parse_updated_at: '2026-12-15T10:00:00.000Z',
+    }
+
+    renderPage()
+
+    expect(await screen.findByText(parsedResume.summary)).toBeInTheDocument()
+    expect(
+      screen.getByText(/We could not parse your latest resume upload/i).closest('[role="alert"]')
+    ).not.toBeNull()
+    expect(
+      screen.getByText(/Your latest resume upload failed to parse/i).closest('[role="alert"]')
+    ).not.toBeNull()
+
+    // Upload Resume button remains enabled so the student can upload a replacement file.
+    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    expect(uploadInput).not.toBeDisabled()
+  })
+
+  it('registers --scroll-pad-bottom on an enclosing ScrollableRegion while editing and resets to 0px when edit mode closes', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <StudentProfile />
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+
+    await screen.findByDisplayValue('Ada Lovelace')
+    const main = screen.getByTestId('main-scrollport')
+    expect(['', '0px']).toContain(main.style.getPropertyValue('--scroll-pad-bottom'))
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+
+    stickyBar.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 64,
+      width: 1000,
+      height: 64,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 64px bar height + 16px buffer = 80px
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('80px')
+
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('0px')
   })
 })

@@ -1,5 +1,6 @@
 """Tests for DB-backed rate limiter behaviour."""
 
+import asyncio
 import logging
 import threading
 import time
@@ -38,7 +39,7 @@ def test_rate_limiter_fallback_no_db(monkeypatch, caplog):
         def __init__(self):
             self.queries = 0
 
-        def query(self, *args, **kwargs):
+        def scalars(self, *args, **kwargs):
             self.queries += 1
             raise RuntimeError("database unavailable")
 
@@ -127,4 +128,81 @@ def test_sqlite_uses_the_in_process_lock_so_two_threads_reserve_one_slot(monkeyp
     assert len(timestamps) == 2
     assert elapsed >= rl.min_interval * 0.8, (
         "both callers reserved a slot at once; the in-process lock was not used"
+    )
+
+
+def test_acquire_offloads_reserve_slot_to_worker_thread_without_stalling_event_loop(monkeypatch):
+    """RateLimiter.acquire must run _reserve_slot on a worker thread so DB locks do not stall the loop."""
+    rl = rate_limiter.RateLimiter(calls_per_minute=600, name="async_db_offload")
+    loop_thread = threading.get_ident()
+    reserve_threads: list[int] = []
+
+    def slow_reserve_slot():
+        time.sleep(0.15)
+        reserve_threads.append(threading.get_ident())
+        return 0.0
+
+    monkeypatch.setattr(rl, "_reserve_slot", slow_reserve_slot)
+
+    async def scenario():
+        ticks = 0
+        done = False
+
+        async def ticker():
+            nonlocal ticks
+            while not done:
+                await asyncio.sleep(0.005)
+                if not done:
+                    ticks += 1
+
+        task = asyncio.create_task(ticker())
+        try:
+            await rl.acquire()
+        finally:
+            done = True
+            await asyncio.gather(task, return_exceptions=True)
+        return ticks
+
+    ticks = asyncio.run(scenario())
+    assert reserve_threads and all(tid != loop_thread for tid in reserve_threads), (
+        "_reserve_slot ran on the event-loop thread"
+    )
+    assert ticks >= 5, f"event loop stalled during _reserve_slot (only {ticks} ticks)"
+
+
+def test_fallback_acquire_releases_async_lock_before_sleeping(monkeypatch):
+    """Two concurrent fallback callers must reserve staggered slots and sleep without holding _async_lock."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", False)
+
+    rl = rate_limiter.RateLimiter(calls_per_minute=600, name="fallback_parallel")  # 0.1s interval
+    sleep_records: list[tuple[bool, float]] = []
+    real_sleep = asyncio.sleep
+
+    async def recording_sleep(delay, *args, **kwargs):
+        sleep_records.append((rl._async_lock.locked(), float(delay)))
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(rate_limiter.asyncio, "sleep", recording_sleep)
+
+    async def scenario():
+        rl._last_call_time = time.monotonic()
+        start = time.monotonic()
+        await asyncio.gather(rl.acquire(), rl.acquire())
+        return time.monotonic() - start
+
+    elapsed = asyncio.run(scenario())
+
+    assert len(sleep_records) == 2
+    assert all(not locked for locked, _delay in sleep_records), (
+        f"_async_lock was still held during asyncio.sleep: {sleep_records}"
+    )
+    delays = sorted(delay for _locked, delay in sleep_records)
+    assert delays[1] - delays[0] >= rl.min_interval * 0.7, (
+        f"concurrent callers did not reserve staggered slots: {delays}"
+    )
+    # Sleeping in parallel on slots +0.1s and +0.2s finishes in ~0.2s rather than serial ~0.3s.
+    assert elapsed < rl.min_interval * 2.7, (
+        f"fallback callers appear to have serialized behind _async_lock (elapsed={elapsed:.3f}s)"
     )

@@ -15,13 +15,17 @@ job rows or reset the refresh cooldown.
 
 import logging
 
-from sqlalchemy import null, or_
+from sqlalchemy import delete, null, or_, select
 from sqlalchemy.orm import Session
 
 from ..core.time import utcnow
 from ..db import Applicant, Job, JobRecommendation, active_job_criteria
 from ..resume import profile_view
-from .explainer import generate_explanation
+from .explainer import (
+    _offline_explanation_with_embeddings,
+    generate_explanation,
+    generate_explanations_batch,
+)
 from .scoring import display_score
 
 logger = logging.getLogger(__name__)
@@ -187,15 +191,17 @@ def attach_explanations(
     existing_by_job: dict[int, JobRecommendation] = {}
     job_ids = [entry["job"].id for entry in reranked]
     if job_ids:
-        rows = (
-            db.query(JobRecommendation)
-            .filter(
+        rows = db.scalars(
+            select(JobRecommendation).where(
                 JobRecommendation.applicant_id == applicant.id,
                 JobRecommendation.job_id.in_(job_ids),
             )
-            .all()
-        )
+        ).all()
         existing_by_job = {row.job_id: row for row in rows}
+
+    resolved: list[tuple[dict, str | None, str | None, str | None, str | None, str | None]] = []
+    uncached_top_items: list[tuple[Job, dict]] = []
+    seen_uncached_job_ids: set[int] = set()
 
     for i, entry in enumerate(reranked):
         job = entry["job"]
@@ -218,11 +224,50 @@ def attach_explanations(
                 employer_gaps = cached_analysis.get("employer_gaps")
                 analysis_source = cached_analysis.get("employer_analysis_source")
 
+        if (
+            i < top_n
+            and not lightweight
+            and not explanation
+            and job.id not in seen_uncached_job_ids
+        ):
+            seen_uncached_job_ids.add(job.id)
+            uncached_top_items.append((job, breakdown))
+
+        resolved.append(
+            (
+                entry,
+                explanation,
+                explanation_source,
+                employer_reasons,
+                employer_gaps,
+                analysis_source,
+            )
+        )
+
+    generated_by_job: dict[int, tuple[str | None, str | None]] = {}
+    if len(uncached_top_items) == 1:
+        job, breakdown = uncached_top_items[0]
+        generated_by_job[job.id] = generate_explanation(applicant, job, breakdown, db=db)
+    elif len(uncached_top_items) >= 2:
+        generated_by_job = generate_explanations_batch(applicant, uncached_top_items, db=db)
+
+    for i, (
+        entry,
+        explanation,
+        explanation_source,
+        employer_reasons,
+        employer_gaps,
+        analysis_source,
+    ) in enumerate(resolved):
+        job = entry["job"]
         if i < top_n and not lightweight:
             if not explanation:
-                explanation, explanation_source = generate_explanation(
-                    applicant, job, breakdown, db=db
-                )
+                generated = generated_by_job.get(job.id)
+                if generated and generated[0]:
+                    explanation, explanation_source = generated
+                else:
+                    explanation = _offline_explanation_with_embeddings(applicant, job, db=db)
+                    explanation_source = "offline_fallback"
             is_fallback = explanation_source == "offline_fallback"
             entry["is_fallback"] = is_fallback
             entry["fallback_source"] = "explainer" if is_fallback else None
@@ -292,17 +337,15 @@ def persist_recommendations(
         # Snapshot saved and dismissed rows before replacing recommendations so
         # student triage survives a refresh (including active saved/dismissed jobs
         # that drop outside MAX_PERSISTED_RECOMMENDATIONS).
-        preserved_rows = (
-            db.query(JobRecommendation)
-            .filter(
+        preserved_rows = db.scalars(
+            select(JobRecommendation).where(
                 JobRecommendation.applicant_id == applicant_id,
                 or_(
                     JobRecommendation.is_saved.is_(True),
                     JobRecommendation.status == "dismissed",
                 ),
             )
-            .all()
-        )
+        ).all()
         preserved_by_job_id = {
             row.job_id: {
                 "job_id": row.job_id,
@@ -324,18 +367,19 @@ def persist_recommendations(
         extra_job_ids = [jid for jid in preserved_by_job_id if jid not in fresh_job_ids]
         active_extra_ids = set()
         if extra_job_ids:
-            active_extra_ids = {
-                row[0]
-                for row in db.query(Job.id)
-                .filter(Job.id.in_(extra_job_ids), *active_job_criteria(now))
-                .all()
-            }
+            active_extra_ids = set(
+                db.scalars(
+                    select(Job.id).where(Job.id.in_(extra_job_ids), *active_job_criteria(now))
+                ).all()
+            )
 
         for row in preserved_rows:
             db.expunge(row)
 
-        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant_id).delete(
-            synchronize_session=False
+        db.execute(
+            delete(JobRecommendation)
+            .where(JobRecommendation.applicant_id == applicant_id)
+            .execution_options(synchronize_session=False)
         )
 
         for entry in reranked:

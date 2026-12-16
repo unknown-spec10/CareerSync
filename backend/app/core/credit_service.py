@@ -12,7 +12,7 @@ import datetime
 import logging
 from collections.abc import Iterator
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -142,9 +142,9 @@ class CreditService:
         """
         Get credit account for applicant, create if doesn't exist.
         """
-        account = (
-            self.db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
-        )
+        account = self.db.scalars(
+            select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+        ).first()
 
         if not account:
             # Calculate next refill date (7 days from now)
@@ -256,11 +256,9 @@ class CreditService:
         self.check_and_refill(account)
 
         # Get usage stats
-        stats = (
-            self.db.query(CreditUsageStats)
-            .filter(CreditUsageStats.account_id == account.id)
-            .first()
-        )
+        stats = self.db.scalars(
+            select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+        ).first()
 
         if not stats:
             stats = CreditUsageStats(account_id=account.id)
@@ -290,11 +288,9 @@ class CreditService:
                     {"credits": getattr(account, "current_credits", 0), "limit_reached": True},
                 )
         elif activity_type == "learning_path_generation":
-            config_cost = (
-                self.db.query(SystemConfiguration)
-                .filter_by(key="learning_path_generation_cost")
-                .first()
-            )
+            config_cost = self.db.scalars(
+                select(SystemConfiguration).filter_by(key="learning_path_generation_cost")
+            ).first()
             cost = (
                 int(config_cost.value)
                 if config_cost
@@ -373,19 +369,22 @@ class CreditService:
             + cost,
         }
         if max_daily > 0:
-            updated = (
-                self.db.query(CreditUsageStats)
-                .filter(
+            updated = self.db.execute(
+                update(CreditUsageStats)
+                .where(
                     CreditUsageStats.id == stats.id,
                     func.coalesce(CreditUsageStats.credits_used_today, 0) + cost <= max_daily,
                 )
-                .update(counters, synchronize_session=False)
-            )
+                .values(counters)
+                .execution_options(synchronize_session=False)
+            ).rowcount
             if not updated:
                 used = (
-                    self.db.query(CreditUsageStats.credits_used_today)
-                    .filter(CreditUsageStats.id == stats.id)
-                    .scalar()
+                    self.db.scalar(
+                        select(CreditUsageStats.credits_used_today).where(
+                            CreditUsageStats.id == stats.id
+                        )
+                    )
                     or 0
                 )
                 raise InsufficientCreditsError(
@@ -398,31 +397,32 @@ class CreditService:
                     ),
                 )
         else:
-            self.db.query(CreditUsageStats).filter(CreditUsageStats.id == stats.id).update(
-                counters, synchronize_session=False
+            self.db.execute(
+                update(CreditUsageStats)
+                .where(CreditUsageStats.id == stats.id)
+                .values(counters)
+                .execution_options(synchronize_session=False)
             )
         self.db.refresh(stats)
 
         if activity_type == "full_interview":
             weekly_limit = _premium_limit(account, 20, "MAX_FULL_INTERVIEWS_PER_WEEK")
-            updated = (
-                self.db.query(CreditUsageStats)
-                .filter(
+            updated = self.db.execute(
+                update(CreditUsageStats)
+                .where(
                     CreditUsageStats.id == stats.id,
                     func.coalesce(CreditUsageStats.full_interviews_this_week, 0) + 1
                     <= weekly_limit,
                 )
-                .update(
-                    {
-                        "full_interviews_this_week": func.coalesce(
-                            CreditUsageStats.full_interviews_this_week, 0
-                        )
-                        + 1,
-                        "last_full_interview_at": now,
-                    },
-                    synchronize_session=False,
+                .values(
+                    full_interviews_this_week=func.coalesce(
+                        CreditUsageStats.full_interviews_this_week, 0
+                    )
+                    + 1,
+                    last_full_interview_at=now,
                 )
-            )
+                .execution_options(synchronize_session=False)
+            ).rowcount
             if not updated:
                 raise InsufficientCreditsError(
                     applicant_id,
@@ -470,22 +470,18 @@ class CreditService:
         # unique index on (account_id, idempotency_key) is the cross-process
         # backstop; the query here is the fast path for a sequential retry.
         if idempotency_key:
-            existing = (
-                self.db.query(CreditTransaction)
-                .filter(
+            existing = self.db.scalars(
+                select(CreditTransaction).where(
                     CreditTransaction.account_id == account.id,
                     CreditTransaction.idempotency_key == idempotency_key,
                 )
-                .first()
-            )
+            ).first()
             if existing is not None:
                 return existing
 
-        stats = (
-            self.db.query(CreditUsageStats)
-            .filter(CreditUsageStats.account_id == account.id)
-            .first()
-        )
+        stats = self.db.scalars(
+            select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+        ).first()
         if stats is None:
             stats = CreditUsageStats(account_id=account.id)
             self.db.add(stats)
@@ -507,25 +503,23 @@ class CreditService:
             )
 
             # Atomic conditional decrement (row-locked by the DB until commit).
-            updated = (
-                self.db.query(CreditAccount)
-                .filter(
+            updated = self.db.execute(
+                update(CreditAccount)
+                .where(
                     CreditAccount.id == account.id,
                     CreditAccount.current_credits >= cost,
                 )
-                .update(
-                    {
-                        "current_credits": CreditAccount.current_credits - cost,
-                        "total_spent": func.coalesce(CreditAccount.total_spent, 0) + cost,
-                    },
-                    synchronize_session=False,
+                .values(
+                    current_credits=CreditAccount.current_credits - cost,
+                    total_spent=func.coalesce(CreditAccount.total_spent, 0) + cost,
                 )
-            )
+                .execution_options(synchronize_session=False)
+            ).rowcount
             if not updated:
                 current = (
-                    self.db.query(CreditAccount.current_credits)
-                    .filter(CreditAccount.id == account.id)
-                    .scalar()
+                    self.db.scalar(
+                        select(CreditAccount.current_credits).where(CreditAccount.id == account.id)
+                    )
                     or 0
                 )
                 raise InsufficientCreditsError(applicant_id, cost, current)
@@ -556,14 +550,12 @@ class CreditService:
             # caller can decide (a retry will find it after the commit).
             savepoint.rollback()
             if idempotency_key:
-                existing = (
-                    self.db.query(CreditTransaction)
-                    .filter(
+                existing = self.db.scalars(
+                    select(CreditTransaction).where(
                         CreditTransaction.account_id == account.id,
                         CreditTransaction.idempotency_key == idempotency_key,
                     )
-                    .first()
-                )
+                ).first()
                 if existing is not None:
                     return existing
             raise
@@ -620,6 +612,121 @@ class CreditService:
             )
             raise
 
+    def reserve_attempt(
+        self,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        *,
+        description: str,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[CreditTransaction, int]:
+        """Reserve credits before an attempt and commit the reserved spend row."""
+        transaction = self.spend_credits(
+            applicant_id=applicant_id,
+            activity_type=activity_type,
+            cost=cost,
+            reference_id=reference_id,
+            reference_type=reference_type,
+            description=description,
+            transaction_metadata={RESERVATION_STATE_KEY: RESERVATION_RESERVED},
+            idempotency_key=idempotency_key,
+        )
+        spend_id = transaction.id
+        commit_credits(
+            self.db,
+            context=f"charge_for_attempt spend ({activity_type}, applicant={applicant_id})",
+        )
+        return transaction, spend_id
+
+    def release_attempt(
+        self,
+        spend_id: int,
+        *,
+        applicant_id: int,
+        activity_type: str,
+        cost: int,
+        exc: BaseException,
+        reference_id: int | None = None,
+        reference_type: str | None = None,
+    ) -> None:
+        """Roll back any failed body writes, refund the reserved spend, and mark it released."""
+        logger.error(
+            "Work failed after charging applicant %s (%s, cost=%s, reference=%s/%s); refunding: %s",
+            applicant_id,
+            activity_type,
+            cost,
+            reference_type,
+            reference_id,
+            exc,
+            exc_info=True,
+        )
+        # End the failed transaction before compensating. A body that raised out of
+        # a flush/commit leaves the session in "rollback required" state, where the
+        # refund's own statements raise PendingRollbackError and the charge stands.
+        try:
+            self.db.rollback()
+        except Exception:
+            logger.error(
+                "Rollback of a failed body failed for applicant %s (%s); "
+                "the refund will be attempted anyway",
+                applicant_id,
+                activity_type,
+                exc_info=True,
+            )
+        try:
+            refund = self.refund_credits(
+                applicant_id,
+                cost,
+                reason=f"{activity_type} failed after being charged",
+                activity_type=activity_type,
+                reference_id=spend_id,
+                reference_type=RELEASE_REFERENCE_TYPE,
+            )
+            spend = self.db.get(CreditTransaction, spend_id)
+            if spend is not None:
+                spend.transaction_metadata = {
+                    RESERVATION_STATE_KEY: RESERVATION_RELEASED,
+                    "refund_transaction_id": refund.id,
+                }
+            commit_credits(
+                self.db,
+                context=f"charge_for_attempt refund ({activity_type}, applicant={applicant_id})",
+            )
+            logger.info(
+                "Refunded %s credits to applicant %s after %s failure",
+                cost,
+                applicant_id,
+                activity_type,
+            )
+        except Exception:
+            logger.error(
+                "CRITICAL: refund failed for applicant %s after %s failure; "
+                "the %s-credit charge stands reserved for reconciliation",
+                applicant_id,
+                activity_type,
+                cost,
+                exc_info=True,
+            )
+
+    def settle_attempt(
+        self,
+        spend_id: int,
+        *,
+        applicant_id: int,
+        activity_type: str,
+    ) -> None:
+        """Mark a reserved spend committed in its own commit."""
+        spend = self.db.get(CreditTransaction, spend_id)
+        if spend is not None:
+            spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
+        commit_credits(
+            self.db,
+            context=f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})",
+        )
+
     @contextlib.contextmanager
     def charge_for_attempt(
         self,
@@ -654,20 +761,14 @@ class CreditService:
         discarded, the refund then stages on a clean session and is committed, and
         the original error is re-raised.
         """
-        transaction = self.spend_credits(
+        transaction, spend_id = self.reserve_attempt(
             applicant_id=applicant_id,
             activity_type=activity_type,
             cost=cost,
+            description=description,
             reference_id=reference_id,
             reference_type=reference_type,
-            description=description,
-            transaction_metadata={RESERVATION_STATE_KEY: RESERVATION_RESERVED},
             idempotency_key=idempotency_key,
-        )
-        spend_id = transaction.id
-        commit_credits(
-            self.db,
-            context=f"charge_for_attempt spend ({activity_type}, applicant={applicant_id})",
         )
         try:
             yield transaction
@@ -675,78 +776,23 @@ class CreditService:
             # BaseException, not Exception: on Python 3.11 a cancelled request is
             # ``asyncio.CancelledError`` (a BaseException), and a client disconnect
             # must not silently keep the charge.
-            logger.error(
-                "Work failed after charging applicant %s (%s, cost=%s, reference=%s/%s); "
-                "refunding: %s",
-                applicant_id,
-                activity_type,
-                cost,
-                reference_type,
-                reference_id,
-                exc,
-                exc_info=True,
+            self.release_attempt(
+                spend_id,
+                applicant_id=applicant_id,
+                activity_type=activity_type,
+                cost=cost,
+                exc=exc,
+                reference_id=reference_id,
+                reference_type=reference_type,
             )
-            # End the failed transaction before compensating. A body that raised out of
-            # a flush/commit leaves the session in "rollback required" state, where the
-            # refund's own statements raise PendingRollbackError and the charge stands.
-            try:
-                self.db.rollback()
-            except Exception:
-                logger.error(
-                    "Rollback of a failed body failed for applicant %s (%s); "
-                    "the refund will be attempted anyway",
-                    applicant_id,
-                    activity_type,
-                    exc_info=True,
-                )
-            try:
-                refund = self.refund_credits(
-                    applicant_id,
-                    cost,
-                    reason=f"{activity_type} failed after being charged",
-                    activity_type=activity_type,
-                    reference_id=spend_id,
-                    reference_type=RELEASE_REFERENCE_TYPE,
-                )
-                spend = self.db.get(CreditTransaction, spend_id)
-                if spend is not None:
-                    spend.transaction_metadata = {
-                        RESERVATION_STATE_KEY: RESERVATION_RELEASED,
-                        "refund_transaction_id": refund.id,
-                    }
-                commit_credits(
-                    self.db,
-                    context=(
-                        f"charge_for_attempt refund ({activity_type}, applicant={applicant_id})"
-                    ),
-                )
-                logger.info(
-                    "Refunded %s credits to applicant %s after %s failure",
-                    cost,
-                    applicant_id,
-                    activity_type,
-                )
-            except Exception:
-                logger.error(
-                    "CRITICAL: refund failed for applicant %s after %s failure; "
-                    "the %s-credit charge stands reserved for reconciliation",
-                    applicant_id,
-                    activity_type,
-                    cost,
-                    exc_info=True,
-                )
             raise
         else:
             # Settle the reservation in its own commit, so a crash after a successful
             # run can never look like an orphaned charge to the reconciler.
-            spend = self.db.get(CreditTransaction, spend_id)
-            if spend is not None:
-                spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
-            commit_credits(
-                self.db,
-                context=(
-                    f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})"
-                ),
+            self.settle_attempt(
+                spend_id,
+                applicant_id=applicant_id,
+                activity_type=activity_type,
             )
 
     def add_bonus_credits(
@@ -762,11 +808,9 @@ class CreditService:
         audit row describing it can share one transaction.
         """
         account = self.get_or_create_account(applicant_id)
-        stats = (
-            self.db.query(CreditUsageStats)
-            .filter(CreditUsageStats.account_id == account.id)
-            .first()
-        )
+        stats = self.db.scalars(
+            select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+        ).first()
 
         # A signed adjustment: credits added lift lifetime earned/bonus totals,
         # while a deduction counts as spend and must not shrink lifetime earned.
@@ -781,8 +825,11 @@ class CreditService:
         else:
             updates["total_spent"] = func.coalesce(CreditAccount.total_spent, 0) + abs(amount)
 
-        self.db.query(CreditAccount).filter(CreditAccount.id == account.id).update(
-            updates, synchronize_session=False
+        self.db.execute(
+            update(CreditAccount)
+            .where(CreditAccount.id == account.id)
+            .values(updates)
+            .execution_options(synchronize_session=False)
         )
         self.db.refresh(account)
 
@@ -816,11 +863,9 @@ class CreditService:
         account = self.get_or_create_account(applicant_id)
         self.check_and_refill(account)
 
-        stats = (
-            self.db.query(CreditUsageStats)
-            .filter(CreditUsageStats.account_id == account.id)
-            .first()
-        )
+        stats = self.db.scalars(
+            select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+        ).first()
 
         if stats:
             self.reset_daily_stats_if_needed(stats)
@@ -830,6 +875,9 @@ class CreditService:
         next_refill = getattr(account, "next_refill_at", now)
         days_until_refill = max(0, (next_refill - now).days)
         hours_until_refill = max(0, ((next_refill - now).seconds // 3600))
+        learning_path_config = self.db.scalars(
+            select(SystemConfiguration).filter_by(key="learning_path_generation_cost")
+        ).first()
 
         return {
             "current_credits": getattr(account, "current_credits", 0),
@@ -854,15 +902,8 @@ class CreditService:
             "costs": {
                 "full_interview": CREDIT_CONFIG["FULL_MOCK_INTERVIEW_COST"],
                 "learning_path": (
-                    int(
-                        self.db.query(SystemConfiguration)
-                        .filter_by(key="learning_path_generation_cost")
-                        .first()
-                        .value
-                    )
-                    if self.db.query(SystemConfiguration)
-                    .filter_by(key="learning_path_generation_cost")
-                    .first()
+                    int(learning_path_config.value)
+                    if learning_path_config
                     else CREDIT_CONFIG["LEARNING_PATH_GENERATION_COST"]
                 ),
             },
@@ -934,23 +975,23 @@ class CreditService:
         """
         account = self.get_or_create_account(applicant_id)
 
-        self.db.query(CreditAccount).filter(CreditAccount.id == account.id).update(
-            {
-                "current_credits": func.coalesce(CreditAccount.current_credits, 0) + credits,
+        self.db.execute(
+            update(CreditAccount)
+            .where(CreditAccount.id == account.id)
+            .values(
+                current_credits=func.coalesce(CreditAccount.current_credits, 0) + credits,
                 # Reversing the spend must also unwind `total_spent`, clamped at
                 # zero, or `current_credits == total_earned - total_spent` breaks
                 # after every compensated failure.
-                "total_spent": _clamped_subtract(CreditAccount.total_spent, credits),
-            },
-            synchronize_session=False,
+                total_spent=_clamped_subtract(CreditAccount.total_spent, credits),
+            )
+            .execution_options(synchronize_session=False)
         )
         self.db.refresh(account)
 
-        stats = (
-            self.db.query(CreditUsageStats)
-            .filter(CreditUsageStats.account_id == account.id)
-            .first()
-        )
+        stats = self.db.scalars(
+            select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+        ).first()
         if stats:
             counter_updates = {
                 "credits_used_today": _clamped_subtract(
@@ -964,8 +1005,11 @@ class CreditService:
                 counter_updates["full_interviews_this_week"] = _clamped_subtract(
                     CreditUsageStats.full_interviews_this_week, 1
                 )
-            self.db.query(CreditUsageStats).filter(CreditUsageStats.id == stats.id).update(
-                counter_updates, synchronize_session=False
+            self.db.execute(
+                update(CreditUsageStats)
+                .where(CreditUsageStats.id == stats.id)
+                .values(counter_updates)
+                .execution_options(synchronize_session=False)
             )
             self.db.refresh(stats)
 

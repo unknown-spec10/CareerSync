@@ -107,7 +107,7 @@ describe('StudentDashboard — recommendation display', () => {
     // more_matches must not expand inline on the dashboard.
     expect(screen.queryByText('Dash Job 101')).not.toBeInTheDocument()
     expect(screen.queryByText(/show .* more matches/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /view all/i })).toHaveAttribute('href', '/jobs')
+    expect(screen.getByRole('link', { name: /^view all$/i })).toHaveAttribute('href', '/jobs')
     const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
     expect(recCall[0]).toContain('more_limit=0')
   })
@@ -137,7 +137,7 @@ describe('StudentDashboard — recommendation display', () => {
   it('links View all to the jobs board', async () => {
     renderDashboard()
 
-    const link = await screen.findByRole('link', { name: /view all/i })
+    const link = await screen.findByRole('link', { name: /^view all$/i })
     expect(link).toHaveAttribute('href', '/jobs')
   })
 
@@ -232,8 +232,10 @@ describe('StudentDashboard — recommendation display', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/your profile/i)
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(screen.queryByText('Get set up')).not.toBeInTheDocument()
     expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
     expect(screen.queryByText('Get Started')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
   })
 
   it('treats a 404 applicant read as onboarding, not a failed read', async () => {
@@ -255,7 +257,13 @@ describe('StudentDashboard — recommendation display', () => {
 
     expect(await screen.findByText(/Upload your resume to receive AI-guided matching/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /upload new resume/i })).toBeInTheDocument()
+    expect(screen.getByText('Get set up')).toBeInTheDocument()
+    const uploadStepBtn = screen.getByRole('button', { name: /^Upload$/ })
+    expect(uploadStepBtn).toBeInTheDocument()
+    expect(uploadStepBtn.className).toMatch(/app-btn-primary/)
+    expect(screen.getByRole('link', { name: /build manually/i })).toHaveAttribute('href', '/student/profile?setup=manual')
+    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
   })
 
   it('greets with the first name from student profile personal_info.name and falls back to Scholar when empty', async () => {
@@ -344,7 +352,9 @@ describe('StudentDashboard — recommendation display', () => {
       }
       if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: profileReads >= 3 ? { total: 78, breakdown: {}, suggestions: [] } : {},
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -361,18 +371,19 @@ describe('StudentDashboard — recommendation display', () => {
     })
 
     renderDashboard()
-    expect(await screen.findByText('Create Your Profile')).toBeInTheDocument()
+    expect(await screen.findByText('Get set up')).toBeInTheDocument()
+    expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
     expect(screen.queryByText('Dash Job 1')).not.toBeInTheDocument()
 
     // Drive the parse poll's 5 s waits explicitly instead of sleeping.
     vi.useFakeTimers()
 
-    fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^Upload$/ }))
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
     fireEvent.change(screen.getByPlaceholderText('Preferred Location'), { target: { value: 'Pune' } })
-    fireEvent.change(screen.getByPlaceholderText('JEE Rank (Optional)'), { target: { value: '42' } })
+    expect(screen.queryByPlaceholderText('JEE Rank (Optional)')).not.toBeInTheDocument()
     fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
     await act(async () => {})
 
@@ -384,7 +395,7 @@ describe('StudentDashboard — recommendation display', () => {
     )
     const uploadBody = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')[1]
     expect(uploadBody.get('location')).toBe('Pune')
-    expect(uploadBody.get('jee_rank')).toBe('42')
+    expect(uploadBody.get('jee_rank')).toBeNull()
     expect(api.post).not.toHaveBeenCalledWith('/upload', expect.anything(), expect.anything())
 
     // The backend queued the parse: say so, and never claim success.
@@ -427,11 +438,11 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
 
     // The modal is the only channel for the failure: it stays open for a retry.
     expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add to library/i })).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -459,21 +470,21 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
     await act(async () => {})
 
     expect(screen.getByText(/already on file/i)).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
     // The duplicate branch is a message, not a settled upload: the modal stays
     // open and no paid parse was queued.
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add to library/i })).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
   })
 
   it('keeps the upload modal open with an error when the parse fails', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x' } })
+        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x', profile_synced: true } })
       }
       if (url === '/parse/app_x') {
         return Promise.resolve({
@@ -490,12 +501,13 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.click(screen.getByLabelText(/also update my master profile/i))
+    fireEvent.submit(screen.getByRole('button', { name: /upload & update profile/i }).closest('form'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be parsed/i)
     // The file stays selected so the failure can be retried without picking it again.
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /upload & update profile/i })).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -511,7 +523,7 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
@@ -524,6 +536,38 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument()
     expect(screen.queryByText('File is too large')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends label and sync_profile=false by default when adding a resume with an existing profile', async () => {
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x', upload_id: 9, profile_synced: false },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderDashboard()
+    await screen.findByText(/Welcome back/)
+
+    fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
+    const syncCheckbox = screen.getByLabelText(/also update my master profile/i)
+    expect(syncCheckbox).not.toBeChecked()
+
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'backend_cv.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.change(screen.getByLabelText(/resume label/i), {
+      target: { value: 'Backend Intern CV' },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
+    await act(async () => {})
+
+    const uploadBody = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')[1]
+    expect(uploadBody.get('label')).toBe('Backend Intern CV')
+    expect(uploadBody.get('sync_profile')).toBe('false')
+    expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
   })
 })
 
@@ -640,10 +684,106 @@ describe('StudentDashboard — interview readiness card', () => {
     expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
   })
 
-  it('offers Build Profile Manually links in the empty-state card and onboarding checklist', async () => {
+  it('renders clickable recent application rows, static fallback when job_id is missing, and a View All Applications link', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 10, job_id: 42, company: 'Stripe', job_title: 'Frontend Intern', status: 'applied' },
+              { application_id: 11, job_id: null, company: 'Archive Corp', job_title: 'Legacy Role', status: 'rejected' },
+            ],
+          },
+        })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    const stripeRow = (await screen.findByText('Stripe')).closest('a')
+    expect(stripeRow).not.toBeNull()
+    expect(stripeRow).toHaveAttribute('href', '/job/42')
+
+    const legacyRow = screen.getByText('Archive Corp').closest('a')
+    expect(legacyRow).toBeNull()
+
+    expect(screen.getByRole('link', { name: /view all applications/i })).toHaveAttribute('href', '/student/applications')
+    expect(screen.getByRole('link', { name: /browse job board/i })).toHaveAttribute('href', '/jobs')
+  })
+
+  it('wires Refresh Recommendations and Upload Resume actions on the empty recommendations card', async () => {
+    let releaseRefresh
+    let recCalls = 0
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        recCalls += 1
+        if (recCalls === 1) {
+          return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+        }
+        return new Promise((resolve) => {
+          releaseRefresh = () => resolve({ data: { recommended: [mkRec(9)], more_total: 0 } })
+        })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    const refreshBtn = await screen.findByRole('button', { name: /refresh recommendations/i })
+    const uploadBtn = screen.getByRole('button', { name: /^upload resume$/i })
+    expect(refreshBtn).toBeEnabled()
+    expect(uploadBtn).toBeEnabled()
+
+    // Clicking Upload Resume opens the upload modal without JEE Rank.
+    fireEvent.click(uploadBtn)
+    expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Preferred Location')).toBeInTheDocument()
+    expect(screen.queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /close dialog/i }))
+
+    // Clicking Refresh Recommendations disables the button until the background reload settles.
+    fireEvent.click(refreshBtn)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /refreshing/i })).toBeDisabled()
+    })
+    releaseRefresh()
+    expect(await screen.findByText('Dash Job 9')).toBeInTheDocument()
+  })
+
+  it('consolidates first-run onboarding into the Get set up checklist with Upload and Build Manually', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } })
+      }
+      if (url.startsWith('/api/student/profile')) {
+        return Promise.resolve({ data: {} })
       }
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({ data: { applications: [] } })
@@ -659,10 +799,53 @@ describe('StudentDashboard — interview readiness card', () => {
 
     renderDashboard()
 
-    expect(await screen.findByText('Create Your Profile')).toBeInTheDocument()
-    const manualCardLink = screen.getByRole('link', { name: /build profile manually/i })
-    expect(manualCardLink).toHaveAttribute('href', '/student/profile?setup=manual')
+    expect(await screen.findByText('Get set up')).toBeInTheDocument()
+    expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
+    const uploadBtn = screen.getByRole('button', { name: /^Upload$/ })
+    expect(uploadBtn.className).toMatch(/app-btn-primary/)
     const manualStepLink = screen.getByRole('link', { name: /build manually/i })
     expect(manualStepLink).toHaveAttribute('href', '/student/profile?setup=manual')
+  })
+
+  it('renders Recent Applications with human-readable labels and a neutral Offer declined badge', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, company: 'Datadog', job_title: 'Systems Engineer', status: 'declined' },
+              { id: 2, company: 'Notion', job_title: 'Backend Developer', status: 'rejected' },
+              { id: 3, company: 'Stripe', job_title: 'Frontend Engineer', status: 'under_review' },
+            ],
+          },
+        })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    const declinedBadge = await screen.findByText('Offer declined')
+    expect(declinedBadge).toBeInTheDocument()
+    expect(declinedBadge.className).toMatch(/bg-surface-sunken/)
+    expect(declinedBadge.className).toMatch(/text-ink-muted/)
+    expect(screen.getByText('Not selected')).toBeInTheDocument()
+    expect(screen.getByText('Under review')).toBeInTheDocument()
+    expect(screen.queryByText('under_review')).not.toBeInTheDocument()
+    expect(screen.queryByText('declined')).not.toBeInTheDocument()
   })
 })

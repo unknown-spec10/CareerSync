@@ -4,6 +4,7 @@ import { render, screen, waitFor, within, act, fireEvent } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import JobsPage from './JobsPage'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 // jsdom has no native dialog methods/events; emulate just enough of them to
 // reproduce the browser QA finding: StrictMode's teardown close() queues a
@@ -207,6 +208,8 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // There is no employer portal and no notification: the only true statement
     // is that the application now exists and is trackable.
@@ -280,7 +283,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(pageCall[0]).toContain('purpose=browse')
   })
 
-  it('applies to a job via POST /api/jobs/:id/apply with the correct body and marks it applied', async () => {
+  it('applies to a job via the review modal with cover_letter and marks it applied', async () => {
     // The Applied badge is derived from the shared applications entry, not a
     // local list, so the post-apply re-read must report the server's new state.
     let applied = false
@@ -289,6 +292,16 @@ describe('JobsPage — job listing & application contract', () => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
           data: { applications: applied ? [{ id: 1, job_id: 11, status: 'applied' }] : [] },
+        })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            applicant_id: 'app_7',
+            resume_filename: 'Aarav_Resume.pdf',
+            personal_info: { name: 'Aarav', email: 's@x.com', location: 'Kolkata, India' },
+            skills: [{ name: 'React' }],
+          },
         })
       }
       return baseGet(url)
@@ -303,8 +316,21 @@ describe('JobsPage — job listing & application contract', () => {
     const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
     await userEvent.click(applyBtn)
 
+    // Clicking Easy Apply opens the review modal without sending POST yet.
+    expect(api.post).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Aarav_Resume.pdf')).toBeInTheDocument()
+    await userEvent.type(
+      within(dialog).getByLabelText(/cover letter \(optional\)/i),
+      'Looking forward to joining Acme!'
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+        cover_letter: 'Looking forward to joining Acme!',
+      })
     })
     // Applied state replaces the Easy Apply affordance
     await waitFor(() => {
@@ -316,17 +342,38 @@ describe('JobsPage — job listing & application contract', () => {
     ).toHaveLength(2)
   })
 
-  it('sends one POST for two rapid clicks in the same tick', async () => {
-    // The disabled attribute lands a render late; the ref guard at
-    // JobsPage.jsx:203-207 must swallow a second click that arrives before it.
+  it('re-enables Easy Apply when a previous application was withdrawn', async () => {
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: [{ id: 1, job_id: 11, status: 'withdrawn' }] },
+        })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    expect(await screen.findByRole('button', { name: /easy apply/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /^applied$/i })).not.toBeInTheDocument()
+  })
+
+  it('sends one POST for two rapid submit clicks in the same tick', async () => {
+    // The disabled attribute lands a render late; the ref guard in
+    // JobsPage.jsx must swallow a second click that arrives before it.
     const apply = deferred()
     api.post.mockReturnValue(apply.promise)
     renderJobs()
 
-    const button = await screen.findByRole('button', { name: /easy apply/i })
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    const submitBtn = within(dialog).getByRole('button', { name: /submit application/i })
+
     await act(async () => {
-      fireEvent.click(button)
-      fireEvent.click(button)
+      fireEvent.click(submitBtn)
+      fireEvent.click(submitBtn)
     })
 
     expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
@@ -364,6 +411,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // The rejection is still reported honestly…
     expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
@@ -395,6 +443,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /^applied$/i })).toBeDisabled()
@@ -429,6 +478,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // 409 + failed re-read: the badge flips optimistically.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
@@ -443,7 +493,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(applicationsReads).toBeGreaterThanOrEqual(3)
   })
 
-  it('tracks application guards per job: a pending job A stays disabled while job B is applied', async () => {
+  it('tracks application guards per job: a pending job A stays disabled while submitting', async () => {
     const jobB = { ...job, id: 12, title: 'Vue Developer' }
     const recA = { ...recommendation, match_score: 0.9 }
     const recB = {
@@ -490,26 +540,35 @@ describe('JobsPage — job listing & application contract', () => {
     expect(applyButtons).toHaveLength(2)
 
     await userEvent.click(applyButtons[0])
+    const dialogA = await screen.findByRole('dialog')
+    await userEvent.click(within(dialogA).getByRole('button', { name: /submit application/i }))
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+        cover_letter: null,
+      })
     })
-    // A's request is pending: A disabled, B still independently usable.
+    // A's request is pending: A's card button and modal submit button are disabled.
     expect(applyButtons[0]).toBeDisabled()
-    expect(applyButtons[1]).toBeEnabled()
-
-    await userEvent.click(applyButtons[1])
-    await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', { job_id: 12 })
-    })
-    expect(applyButtons[0]).toBeDisabled()
-
-    // Applying to B must not re-enable A, and clicking A again is a no-op.
-    await userEvent.click(applyButtons[0])
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+    expect(within(dialogA).getByRole('button', { name: /submitting/i })).toBeDisabled()
 
     await act(async () => {
       resolveA({ data: { status: 'ok' } })
     })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Job B can then be reviewed and submitted independently.
+    const afterApplyButtons = await screen.findAllByRole('button', { name: /easy apply/i })
+    await userEvent.click(afterApplyButtons[afterApplyButtons.length - 1])
+    const dialogB = await screen.findByRole('dialog')
+    await userEvent.click(within(dialogB).getByRole('button', { name: /submit application/i }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', {
+        job_id: 12,
+        cover_letter: null,
+      })
+    })
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
   })
 
   it('disables the inline Re-run Recommendations trigger while a run is in flight', async () => {
@@ -1352,6 +1411,53 @@ describe('JobsPage — job listing & application contract', () => {
       expect(screen.getByRole('button', { name: /refresh matches/i })).toBeInTheDocument()
     })
 
+    it('renders accessible FormField labels in the Upload Resume modal and links + focuses missing-file errors', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+
+      const locationInput = within(uploadDialog).getByLabelText('Preferred Location')
+      expect(locationInput).toHaveAttribute('name', 'location')
+      const jeeRankInput = within(uploadDialog).getByLabelText('JEE Rank (Optional)')
+      expect(jeeRankInput).toHaveAttribute('name', 'jee_rank')
+
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      expect(fileInput).toHaveAttribute('id', 'jobs-resume-file')
+      expect(fileInput).toHaveAttribute('aria-invalid', 'false')
+      expect(fileInput).not.toHaveAttribute('aria-describedby')
+
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      const alert = within(uploadDialog).getByRole('alert')
+      expect(alert).toHaveAttribute('id', 'jobs-resume-file-error')
+      expect(alert).toHaveTextContent('Please select a resume file')
+      expect(fileInput).toHaveAttribute('aria-invalid', 'true')
+      expect(fileInput).toHaveAttribute('aria-describedby', 'jobs-resume-file-error')
+      expect(fileInput).toHaveFocus()
+    })
+
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
       seedNewStudentWithoutResume()
       api.get.mockImplementation((url, config) => {
@@ -1513,5 +1619,165 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByText('Save failed')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('sorts merged recommended and more_matches across the 20-item boundary for Sort: Recent and Sort: A-Z', async () => {
+    const mkRec = (id, title, score, createdAt) => ({
+      job: {
+        id,
+        title,
+        company: `Company ${id}`,
+        location_city: 'Kolkata',
+        work_type: 'remote',
+        description: 'Desc.',
+        required_skills: [],
+        created_at: createdAt,
+        expires_at: null,
+      },
+      match_score: score,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    })
+
+    // 20 recommended items with older dates and mid/late titles, plus null & invalid dates
+    const recommended = Array.from({ length: 20 }, (_, i) => {
+      const num = i + 1
+      if (num === 19) {
+        return mkRec(num, `Zeta NullDate ${num}`, 0.89, null)
+      }
+      if (num === 20) {
+        return mkRec(num, `Zeta BadDate ${num}`, 0.85, 'not-a-date')
+      }
+      const day = String(num).padStart(2, '0')
+      return mkRec(
+        num,
+        `Middle Role ${String(num).padStart(2, '0')}`,
+        0.95 - i * 0.005,
+        `2026-01-${day}T10:00:00Z`
+      )
+    })
+
+    // 4 more_matches items (indices 21-24) with newer dates and earlier alphabetical titles
+    const more = [
+      mkRec(101, 'Alpha Newer Role', 0.65, '2026-05-20T10:00:00Z'),
+      mkRec(102, 'Beta Newest Role', 0.60, '2026-06-01T10:00:00Z'),
+      mkRec(103, 'Charlie NullDate Tie', 0.72, null),
+      mkRec(104, 'Delta Older Role', 0.55, '2026-01-05T10:00:00Z'),
+    ]
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended,
+            more_matches: more,
+            total: 24,
+            recommended_count: 20,
+            more_total: 4,
+            more_offset: 0,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('Middle Role 01')).toBeInTheDocument()
+
+    const sortSelect = screen.getByLabelText(/sort jobs/i)
+
+    // Switch to Sort: Recent -> newest jobs from more_matches must bubble to the top
+    await userEvent.selectOptions(sortSelect, 'recent')
+    await waitFor(() => {
+      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      expect(headings.slice(0, 3)).toEqual([
+        'Beta Newest Role',
+        'Alpha Newer Role',
+        'Middle Role 18',
+      ])
+    })
+
+    // Click "See more" to reveal all 24 items and verify null/invalid dates fall to the end
+    // ordered by match_score descending (0.89 > 0.85 > 0.72).
+    await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
+    await waitFor(() => {
+      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      expect(headings).toHaveLength(24)
+      expect(headings.slice(-3)).toEqual([
+        'Zeta NullDate 19',
+        'Zeta BadDate 20',
+        'Charlie NullDate Tie',
+      ])
+    })
+
+    // Switch to Sort: A-Z -> Alpha..Delta from more_matches must precede Middle Role 01..18
+    await userEvent.selectOptions(sortSelect, 'title')
+    await waitFor(() => {
+      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      expect(headings.slice(0, 5)).toEqual([
+        'Alpha Newer Role',
+        'Beta Newest Role',
+        'Charlie NullDate Tie',
+        'Delta Older Role',
+        'Middle Role 01',
+      ])
+    })
+  })
+
+  it('registers FilterBar height on an enclosing ScrollableRegion --scroll-pad-top and resets to 0px on unmount', async () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <JobsPage />
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('React Developer')
+    const main = screen.getByTestId('main-scrollport')
+    const toolbar = screen.getByTestId('jobs-filter-toolbar')
+
+    // Simulate desktop sticky curtain: 120px height with -32px top offset => 88px + 16px = 104px
+    toolbar.style.top = '-32px'
+    toolbar.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 120,
+      width: 1000,
+      height: 120,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('104px')
+
+    // Unmounting JobsPage resets --scroll-pad-top on #main-content to 0px
+    rerender(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <div>Other page</div>
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
   })
 })

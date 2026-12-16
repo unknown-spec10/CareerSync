@@ -169,6 +169,7 @@ class JobRecommendation(Base):
             "interviewing",
             "offered",
             "accepted",
+            "declined",
             "rejected",
             "withdrawn",
             name="job_rec_status",
@@ -235,6 +236,9 @@ class JobApplication(Base):
     job_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    upload_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("uploads.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str | None] = mapped_column(
         Enum(
@@ -244,6 +248,7 @@ class JobApplication(Base):
             "interviewing",
             "offered",
             "accepted",
+            "declined",
             "rejected",
             "withdrawn",
             name="job_app_status",
@@ -262,6 +267,7 @@ class JobApplication(Base):
         "Applicant", back_populates="job_applications"
     )
     job: Mapped[Optional["Job"]] = relationship("Job", back_populates="applications")
+    upload: Mapped[Optional["Upload"]] = relationship("Upload", foreign_keys=[upload_id])
 
     __table_args__ = (
         # Starts with applicant_id, so applicant-only lookups use it too; the

@@ -246,6 +246,51 @@ def test_upgrade_0008_adds_learning_path_title_and_backfills_completed_items(tmp
         engine.dispose()
 
 
+def test_upgrade_0009_allows_declined_status_on_applications_and_recommendations(tmp_path):
+    """Upgrading from 0008 to 0009 widens status CHECK constraints to allow 'declined'."""
+    db_path = tmp_path / "declined_0009.db"
+    before = _run(
+        db_path,
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0008",
+    )
+    assert before.returncode == 0, before.stderr
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO job_applications (applicant_id, job_id, status) "
+                    "VALUES (1, 1, 'declined')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO job_recommendations (applicant_id, job_id, status, is_fallback) "
+                    "VALUES (1, 1, 'declined', 0)"
+                )
+            )
+            assert (
+                connection.execute(text("SELECT status FROM job_applications")).scalar()
+                == "declined"
+            )
+            assert (
+                connection.execute(text("SELECT status FROM job_recommendations")).scalar()
+                == "declined"
+            )
+    finally:
+        engine.dispose()
+
+
 def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
     """The baked/replicated demo file has the 0001 tables but not later ones."""
     db_path = tmp_path / "baseline.db"
@@ -360,3 +405,55 @@ def test_bootstrap_does_not_stamp_a_foreign_database(tmp_path):
     result = _bootstrap(db_path)
     assert result.returncode != 0
     assert "no 'users' table" in result.stderr
+
+
+def test_upgrade_0011_multi_resume_library_backfills_primary(tmp_path):
+    db_path = tmp_path / "upgrade_0011.db"
+    alembic_ini = str(BACKEND / "alembic.ini")
+    res_0009 = _run(db_path, "-m", "alembic", "-c", alembic_ini, "upgrade", "0009")
+    assert res_0009.returncode == 0, res_0009.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, name, is_active, is_verified) "
+                "VALUES (1, 's@example.com', 'x', 'student', 'Student', 1, 1)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO applicants (id, applicant_id, user_id) VALUES (10, 'app_10', 1)")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO uploads (id, applicant_id, file_type, file_name, storage_path, created_at) "
+                "VALUES (101, 10, 'resume', 'older.pdf', 'resumes/app_10/older.pdf', '2026-01-01 00:00:00'), "
+                "(102, 10, 'resume', 'newer.pdf', 'resumes/app_10/newer.pdf', '2026-02-01 00:00:00'), "
+                "(103, 10, 'marksheet', 'm.pdf', 'marksheets/app_10/m.pdf', '2026-03-01 00:00:00')"
+            )
+        )
+    engine.dispose()
+
+    res_0011 = _run(db_path, "-m", "alembic", "-c", alembic_ini, "upgrade", "0011")
+    assert res_0011.returncode == 0, res_0011.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == "0011"
+        inspector = inspect(engine)
+        upload_cols = {c["name"] for c in inspector.get_columns("uploads")}
+        assert {"label", "is_primary", "archived_at"}.issubset(upload_cols)
+        app_cols = {c["name"] for c in inspector.get_columns("job_applications")}
+        assert "upload_id" in app_cols
+
+        with engine.connect() as conn:
+            rows = dict(
+                conn.execute(
+                    text("SELECT id, is_primary FROM uploads WHERE applicant_id = 10")
+                ).all()
+            )
+            assert bool(rows[101]) is False
+            assert bool(rows[102]) is True
+            assert bool(rows[103]) is False
+    finally:
+        engine.dispose()

@@ -6,13 +6,13 @@ either inside a request or through the explicit ``POST /parse/{applicant_id}`` p
 There is no external queue to fall back to, and no queue to configure.
 """
 
-import json
 import logging
 from pathlib import Path
 
 from fastapi import BackgroundTasks
 
 from ..config import MAX_TEXT_RESUME_CHARS
+from ..resume.pointer import resolve_pointed_resume
 
 logger = logging.getLogger(__name__)
 
@@ -32,23 +32,6 @@ class ParseInputTooLarge(Exception):
             f"Resume text for applicant {applicant_id} has {chars} characters; "
             f"the parse limit is {MAX_TEXT_RESUME_CHARS}"
         )
-
-
-def _pointed_resume(directory: Path) -> Path | None:
-    """The file named by metadata.json's resume_file pointer, if it still exists."""
-    meta_path = directory / "metadata.json"
-    try:
-        payload = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        logger.warning("Ignoring unreadable resume pointer %s", meta_path)
-        return None
-    name = payload.get("resume_file") if isinstance(payload, dict) else None
-    if not isinstance(name, str) or not name:
-        return None
-    candidate = directory / Path(name.replace("\\", "/")).name
-    if candidate.is_file():
-        return candidate
-    return None
 
 
 def text_resume_over_limit(applicant_dir: str) -> int | None:
@@ -71,7 +54,7 @@ def text_resume_over_limit(applicant_dir: str) -> int | None:
     directory = Path(applicant_dir)
     if not directory.is_dir():
         return None
-    pointed = _pointed_resume(directory)
+    pointed = resolve_pointed_resume(directory)
     if pointed is not None:
         # A pointer to a PDF means the parser will read that PDF; a stale .txt
         # beside it is not the parse input and must not block the upload.

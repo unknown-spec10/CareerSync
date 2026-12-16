@@ -7,15 +7,51 @@ address, transport, or auth beyond this module. With ``RUNNER_URL`` unset
 the routes answer 503 before ever calling here.
 """
 
+import logging
+import threading
 from typing import Any
 
 import httpx
 
 from ..config import settings
 
+logger = logging.getLogger(__name__)
+
+_RUNNER_LIMITS = httpx.Limits(
+    max_connections=20,
+    max_keepalive_connections=10,
+    keepalive_expiry=30.0,
+)
+
+_client: httpx.Client | None = None
+_client_lock = threading.Lock()
+
 
 class RunnerError(RuntimeError):
     pass
+
+
+def _get_client() -> httpx.Client:
+    """Return the shared pooled httpx.Client, initializing it lazily on first use."""
+    global _client
+    if _client is None or _client.is_closed:
+        with _client_lock:
+            if _client is None or _client.is_closed:
+                _client = httpx.Client(
+                    limits=_RUNNER_LIMITS,
+                    timeout=httpx.Timeout(settings.RUNNER_TIMEOUT_SECONDS, connect=5.0),
+                )
+    return _client
+
+
+def close_runner_client() -> None:
+    """Close and reset the shared runner HTTP client (called on app shutdown)."""
+    global _client
+    with _client_lock:
+        client = _client
+        _client = None
+    if client is not None:
+        client.close()
 
 
 def run_code(
@@ -36,16 +72,16 @@ def run_code(
         "expected_case_ids": expected_case_ids or [],
     }
     try:
-        with httpx.Client(
-            timeout=httpx.Timeout(settings.RUNNER_TIMEOUT_SECONDS, connect=5.0)
-        ) as client:
-            resp = client.post(
-                f"{settings.RUNNER_URL.rstrip('/')}/internal/run",
-                json=payload,
-                headers=headers,
-            )
+        client = _get_client()
+        resp = client.post(
+            f"{settings.RUNNER_URL.rstrip('/')}/internal/run",
+            json=payload,
+            headers=headers,
+        )
     except httpx.HTTPError as exc:
-        raise RunnerError(f"cadence-runner unreachable at {settings.RUNNER_URL}: {exc}") from exc
+        logger.warning("cadence-runner unreachable at %s: %s", settings.RUNNER_URL, exc)
+        raise RunnerError("cadence-runner unreachable") from exc
     if resp.status_code != 200:
-        raise RunnerError(f"cadence-runner HTTP {resp.status_code}: {resp.text[:200]}")
+        logger.warning("cadence-runner HTTP %s: %s", resp.status_code, resp.text[:200])
+        raise RunnerError(f"cadence-runner returned HTTP {resp.status_code}")
     return resp.json()

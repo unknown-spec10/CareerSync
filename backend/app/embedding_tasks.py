@@ -14,8 +14,11 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
+from sqlalchemy import select
+
 from .config import settings
 from .core.semantic_matching import SemanticMatcher
+from .core.time import utcnow
 from .db import Applicant, Job, LLMParsedRecord, SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -38,15 +41,14 @@ def _mark_parse_failed(db, applicant_id: str, applicant: Applicant | None) -> No
         return
     try:
         db.rollback()
-        record = (
-            db.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == applicant_db_id)
-            .first()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant_db_id)
+        ).first()
         if record is None:
             return
         record.parse_status = PARSE_STATUS_FAILED
         record.needs_review = True
+        record.updated_at = utcnow()
         db.commit()
     except Exception:
         logger.exception("Could not mark the parse as failed for %s", applicant_id)
@@ -76,18 +78,21 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
     db = SessionLocal()
     applicant = None
     try:
-        applicant = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
+        applicant = db.scalars(
+            select(Applicant).where(Applicant.applicant_id == applicant_id)
+        ).first()
         if not applicant:
             # Reported, not raised; there is no record to mark failed because an unknown
             # applicant never had a `processing` placeholder written for it.
             return {"ok": False, "reason": "applicant_not_found", "applicant_id": applicant_id}
 
         # Mark parse as in-progress — ensure frontend polling returns 'processing' not 'not_started'
-        llm_record_existing = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
-        )
+        llm_record_existing = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).first()
         if llm_record_existing:
             llm_record_existing.parse_status = PARSE_STATUS_PROCESSING
+            llm_record_existing.updated_at = utcnow()
             db.commit()
         else:
             # Create a minimal placeholder so polling endpoint shows 'processing'
@@ -98,6 +103,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
                 normalized={},
                 parse_status=PARSE_STATUS_PROCESSING,
                 needs_review=False,
+                updated_at=utcnow(),
             )
             db.add(placeholder)
             db.commit()
@@ -230,11 +236,11 @@ def _applicant_variant_hashes(db, applicant_db_id: int) -> dict[str, str | None]
     """
     from .db import ApplicantEmbedding
 
-    rows = (
-        db.query(ApplicantEmbedding.embedding_model, ApplicantEmbedding.source_hash)
-        .filter(ApplicantEmbedding.applicant_id == applicant_db_id)
-        .all()
-    )
+    rows = db.execute(
+        select(ApplicantEmbedding.embedding_model, ApplicantEmbedding.source_hash).where(
+            ApplicantEmbedding.applicant_id == applicant_db_id
+        )
+    ).all()
     return {label: source_hash for label, source_hash in rows}
 
 
@@ -274,16 +280,16 @@ def generate_job_embedding_task(job_id: int) -> dict[str, Any]:
 
     db = SessionLocal()
     try:
-        job = db.query(Job).filter(Job.id == job_id).first()
+        job = db.scalars(select(Job).where(Job.id == job_id)).first()
         if not job:
             return {"ok": False, "reason": "job_not_found", "job_id": job_id}
 
         payload = _build_job_payload(job)
         payload_hash = _hash_payload(payload)
 
-        existing: JobEmbedding | None = (
-            db.query(JobEmbedding).filter(JobEmbedding.job_id == job_id).first()
-        )
+        existing: JobEmbedding | None = db.scalars(
+            select(JobEmbedding).where(JobEmbedding.job_id == job_id)
+        ).first()
         if existing is not None and cast(str, existing.source_hash) == payload_hash:
             return {"ok": True, "status": "skipped", "job_id": job_id}
 
@@ -336,7 +342,7 @@ def generate_resume_embedding_task(applicant_db_id: int) -> dict[str, Any]:
 
     db = SessionLocal()
     try:
-        applicant = db.query(Applicant).filter(Applicant.id == applicant_db_id).first()
+        applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_db_id)).first()
         if not applicant:
             return {"ok": False, "reason": "applicant_not_found", "applicant_id": applicant_db_id}
 

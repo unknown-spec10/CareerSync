@@ -587,7 +587,7 @@ def test_application_status_refuses_illegal_transitions(env):
     invalid = client.patch(f"/api/student/applications/{application_id}/status", json="pending")
     assert invalid.status_code == 400
     assert invalid.json()["detail"] == (
-        "Invalid status. Students can only update status to: accepted, rejected, or withdrawn"
+        "Invalid status. Students can only update status to: accepted, declined, or withdrawn"
     )
 
     # Legal vocabulary, illegal transition: an offer was never made. The request is
@@ -728,7 +728,12 @@ def test_verify_email_is_always_gone_and_changes_nothing(env):
 # ------------------------------------------------------------------ credits downgrade
 
 
-def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env):
+def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env, monkeypatch):
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     db = env["db"]
     account = env["account"]
     account.is_premium = True

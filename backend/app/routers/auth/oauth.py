@@ -13,6 +13,7 @@ import time
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -271,9 +272,9 @@ def _resolve_oauth_user(db, *, email, subject, name, role, provider):
 
     user = None
     if subject:
-        user = db.query(User).filter(User.login_subject == subject).first()
+        user = db.scalars(select(User).where(User.login_subject == subject)).first()
     if user is None:
-        user = db.query(User).filter(User.email == email).first()
+        user = db.scalars(select(User).where(User.email == email)).first()
 
     if user is None:
         user = User(
@@ -490,7 +491,7 @@ def google_exchange(
             "oauth_exchange_failed", "Invalid or expired exchange code. Please sign in again."
         )
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if user is None or not getattr(user, "is_active", True):
         refuse_login(
             "oauth_account_unavailable",

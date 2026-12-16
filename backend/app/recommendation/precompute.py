@@ -10,7 +10,7 @@ never raises — the pipeline degrades to TF-IDF fallback on any failure.
 
 import logging
 
-from sqlalchemy import or_
+from sqlalchemy import delete, or_
 from sqlalchemy.orm import Session
 
 from ..db import Applicant, ApplicantEmbedding, Job
@@ -30,17 +30,17 @@ def _prune_non_variant_rows(applicant: Applicant, db: Session) -> None:
     from .embedder import APPLICANT_EMBEDDING_VARIANTS
 
     try:
-        removed = (
-            db.query(ApplicantEmbedding)
-            .filter(
+        removed = db.execute(
+            delete(ApplicantEmbedding)
+            .where(
                 ApplicantEmbedding.applicant_id == applicant.id,
                 or_(
                     ApplicantEmbedding.embedding_model.is_(None),
                     ApplicantEmbedding.embedding_model.notin_(APPLICANT_EMBEDDING_VARIANTS),
                 ),
             )
-            .delete(synchronize_session=False)
-        )
+            .execution_options(synchronize_session=False)
+        ).rowcount
         if removed:
             db.commit()
             logger.warning(

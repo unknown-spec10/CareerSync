@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -481,3 +482,219 @@ def test_personalization_scorer_reads_save_and_dismiss_feedback(env):
     # Save (+0.10 per tag/title word) boosts job_1; dismiss (-0.10) penalizes job_2
     assert scorer.get_multiplier(app_a.id, job_1) > 1.0
     assert scorer.get_multiplier(app_a.id, job_2) < 1.0
+
+
+def test_cross_toggle_save_and_dismiss_are_mutually_exclusive(env):
+    client = env["client"]
+    db = env["db"]
+    app_a = env["app_a"]
+    job_1 = env["job_1"]
+
+    def _feedback_actions() -> list[str]:
+        return [
+            row.action_type
+            for row in db.query(UserFeedback)
+            .filter(UserFeedback.applicant_id == app_a.id, UserFeedback.job_id == job_1.id)
+            .all()
+        ]
+
+    # Dismiss first, then save: saving must restore status to "recommended" and clear dismiss feedback
+    r_dismiss = client.patch(
+        f"/api/recommendations/{app_a.id}/jobs/{job_1.id}/dismiss", json={"dismissed": True}
+    )
+    assert r_dismiss.status_code == 200
+    assert r_dismiss.json() == {
+        "job_id": job_1.id,
+        "is_saved": False,
+        "status": "dismissed",
+        "is_dismissed": True,
+        "saved_count": 0,
+    }
+    assert _feedback_actions() == ["dismiss"]
+
+    r_save = client.patch(
+        f"/api/recommendations/{app_a.id}/jobs/{job_1.id}/save", json={"is_saved": True}
+    )
+    assert r_save.status_code == 200
+    assert r_save.json() == {
+        "job_id": job_1.id,
+        "is_saved": True,
+        "status": "recommended",
+        "is_dismissed": False,
+        "saved_count": 1,
+    }
+    assert _feedback_actions() == ["save"]
+
+    # Dismissing a saved job must clear is_saved, remove save feedback, and decrement saved_count
+    r_dismiss_again = client.patch(
+        f"/api/recommendations/{app_a.id}/jobs/{job_1.id}/dismiss", json={"dismissed": True}
+    )
+    assert r_dismiss_again.status_code == 200
+    assert r_dismiss_again.json() == {
+        "job_id": job_1.id,
+        "is_saved": False,
+        "status": "dismissed",
+        "is_dismissed": True,
+        "saved_count": 0,
+    }
+    assert _feedback_actions() == ["dismiss"]
+
+
+def test_noop_unsave_and_undo_dismiss_on_missing_row_do_not_insert(env):
+    client = env["client"]
+    db = env["db"]
+    app_a = env["app_a"]
+    job_3 = env["job_3"]
+
+    r_unsave = client.patch(
+        f"/api/recommendations/{app_a.id}/jobs/{job_3.id}/save", json={"is_saved": False}
+    )
+    assert r_unsave.status_code == 200
+    assert r_unsave.json() == {
+        "job_id": job_3.id,
+        "is_saved": False,
+        "status": None,
+        "is_dismissed": False,
+        "saved_count": 0,
+    }
+
+    r_undo = client.patch(
+        f"/api/recommendations/{app_a.id}/jobs/{job_3.id}/dismiss", json={"dismissed": False}
+    )
+    assert r_undo.status_code == 200
+    assert r_undo.json() == {
+        "job_id": job_3.id,
+        "is_saved": False,
+        "status": None,
+        "is_dismissed": False,
+        "saved_count": 0,
+    }
+
+    assert (
+        db.query(JobRecommendation)
+        .filter(JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id)
+        .count()
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload", "expected_saved", "expected_status", "expected_dismissed"),
+    [
+        ("save", {"is_saved": True}, True, "recommended", False),
+        ("dismiss", {"dismissed": True}, False, "dismissed", True),
+    ],
+)
+def test_integrity_error_retries_once_and_recovers(
+    env,
+    monkeypatch,
+    endpoint,
+    payload,
+    expected_saved,
+    expected_status,
+    expected_dismissed,
+):
+    client = env["client"]
+    db = env["db"]
+    app_a = env["app_a"]
+    job_3 = env["job_3"]
+
+    orig_commit = db.commit
+    orig_rollback = db.rollback
+    commit_calls = 0
+    rollback_calls = 0
+
+    def flaky_commit():
+        nonlocal commit_calls
+        commit_calls += 1
+        if commit_calls == 1:
+            raise IntegrityError("INSERT INTO job_recommendations", {}, Exception("unique"))
+        return orig_commit()
+
+    def tracking_rollback():
+        nonlocal rollback_calls
+        rollback_calls += 1
+        orig_rollback()
+        # Simulate the concurrent transaction that won the insert race before our retry
+        other_db = TestingSessionLocal()
+        try:
+            other_db.add(
+                JobRecommendation(
+                    applicant_id=app_a.id,
+                    job_id=job_3.id,
+                    score=0.0,
+                    status="recommended",
+                    is_saved=False,
+                    engine_version="v2",
+                    is_fallback=False,
+                )
+            )
+            other_db.commit()
+        finally:
+            other_db.close()
+
+    monkeypatch.setattr(db, "commit", flaky_commit)
+    monkeypatch.setattr(db, "rollback", tracking_rollback)
+
+    res = client.patch(f"/api/recommendations/{app_a.id}/jobs/{job_3.id}/{endpoint}", json=payload)
+    assert res.status_code == 200, res.text
+    assert commit_calls == 2
+    assert rollback_calls == 1
+    assert res.json() == {
+        "job_id": job_3.id,
+        "is_saved": expected_saved,
+        "status": expected_status,
+        "is_dismissed": expected_dismissed,
+        "saved_count": 1 if expected_saved else 0,
+    }
+
+    rows = (
+        db.query(JobRecommendation)
+        .filter(JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id)
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].is_saved is expected_saved
+    assert rows[0].status == expected_status
+    assert (
+        db.query(UserFeedback)
+        .filter(
+            UserFeedback.applicant_id == app_a.id,
+            UserFeedback.job_id == job_3.id,
+            UserFeedback.action_type == endpoint,
+        )
+        .count()
+        == 1
+    )
+
+
+def test_integrity_error_propagates_after_single_retry(env, monkeypatch):
+    client = env["client"]
+    db = env["db"]
+    app_a = env["app_a"]
+    job_3 = env["job_3"]
+
+    orig_rollback = db.rollback
+    commit_calls = 0
+    rollback_calls = 0
+
+    def always_failing_commit():
+        nonlocal commit_calls
+        commit_calls += 1
+        raise IntegrityError("INSERT INTO job_recommendations", {}, Exception("unique"))
+
+    def tracking_rollback():
+        nonlocal rollback_calls
+        rollback_calls += 1
+        return orig_rollback()
+
+    monkeypatch.setattr(db, "commit", always_failing_commit)
+    monkeypatch.setattr(db, "rollback", tracking_rollback)
+
+    with pytest.raises(IntegrityError):
+        client.patch(
+            f"/api/recommendations/{app_a.id}/jobs/{job_3.id}/save", json={"is_saved": True}
+        )
+
+    assert commit_calls == 2
+    assert rollback_calls == 1

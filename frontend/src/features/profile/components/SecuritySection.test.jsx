@@ -160,6 +160,16 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(screen.queryByText('Password changed successfully')).not.toBeInTheDocument()
   })
+
+  it('renders a clickable support@careersync.com link inside the deactivation dialog', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const supportLink = within(dialog).getByRole('link', { name: /support@careersync\.com/i })
+    expect(supportLink.getAttribute('href')).toMatch(/^mailto:support@careersync\.com\?/)
+  })
 })
 
 describe('SecuritySection — password visibility toggles', () => {

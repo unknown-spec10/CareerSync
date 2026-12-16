@@ -1,7 +1,8 @@
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Github, Linkedin } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
+import { SUPPORT_EMAIL } from '../utils/support'
 
 const socialLink = 'inline-flex h-9 w-9 items-center justify-center rounded-pill border border-hairline bg-surface-raised text-ink-subtle shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong hover:text-primary-700 dark:hover:text-primary-300'
 
@@ -9,9 +10,6 @@ const footerLink = 'text-caption font-medium text-ink-muted transition-colors du
 
 export default function Footer() {
   const navigate = useNavigate()
-  const location = useLocation()
-  // The landing page has one entry point: the hero's Get Started Free CTA.
-  const isLandingPage = location.pathname === '/'
   const user = secureStorage.getItem('user')
   const signedIn = Boolean(user)
   const isEmployer = user?.role === 'employer'
@@ -63,9 +61,7 @@ export default function Footer() {
             </ul>
           </div>
 
-          {/* Account — no login/sign-up on the landing page; the hero CTA is
-              the only entry point there. */}
-          {!isLandingPage && (
+          {/* Account */}
           <div>
             <h3 className="eyebrow mb-4">Account</h3>
             <ul className="space-y-2.5">
@@ -80,10 +76,9 @@ export default function Footer() {
                   <li><Link to="/register" className={footerLink}>Create Account</Link></li>
                 </>
               )}
-              <li><a href="mailto:support@careersync.com" className={footerLink}>support@careersync.com</a></li>
+              <li><a href={`mailto:${SUPPORT_EMAIL}`} className={footerLink}>{SUPPORT_EMAIL}</a></li>
             </ul>
           </div>
-          )}
         </div>
 
         {/* Bottom Bar */}
@@ -93,7 +88,7 @@ export default function Footer() {
             <p className="flex flex-wrap items-center justify-center gap-1.5">
               <span>Developed by Deep Podder</span>
               <span aria-hidden="true">·</span>
-              <a href="mailto:support@careersync.com" className={footerLink}>support@careersync.com</a>
+              <a href={`mailto:${SUPPORT_EMAIL}`} className={footerLink}>{SUPPORT_EMAIL}</a>
             </p>
           </div>
         </div>

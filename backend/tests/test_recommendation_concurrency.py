@@ -19,9 +19,10 @@ from __future__ import annotations
 import asyncio
 import datetime
 import threading
+import time
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -47,6 +48,12 @@ from app.routers.recommendations import _generation_lock
 
 def test_the_same_applicant_shares_one_lock():
     assert _generation_lock(101) is _generation_lock(101)
+
+
+def test_profile_and_recommendation_routes_share_the_same_lock():
+    from app.routers.profile import _recommendation_lock
+
+    assert _recommendation_lock(404) is _generation_lock(404)
 
 
 def test_different_applicants_get_different_locks():
@@ -301,3 +308,147 @@ def test_two_concurrent_bypass_requests_spend_once(route_db, monkeypatch):
         db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).count()
         == 1
     )
+
+
+def test_generate_recommendations_offloads_all_db_work_from_event_loop(route_db, monkeypatch):
+    """No SQLAlchemy query or credit commit may run on the event-loop thread."""
+    Session, db, applicant, user, job = route_db
+    applicant_id = applicant.id
+    job_id = job.id
+    engine = db.get_bind()
+    loop_thread = threading.get_ident()
+    sql_threads: list[int] = []
+    slow_injected = {"done": False}
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        sql_threads.append(threading.get_ident())
+        if not slow_injected["done"]:
+            slow_injected["done"] = True
+            time.sleep(0.15)
+
+    class _SimpleService:
+        def __init__(self, worker_db):
+            self.db = worker_db
+
+        def get_recommendations(self, target_applicant_id):
+            self.db.query(JobRecommendation).filter(
+                JobRecommendation.applicant_id == target_applicant_id
+            ).delete()
+            self.db.add(
+                JobRecommendation(
+                    applicant_id=target_applicant_id, job_id=job_id, score=0.9, computed_at=utcnow()
+                )
+            )
+            self.db.commit()
+            return {"total": 1}
+
+    monkeypatch.setattr(recommendation_service_module, "RecommendationService", _SimpleService)
+
+    async def scenario():
+        reco_router._GENERATION_LOCKS.clear()
+        req_db = Session()
+        ticks = 0
+        done = False
+
+        async def ticker():
+            nonlocal ticks
+            while not done:
+                await asyncio.sleep(0.005)
+                if not done:
+                    ticks += 1
+
+        event.listen(engine, "before_cursor_execute", before_cursor_execute)
+        task = asyncio.create_task(ticker())
+        try:
+            res = await reco_router.generate_recommendations_for_applicant(
+                applicant_id, True, db=req_db, current_user=user
+            )
+        finally:
+            done = True
+            await asyncio.gather(task, return_exceptions=True)
+            event.remove(engine, "before_cursor_execute", before_cursor_execute)
+            req_db.close()
+        return res, ticks
+
+    result, ticks = asyncio.run(scenario())
+
+    assert result["status"] == "success"
+    assert result["credits_spent"] == 5
+    assert result["credits_left"] == 15
+    assert sql_threads, "expected SQLAlchemy statements to be recorded"
+    assert all(tid != loop_thread for tid in sql_threads), (
+        f"SQLAlchemy query ran on event-loop thread {loop_thread}: {sql_threads}"
+    )
+    assert ticks >= 5, f"event loop stalled during DB work (only {ticks} ticks)"
+
+
+def test_cancelled_bypass_request_refunds_credits_on_worker_thread(route_db, monkeypatch):
+    """Cancelling an in-flight paid recommendation refresh must refund credits off the event loop."""
+    from app.core.credit_service import (
+        RELEASE_REFERENCE_TYPE,
+        RESERVATION_RELEASED,
+        RESERVATION_STATE_KEY,
+    )
+
+    Session, db, applicant, user, _job = route_db
+    applicant_id = applicant.id
+    engine = db.get_bind()
+    loop_thread = threading.get_ident()
+    sql_threads: list[int] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        sql_threads.append(threading.get_ident())
+
+    class _BlockingService:
+        def __init__(self, worker_db):
+            self.db = worker_db
+
+        def get_recommendations(self, target_applicant_id):
+            started.set()
+            release.wait(10)
+            return {"total": 0}
+
+    monkeypatch.setattr(recommendation_service_module, "RecommendationService", _BlockingService)
+
+    async def scenario():
+        reco_router._GENERATION_LOCKS.clear()
+        req_db = Session()
+        event.listen(engine, "before_cursor_execute", before_cursor_execute)
+        try:
+            task = asyncio.create_task(
+                reco_router.generate_recommendations_for_applicant(
+                    applicant_id, True, db=req_db, current_user=user
+                )
+            )
+            assert await asyncio.to_thread(started.wait, 10), "pipeline never started"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release.set()
+            event.remove(engine, "before_cursor_execute", before_cursor_execute)
+            req_db.close()
+
+    asyncio.run(scenario())
+
+    assert sql_threads and all(tid != loop_thread for tid in sql_threads), (
+        "cancellation refund or preflight SQL ran on the event-loop thread"
+    )
+    db.expire_all()
+    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
+    assert account.current_credits == 20, "cancelled request must refund the 5-credit bypass"
+    spend = (
+        db.query(CreditTransaction)
+        .filter_by(activity_type="recommendation_refresh", transaction_type="spend")
+        .one()
+    )
+    refund = (
+        db.query(CreditTransaction)
+        .filter_by(transaction_type="refund", reference_id=spend.id)
+        .one()
+    )
+    assert refund.reference_type == RELEASE_REFERENCE_TYPE
+    assert (spend.transaction_metadata or {})[RESERVATION_STATE_KEY] == RESERVATION_RELEASED
+    assert (spend.transaction_metadata or {})["refund_transaction_id"] == refund.id

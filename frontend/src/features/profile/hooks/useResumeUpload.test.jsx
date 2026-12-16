@@ -204,4 +204,184 @@ describe('useResumeUpload — parse outcomes', () => {
     })
     expect(api.post).toHaveBeenCalledTimes(2)
   })
+
+  it('skips POST /parse when upload already queued a background parse task', async () => {
+    vi.useFakeTimers()
+    try {
+      const baseline = '2026-12-15T10:00:00.000Z'
+      const completed = {
+        applicant_id: 'app_x',
+        summary: 'Updated engineer summary.',
+        parse_status: 'accepted',
+        parse_updated_at: '2026-12-15T10:00:05.000Z',
+      }
+      api.post.mockResolvedValueOnce({
+        data: { status: 'ok', applicant_id: 'app_x', parse_task_id: 'app_x' },
+      })
+      const refreshResume = vi
+        .fn()
+        .mockResolvedValueOnce({
+          applicant_id: 'app_x',
+          summary: 'Old summary',
+          parse_status: 'processing',
+          parse_updated_at: '2026-12-15T10:00:01.000Z',
+        })
+        .mockResolvedValueOnce(completed)
+      const refreshRecommendations = vi.fn().mockResolvedValue(undefined)
+      const onParsed = vi.fn()
+
+      const { result } = renderHook(() =>
+        useResumeUpload({
+          refreshResume,
+          refreshRecommendations,
+          currentParseUpdatedAt: baseline,
+        })
+      )
+
+      let uploadPromise
+      act(() => {
+        uploadPromise = result.current.upload(resumeFile(), { onParsed })
+      })
+      await act(async () => {})
+
+      // Upload already returned parse_task_id, so POST /parse must not be called.
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+      expect(result.current.parsing).toBe(true)
+
+      // Poll 1: still processing despite old summary present -> must keep polling.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(result.current.parsing).toBe(true)
+      expect(onParsed).not.toHaveBeenCalled()
+      expect(refreshRecommendations).not.toHaveBeenCalled()
+
+      // Poll 2: accepted with newer parse_updated_at -> settles.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      await act(async () => {
+        await uploadPromise
+      })
+
+      expect(result.current.parsing).toBe(false)
+      expect(result.current.data.statusType).toBe('success')
+      expect(refreshRecommendations).toHaveBeenCalledWith('app_x')
+      expect(onParsed).toHaveBeenCalledWith(completed)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores stale accepted timestamps and settles on newer pending_review', async () => {
+    vi.useFakeTimers()
+    try {
+      const baseline = '2026-12-15T10:00:00.000Z'
+      const stale = {
+        applicant_id: 'app_x',
+        summary: 'Old summary',
+        parse_status: 'accepted',
+        parse_updated_at: baseline,
+      }
+      const pendingReview = {
+        applicant_id: 'app_x',
+        summary: 'New summary needing review',
+        parse_status: 'pending_review',
+        parse_updated_at: '2026-12-15T10:00:08.000Z',
+      }
+      api.post.mockResolvedValueOnce({
+        data: { status: 'ok', applicant_id: 'app_x', parse_task_id: 'app_x' },
+      })
+      const refreshResume = vi
+        .fn()
+        .mockResolvedValueOnce(stale)
+        .mockResolvedValueOnce(pendingReview)
+      const refreshRecommendations = vi.fn().mockResolvedValue(undefined)
+      const onParsed = vi.fn()
+
+      const { result } = renderHook(() =>
+        useResumeUpload({
+          refreshResume,
+          refreshRecommendations,
+          currentParseUpdatedAt: baseline,
+        })
+      )
+
+      let uploadPromise
+      act(() => {
+        uploadPromise = result.current.upload(resumeFile(), { onParsed })
+      })
+      await act(async () => {})
+
+      // Poll 1: accepted, but timestamp equals pre-upload baseline -> keep polling.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(result.current.parsing).toBe(true)
+      expect(onParsed).not.toHaveBeenCalled()
+
+      // Poll 2: pending_review with newer timestamp -> confirms completion.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      await act(async () => {
+        await uploadPromise
+      })
+
+      expect(result.current.parsing).toBe(false)
+      expect(result.current.data.statusType).toBe('success')
+      expect(refreshRecommendations).toHaveBeenCalledWith('app_x')
+      expect(onParsed).toHaveBeenCalledWith(pendingReview)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops polling and surfaces an error banner when parse_status becomes failed', async () => {
+    vi.useFakeTimers()
+    try {
+      const baseline = '2026-12-15T10:00:00.000Z'
+      api.post.mockResolvedValueOnce({
+        data: { status: 'ok', applicant_id: 'app_x', parse_task_id: 'app_x' },
+      })
+      const refreshResume = vi.fn().mockResolvedValueOnce({
+        applicant_id: 'app_x',
+        summary: 'Previous summary still intact',
+        parse_status: 'failed',
+        parse_updated_at: '2026-12-15T10:00:03.000Z',
+      })
+      const refreshRecommendations = vi.fn().mockResolvedValue(undefined)
+      const onParsed = vi.fn()
+
+      const { result } = renderHook(() =>
+        useResumeUpload({
+          refreshResume,
+          refreshRecommendations,
+          currentParseUpdatedAt: baseline,
+        })
+      )
+
+      let uploadPromise
+      act(() => {
+        uploadPromise = result.current.upload(resumeFile(), { onParsed })
+      })
+      await act(async () => {})
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      await act(async () => {
+        await uploadPromise
+      })
+
+      expect(result.current.parsing).toBe(false)
+      expect(result.current.data.statusType).toBe('error')
+      expect(result.current.data.statusMessage).toMatch(/previous profile data remains visible/i)
+      expect(refreshRecommendations).not.toHaveBeenCalled()
+      expect(onParsed).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

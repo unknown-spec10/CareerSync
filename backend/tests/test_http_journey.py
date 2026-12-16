@@ -363,6 +363,19 @@ def test_login_refuses_an_unverified_account(env):
     assert response.json()["code"] == "email_not_verified"
 
 
+def test_login_unverified_refusal_omits_raw_api_paths(env):
+    """Unverified login error copy stays user-facing with no raw /api/auth/ routes."""
+    response = env["client"].post(
+        "/api/auth/login",
+        data={"username": "unverified@example.com", "password": PASSWORD},
+    )
+    assert response.status_code == 403
+    body = response.json()
+    assert body["code"] == "email_not_verified"
+    assert body["detail"].startswith("Email not verified")
+    assert "/api/auth/" not in body["detail"]
+
+
 @pytest.mark.parametrize(
     "email,password,expected_status,expected_code,expected_detail_prefix",
     [
@@ -447,7 +460,10 @@ def test_credit_balance_reports_the_account(env):
     assert "T" in body["next_refill_at"]
 
 
-def test_credit_balance_reports_daily_cap_across_upgrade_and_downgrade(env):
+def test_credit_balance_reports_daily_cap_across_upgrade_and_downgrade(env, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
     client = env["client"]
 
     free_before = client.get("/api/credits/balance")

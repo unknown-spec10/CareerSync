@@ -24,7 +24,6 @@ import {
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useJobs } from '../hooks/useJobs'
 import { useRecommendations } from '../../recommendations/hooks/useRecommendations'
-import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
 import api from '../../../shared/api/api'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -39,9 +38,10 @@ import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
+import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
+import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
-import Spinner from '../../../shared/components/Spinner'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -66,8 +66,7 @@ export default function JobsPage() {
   const selectedEmployer = selectedJobDetails?.employer ?? null
   const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
   const [showUploadModal, setShowUploadModal] = useState(false)
-  const [selectedResume, setSelectedResume] = useState(null)
-  const [uploadError, setUploadError] = useState(null)
+  const [applyReviewJob, setApplyReviewJob] = useState(null)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -111,13 +110,19 @@ export default function JobsPage() {
   // the list is authoritative.
   const [optimisticAppliedIds, setOptimisticAppliedIds] = useState(() => new Set())
   const appliedJobIds = useMemo(() => {
-    const ids = new Set((applicationsData ?? []).map((app) => app.job_id))
+    const ids = new Set(
+      (applicationsData ?? [])
+        .filter((app) => String(app.status || '').toLowerCase() !== 'withdrawn')
+        .map((app) => app.job_id)
+    )
     for (const id of optimisticAppliedIds) ids.add(id)
     return ids
   }, [applicationsData, optimisticAppliedIds])
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
+  const [resumes, setResumes] = useState([])
+  const [selectedUploadId, setSelectedUploadId] = useState('')
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
   const applyingIdsRef = useRef(new Set())
@@ -215,56 +220,22 @@ export default function JobsPage() {
     fetchJobs,
   } = useJobs({ enabled: !isPersonalizedMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
 
-  const resumeUpload = useResumeUpload({
-    refreshResume: useCallback(
-      async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
-      []
-    ),
-    refreshRecommendations: useCallback(async () => {
-      await fetchRecommendations()
-      refetchApplications()
-    }, [fetchRecommendations, refetchApplications]),
-  })
-  const { statusMessage: uploadStatusMessage, statusType: uploadStatusType } = resumeUpload.data
-  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
-  const resumeUploadRef = useRef(resumeUpload)
-  resumeUploadRef.current = resumeUpload
+  const refreshResume = useCallback(
+    async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+    []
+  )
+  const refreshRecommendations = useCallback(async () => {
+    await fetchRecommendations()
+    refetchApplications()
+  }, [fetchRecommendations, refetchApplications])
 
   const openUploadModal = useCallback(() => {
-    setSelectedResume(null)
-    setUploadError(null)
-    resumeUploadRef.current.reset()
     setShowUploadModal(true)
   }, [])
 
   const closeUploadModal = useCallback(() => {
-    setSelectedResume(null)
-    setUploadError(null)
-    resumeUploadRef.current.reset()
     setShowUploadModal(false)
   }, [])
-
-  const handleResumeUploadSubmit = async (e) => {
-    e.preventDefault()
-    setUploadError(null)
-
-    if (!selectedResume) {
-      setUploadError('Please select a resume file')
-      return
-    }
-
-    const form = e.currentTarget
-    const fields = {}
-    const location = form.querySelector('input[name="location"]')?.value
-    const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
-    if (location) fields.location = location
-    if (jeeRank) fields.jee_rank = jeeRank
-
-    await resumeUpload.upload(selectedResume, {
-      fields,
-      onParsed: closeUploadModal,
-    })
-  }
 
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
@@ -310,7 +281,35 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
-  const handleApply = useCallback(async (jobId) => {
+  useEffect(() => {
+    if (!isStudent || needsResume) {
+      setResumes([])
+      setSelectedUploadId('')
+      return
+    }
+    let cancelled = false
+    api
+      .get('/api/student/resumes')
+      .then((res) => {
+        if (cancelled) return
+        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
+        setResumes(list)
+        const primary = list.find((r) => r.is_primary) || list[0]
+        setSelectedUploadId(primary ? String(primary.id) : '')
+      })
+      .catch(() => {
+        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        if (!cancelled) {
+          setResumes([])
+          setSelectedUploadId('')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isStudent, needsResume])
+
+  const handleOpenApplyReview = useCallback((jobOrId) => {
     const user = secureStorage.getItem('user')
     if (!user) {
       navigate('/login')
@@ -322,6 +321,30 @@ export default function JobsPage() {
     }
     if (needsResume) {
       setSelectedJobDetails(null)
+      openUploadModal()
+      return
+    }
+    const jobObj = typeof jobOrId === 'object' && jobOrId !== null ? jobOrId : { id: jobOrId }
+    if (applyingIdsRef.current.has(jobObj.id) || appliedJobIdsRef.current.has(jobObj.id)) {
+      return
+    }
+    setSelectedJobDetails(null)
+    setApplyReviewJob(jobObj)
+  }, [navigate, toastError, needsResume, openUploadModal])
+
+  const handleApply = useCallback(async (jobId, coverLetter = null, uploadIdOverride = null) => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toastError('Only students can apply to jobs.')
+      return
+    }
+    if (needsResume) {
+      setSelectedJobDetails(null)
+      setApplyReviewJob(null)
       openUploadModal()
       return
     }
@@ -343,13 +366,18 @@ export default function JobsPage() {
     }
 
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
+      const payload = { job_id: jobId, cover_letter: coverLetter }
+      if (uploadIdOverride) {
+        payload.upload_id = Number(uploadIdOverride)
+      }
+      await api.post(`/api/jobs/${jobId}/apply`, payload)
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toastSuccess('Application submitted. Track it in My Applications.')
       // The POST proved the application exists: hold the badge on through the
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
+      setApplyReviewJob(null)
     } catch (error) {
       const status = error?.response?.status ?? null
       toastError(getApiError(error, 'Failed to apply'))
@@ -359,6 +387,7 @@ export default function JobsPage() {
         // send another POST that can only answer 409; the re-read below
         // replaces the optimistic id with the server's list when it succeeds.
         markApplied()
+        setApplyReviewJob(null)
       }
     } finally {
       applyingIdsRef.current.delete(jobId)
@@ -491,41 +520,34 @@ export default function JobsPage() {
   const compareRecs = useCallback((a, b) => {
     const jobA = a.job || a
     const jobB = b.job || b
+    const scoreDiff = (b.match_score ?? b.score ?? 0) - (a.match_score ?? a.score ?? 0)
 
     if (filters.sort === 'recent') {
-      const dateA = new Date(jobA.created_at || 0)
-      const dateB = new Date(jobB.created_at || 0)
-      return dateB - dateA
+      const parseTimestamp = (value) => {
+        if (!value) return 0
+        const ms = new Date(value).getTime()
+        return Number.isFinite(ms) ? ms : 0
+      }
+      const timeDiff = parseTimestamp(jobB.created_at) - parseTimestamp(jobA.created_at)
+      return timeDiff !== 0 ? timeDiff : scoreDiff
     } else if (filters.sort === 'title') {
-      return (jobA.title || '').localeCompare(jobB.title || '')
+      const titleDiff = (jobA.title || '').localeCompare(jobB.title || '')
+      return titleDiff !== 0 ? titleDiff : scoreDiff
     } else {
       // Relevance (score desc)
-      const scoreA = a.match_score ?? a.score ?? 0
-      const scoreB = b.match_score ?? b.score ?? 0
-      return scoreB - scoreA
+      return scoreDiff
     }
   }, [filters.sort])
 
-  // Filter recommendations locally
-  const filteredRecommendations = useMemo(() => {
-    return rawRecommendations.filter(matchesFilters)
-  }, [rawRecommendations, matchesFilters])
-
-  // Sort recommendations locally
-  const sortedRecommendations = useMemo(() => {
-    return filteredRecommendations.toSorted(compareRecs)
-  }, [filteredRecommendations, compareRecs])
-
-  const sortedMoreMatches = useMemo(() => {
-    return moreMatches.filter(matchesFilters).toSorted(compareRecs)
-  }, [moreMatches, matchesFilters, compareRecs])
-
-  // Combined student list: recommended first, then more_matches. Existing
-  // filter/sort is applied to each slice before concatenation, then the
-  // combined list is batched client-side in groups of 21.
+  // Combined student list: merge recommended and more_matches before filtering
+  // and sorting so Sort: Recent and Sort: A-Z order across the full loaded set
+  // rather than restarting at the 20-item recommended boundary, then batch
+  // client-side in groups of 21.
   const combinedSortedRecs = useMemo(() => {
-    return [...sortedRecommendations, ...sortedMoreMatches]
-  }, [sortedRecommendations, sortedMoreMatches])
+    return [...rawRecommendations, ...moreMatches]
+      .filter(matchesFilters)
+      .toSorted(compareRecs)
+  }, [rawRecommendations, moreMatches, matchesFilters, compareRecs])
 
   // Reset batching whenever the filter/sort changes so the first 21 of the
   // newly filtered list is shown.
@@ -716,7 +738,7 @@ export default function JobsPage() {
               isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
               isTriageBusy={triageBusyIds.has(job.id)}
               showApplicantFeatures={isPersonalizedMode}
-              onApply={handleApply}
+              onApply={handleOpenApplyReview}
               onOpenDetails={handleOpenDetails}
               onToggleSave={handleToggleSave}
               onDismiss={handleDismissJob}
@@ -807,7 +829,7 @@ export default function JobsPage() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleApply(selectedJob.id)}
+                  onClick={() => handleOpenApplyReview(selectedJob)}
                   disabled={applyingIds.has(selectedJob.id)}
                   aria-busy={applyingIds.has(selectedJob.id)}
                   className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1157,68 +1179,15 @@ export default function JobsPage() {
         </Modal>
       )}
 
-      <Modal
+      <ResumeUploadModal
         isOpen={showUploadModal}
         onClose={closeUploadModal}
-        size="md"
-        title="Upload Resume"
-      >
-        <form onSubmit={handleResumeUploadSubmit} noValidate className="space-y-4">
-          {uploadError && (
-            <div
-              role="alert"
-              className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
-            >
-              {uploadError}
-            </div>
-          )}
-          {uploadStatusMessage && (
-            <div
-              role={uploadStatusType === 'error' ? 'alert' : 'status'}
-              className={`rounded-card border p-3 text-caption font-semibold ${
-                uploadStatusType === 'success'
-                  ? 'border-success/25 bg-success/10 text-success-ink'
-                  : uploadStatusType === 'error'
-                    ? 'bg-error/10 text-error-ink border-error/25'
-                    : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
-              }`}
-            >
-              {uploadStatusMessage}
-            </div>
-          )}
-          <div>
-            <label htmlFor="jobs-resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
-            <input
-              id="jobs-resume-file"
-              type="file"
-              name="resume"
-              required
-              accept=".pdf,.docx,.txt"
-              className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
-              onChange={(e) => setSelectedResume(e.target.files[0])}
-            />
-          </div>
-          {selectedResume && (
-            <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
-              <span>Selected: {selectedResume.name}</span>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            <input name="location" placeholder="Preferred Location" className="app-input" />
-            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
-          </div>
-          <button
-            type="submit"
-            className="app-btn-primary w-full"
-            disabled={uploadBusy}
-            aria-busy={uploadBusy}
-          >
-            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
-            <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
-          </button>
-        </form>
-      </Modal>
+        refreshResume={refreshResume}
+        refreshRecommendations={refreshRecommendations}
+        fileInputId="jobs-resume-file"
+        includeJeeRank={true}
+        noValidate={true}
+      />
 
       <BypassModal
         open={showBypassModal}
@@ -1235,6 +1204,21 @@ export default function JobsPage() {
         onConfirmBypass={() => runRecommendations(true)}
         error={bypassError}
         isCreditError={bypassIsCreditError}
+      />
+
+      <ApplyReviewModal
+        isOpen={Boolean(applyReviewJob)}
+        job={applyReviewJob}
+        resumes={resumes}
+        selectedUploadId={selectedUploadId}
+        onUploadIdChange={setSelectedUploadId}
+        isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
+        onClose={() => setApplyReviewJob(null)}
+        onSubmit={(coverLetter) => {
+          if (applyReviewJob) {
+            handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)
+          }
+        }}
       />
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />

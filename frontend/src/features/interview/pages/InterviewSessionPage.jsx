@@ -27,7 +27,7 @@ export default function InterviewSessionPage() {
           return
         }
         await iv.resumeFrom(state)
-        if (!(state.transcript || []).length) iv.sendGreeting()
+        if (!(state.transcript || []).length && state.status !== 'paused') iv.sendGreeting()
       } catch {
         if (alive) navigate('/dashboard/interview', { replace: true })
       }

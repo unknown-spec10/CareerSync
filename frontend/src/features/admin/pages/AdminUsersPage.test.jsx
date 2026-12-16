@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AdminUsersPage from './AdminUsersPage'
@@ -28,6 +28,7 @@ const alice = {
   role: 'student',
   is_active: true,
   is_verified: true,
+  applicant_id: 7,
   created_at: '2026-02-10T10:00:00Z',
 }
 
@@ -74,10 +75,12 @@ function mockHappyPath() {
       return Promise.resolve({ data: { users: [alice, bob, adminUser], total: 3 } })
     }
     if (url === '/api/admin/credits/transactions') {
+      const matchesAlice = config?.params?.applicant_id === 7
       return Promise.resolve({
         data: {
-          transactions: config?.params?.search === 'alice@example.com' ? [creditTransaction] : [],
-          total: 1,
+          transactions: matchesAlice ? [creditTransaction] : [],
+          total: matchesAlice ? 1 : 0,
+          current_credits: matchesAlice ? 60 : null,
         },
       })
     }
@@ -182,21 +185,19 @@ describe('AdminUsersPage', () => {
     expect(detail.closest('[role="alert"]')).not.toBeNull()
   })
 
-  it('shows a toast when the backend rejects self-deactivation', async () => {
-    api.patch.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Cannot deactivate your own account' } },
-    })
+  it('disables the Deactivate button for the signed-in admin and does not open ConfirmDialog', async () => {
     renderPage()
     await screen.findByText('Admin User')
 
-    await userEvent.click(
-      screen.getByRole('button', { name: /deactivate admin@example.com/i })
-    )
-    const dialog = await screen.findByRole('dialog', { name: /deactivate user/i })
-    await userEvent.click(within(dialog).getByRole('button', { name: /^deactivate$/i }))
+    const selfDeactivateBtn = screen.getByRole('button', {
+      name: /deactivate admin@example.com/i,
+    })
+    expect(selfDeactivateBtn).toBeDisabled()
+    expect(selfDeactivateBtn).toHaveAttribute('title', 'Cannot deactivate your own account')
 
-    expect(await screen.findByText('Cannot deactivate your own account')).toBeInTheDocument()
-    expect(api.patch).toHaveBeenCalledWith('/api/admin/users/3', { is_active: false })
+    await userEvent.click(selfDeactivateBtn)
+    expect(screen.queryByRole('dialog', { name: /deactivate user/i })).not.toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
   })
 
   it('opens the per-user drawer with credit balance, transactions, and an adjustment form', async () => {
@@ -223,7 +224,7 @@ describe('AdminUsersPage', () => {
 
     const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
     expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
-      params: { skip: 0, limit: 100, search: 'alice@example.com' },
+      params: { skip: 0, limit: 100, applicant_id: 7 },
     })
 
     await waitFor(() => {
@@ -255,12 +256,13 @@ describe('AdminUsersPage', () => {
   })
 
   it('disables the adjustment form when no applicant profile can be resolved', async () => {
+    const aliceWithoutApplicant = { ...alice, applicant_id: null }
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
-        return Promise.resolve({ data: { users: [alice], total: 1 } })
+        return Promise.resolve({ data: { users: [aliceWithoutApplicant], total: 1 } })
       }
       if (url === '/api/admin/credits/transactions') {
-        return Promise.resolve({ data: { transactions: [], total: 0 } })
+        return Promise.resolve({ data: { transactions: [], total: 0, current_credits: null } })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -270,11 +272,149 @@ describe('AdminUsersPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
 
     const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
+      params: { skip: 0, limit: 100, user_id: 5 },
+    })
     expect(
       await within(drawer).findByText(/no applicant profile was found/i)
     ).toBeInTheDocument()
     expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeDisabled()
     expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('Not resolved')
+  })
+
+  it('preserves user.applicant_id even if mocked transaction rows carry a different applicant_id', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/users') {
+        return Promise.resolve({ data: { users: [alice], total: 1 } })
+      }
+      if (url === '/api/admin/credits/transactions') {
+        return Promise.resolve({
+          data: {
+            transactions: [{ ...creditTransaction, applicant_id: 999 }],
+            total: 1,
+            current_credits: 60,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({
+      data: {
+        applicant_id: 7,
+        current_credits: 70,
+        transaction: { ...creditTransaction, id: 42 },
+      },
+    })
+
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    await waitFor(() => {
+      expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
+    })
+
+    await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '10')
+    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Exact applicant target check')
+    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/admin/credits/adjust', {
+        applicant_id: 7,
+        amount: 10,
+        reason: 'Exact applicant target check',
+      })
+    })
+  })
+
+  it('shows live current_credits balance for zero-transaction accounts', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/users') {
+        return Promise.resolve({ data: { users: [alice], total: 1 } })
+      }
+      if (url === '/api/admin/credits/transactions') {
+        return Promise.resolve({ data: { transactions: [], total: 0, current_credits: 60 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    await waitFor(() => {
+      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent('60')
+    })
+    expect(within(drawer).getByTestId('balance-after')).toHaveTextContent('60')
+    expect(
+      within(drawer).getByText(/no credit transactions recorded for this user yet/i)
+    ).toBeInTheDocument()
+  })
+
+  it('formats activity_type via creditActivityLabel, defaults empty to Adjustment, and renders Refund badge', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/admin/users') {
+        return Promise.resolve({ data: { users: [alice], total: 1 } })
+      }
+      if (url === '/api/admin/credits/transactions') {
+        return Promise.resolve({
+          data: {
+            current_credits: 60,
+            total: 3,
+            transactions: [
+              {
+                id: 51,
+                transaction_type: 'refund',
+                amount: 15,
+                balance_after: 60,
+                activity_type: 'refund',
+                description: 'Session cancelled before start',
+                applicant_id: 7,
+                user_email: 'alice@example.com',
+                created_at: '2026-10-22T10:00:00Z',
+              },
+              {
+                id: 52,
+                transaction_type: 'spend',
+                amount: -15,
+                balance_after: 45,
+                activity_type: 'learning_path_generation',
+                description: 'Generated roadmap',
+                applicant_id: 7,
+                user_email: 'alice@example.com',
+                created_at: '2026-10-21T10:00:00Z',
+              },
+              {
+                id: 53,
+                transaction_type: 'bonus',
+                amount: 10,
+                balance_after: 60,
+                activity_type: null,
+                description: 'Legacy manual grant',
+                applicant_id: 7,
+                user_email: 'alice@example.com',
+                created_at: '2026-10-20T10:00:00Z',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const refundBadge = await within(drawer).findByText('Refund')
+    expect(refundBadge).toHaveClass('bg-primary-500/10')
+    expect(within(drawer).getByText('Credit Refund')).toBeInTheDocument()
+    expect(within(drawer).getByText('Learning Path')).toBeInTheDocument()
+    expect(within(drawer).getByText('Adjustment')).toBeInTheDocument()
+    expect(within(drawer).queryByText('learning_path_generation')).not.toBeInTheDocument()
   })
 
   it('grants a first balance using the applicant id resolved from the user id', async () => {
@@ -361,5 +501,34 @@ describe('AdminUsersPage', () => {
     const alert = await within(drawer).findByRole('alert')
     expect(alert).toHaveTextContent('Credit ledger is locked')
     expect(drawer).toBeInTheDocument()
+  })
+
+  it('wraps the user drawer in a ScrollableRegion and registers its sticky header height on --scroll-pad-top', async () => {
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const scrollRegion = drawer.querySelector('[data-scrollable-region]')
+    expect(scrollRegion).not.toBeNull()
+
+    const stickyHeader = scrollRegion.firstElementChild
+    stickyHeader.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 400,
+      bottom: 84,
+      width: 400,
+      height: 84,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 84px sticky header + 16px buffer = 100px
+    expect(scrollRegion.style.getPropertyValue('--scroll-pad-top')).toBe('100px')
   })
 })

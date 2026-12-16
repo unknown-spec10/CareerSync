@@ -13,7 +13,7 @@ score_pair() -> rank_candidates().
 import logging
 from collections.abc import Iterable
 
-from sqlalchemy import func, null
+from sqlalchemy import func, null, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..core.time import utcnow
@@ -26,7 +26,7 @@ from .aggregator import (
     compute_location_match,
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
-from .explainer import generate_employer_match_analysis, generate_explanation
+from .explainer import generate_combined_match_explanations
 
 # Persistence-side helper: the interview-domain read used by the scoring stage.
 # The bounded explanation-retry write lives in .persistence too, but its owner is
@@ -68,12 +68,11 @@ def fetch_application_counts(db: Session, job_ids: Iterable[int]) -> dict[int, i
     unique_ids = list(dict.fromkeys(jid for jid in job_ids if jid is not None))
     if not unique_ids:
         return {}
-    rows = (
-        db.query(JobApplication.job_id, func.count(JobApplication.id))
-        .filter(JobApplication.job_id.in_(unique_ids))
+    rows = db.execute(
+        select(JobApplication.job_id, func.count(JobApplication.id))
+        .where(JobApplication.job_id.in_(unique_ids))
         .group_by(JobApplication.job_id)
-        .all()
-    )
+    ).all()
     return {job_id: int(count) for job_id, count in rows}
 
 
@@ -224,18 +223,19 @@ def rank_candidates(
 
 def load_applicant_with_profile(db: Session, applicant_id: int) -> Applicant | None:
     """Fetch applicant with parsed record eagerly loaded."""
-    return (
-        db.query(Applicant)
+    return db.scalars(
+        select(Applicant)
         .options(joinedload(Applicant.parsed_record))
-        .filter(Applicant.id == applicant_id)
-        .first()
-    )
+        .where(Applicant.id == applicant_id)
+    ).first()
 
 
 def load_active_jobs(db: Session) -> list[Job]:
     """All publicly visible jobs (existing active_job_criteria, unchanged)."""
     now = utcnow()
-    return db.query(Job).options(joinedload(Job.meta)).filter(*active_job_criteria(now)).all()
+    return list(
+        db.scalars(select(Job).options(joinedload(Job.meta)).where(*active_job_criteria(now))).all()
+    )
 
 
 def compute_ranked_for_applicant(
@@ -272,25 +272,22 @@ def ensure_applicant_job_recommendation(
     applicant_id: int, job_id: int, db: Session
 ) -> JobRecommendation | None:
     """Ensure a JobRecommendation exists and contains employer match reasons and gaps."""
-    rec = (
-        db.query(JobRecommendation)
-        .filter(
+    rec = db.scalars(
+        select(JobRecommendation).where(
             JobRecommendation.applicant_id == applicant_id,
             JobRecommendation.job_id == job_id,
         )
-        .first()
-    )
+    ).first()
 
     if rec and rec.explain and "employer_reasons" in rec.explain:
         return rec
 
-    applicant = (
-        db.query(Applicant)
+    applicant = db.scalars(
+        select(Applicant)
         .options(joinedload(Applicant.parsed_record))
-        .filter(Applicant.id == applicant_id)
-        .first()
-    )
-    job = db.query(Job).options(joinedload(Job.meta)).filter(Job.id == job_id).first()
+        .where(Applicant.id == applicant_id)
+    ).first()
+    job = db.scalars(select(Job).options(joinedload(Job.meta)).where(Job.id == job_id)).first()
 
     if not applicant or not job:
         logger.warning(
@@ -299,7 +296,7 @@ def ensure_applicant_job_recommendation(
         return None
 
     embedder = Embedder(db)
-    active_jobs = db.query(Job).filter(*active_job_criteria(utcnow())).all()
+    active_jobs = list(db.scalars(select(Job).where(*active_job_criteria(utcnow()))).all())
 
     job_ids = {j.id for j in active_jobs}
     if job.id not in job_ids:
@@ -316,14 +313,15 @@ def ensure_applicant_job_recommendation(
         user_skills = profile_view.skills(applicant)
         breakdown = score_pair(applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id))
 
-        explanation, explanation_source = generate_explanation(applicant, job, breakdown, db=db)
+        combined = generate_combined_match_explanations(applicant, job, breakdown, db=db)
+        explanation = combined["explanation"]
+        explanation_source = combined["explanation_source"]
         breakdown["explanation_source"] = explanation_source
         display = display_score(breakdown["final_score"])
 
-        analysis = generate_employer_match_analysis(applicant, job, breakdown, db=db)
-        employer_reasons = analysis.get("reasons")
-        employer_gaps = analysis.get("gaps")
-        analysis_source = analysis.get("source", "offline_fallback")
+        employer_reasons = combined["employer_reasons"]
+        employer_gaps = combined["employer_gaps"]
+        analysis_source = combined.get("employer_analysis_source", "offline_fallback")
 
         is_fallback = (
             explanation_source == "offline_fallback" or analysis_source == "offline_fallback"

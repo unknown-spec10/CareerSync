@@ -9,6 +9,9 @@
 # exported shell variables when running deploy/cloudrun/deploy.sh locally).
 
 APP_ENV: "production"
+# Demo showcase keeps self-service Upgrade/Downgrade testable; the routes still
+# cap upgrade top-ups to once per weekly refill window to prevent refill loops.
+ALLOW_DEMO_PLAN_SWITCHING: "true"
 DB_BACKEND: "sqlite"
 SQLITE_PATH: "/tmp/careersync.db"
 DEMO_DB_PATH: "/app/demo.db"

@@ -202,4 +202,75 @@ describe('RegisterPage — account creation contract', () => {
       code: '123456',
     })
   })
+
+  it('renders desktop and mobile CareerSync AI brand headers as links to /', () => {
+    renderRegister()
+
+    const brandLinks = screen.getAllByRole('link', { name: /careersync ai/i })
+    expect(brandLinks).toHaveLength(2)
+    for (const link of brandLinks) {
+      expect(link).toHaveAttribute('href', '/')
+    }
+  })
+
+  it('redirects to student Google OAuth when Continue with Google is clicked', async () => {
+    const user = userEvent.setup()
+    const originalLocation = window.location
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { origin: 'http://localhost:3000', href: 'http://localhost:3000/register' },
+    })
+
+    try {
+      renderRegister()
+      const googleButton = screen.getByRole('button', { name: /continue with google/i })
+      expect(googleButton).toBeEnabled()
+
+      await user.click(googleButton)
+      expect(window.location.href).toBe('http://localhost:3000/api/auth/google/login?role=student')
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      })
+    }
+  })
+
+  it('shows a warning notice instead of claiming a code was sent when verification_email_sent is false', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: { id: 1, email: 'new@example.com', verification_email_sent: false },
+    })
+    renderRegister()
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/couldn't send a verification code/i)
+    expect(alert).toHaveTextContent('new@example.com')
+    expect(screen.queryByText(/we sent a 6-digit code/i)).not.toBeInTheDocument()
+  })
+
+  it('provides Edit email address (preserving form fields) and Back to Sign In on the verification step', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: { id: 1, email: 'typo@example.com', verification_email_sent: true },
+    })
+    renderRegister()
+
+    const values = await fillRegistration(user, { email: 'typo@example.com' })
+    await user.click(submitButton())
+    await screen.findByRole('heading', { name: /check your email/i })
+
+    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/login')
+
+    await user.click(screen.getByRole('button', { name: /edit email address/i }))
+
+    expect(await screen.findByRole('heading', { name: /create account/i })).toBeInTheDocument()
+    expect(nameField()).toHaveValue(values.name)
+    expect(emailField()).toHaveValue('typo@example.com')
+    expect(passwordField()).toHaveValue(values.password)
+    expect(phoneField()).toHaveValue(values.phone)
+  })
 })

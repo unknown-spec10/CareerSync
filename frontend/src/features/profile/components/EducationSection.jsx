@@ -1,12 +1,33 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
+import DateRangeFields from './DateRangeFields'
+import {
+  formatDateForDisplay,
+  isPresentDate,
+  isValidDateRange,
+  toDateInputValue,
+} from '../utils/dates'
 
 const EMPTY_EDUCATION = {
   institution: '',
   degree: '',
   field: '',
+  cgpa: '',
   start_date: '',
   end_date: '',
+  end_present: false,
+}
+
+const formatCgpaValue = (item) => {
+  if (item?.cgpa !== undefined && item?.cgpa !== null && String(item.cgpa).trim() !== '') {
+    return String(item.cgpa).trim()
+  }
+  if (item?.grade !== undefined && item?.grade !== null && String(item.grade).trim() !== '') {
+    return String(item.grade).trim()
+  }
+  return ''
 }
 
 /**
@@ -23,35 +44,41 @@ export default function EducationSection({
   const [formOpen, setFormOpen] = useState(false)
   const [editingIndex, setEditingIndex] = useState(null)
   const [draft, setDraft] = useState(EMPTY_EDUCATION)
-  const [validationError, setValidationError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
+
+  const institutionRef = useRef(null)
+  const endDateRef = useRef(null)
 
   useEffect(() => {
     if (!editing) {
       setFormOpen(false)
       setEditingIndex(null)
       setDraft(EMPTY_EDUCATION)
-      setValidationError('')
+      setFieldErrors({})
     }
   }, [editing])
 
   const openAddForm = () => {
     setEditingIndex(null)
     setDraft(EMPTY_EDUCATION)
-    setValidationError('')
+    setFieldErrors({})
     setFormOpen(true)
   }
 
   const openEditForm = (idx) => {
     const item = education[idx] || {}
     setEditingIndex(idx)
+    const endPresent = isPresentDate(item.end_date)
     setDraft({
       institution: item.institution || '',
       degree: item.degree || '',
       field: item.field || '',
-      start_date: item.start_date || '',
-      end_date: item.end_date || '',
+      cgpa: formatCgpaValue(item),
+      start_date: toDateInputValue(item.start_date),
+      end_date: endPresent ? '' : toDateInputValue(item.end_date),
+      end_present: endPresent,
     })
-    setValidationError('')
+    setFieldErrors({})
     setFormOpen(true)
   }
 
@@ -59,24 +86,46 @@ export default function EducationSection({
     setFormOpen(false)
     setEditingIndex(null)
     setDraft(EMPTY_EDUCATION)
-    setValidationError('')
+    setFieldErrors({})
   }
 
   const handleSubmit = (e) => {
     e.preventDefault()
     const institution = draft.institution.trim()
+    const startDate = draft.start_date.trim()
+    const endDate = draft.end_present ? 'Present' : draft.end_date.trim()
+    const nextErrors = {}
     if (!institution) {
-      setValidationError('Institution is required.')
+      nextErrors.institution = 'Institution is required.'
+    }
+    if (!draft.end_present && !isValidDateRange(startDate, endDate)) {
+      nextErrors.end_date = 'End date cannot be earlier than start date.'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField(
+        {
+          institution: institutionRef,
+          end_date: endDateRef,
+        },
+        nextErrors
+      )
       return
     }
+    setFieldErrors({})
     const existing = editingIndex !== null ? education[editingIndex] || {} : {}
+    const trimmedCgpa = draft.cgpa.trim()
     const entry = {
       ...existing,
       institution,
       degree: draft.degree.trim(),
       field: draft.field.trim(),
-      start_date: draft.start_date.trim(),
-      end_date: draft.end_date.trim(),
+      cgpa: trimmedCgpa || null,
+      start_date: startDate,
+      end_date: endDate,
+    }
+    if (!trimmedCgpa && 'grade' in entry) {
+      entry.grade = null
     }
     if (editingIndex !== null) {
       onUpdate?.(editingIndex, entry)
@@ -110,8 +159,12 @@ export default function EducationSection({
       {education && education.length > 0 ? (
         <div className="space-y-4">
           {education.map((edu, idx) => {
-            const dates = [edu.start_date, edu.end_date].filter(Boolean).join(' - ')
+            const dates = [edu.start_date, edu.end_date]
+              .map(formatDateForDisplay)
+              .filter(Boolean)
+              .join(' - ')
             const degreeLine = [edu.degree, edu.field].filter(Boolean).join(' - ')
+            const cgpaDisplay = formatCgpaValue(edu)
             return (
               <div
                 key={edu.id || `edu-${edu.institution}-${edu.degree}-${idx}`}
@@ -121,7 +174,7 @@ export default function EducationSection({
                   <h4 className="font-bold text-ink">{edu.institution}</h4>
                   {dates && <p className="text-caption text-ink-muted">{dates}</p>}
                   {degreeLine && <p className="text-caption text-ink-muted">{degreeLine}</p>}
-                  {edu.cgpa && <p className="text-caption text-ink-muted">CGPA: {edu.cgpa}</p>}
+                  {cgpaDisplay && <p className="text-caption text-ink-muted">CGPA: {cgpaDisplay}</p>}
                 </div>
                 {editing && (
                   <div className="flex items-center gap-1 shrink-0">
@@ -159,83 +212,85 @@ export default function EducationSection({
       {editing && formOpen && (
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="mt-4 rounded-card border border-hairline bg-surface-raised p-5 space-y-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
-              <label htmlFor="edu-institution" className="app-label block mb-1.5">
-                Institution
-              </label>
-              <input
-                id="edu-institution"
-                type="text"
-                value={draft.institution}
-                onChange={(e) => {
-                  setDraft((prev) => ({ ...prev, institution: e.target.value }))
-                  if (validationError) setValidationError('')
-                }}
-                placeholder="e.g. Stanford University"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="edu-degree" className="app-label block mb-1.5">
-                Degree
-              </label>
-              <input
-                id="edu-degree"
-                type="text"
-                value={draft.degree}
-                onChange={(e) => setDraft((prev) => ({ ...prev, degree: e.target.value }))}
-                placeholder="e.g. Bachelor of Science"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="edu-field" className="app-label block mb-1.5">
-                Field of Study
-              </label>
-              <input
-                id="edu-field"
-                type="text"
-                value={draft.field}
-                onChange={(e) => setDraft((prev) => ({ ...prev, field: e.target.value }))}
-                placeholder="e.g. Computer Science"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="edu-start-date" className="app-label block mb-1.5">
-                Start Date
-              </label>
-              <input
-                id="edu-start-date"
-                type="text"
-                value={draft.start_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, start_date: e.target.value }))}
-                placeholder="e.g. Aug 2022"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="edu-end-date" className="app-label block mb-1.5">
-                End Date
-              </label>
-              <input
-                id="edu-end-date"
-                type="text"
-                value={draft.end_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, end_date: e.target.value }))}
-                placeholder="e.g. May 2026"
-                className="app-input"
-              />
-            </div>
+            <FormField
+              ref={institutionRef}
+              id="edu-institution"
+              label="Institution"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.institution}
+              onChange={(e) => {
+                setDraft((prev) => ({ ...prev, institution: e.target.value }))
+                if (fieldErrors.institution) {
+                  setFieldErrors((prev) => ({ ...prev, institution: '' }))
+                }
+              }}
+              error={fieldErrors.institution}
+              placeholder="e.g. Stanford University"
+              className="app-input"
+            />
+            <FormField
+              id="edu-degree"
+              label="Degree"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.degree}
+              onChange={(e) => setDraft((prev) => ({ ...prev, degree: e.target.value }))}
+              placeholder="e.g. Bachelor of Science"
+              className="app-input"
+            />
+            <FormField
+              id="edu-field"
+              label="Field of Study"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.field}
+              onChange={(e) => setDraft((prev) => ({ ...prev, field: e.target.value }))}
+              placeholder="e.g. Computer Science"
+              className="app-input"
+            />
+            <FormField
+              id="edu-cgpa"
+              label="CGPA"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.cgpa}
+              onChange={(e) => setDraft((prev) => ({ ...prev, cgpa: e.target.value }))}
+              placeholder="e.g. 8.9 / 10 or 3.8 / 4.0"
+              className="app-input"
+            />
+            <DateRangeFields
+              idPrefix="edu"
+              startDate={draft.start_date}
+              endDate={draft.end_date}
+              endPresent={draft.end_present}
+              presentLabel="I am currently studying here"
+              endRef={endDateRef}
+              endError={fieldErrors.end_date}
+              onStartChange={(value) => {
+                setDraft((prev) => ({ ...prev, start_date: value }))
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
+              onEndChange={(value) => {
+                setDraft((prev) => ({ ...prev, end_date: value }))
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
+              onEndPresentChange={(checked) => {
+                setDraft((prev) => ({ ...prev, end_present: checked }))
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
+            />
           </div>
-          {validationError && (
-            <p role="alert" className="text-caption text-error-ink font-medium">
-              {validationError}
-            </p>
-          )}
           <div className="flex items-center justify-end gap-3">
             <button type="button" onClick={closeForm} className="app-btn-secondary app-btn-sm">
               Cancel

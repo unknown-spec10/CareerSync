@@ -20,6 +20,7 @@ const applications = [
   { id: 4, application_id: 74, job_id: 14, job_title: 'Data Eng', company: 'Umbrella', status: 'rejected', applied_at: '2026-07-11' },
   { id: 5, application_id: 75, job_id: 15, job_title: 'Platform Eng', company: 'Vandelay', status: 'accepted', applied_at: '2026-06-30' },
   { id: 6, application_id: 76, job_id: 16, job_title: 'Mobile Dev', company: 'Hooli', status: 'withdrawn', applied_at: '2026-06-01' },
+  { id: 7, application_id: 77, job_id: 17, job_title: 'Systems Eng', company: 'Datadog', status: 'declined', applied_at: '2026-06-15' },
 ]
 
 const renderTracker = (props = {}) =>
@@ -27,7 +28,7 @@ const renderTracker = (props = {}) =>
     <MemoryRouter>
       <ApplicationTracker
         applications={applications}
-        onStatusChange={() => {}}
+        onOfferDecision={() => {}}
         onPrepareAI={() => {}}
         {...props}
       />
@@ -47,6 +48,7 @@ describe('ApplicationTracker — lane mapping', () => {
     expect(mapStatusToColumn('offered')).toBe('offered')
     expect(mapStatusToColumn('rejected')).toBe('rejected')
     expect(mapStatusToColumn('accepted')).toBe('closed')
+    expect(mapStatusToColumn('declined')).toBe('closed')
     expect(mapStatusToColumn('withdrawn')).toBe('closed')
     expect(mapStatusToColumn(undefined)).toBe('applied')
     expect(mapStatusToColumn('something_new')).toBe('applied')
@@ -62,9 +64,11 @@ describe('ApplicationTracker — lane mapping', () => {
     expect(within(lane('Interviewing')).getByText('Frontend Dev')).toBeInTheDocument()
     expect(within(lane('Offered')).getByText('Fullstack Dev')).toBeInTheDocument()
     expect(within(lane('Rejected')).getByText('Data Eng')).toBeInTheDocument()
-    // accepted and withdrawn both collapse into Closed
+    // accepted, declined, and withdrawn all collapse into Closed
     expect(within(lane('Closed')).getByText('Platform Eng')).toBeInTheDocument()
     expect(within(lane('Closed')).getByText('Mobile Dev')).toBeInTheDocument()
+    expect(within(lane('Closed')).getByText('Systems Eng')).toBeInTheDocument()
+    expect(within(lane('Closed')).getByText('Offer declined')).toBeInTheDocument()
 
     // No card is duplicated across lanes.
     expect(screen.getAllByText('Frontend Dev')).toHaveLength(1)
@@ -141,34 +145,34 @@ describe('ApplicationTracker — empty and loading states', () => {
 })
 
 describe('ApplicationTracker — status-change boundary', () => {
-  let onStatusChange
+  let onOfferDecision
 
   beforeEach(() => {
     vi.clearAllMocks()
-    onStatusChange = vi.fn()
+    onOfferDecision = vi.fn()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('reports Accept and Decline on an offer through the onStatusChange callback', async () => {
-    renderTracker({ onStatusChange })
+  it('reports Accept and Decline on an offer through the onOfferDecision callback', async () => {
+    renderTracker({ onOfferDecision })
 
     const offered = lane('Offered')
     await userEvent.click(within(offered).getByRole('button', { name: 'Accept' }))
-    expect(onStatusChange).toHaveBeenLastCalledWith(73, 'accepted')
+    expect(onOfferDecision).toHaveBeenLastCalledWith(applications[2], 'accepted')
 
     await userEvent.click(within(offered).getByRole('button', { name: 'Decline' }))
-    expect(onStatusChange).toHaveBeenLastCalledWith(73, 'rejected')
+    expect(onOfferDecision).toHaveBeenLastCalledWith(applications[2], 'declined')
 
-    expect(onStatusChange).toHaveBeenCalledTimes(2)
+    expect(onOfferDecision).toHaveBeenCalledTimes(2)
     // The write is the page's job: the component never PATCHes by itself.
     expect(api.patch).not.toHaveBeenCalled()
   })
 
   it('disables the offer actions while a status write is pending', () => {
-    renderTracker({ onStatusChange, pendingStatusIds: new Set([73]) })
+    renderTracker({ onOfferDecision, pendingStatusIds: new Set([73]) })
 
     const offered = lane('Offered')
     expect(within(offered).getByRole('button', { name: 'Accept' })).toBeDisabled()
@@ -176,7 +180,7 @@ describe('ApplicationTracker — status-change boundary', () => {
   })
 
   it('leaves non-offer lanes without Accept/Decline actions', () => {
-    renderTracker({ onStatusChange })
+    renderTracker({ onOfferDecision })
 
     expect(within(lane('Applied')).queryByRole('button', { name: 'Accept' })).toBeNull()
     expect(within(lane('Closed')).queryByRole('button', { name: 'Decline' })).toBeNull()
@@ -229,8 +233,9 @@ describe('ApplicationTracker — status-change boundary', () => {
     const closed = lane('Closed')
     expect(within(closed).getByRole('link', { name: 'Platform Eng' })).toHaveAttribute('href', '/job/15')
     expect(within(closed).getByRole('link', { name: 'Mobile Dev' })).toHaveAttribute('href', '/job/16')
+    expect(within(closed).getByRole('link', { name: 'Systems Eng' })).toHaveAttribute('href', '/job/17')
     const closedDetailsLinks = within(closed).getAllByRole('link', { name: /view details/i })
-    expect(closedDetailsLinks.map((link) => link.getAttribute('href'))).toEqual(['/job/15', '/job/16'])
+    expect(closedDetailsLinks.map((link) => link.getAttribute('href'))).toEqual(['/job/15', '/job/16', '/job/17'])
   })
 
   it('omits job links when job_id is absent', () => {
@@ -247,5 +252,66 @@ describe('ApplicationTracker — status-change boundary', () => {
     withoutJobIds.forEach(({ job_title }) => {
       expect(screen.getByText(job_title).closest('a')).toBeNull()
     })
+  })
+
+  it('de-emphasizes rejected cards with opaque sunken surfaces instead of container opacity', () => {
+    renderTracker()
+
+    const rejectedCard = within(lane('Rejected')).getByText('Data Eng').closest('.surface-card')
+    expect(rejectedCard).not.toBeNull()
+    expect(rejectedCard).toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(rejectedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+
+    const appliedCard = within(lane('Applied')).getByText('Backend Dev').closest('.surface-card')
+    expect(appliedCard).not.toBeNull()
+    expect(appliedCard).not.toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(appliedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
+
+  it('toggles cover letter preview only on cards that have a cover letter', async () => {
+    const withCoverLetter = [
+      {
+        id: 1,
+        application_id: 91,
+        job_id: 11,
+        job_title: 'Backend Dev',
+        company: 'Acme',
+        status: 'applied',
+        cover_letter: 'Excited to contribute to your Python platform team.',
+      },
+      {
+        id: 2,
+        application_id: 92,
+        job_id: 12,
+        job_title: 'Frontend Dev',
+        company: 'Globex',
+        status: 'applied',
+        cover_letter: null,
+      },
+    ]
+
+    renderTracker({ applications: withCoverLetter })
+
+    const applied = lane('Applied')
+    const toggleButtons = within(applied).getAllByRole('button', { name: /view cover letter/i })
+    expect(toggleButtons).toHaveLength(1)
+    expect(toggleButtons[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      within(applied).queryByText('Excited to contribute to your Python platform team.')
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(toggleButtons[0])
+    expect(within(applied).getByRole('button', { name: /hide cover letter/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(
+      within(applied).getByText('Excited to contribute to your Python platform team.')
+    ).toBeInTheDocument()
+
+    await userEvent.click(within(applied).getByRole('button', { name: /hide cover letter/i }))
+    expect(
+      within(applied).queryByText('Excited to contribute to your Python platform team.')
+    ).not.toBeInTheDocument()
   })
 })

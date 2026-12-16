@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -50,6 +51,8 @@ from app.db import (  # noqa: E402
 )
 from app.main import app, get_db  # noqa: E402
 from app.resume.parse_service import ResumeParserService  # noqa: E402
+from app.resume.pointer import resolve_pointed_resume  # noqa: E402
+from app.resume.rule_parser import RuleBasedParserService  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 from app.tasks.dispatch import (  # noqa: E402
     ParseInputTooLarge,
@@ -167,6 +170,50 @@ def test_the_stored_guard_counts_multi_byte_characters(tmp_path):
     applicant_dir = _stored_text_resume(tmp_path, "é" * (MAX_TEXT_RESUME_CHARS + 1))
 
     assert text_resume_over_limit(applicant_dir) == MAX_TEXT_RESUME_CHARS + 1
+
+
+@pytest.mark.parametrize(
+    ("pointed_file", "resume_file_value"),
+    [
+        ("10th_marksheet.pdf", "resumes/app_parity/10th_marksheet.pdf"),
+        ("marks-card.txt", "resumes/app_parity/marks-card.txt"),
+        ("notes.csv", "resumes/app_parity/notes.csv"),
+        (None, "   "),
+    ],
+)
+def test_dispatch_and_parser_reject_invalid_pointers_identically(
+    tmp_path, pointed_file, resume_file_value
+):
+    """Auxiliary, non-parseable, and whitespace pointers are rejected by both paths."""
+    directory = tmp_path / "applicant"
+    directory.mkdir()
+    stale = directory / "stale_oversized.txt"
+    stale.write_text("x" * (MAX_TEXT_RESUME_CHARS + 1), encoding="utf-8")
+    if pointed_file is not None:
+        (directory / pointed_file).write_bytes(b"placeholder")
+    (directory / "metadata.json").write_text(
+        json.dumps({"resume_file": resume_file_value}), encoding="utf-8"
+    )
+
+    parser = RuleBasedParserService()
+    assert resolve_pointed_resume(directory) is None
+    assert parser._pointed_resume(directory) is None
+    # Both paths fall back to the directory scan instead of trusting the invalid pointer.
+    assert Path(parser._find_resume_file(directory)) == stale
+    assert text_resume_over_limit(str(directory)) == MAX_TEXT_RESUME_CHARS + 1
+
+
+def test_missing_metadata_sidecar_returns_none_without_warning(tmp_path, caplog):
+    directory = tmp_path / "legacy_no_meta"
+    directory.mkdir()
+    (directory / "cv.txt").write_text("Grace Hopper\nPython\n", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="app.resume.pointer"):
+        assert resolve_pointed_resume(directory) is None
+        assert RuleBasedParserService()._pointed_resume(directory) is None
+        assert text_resume_over_limit(str(directory)) is None
+
+    assert caplog.records == []
 
 
 # ------------------------------------------------------------------ parse_resume_task

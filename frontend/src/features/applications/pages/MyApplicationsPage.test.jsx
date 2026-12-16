@@ -114,7 +114,7 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(screen.getByText(/applied to orphan role at noco/i).closest('a')).toBeNull()
   })
 
-  it('writes an offer decision to the applications status endpoint and refetches', async () => {
+  it('writes an offer decision to the applications status endpoint after confirming and refetches', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
@@ -131,6 +131,15 @@ describe('MyApplicationsPage — board layout contract', () => {
     renderApplications()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    expect(api.patch).not.toHaveBeenCalled()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Accept offer?')
+    expect(dialog).toHaveTextContent('Backend Dev')
+    expect(dialog).toHaveTextContent('Acme')
+    expect(dialog).toHaveTextContent(/cannot be undone/i)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
 
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'accepted')
@@ -165,6 +174,8 @@ describe('MyApplicationsPage — board layout contract', () => {
     renderApplications()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
 
     // The write's own confirmation is a success toast; the refresh failure gets
     // one inline channel and is never duplicated as a toast.
@@ -284,6 +295,8 @@ describe('MyApplicationsPage — board layout contract', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Backend Dev')
     expect(dialog).toHaveTextContent('Acme')
+    expect(dialog).toHaveTextContent(/re-apply while the job remains open/i)
+    expect(dialog).not.toHaveTextContent(/cannot be undone/i)
 
     // Canceling closes without writing.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -341,6 +354,107 @@ describe('MyApplicationsPage — board layout contract', () => {
     })
 
     // Escape cannot dismiss while loading.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    resolvePatch({ data: { success: true } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('confirms declining an offer via ConfirmDialog, patches declined, moves card to Closed, and updates activity and summary without incrementing Rejected', async () => {
+    let declined = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Product Engineer',
+                company: 'Figma',
+                status: declined ? 'declined' : 'offered',
+                applied_at: '2026-08-05',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockImplementation(() => {
+      declined = true
+      return Promise.resolve({ data: { success: true } })
+    })
+
+    renderApplications()
+    const offeredLane = await screen.findByRole('region', { name: 'Offered' })
+    fireEvent.click(within(offeredLane).getByRole('button', { name: 'Decline' }))
+
+    // No PATCH until confirmed.
+    expect(api.patch).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Decline offer?')
+    expect(dialog).toHaveTextContent('Product Engineer')
+    expect(dialog).toHaveTextContent('Figma')
+    expect(dialog).toHaveTextContent(/cannot be undone/i)
+
+    // Canceling closes without writing and leaves the offer active.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
+
+    // Re-open and confirm decline.
+    fireEvent.click(within(offeredLane).getByRole('button', { name: 'Decline' }))
+    const confirmDialog = await screen.findByRole('dialog')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Decline offer' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'declined')
+    )
+
+    const closedLane = screen.getByRole('region', { name: 'Closed' })
+    expect(await within(closedLane).findByText('Product Engineer')).toBeInTheDocument()
+    expect(within(closedLane).getByText('Offer declined')).toBeInTheDocument()
+    expect(screen.getByText('Offer declined at Figma')).toBeInTheDocument()
+
+    const declinedTile = screen.getByText('Declined', { selector: 'p' }).parentElement
+    expect(within(declinedTile).getByText('1')).toBeInTheDocument()
+    const rejectedTile = screen.getByText('Rejected', { selector: 'p' }).parentElement
+    expect(within(rejectedTile).getByText('0')).toBeInTheDocument()
+  })
+
+  it('locks ConfirmDialog dismissal and disables buttons while an offer decision PATCH is in flight', async () => {
+    let resolvePatch
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { id: 1, application_id: 7, job_id: 42, job_title: 'Product Engineer', company: 'Figma', status: 'offered' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockImplementation(
+      () => new Promise((resolve) => { resolvePatch = resolve })
+    )
+
+    renderApplications()
+    const offeredLane = await screen.findByRole('region', { name: 'Offered' })
+    fireEvent.click(within(offeredLane).getByRole('button', { name: 'Accept' }))
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      expect(within(dialog).getByRole('button', { name: 'Accept offer' })).toBeDisabled()
+    })
+
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 

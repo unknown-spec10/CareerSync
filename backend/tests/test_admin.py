@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -824,8 +824,13 @@ def _downgraded_account(db_session) -> CreditAccount:
     )
 
 
-def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
+def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session, monkeypatch):
     """C28: the 100 -> 60 burn belongs in total_spent, so the account still balances."""
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     login_as(auth_client, STUDENT_ID)
     db = db_session["db"]
     _premium_account(db_session)
@@ -847,7 +852,12 @@ def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
     assert totals["total_spent"] == 40, "admin spend must include the downgrade burn"
 
 
-def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_session):
+def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_session, monkeypatch):
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     login_as(auth_client, STUDENT_ID)
     db = db_session["db"]
     _premium_account(db_session)
@@ -868,3 +878,269 @@ def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_sessio
     assert latest.transaction_type == "spend"
     assert latest.amount == 0
     assert latest.balance_after == 60
+
+
+def test_admin_list_users_batches_applicant_lookup_queries(auth_client, db_session):
+    """GET /api/admin/users must not run an N+1 applicant query per user."""
+    db = db_session["db"]
+    expected_applicants: dict[int, int | None] = {
+        STUDENT_ID: db_session["applicant_id"],
+        ADMIN_ID: None,
+    }
+    for i in range(20):
+        uid = 1000 + i
+        db.add(
+            User(
+                id=uid,
+                email=f"batchuser{i:02d}@example.com",
+                password_hash="fakehash",
+                role="student",
+                name=f"Batch User {i:02d}",
+                is_active=True,
+                is_verified=True,
+            )
+        )
+    db.flush()
+    for i in range(20):
+        uid = 1000 + i
+        if i % 4 == 0:
+            expected_applicants[uid] = None
+        else:
+            app_row = Applicant(
+                user_id=uid,
+                applicant_id=f"app_batch_{i:02d}",
+                display_name=f"Batch User {i:02d}",
+            )
+            db.add(app_row)
+            db.flush()
+            expected_applicants[uid] = app_row.id
+    db.commit()
+
+    # Preload the admin user so get_current_user does not add an auth SELECT
+    # to the endpoint query count.
+    admin_user = db.query(User).filter(User.id == ADMIN_ID).first()
+    previous_override = app.dependency_overrides[get_current_user]
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+
+    statements: list[str] = []
+
+    def record_query(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record_query)
+    try:
+        # 20-user page: count + users page + single batched applicants lookup <= 3 queries.
+        statements.clear()
+        resp = auth_client.get("/api/admin/users", params={"limit": 20})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["users"]) == 20
+        assert len(statements) <= 3, f"expected <=3 queries, got {len(statements)}: {statements}"
+        for row in body["users"]:
+            assert row["applicant_id"] == expected_applicants[row["id"]]
+
+        # Empty page: count + empty users page == 2 queries (skips applicants query).
+        statements.clear()
+        empty_resp = auth_client.get("/api/admin/users", params={"search": "no_such_user_xyz"})
+        assert empty_resp.status_code == 200
+        assert empty_resp.json() == {"users": [], "total": 0}
+        assert len(statements) == 2, f"expected 2 queries, got {len(statements)}: {statements}"
+    finally:
+        event.remove(engine, "before_cursor_execute", record_query)
+        app.dependency_overrides[get_current_user] = previous_override
+
+
+# ------------------------------------------------------------------
+# Scoped credit transactions & LIKE escaping
+# ------------------------------------------------------------------
+
+
+def test_credit_transactions_exact_applicant_and_user_filtering_avoids_email_collisions(
+    auth_client, db_session
+):
+    """Exact applicant_id/user_id filtering prevents substring email collisions
+    and returns live current_credits even when an account has zero transactions."""
+    from datetime import datetime, timedelta, timezone
+
+    db = db_session["db"]
+    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+
+    ann = User(
+        id=701,
+        email="ann@example.com",
+        password_hash="fakehash",
+        role="student",
+        name="Ann Park",
+        is_active=True,
+    )
+    joann = User(
+        id=702,
+        email="joann@example.com",
+        password_hash="fakehash",
+        role="student",
+        name="Joann Park",
+        is_active=True,
+    )
+    db.add_all([ann, joann])
+    db.flush()
+
+    ann_applicant = Applicant(user_id=ann.id, applicant_id="app_ann_701", display_name="Ann Park")
+    joann_applicant = Applicant(
+        user_id=joann.id, applicant_id="app_joann_702", display_name="Joann Park"
+    )
+    db.add_all([ann_applicant, joann_applicant])
+    db.flush()
+
+    ann_account = CreditAccount(
+        applicant_id=ann_applicant.id,
+        current_credits=60,
+        total_earned=60,
+        total_spent=0,
+        next_refill_at=next_refill,
+    )
+    joann_account = CreditAccount(
+        applicant_id=joann_applicant.id,
+        current_credits=45,
+        total_earned=60,
+        total_spent=15,
+        next_refill_at=next_refill,
+    )
+    db.add_all([ann_account, joann_account])
+    db.flush()
+
+    db.add(
+        CreditTransaction(
+            account_id=joann_account.id,
+            transaction_type="spend",
+            amount=-15,
+            balance_after=45,
+            activity_type="learning_path_generation",
+            description="Joann roadmap",
+        )
+    )
+    db.commit()
+
+    login_as(auth_client, ADMIN_ID)
+
+    # Ann has 0 transactions and 60 live credits; Joann's transaction must never bleed in.
+    by_applicant = auth_client.get(
+        "/api/admin/credits/transactions", params={"applicant_id": ann_applicant.id}
+    )
+    assert by_applicant.status_code == 200
+    body = by_applicant.json()
+    assert body["transactions"] == []
+    assert body["total"] == 0
+    assert body["current_credits"] == 60
+
+    by_user = auth_client.get("/api/admin/credits/transactions", params={"user_id": ann.id})
+    assert by_user.status_code == 200
+    body = by_user.json()
+    assert body["transactions"] == []
+    assert body["total"] == 0
+    assert body["current_credits"] == 60
+
+    # Joann's exact queries return only Joann's transaction and live balance.
+    joann_by_applicant = auth_client.get(
+        "/api/admin/credits/transactions", params={"applicant_id": joann_applicant.id}
+    )
+    assert joann_by_applicant.status_code == 200
+    j_body = joann_by_applicant.json()
+    assert j_body["total"] == 1
+    assert j_body["transactions"][0]["user_email"] == "joann@example.com"
+    assert j_body["transactions"][0]["applicant_id"] == joann_applicant.id
+    assert j_body["current_credits"] == 45
+
+    joann_by_user = auth_client.get("/api/admin/credits/transactions", params={"user_id": joann.id})
+    assert joann_by_user.status_code == 200
+    assert joann_by_user.json()["total"] == 1
+    assert joann_by_user.json()["current_credits"] == 45
+
+    # Mismatched applicant_id + user_id returns empty and current_credits=None.
+    mismatched = auth_client.get(
+        "/api/admin/credits/transactions",
+        params={"applicant_id": ann_applicant.id, "user_id": joann.id},
+    )
+    assert mismatched.status_code == 200
+    assert mismatched.json()["transactions"] == []
+    assert mismatched.json()["total"] == 0
+    assert mismatched.json()["current_credits"] is None
+
+    # Unscoped query keeps backward-compatible shape (no current_credits key).
+    unscoped = auth_client.get(
+        "/api/admin/credits/transactions", params={"search": "ann@example.com"}
+    )
+    assert unscoped.status_code == 200
+    assert "current_credits" not in unscoped.json()
+
+
+def test_credit_transactions_search_escapes_like_wildcards(auth_client, db_session):
+    """% and _ in search must match literal characters, not act as SQL LIKE wildcards."""
+    from datetime import datetime, timedelta, timezone
+
+    db = db_session["db"]
+    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+
+    # Seed a transaction for the default student (student@example.com)
+    default_account = (
+        db.query(CreditAccount)
+        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
+        .one()
+    )
+    db.add(
+        CreditTransaction(
+            account_id=default_account.id,
+            transaction_type="bonus",
+            amount=5,
+            balance_after=65,
+            activity_type="admin_adjustment",
+            description="Default student tx",
+        )
+    )
+
+    special_user = User(
+        id=703,
+        email="promo_100%@example.com",
+        password_hash="fakehash",
+        role="student",
+        name="Special User",
+        is_active=True,
+    )
+    db.add(special_user)
+    db.flush()
+    special_applicant = Applicant(
+        user_id=special_user.id, applicant_id="app_special_703", display_name="Special User"
+    )
+    db.add(special_applicant)
+    db.flush()
+    special_account = CreditAccount(
+        applicant_id=special_applicant.id,
+        current_credits=70,
+        total_earned=70,
+        total_spent=0,
+        next_refill_at=next_refill,
+    )
+    db.add(special_account)
+    db.flush()
+    db.add(
+        CreditTransaction(
+            account_id=special_account.id,
+            transaction_type="refund",
+            amount=10,
+            balance_after=70,
+            activity_type="refund",
+            description="Special email refund",
+        )
+    )
+    db.commit()
+
+    login_as(auth_client, ADMIN_ID)
+
+    pct = auth_client.get("/api/admin/credits/transactions", params={"search": "%"})
+    assert pct.status_code == 200
+    pct_emails = [tx["user_email"] for tx in pct.json()["transactions"]]
+    assert pct_emails == ["promo_100%@example.com"]
+
+    underscore = auth_client.get("/api/admin/credits/transactions", params={"search": "_"})
+    assert underscore.status_code == 200
+    underscore_emails = [tx["user_email"] for tx in underscore.json()["transactions"]]
+    assert underscore_emails == ["promo_100%@example.com"]

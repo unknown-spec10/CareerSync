@@ -1,9 +1,10 @@
 import logging
 import os
+from collections.abc import Iterable
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import URL as SA_URL
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import IS_SUPABASE, settings
 from .base import Base
@@ -374,12 +375,36 @@ def latest_applicant_for_user(db, user_id, *, with_parsed: bool = False):
     """
     if user_id is None:
         return None
-    query = db.query(Applicant)
+    stmt = select(Applicant)
     if with_parsed:
         from sqlalchemy.orm import joinedload
 
-        query = query.options(joinedload(Applicant.parsed_record))
-    return query.filter(Applicant.user_id == user_id).order_by(Applicant.id.desc()).first()
+        stmt = stmt.options(joinedload(Applicant.parsed_record))
+    return db.scalars(
+        stmt.where(Applicant.user_id == user_id).order_by(Applicant.id.desc())
+    ).first()
+
+
+def latest_applicant_ids_for_users(
+    db: Session,
+    user_ids: Iterable[int | None],
+) -> dict[int, int]:
+    """Return ``{user_id: applicant.id}`` for the newest applicant row per user.
+
+    Batched counterpart to :func:`latest_applicant_for_user` for list endpoints
+    that only need each user's integer ``applicants.id``. Uses ``MAX(id)``
+    grouped by ``user_id`` so legacy databases with duplicate applicant rows
+    per user resolve to the exact same newest row.
+    """
+    valid_ids = list(dict.fromkeys(uid for uid in user_ids if uid is not None))
+    if not valid_ids:
+        return {}
+    rows = db.execute(
+        select(Applicant.user_id, func.max(Applicant.id))
+        .where(Applicant.user_id.in_(valid_ids))
+        .group_by(Applicant.user_id)
+    ).all()
+    return {user_id: applicant_id for user_id, applicant_id in rows}
 
 
 def active_job_criteria(now):
@@ -393,3 +418,12 @@ def active_job_criteria(now):
         Job.status == "approved",
         ((Job.expires_at.is_(None)) | (Job.expires_at > now)),
     ]
+
+
+def escape_like(value: str) -> str:
+    """Make a literal LIKE/ILIKE substring out of user-supplied text.
+
+    ``%`` and ``_`` are wildcards to SQL, so a search for "%" must match only
+    values that actually contain that character — not every row.
+    """
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

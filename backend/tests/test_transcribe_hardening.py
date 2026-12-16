@@ -28,8 +28,6 @@ from app.core.llm_router import llm_router  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 
-pytestmark = pytest.mark.filterwarnings("ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated")
-
 STUDENT_ONE = SimpleNamespace(id=101, role="student", is_active=True, is_verified=True)
 STUDENT_TWO = SimpleNamespace(id=102, role="student", is_active=True, is_verified=True)
 
@@ -85,16 +83,24 @@ def test_empty_audio_returns_400(env):
     assert response.json()["detail"] == "Empty audio file uploaded."
 
 
-def test_missing_groq_key_returns_503(env, monkeypatch):
+def test_missing_groq_key_returns_503(env, monkeypatch, caplog):
     monkeypatch.setattr(settings, "GROQ_API_KEY", "")
 
-    response = env["client"].post(
-        "/api/interview/transcribe",
-        files={"audio": ("answer.webm", b"\x00" * 1024, "audio/webm")},
-    )
+    with caplog.at_level(logging.WARNING, logger="app.live_interview.transcribe"):
+        response = env["client"].post(
+            "/api/interview/transcribe",
+            files={"audio": ("answer.webm", b"\x00" * 1024, "audio/webm")},
+        )
 
     assert response.status_code == 503, response.text
-    assert "not configured" in response.json()["detail"].lower()
+    detail = response.json()["detail"]
+    assert "not configured" in detail.lower()
+    assert (
+        detail
+        == "Voice transcription is not configured right now. Please type your response instead."
+    )
+    assert "GROQ_API_KEY" not in detail
+    assert any("GROQ_API_KEY" in record.getMessage() for record in caplog.records)
 
 
 def test_oversized_audio_returns_413_without_calling_provider(env, monkeypatch):

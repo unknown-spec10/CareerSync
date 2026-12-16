@@ -10,12 +10,8 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
-
-const LANGS = [
-  { value: 'python', label: 'Python 3' },
-  { value: 'javascript', label: 'JavaScript' },
-  { value: 'cpp', label: 'C++' },
-]
+import { LANGS } from '../utils/interviewConfig'
+import { clearLiveSessionDraft } from '../hooks/useLiveInterview'
 
 // The API's own vocabulary is not the student's: "ready" means graded (the
 // debrief is up), not "about to start". Translate it here rather than teaching
@@ -24,6 +20,7 @@ const SESSION_STATE = {
   ready: { label: 'Debrief ready', tone: 'success' },
   evaluating: { label: 'Grading', tone: 'warning' },
   active: { label: 'In progress', tone: 'info' },
+  paused: { label: 'Paused', tone: 'warning' },
   created: { label: 'Not started', tone: 'neutral' },
   abandoned: { label: 'Abandoned', tone: 'neutral' },
 }
@@ -80,14 +77,79 @@ const EXPECTATIONS = {
   ],
 }
 
-function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
-  const lit = Math.round(level * 8)
+function MicMeter({ onTestVoice }) {
+  const [micTest, setMicTest] = useState('idle')
+  const [lit, setLit] = useState(0)
+  const [db, setDb] = useState('-- dB')
+  const streamRef = useRef(null)
+  const ctxRef = useRef(null)
+  const rafRef = useRef(0)
+  const activeRef = useRef(false)
+
+  const stopMeter = useCallback(() => {
+    activeRef.current = false
+    cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    void ctxRef.current?.close().catch(() => {})
+    ctxRef.current = null
+    setMicTest('idle')
+    setLit(0)
+    setDb('-- dB')
+  }, [])
+
+  const startMeter = useCallback(async () => {
+    if (activeRef.current) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicTest('unsupported')
+      return
+    }
+    activeRef.current = true
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!activeRef.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      streamRef.current = stream
+      const ctx = new AudioContext()
+      ctxRef.current = ctx
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      ctx.createMediaStreamSource(stream).connect(analyser)
+      const samples = new Float32Array(analyser.fftSize)
+      setMicTest('live')
+      const tick = () => {
+        if (!activeRef.current) return
+        analyser.getFloatTimeDomainData(samples)
+        let sum = 0
+        for (const v of samples) sum += v * v
+        const rms = Math.sqrt(sum / samples.length)
+        setLit(Math.round(Math.min(1, rms * 4) * 8))
+        setDb(rms > 0.001 ? `${(20 * Math.log10(rms)).toFixed(0)} dB` : '-- dB')
+        rafRef.current = requestAnimationFrame(tick)
+      }
+      rafRef.current = requestAnimationFrame(tick)
+    } catch {
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+      void ctxRef.current?.close().catch(() => {})
+      ctxRef.current = null
+      if (!activeRef.current) return
+      activeRef.current = false
+      setMicTest('denied')
+    }
+  }, [])
+
+  useEffect(() => () => stopMeter(), [stopMeter])
+
   const message =
-    state === 'live'
+    micTest === 'live'
       ? 'Mic active — say something'
-      : state === 'denied'
+      : micTest === 'denied'
         ? 'Microphone permission denied'
-        : state === 'unsupported'
+        : micTest === 'unsupported'
           ? 'Voice not supported in this browser'
           : 'Voice enabled — run a quick check'
   return (
@@ -109,13 +171,13 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <p
           role={
-            state === 'denied' || state === 'unsupported'
+            micTest === 'denied' || micTest === 'unsupported'
               ? 'alert'
-              : state === 'live'
+              : micTest === 'live'
                 ? 'status'
                 : undefined
           }
-          aria-live={state === 'denied' || state === 'unsupported' ? undefined : 'polite'}
+          aria-live={micTest === 'denied' || micTest === 'unsupported' ? undefined : 'polite'}
           className="text-caption text-ink-muted"
         >
           {message}
@@ -123,13 +185,13 @@ function MicMeter({ state, level, db, onStart, onStop, onTestVoice }) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={state === 'live' ? onStop : onStart}
+            onClick={micTest === 'live' ? stopMeter : () => void startMeter()}
             className="app-btn-secondary app-btn-sm"
           >
-            {state === 'live'
+            {micTest === 'live'
               ? <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               : <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-            <span>{state === 'live' ? 'Stop Test' : 'Test Mic'}</span>
+            <span>{micTest === 'live' ? 'Stop Test' : 'Test Mic'}</span>
           </button>
           <button type="button" onClick={onTestVoice} className="app-btn-secondary app-btn-sm">
             <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -175,17 +237,13 @@ export default function Lobby({
   const [error, setError] = useState('')
   const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
-  const [micTest, setMicTest] = useState('idle')
-  const [level, setLevel] = useState(0)
-  const [db, setDb] = useState('-- dB')
   const [loadingProblems, setLoadingProblems] = useState(true)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyModeFilter, setHistoryModeFilter] = useState('all')
   const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
+  const [abandonModalOpen, setAbandonModalOpen] = useState(false)
+  const [abandoning, setAbandoning] = useState(false)
   const preferredSlugRef = useRef(initialProblemSlug)
-  const streamRef = useRef(null)
-  const ctxRef = useRef(null)
-  const rafRef = useRef(0)
 
   const refreshResumable = useCallback(async () => {
     try {
@@ -286,49 +344,6 @@ export default function Lobby({
   // Problem and history reads can fail together; show the shared failure once.
   const loadError = iv.problemsError || iv.historyError
 
-  const stopMeter = useCallback(() => {
-    cancelAnimationFrame(rafRef.current)
-    streamRef.current?.getTracks().forEach((t) => t.stop())
-    streamRef.current = null
-    void ctxRef.current?.close().catch(() => {})
-    ctxRef.current = null
-    setMicTest('idle')
-    setLevel(0)
-    setDb('-- dB')
-  }, [])
-
-  const startMeter = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMicTest('unsupported')
-      return
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      streamRef.current = stream
-      const ctx = new AudioContext()
-      ctxRef.current = ctx
-      const analyser = ctx.createAnalyser()
-      analyser.fftSize = 512
-      ctx.createMediaStreamSource(stream).connect(analyser)
-      const samples = new Float32Array(analyser.fftSize)
-      setMicTest('live')
-      const tick = () => {
-        analyser.getFloatTimeDomainData(samples)
-        let sum = 0
-        for (const v of samples) sum += v * v
-        const rms = Math.sqrt(sum / samples.length)
-        setLevel(Math.min(1, rms * 4))
-        setDb(rms > 0.001 ? `${(20 * Math.log10(rms)).toFixed(0)} dB` : '-- dB')
-        rafRef.current = requestAnimationFrame(tick)
-      }
-      rafRef.current = requestAnimationFrame(tick)
-    } catch {
-      setMicTest('denied')
-    }
-  }, [])
-
-  useEffect(() => () => stopMeter(), [stopMeter])
-
   const onJoinClick = async () => {
     setError('')
     setIsCreditError(false)
@@ -359,12 +374,18 @@ export default function Lobby({
     }
   }
 
-  const onAbandon = async () => {
-    if (!resumable?.session_id) return
+  const onConfirmAbandon = async () => {
+    if (!resumable?.session_id || abandoning) return
+    setAbandoning(true)
+    const sid = resumable.session_id
     try {
-      await api.post(`/api/live-interview/${resumable.session_id}/abandon`)
+      await api.post(`/api/live-interview/${sid}/abandon`)
+      clearLiveSessionDraft(sid)
     } catch {
       /* refresh below surfaces the true state either way */
+    } finally {
+      setAbandoning(false)
+      setAbandonModalOpen(false)
     }
     await refreshResumable()
     void iv.refreshHistory()
@@ -449,7 +470,12 @@ export default function Lobby({
             {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
             {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
             {resumable.mode === 'discussion' ? ' · System design' : ' · Coding'}
-            {resumable.status === 'created' ? ' (not started yet)' : ''}.
+            {resumable.status === 'created'
+              ? ' (not started yet)'
+              : resumable.status === 'paused'
+                ? ' (paused)'
+                : ''}
+            .
           </p>
           <p className="mt-1 text-caption text-ink-muted">
             Abandoning applies to the session you already paid for: the 10 credits are not
@@ -463,7 +489,11 @@ export default function Lobby({
               Resume interview
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Link>
-            <button type="button" onClick={() => void onAbandon()} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={() => setAbandonModalOpen(true)}
+              className="app-btn-secondary app-btn-sm"
+            >
               Abandon &amp; start new
             </button>
           </div>
@@ -617,14 +647,7 @@ export default function Lobby({
                 </select>
               </label>
             )}
-            <MicMeter
-              state={micTest}
-              level={level}
-              db={db}
-              onStart={() => void startMeter()}
-              onStop={stopMeter}
-              onTestVoice={() => iv.testVoice()}
-            />
+            <MicMeter onTestVoice={iv.testVoice} />
           </div>
 
           {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
@@ -695,7 +718,8 @@ export default function Lobby({
               <ul className="flex flex-col divide-y divide-hairline">
                 {iv.history.slice(0, 5).map((row) => {
                   const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-                  const isResumable = row.status === 'active' || row.status === 'created'
+                  const isResumable =
+                    row.status === 'active' || row.status === 'created' || row.status === 'paused'
                   const isAbandoned = row.status === 'abandoned'
 
                   if (isAbandoned) {
@@ -844,6 +868,54 @@ export default function Lobby({
               const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
               const dateLabel = formatSessionDate(row.completed_at || row.created_at)
               const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              const isResumable =
+                row.status === 'active' || row.status === 'created' || row.status === 'paused'
+              const isAbandoned = row.status === 'abandoned'
+
+              if (isAbandoned) {
+                return (
+                  <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 text-body text-ink-subtle">
+                        <span className="font-medium">{row.problem_title}</span>
+                        <span className="mt-0.5 block text-caption text-ink-subtle">
+                          {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                      </span>
+                    </div>
+                  </li>
+                )
+              }
+
+              if (isResumable) {
+                return (
+                  <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                    <Link
+                      to={`/dashboard/interview/${row.session_id}`}
+                      onClick={() => setHistoryModalOpen(false)}
+                      className="group flex items-start justify-between gap-3"
+                    >
+                      <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                        <span className="font-medium">{row.problem_title}</span>
+                        <span className="mt-0.5 block text-caption text-ink-subtle">
+                          {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2.5">
+                        <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                        <span className="inline-flex items-center gap-1 text-caption font-semibold text-primary-600 group-hover:underline dark:text-primary-400">
+                          Resume
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                )
+              }
+
               return (
                 <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
                   <Link
@@ -871,6 +943,46 @@ export default function Lobby({
             })}
           </ul>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={abandonModalOpen}
+        onClose={() => {
+          if (!abandoning) setAbandonModalOpen(false)
+        }}
+        title="Abandon interview?"
+        size="sm"
+        closeOnOverlayClick={!abandoning}
+        closeOnEscape={!abandoning}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={abandoning}
+              onClick={() => setAbandonModalOpen(false)}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Keep session
+            </button>
+            <button
+              type="button"
+              disabled={abandoning}
+              onClick={() => void onConfirmAbandon()}
+              className="inline-flex items-center justify-center rounded-card bg-error px-3 py-1.5 text-caption font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-60"
+            >
+              {abandoning ? 'Abandoning…' : 'Abandon session'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-body text-ink-muted text-pretty">
+          Discarding{' '}
+          <span className="font-semibold text-ink">
+            {resumable?.problem?.title || 'this interview'}
+          </span>{' '}
+          is permanent and cannot be undone. The 10 credits charged when this session was created
+          are non-refundable.
+        </p>
       </Modal>
     </div>
   )

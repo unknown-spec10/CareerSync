@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import {
-  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight,
+  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -66,13 +67,14 @@ const STATUS_LABELS = {
   offered: 'Offer received',
   rejected: 'Not selected',
   accepted: 'Accepted',
+  declined: 'Offer declined',
   withdrawn: 'Withdrawn',
 }
 
 export function mapStatusToColumn(status) {
   if (!status) return 'applied'
   const s = status.toLowerCase()
-  if (s === 'accepted' || s === 'withdrawn') return 'closed'
+  if (s === 'accepted' || s === 'declined' || s === 'withdrawn') return 'closed'
   if (s === 'offered') return 'offered'
   if (s === 'rejected') return 'rejected'
   if (['interview', 'interviewing', 'reviewing', 'under_review', 'shortlisted'].includes(s)) {
@@ -139,7 +141,8 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
-function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWithdraw, statusPending }) {
+function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onWithdraw, statusPending }) {
+  const [showCoverLetter, setShowCoverLetter] = useState(false)
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -148,6 +151,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
     : null
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
+  const coverLetterText = typeof app.cover_letter === 'string' ? app.cover_letter.trim() : ''
+  const hasCoverLetter = Boolean(coverLetterText)
   const hasJobId = Boolean(app.job_id)
   const statusLabel = STATUS_LABELS[String(app.status || '').toLowerCase()] || app.status || 'Applied'
   const isInterviewing = laneId === 'interviewing'
@@ -161,7 +166,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
   return (
     <div
       className={`app-reveal relative overflow-hidden surface-card p-4 transition-all duration-200 group cursor-default hover:border-hairline-strong ${
-        isRejected ? 'opacity-70 dark:opacity-60' : ''
+        isRejected ? 'bg-surface-sunken shadow-none' : ''
       }`}
       style={{ '--reveal-delay': `${index * 50}ms` }}
     >
@@ -227,6 +232,30 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
           </div>
         )}
 
+        {hasCoverLetter && (
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={() => setShowCoverLetter((prev) => !prev)}
+              aria-expanded={showCoverLetter}
+              className="inline-flex items-center gap-1.5 text-caption font-medium text-primary-700 dark:text-primary-300 hover:underline transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{showCoverLetter ? 'Hide cover letter' : 'View cover letter'}</span>
+              {showCoverLetter ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            {showCoverLetter && (
+              <p className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 text-caption text-ink-muted whitespace-pre-wrap break-words">
+                {coverLetterText}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Actions */}
         {(hasPrimaryAction || hasSecondaryRow) && (
           <div className="pt-3 border-t border-hairline">
@@ -242,7 +271,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
             {isOffered && (
               <div className="flex gap-2">
                 <button type="button"
-                  onClick={() => onStatusChange(app.application_id, 'accepted')}
+                  onClick={() => onOfferDecision?.(app, 'accepted')}
                   disabled={statusPending}
                   aria-busy={statusPending}
                   className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
@@ -250,7 +279,7 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onStatusChange, onWi
                   Accept
                 </button>
                 <button type="button"
-                  onClick={() => onStatusChange(app.application_id, 'rejected')}
+                  onClick={() => onOfferDecision?.(app, 'declined')}
                   disabled={statusPending}
                   aria-busy={statusPending}
                   className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
@@ -300,7 +329,7 @@ export default function ApplicationTracker({
   applications = [],
   loading = false,
   pendingStatusIds,
-  onStatusChange,
+  onOfferDecision,
   onWithdraw,
   onPrepareAI,
 }) {
@@ -344,7 +373,7 @@ export default function ApplicationTracker({
                     laneId={lane.id}
                     index={idx}
                     onPrepareAI={onPrepareAI}
-                    onStatusChange={onStatusChange}
+                    onOfferDecision={onOfferDecision}
                     onWithdraw={onWithdraw}
                     statusPending={pending.has(app.application_id)}
                   />

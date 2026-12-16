@@ -86,6 +86,144 @@ def test_tfidf_scorer():
     assert score1 <= 1.0
 
 
+def test_tfidf_scorer_keeps_sparse_csr_matrix_and_row_sums():
+    """Corpus matrix must stay sparse CSR (never densified to numpy.ndarray)."""
+    import numpy as np
+    from scipy import sparse
+
+    jobs = [
+        MockJob(
+            1,
+            "Python Backend Developer",
+            "Looking for Python django programmer",
+            [{"name": "Python"}, {"name": "Django"}],
+        ),
+        MockJob(
+            2,
+            "Frontend React Engineer",
+            "React javascript css roles",
+            [{"name": "React"}, {"name": "Javascript"}],
+        ),
+    ]
+    scorer = TfidfScorer()
+    scorer.build_corpus(jobs)
+
+    assert sparse.issparse(scorer.tfidf_matrix)
+    assert scorer.tfidf_matrix.format == "csr"
+    assert not isinstance(scorer.tfidf_matrix, np.ndarray)
+    assert scorer.row_sums is not None
+    expected_sums = np.asarray(scorer.tfidf_matrix.toarray().sum(axis=1), dtype=np.float64).ravel()
+    assert scorer.row_sums == pytest.approx(expected_sums, abs=1e-12)
+
+
+def test_tfidf_scorer_score_and_score_many_match_dense_formula():
+    """score and score_many must match the legacy dense formula without double-counting tokens."""
+    import re
+
+    import numpy as np
+
+    jobs = [
+        MockJob(
+            10,
+            "Python Backend Developer",
+            "Build Python Django and FastAPI services",
+            [{"name": "Python"}, {"name": "Django"}],
+            optional_skills=[{"name": "PostgreSQL"}],
+        ),
+        MockJob(
+            20,
+            "Frontend React Engineer",
+            "React TypeScript CSS single page apps",
+            [{"name": "React"}, {"name": "TypeScript"}],
+        ),
+        MockJob(
+            30,
+            "Full Stack Engineer",
+            "Python React Docker APIs",
+            [{"name": "Python"}, {"name": "React"}],
+            optional_skills=[{"name": "Docker"}],
+        ),
+        MockJob(40, "the and or", "is of to", []),  # stop-words only -> zero-weight row
+    ]
+    scorer = TfidfScorer()
+    scorer.build_corpus(jobs)
+
+    # Include duplicate skill tokens and mixed formats to verify deduplication.
+    user_skills = [
+        {"name": "Python"},
+        {"name": "python"},
+        {"name": "Python Django"},
+        "FastAPI",
+        "nonexistenttoken",
+    ]
+
+    dense_matrix = scorer.tfidf_matrix.toarray()
+    vocab = scorer.vectorizer.vocabulary_
+    unique_tokens = set()
+    for skill in user_skills:
+        name = skill["name"] if isinstance(skill, dict) else skill
+        unique_tokens.update(re.findall(r"\b\w+\b", name.lower()))
+
+    expected_by_id = {}
+    for job in jobs:
+        row = dense_matrix[scorer.job_id_to_index[job.id]]
+        total_weight = float(np.sum(row))
+        if total_weight == 0.0:
+            expected_by_id[job.id] = 0.0
+        else:
+            matched = sum(float(row[vocab[tok]]) for tok in unique_tokens if tok in vocab)
+            expected_by_id[job.id] = min(1.0, max(0.0, matched / total_weight))
+
+    job_ids = [job.id for job in jobs]
+    batch_scores = scorer.score_many(user_skills, job_ids)
+    single_scores = [scorer.score(user_skills, jid) for jid in job_ids]
+
+    assert len(batch_scores) == len(job_ids)
+    for jid, batch_s, single_s in zip(job_ids, batch_scores, single_scores):
+        assert single_s == pytest.approx(expected_by_id[jid], abs=1e-12)
+        assert batch_s == pytest.approx(expected_by_id[jid], abs=1e-12)
+        assert batch_s == pytest.approx(single_s, abs=1e-12)
+
+    # Zero-weight document must score 0.0 cleanly.
+    assert scorer.score(user_skills, 40) == 0.0
+    assert batch_scores[3] == 0.0
+
+    # Out-of-order, duplicate, and unknown job IDs in score_many.
+    mixed_ids = [30, 999, 10, 30, 40]
+    mixed_scores = scorer.score_many(user_skills, mixed_ids)
+    assert mixed_scores == pytest.approx(
+        [expected_by_id[30], 0.0, expected_by_id[10], expected_by_id[30], 0.0], abs=1e-12
+    )
+
+
+def test_tfidf_scorer_edge_cases():
+    """Unbuilt corpus, empty vocabulary failure, empty skills, and unknown IDs return 0.0."""
+    unbuilt = TfidfScorer()
+    assert unbuilt.score(["Python"], 1) == 0.0
+    assert unbuilt.score_many(["Python"], [1, 2]) == [0.0, 0.0]
+    assert unbuilt.score_many(["Python"], []) == []
+
+    # Empty vocabulary triggers exception path and resets state including row_sums.
+    failing = TfidfScorer()
+    failing.build_corpus([MockJob(1, "the and", "or is", [])])
+    assert failing.vectorizer is None
+    assert failing.tfidf_matrix is None
+    assert failing.row_sums is None
+    assert failing.score(["Python"], 1) == 0.0
+    assert failing.score_many(["Python"], [1]) == [0.0]
+
+    # Built corpus with empty skills, unmatched skills, and unknown job IDs.
+    scorer = TfidfScorer()
+    scorer.build_corpus([MockJob(1, "Python Developer", "Python FastAPI", [{"name": "Python"}])])
+    assert scorer.score([], 1) == 0.0
+    assert scorer.score_many([], [1]) == [0.0]
+    assert scorer.score(["unknownskillxyz"], 1) == 0.0
+    assert scorer.score_many(["unknownskillxyz"], [1]) == [0.0]
+    assert scorer.score(["Python"], 999) == 0.0
+    assert scorer.score_many(["Python"], [999]) == [0.0]
+    assert scorer.score_many(["Python"], []) == []
+
+
 def test_semantic_scorer():
     """Test SemanticScorer with mocked Embedder."""
     mock_embedder = MagicMock(spec=Embedder)
@@ -152,21 +290,14 @@ def test_personalization_scorer():
     job2.meta = MagicMock()
     job2.meta.tags = ["react", "frontend"]
 
-    # Create query mock for UserFeedback
-    mock_query_feedback = MagicMock()
-    mock_query_feedback.filter.return_value.all.return_value = [fb1, fb2]
+    # Create scalar result mocks for UserFeedback and Job
+    mock_result_feedback = MagicMock()
+    mock_result_feedback.all.return_value = [fb1, fb2]
 
-    # Create query mock for Job
-    mock_query_job = MagicMock()
-    mock_query_job.options.return_value.filter.return_value.all.return_value = [job1, job2]
+    mock_result_job = MagicMock()
+    mock_result_job.all.return_value = [job1, job2]
 
-    def query_side_effect(model):
-        if model == UserFeedback:
-            return mock_query_feedback
-        else:
-            return mock_query_job
-
-    mock_db.query.side_effect = query_side_effect
+    mock_db.scalars.side_effect = [mock_result_feedback, mock_result_job]
 
     scorer = PersonalizationScorer(mock_db)
 
