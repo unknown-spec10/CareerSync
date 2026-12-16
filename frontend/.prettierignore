@@ -1,0 +1,10 @@
+dist/
+dist-ssr/
+node_modules/
+package-lock.json
+test-results/
+playwright-report/
+coverage/
+.firebase/
+# Preserve exact inline theme-guard script bytes allowlisted by SHA-256 in nginx.conf
+index.html

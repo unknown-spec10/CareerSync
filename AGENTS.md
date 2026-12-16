@@ -41,8 +41,9 @@ python -m scripts.set_demo_password data/demo.db "your-password"   # positional 
 python scripts/init_db.py                                          # DESTRUCTIVE, dev only
 ```
 
-Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
-`npm run audit:feedback`, `npm run audit:failures`, `npm run build`.
+Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run format`,
+`npm run format:check`, `npm run lint`, `npm test`, `npm run audit:feedback`,
+`npm run audit:failures`, `npm run build`.
 
 Release gate checks (identical to `.github/workflows/release-cloudrun.yml`). Install
 `backend/requirements-dev.txt` first; the pins there (`bcrypt`, plus the optional runtime deps)
@@ -74,6 +75,7 @@ pytest tests/test_docs.py -q
 # Frontend release gates (from frontend/; install Chromium once with `npx playwright install chromium`)
 cd frontend
 npm ci
+npm run format:check
 npm run lint
 npm test
 npm run audit:feedback
@@ -185,7 +187,9 @@ from ..config import settings
 
 **JavaScript** — no TypeScript, no PropTypes, relative imports (the `@` alias exists only for
 Vitest). Components are PascalCase files with hooks; default-export pages and components,
-named-export hooks and utilities. Errors surface through `useToast`, never `alert()`.
+named-export hooks and utilities. Errors surface through `useToast`, never `alert()`. Formatting
+is enforced by Prettier (`frontend/.prettierrc.json`) via `npm run format` / `npm run format:check`
+and the root `.pre-commit-config.yaml`.
 
 ## Where code goes
 

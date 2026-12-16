@@ -35,3 +35,10 @@ repos:
         language: system
         files: ^frontend/.*\.jsx?$
         exclude: ^frontend/dist/
+
+      - id: frontend-prettier
+        name: Check frontend formatting with Prettier
+        entry: node frontend/node_modules/prettier/bin/prettier.cjs --check --config frontend/.prettierrc.json --ignore-path frontend/.prettierignore
+        language: system
+        files: ^frontend/.*\.(js|jsx|mjs|cjs|css|json)$
+        exclude: ^frontend/(dist|dist-ssr|node_modules|test-results|playwright-report|coverage|\.firebase)/|^frontend/package-lock\.json$
