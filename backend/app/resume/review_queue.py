@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.time import utcnow
@@ -92,11 +93,11 @@ def record_unrecognized(
             # Portable fallback for a dialect without ON CONFLICT (the two
             # supported profiles are covered above).
             for row in rows:
-                existing = (
-                    db.query(UnrecognizedSkillQueue)
-                    .filter_by(skill_normalized=row["skill_normalized"])
-                    .first()
-                )
+                existing = db.scalars(
+                    select(UnrecognizedSkillQueue).where(
+                        UnrecognizedSkillQueue.skill_normalized == row["skill_normalized"]
+                    )
+                ).first()
                 if existing is None:
                     db.add(UnrecognizedSkillQueue(**row))
                 else:

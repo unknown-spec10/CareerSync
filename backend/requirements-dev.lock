@@ -24,11 +24,10 @@ anyio==4.16.0
     #   httpx2
     #   starlette
     #   watchfiles
-bcrypt==3.2.2
+bcrypt==5.1.0
     # via
     #   -c requirements.lock
     #   -r requirements.txt
-    #   passlib
 certifi==2026.11.20
     # via
     #   -c requirements.lock
@@ -38,7 +37,6 @@ certifi==2026.11.20
 cffi==2.1.1
     # via
     #   -c requirements.lock
-    #   bcrypt
     #   cryptography
 cfgv==3.5.0
     # via pre-commit
@@ -211,10 +209,6 @@ packaging==26.4
     #   pytesseract
     #   pytest
     #   virtualenv
-passlib==1.7.4
-    # via
-    #   -c requirements.lock
-    #   -r requirements.txt
 pdf2image==1.17.1
     # via
     #   -c requirements.lock

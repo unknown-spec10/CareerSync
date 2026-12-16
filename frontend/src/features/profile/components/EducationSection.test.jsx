@@ -104,4 +104,69 @@ describe('EducationSection', () => {
       })
     )
   })
+
+  it('marks empty institution invalid with linked alert, focuses it, and clears error on edit', async () => {
+    const user = userEvent.setup()
+    const onAdd = vi.fn()
+
+    render(<EducationSection education={[]} editing onAdd={onAdd} />)
+
+    await user.click(screen.getByRole('button', { name: /add education/i }))
+    await user.click(screen.getByRole('button', { name: /^add$/i }))
+
+    const institutionInput = screen.getByLabelText('Institution')
+    expect(institutionInput).toHaveAttribute('aria-invalid', 'true')
+    expect(institutionInput).toHaveAttribute('aria-describedby', 'edu-institution-error')
+    expect(institutionInput).toHaveFocus()
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveAttribute('id', 'edu-institution-error')
+    expect(alert).toHaveTextContent('Institution is required.')
+    expect(onAdd).not.toHaveBeenCalled()
+
+    await user.type(institutionInput, 'Stanford University')
+    expect(institutionInput).toHaveAttribute('aria-invalid', 'false')
+    expect(institutionInput).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('marks end date invalid when earlier than start date and focuses edu-end-date', async () => {
+    const user = userEvent.setup()
+    const onAdd = vi.fn()
+
+    render(<EducationSection education={[]} editing onAdd={onAdd} />)
+
+    await user.click(screen.getByRole('button', { name: /add education/i }))
+    await user.type(screen.getByLabelText('Institution'), 'MIT')
+
+    // Pick an end date first, then a later start date to produce an invalid range.
+    await user.click(screen.getByRole('button', { name: /end date/i }))
+    const endCalendar = screen.getByRole('dialog', { name: 'End Date calendar' })
+    await user.selectOptions(within(endCalendar).getByLabelText('Year'), '2022')
+    await user.selectOptions(within(endCalendar).getByLabelText('Month'), '5')
+    await user.click(within(endCalendar).getByRole('button', { name: 'May 10, 2022' }))
+
+    await user.click(screen.getByRole('button', { name: /start date/i }))
+    const startCalendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    await user.selectOptions(within(startCalendar).getByLabelText('Year'), '2024')
+    await user.selectOptions(within(startCalendar).getByLabelText('Month'), '8')
+    await user.click(within(startCalendar).getByRole('button', { name: 'Aug 15, 2024' }))
+
+    await user.click(screen.getByRole('button', { name: /^add$/i }))
+
+    const endDateButton = screen.getByRole('button', { name: /end date/i })
+    expect(endDateButton).toHaveAttribute('id', 'edu-end-date')
+    expect(endDateButton).toHaveAttribute('aria-invalid', 'true')
+    expect(endDateButton).toHaveAttribute('aria-describedby', 'edu-end-date-error')
+    expect(endDateButton).toHaveFocus()
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveAttribute('id', 'edu-end-date-error')
+    expect(alert).toHaveTextContent('End date cannot be earlier than start date.')
+    expect(onAdd).not.toHaveBeenCalled()
+
+    await user.click(screen.getByLabelText(/currently studying here/i))
+    expect(endDateButton).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })

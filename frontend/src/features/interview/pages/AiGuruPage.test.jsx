@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AiGuruPage from './AiGuruPage'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -16,6 +17,24 @@ const profilePayload = {
   answer_patterns: {},
   strengths: ['Clear communication'],
   weaknesses: ['System design depth'],
+  practice_links: [
+    {
+      weakness: 'System design depth',
+      problem_slug: 'notification-webhook-system',
+      problem_title: 'Design a Reliable Webhook Delivery System',
+      mode: 'discussion',
+      url: '/dashboard/interview?problem=notification-webhook-system&mode=discussion',
+    },
+  ],
+  session_links: [
+    {
+      session_id: 'sess-101',
+      problem_id: 'rate-limiter',
+      mode: 'coding',
+      overall_score: 0.8,
+      url: '/dashboard/interview/results/sess-101',
+    },
+  ],
   role_readiness: {
     junior: 80,
     mid_level: 55,
@@ -72,5 +91,75 @@ describe('AiGuruPage — layout and naming contract', () => {
       /(^|\s)sticky(\s|$)|lg:sticky/.test(typeof el.className === 'string' ? el.className : '')
     )
     expect(hasStickyRail).toBe(false)
+  })
+
+  it('shows ErrorNotice with Retry when generation_failed is returned instead of empty state', async () => {
+    const user = userEvent.setup()
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          status: 'generation_failed',
+          sessions_count: 2,
+          message: 'Could not generate AI Guru insights right now.',
+        },
+      })
+      .mockResolvedValueOnce({ data: profilePayload })
+
+    renderAiGuru()
+
+    expect(await screen.findByText('AI Guru insights could not be loaded')).toBeInTheDocument()
+    expect(screen.getByText('Could not generate AI Guru insights right now.')).toBeInTheDocument()
+    expect(screen.queryByText('Unlock your AI Guru')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /retry/i }))
+    expect(await screen.findByText('Persona analysis')).toBeInTheDocument()
+  })
+
+  it('renders Practice now links on weaknesses and clickable debrief links on score chips', async () => {
+    renderAiGuru()
+
+    const practiceLink = await screen.findByRole('link', { name: /Practice now/i })
+    expect(practiceLink).toHaveAttribute(
+      'href',
+      '/dashboard/interview?problem=notification-webhook-system&mode=discussion'
+    )
+
+    const scoreLink = screen.getByRole('link', { name: '80%' })
+    expect(scoreLink).toHaveAttribute('href', '/dashboard/interview/results/sess-101')
+  })
+
+  it('refreshes insights via POST /api/interview/ai-guru/refresh', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: { ...profilePayload, summary: 'Updated coaching summary after refresh.' },
+    })
+
+    renderAiGuru()
+    await screen.findByText('Steady progress across mock sessions.')
+
+    await user.click(screen.getByRole('button', { name: /Refresh insights/i }))
+
+    expect(api.post).toHaveBeenCalledWith('/api/interview/ai-guru/refresh')
+    expect(await screen.findByText('Updated coaching summary after refresh.')).toBeInTheDocument()
+  })
+
+  it('submits a follow-up question in the inline Ask AI Guru card and renders the answer', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: { answer: 'Pause for 60 seconds to verify boundary inputs before finishing.' },
+    })
+
+    renderAiGuru()
+    const input = await screen.findByLabelText('Ask AI Guru a follow-up question')
+    await user.type(input, 'How do I avoid rushing edge cases?')
+    await user.click(screen.getByRole('button', { name: 'Ask' }))
+
+    expect(api.post).toHaveBeenCalledWith('/api/interview/ai-guru/coach', {
+      question: 'How do I avoid rushing edge cases?',
+      history: [],
+    })
+    expect(
+      await screen.findByText(/Pause for 60 seconds to verify boundary inputs/i)
+    ).toBeInTheDocument()
   })
 })

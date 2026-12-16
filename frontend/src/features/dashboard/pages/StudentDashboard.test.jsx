@@ -438,11 +438,11 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
 
     // The modal is the only channel for the failure: it stays open for a retry.
     expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add to library/i })).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -470,21 +470,21 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
     await act(async () => {})
 
     expect(screen.getByText(/already on file/i)).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
     // The duplicate branch is a message, not a settled upload: the modal stays
     // open and no paid parse was queued.
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add to library/i })).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
   })
 
   it('keeps the upload modal open with an error when the parse fails', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x' } })
+        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x', profile_synced: true } })
       }
       if (url === '/parse/app_x') {
         return Promise.resolve({
@@ -501,12 +501,13 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.click(screen.getByLabelText(/also update my master profile/i))
+    fireEvent.submit(screen.getByRole('button', { name: /upload & update profile/i }).closest('form'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be parsed/i)
     // The file stays selected so the failure can be retried without picking it again.
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /upload & update profile/i })).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -522,7 +523,7 @@ describe('StudentDashboard — recommendation display', () => {
     fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
@@ -535,6 +536,38 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument()
     expect(screen.queryByText('File is too large')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends label and sync_profile=false by default when adding a resume with an existing profile', async () => {
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x', upload_id: 9, profile_synced: false },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderDashboard()
+    await screen.findByText(/Welcome back/)
+
+    fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
+    const syncCheckbox = screen.getByLabelText(/also update my master profile/i)
+    expect(syncCheckbox).not.toBeChecked()
+
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'backend_cv.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.change(screen.getByLabelText(/resume label/i), {
+      target: { value: 'Backend Intern CV' },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
+    await act(async () => {})
+
+    const uploadBody = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')[1]
+    expect(uploadBody.get('label')).toBe('Backend Intern CV')
+    expect(uploadBody.get('sync_profile')).toBe('false')
+    expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
   })
 })
 

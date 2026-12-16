@@ -28,8 +28,6 @@ from app.core.llm_router import llm_router  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 
-pytestmark = pytest.mark.filterwarnings("ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated")
-
 STUDENT_ONE = SimpleNamespace(id=101, role="student", is_active=True, is_verified=True)
 STUDENT_TWO = SimpleNamespace(id=102, role="student", is_active=True, is_verified=True)
 

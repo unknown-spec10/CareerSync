@@ -386,7 +386,7 @@ export default function MyApplicationsPage() {
       <ConfirmDialog
         isOpen={Boolean(withdrawTarget)}
         title="Withdraw application?"
-        message={`Are you sure you want to withdraw your application for ${withdrawTarget?.job_title || withdrawTarget?.title || 'this role'} at ${withdrawTarget?.company || withdrawTarget?.company_name || 'this company'}? This moves the application to Closed and cannot be undone.`}
+        message={`Are you sure you want to withdraw your application for ${withdrawTarget?.job_title || withdrawTarget?.title || 'this role'} at ${withdrawTarget?.company || withdrawTarget?.company_name || 'this company'}? This moves the application to Closed, and you can re-apply while the job remains open.`}
         confirmLabel="Withdraw"
         cancelLabel="Cancel"
         destructive

@@ -4,7 +4,7 @@ Pydantic models for API request/response schemas
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -58,18 +58,79 @@ class UserRegisterResponse(UserResponse):
 
 # Job application schemas
 class JobApplicationCreate(BaseModel):
-    job_id: int
+    job_id: int | None = None
     cover_letter: str | None = None
+    upload_id: int | None = None
+
+    @field_validator("cover_letter")
+    @classmethod
+    def _normalize_cover_letter(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) > 5000:
+            raise ValueError("Cover letter must be 5000 characters or fewer")
+        return cleaned or None
 
 
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
     job_id: int
+    upload_id: int | None = None
+    cover_letter: str | None = None
     status: str
     applied_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# Resume library schemas
+class ResumeItemResponse(BaseModel):
+    """Single active resume entry in the student's multi-resume library."""
+
+    id: int
+    label: str
+    file_name: str
+    is_primary: bool
+    created_at: str | None = None
+    application_count: int = 0
+
+
+class ResumeListResponse(BaseModel):
+    """List of active resumes for the current student."""
+
+    resumes: list[ResumeItemResponse] = Field(default_factory=list)
+    total: int = 0
+    max_resumes: int = 10
+
+
+class ResumeUpdateRequest(BaseModel):
+    """Rename a resume label and/or mark it as the primary resume."""
+
+    label: str | None = Field(None, min_length=1, max_length=120)
+    is_primary: bool | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Resume label must not be blank")
+        if len(cleaned) > 120:
+            raise ValueError("Resume label must be 120 characters or fewer")
+        return cleaned
+
+
+class ResumeDeleteResponse(BaseModel):
+    """Outcome of deleting or soft-archiving a resume."""
+
+    status: str = "ok"
+    deleted_id: int
+    archived: bool = False
+    new_primary_id: int | None = None
 
 
 # ============================================================
@@ -131,6 +192,60 @@ class LearningPathTitleUpdate(BaseModel):
         if len(cleaned) > 160:
             raise ValueError("Title must be 160 characters or fewer")
         return cleaned
+
+
+class LearningPathGenerateRequest(BaseModel):
+    """Request payload for standalone learning path generation (manual or job mode)."""
+
+    job_id: int | None = Field(None, gt=0)
+    target_role: str | None = Field(None, max_length=120)
+    experience_level: Literal["junior", "mid-level", "senior"] | None = None
+    focus_skills: list[str] | None = None
+    idempotency_key: str | None = Field(None, max_length=128)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _normalize_idempotency_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("focus_skills")
+    @classmethod
+    def _normalize_focus_skills(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            skill = " ".join(str(raw or "").split()).strip()
+            if not skill:
+                continue
+            if len(skill) > 80:
+                raise ValueError("Each focus skill must be 80 characters or fewer")
+            if (
+                "@" in skill
+                or "://" in skill
+                or any(token in skill for token in ("<", ">", "{", "}", "`"))
+            ):
+                raise ValueError("Focus skills must be skill names, not contact details or markup")
+            key = skill.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(skill)
+        if len(cleaned) > 5:
+            raise ValueError("Select at most 5 focus skills")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _reject_mixed_job_and_manual_fields(self):
+        if self.job_id is not None and any(
+            value is not None
+            for value in (self.target_role, self.experience_level, self.focus_skills)
+        ):
+            raise ValueError("Provide either job_id or manual goal fields, not both")
+        return self
 
 
 class LearningPathResponse(BaseModel):
@@ -299,7 +414,7 @@ class StudentExperienceEntry(BaseModel):
     start_date: str | None = Field(None, max_length=64)
     end_date: str | None = Field(None, max_length=64)
     description: str | None = Field(None, max_length=2000)
-    responsibilities: list[str] | None = None
+    responsibilities: list[str] | None = Field(None, max_length=30)
 
     model_config = ConfigDict(extra="allow")
 
@@ -308,11 +423,11 @@ class StudentProfileUpdateRequest(BaseModel):
     """Inline edit and manual onboarding payload for PATCH /api/student/profile."""
 
     personal: StudentPersonalInfoInput | None = None
-    skills: list[str | dict[str, Any]] | None = None
-    education: list[StudentEducationEntry] | None = None
-    experience: list[StudentExperienceEntry] | None = None
-    projects: list[dict[str, Any]] | None = None
-    certifications: list[str | dict[str, Any]] | None = None
+    skills: list[str | dict[str, Any]] | None = Field(None, max_length=100)
+    education: list[StudentEducationEntry] | None = Field(None, max_length=20)
+    experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
+    projects: list[dict[str, Any]] | None = Field(None, max_length=30)
+    certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
     summary: str | None = Field(None, max_length=3000)
 
 
@@ -331,6 +446,7 @@ class StudentProfileResponse(BaseModel):
     summary: str | None = None
     personal_info: dict[str, Any] = Field(default_factory=dict)
     resume_filename: str | None = None
+    primary_resume_id: int | None = None
     profile_picture_url: str | None = None
     llm_provenance: dict[str, Any] | None = None
     parse_status: str | None = None

@@ -141,7 +141,7 @@ export default function UpgradePage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
             
             {/* FREE TIER CARD */}
-            <div className={`relative flex flex-col surface-card p-6 ${!balance?.is_premium ? '' : 'opacity-75'}`}>
+            <div className={`relative flex flex-col surface-card p-6 ${balance?.is_premium ? 'bg-surface-sunken shadow-none' : ''}`}>
               {!balance?.is_premium && (
                 <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-surface-sunken text-ink-muted rounded-pill">
                   Current Plan

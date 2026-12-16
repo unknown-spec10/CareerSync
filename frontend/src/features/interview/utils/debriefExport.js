@@ -1,3 +1,5 @@
+import { FENCE_LANG, LANG_LABEL, MODE_LABEL } from './interviewConfig'
+
 const RUBRIC_ORDER = {
   coding: ['problem_solving', 'code_quality', 'communication', 'ai_collaboration'],
   discussion: ['problem_framing', 'architecture_depth', 'tradeoffs_edge_cases', 'communication'],
@@ -11,24 +13,6 @@ const RUBRIC_LABEL = {
   problem_framing: 'Problem Framing',
   architecture_depth: 'Architecture & Domain Depth',
   tradeoffs_edge_cases: 'Trade-offs & Edge Cases',
-}
-
-const MODE_LABEL = {
-  coding: 'Coding interview',
-  discussion: 'System design & discussion',
-}
-
-const LANG_LABEL = {
-  python: 'Python 3',
-  javascript: 'JavaScript',
-  cpp: 'C++',
-  notes: 'Design notes',
-}
-
-const FENCE_LANG = {
-  python: 'python',
-  javascript: 'javascript',
-  cpp: 'cpp',
 }
 
 export function rubricLabelFor(key) {
@@ -172,6 +156,23 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     }
   } else {
     lines.push('_No transcript was recorded for this session._', '')
+  }
+
+  const copilotLog = Array.isArray(debrief?.copilot_log) ? debrief.copilot_log : []
+  if (!isDiscussion || copilotLog.length > 0) {
+    lines.push('## AI Assistant', '')
+    if (copilotLog.length > 0) {
+      for (const entry of copilotLog) {
+        const ts = entry.ts || '00:00'
+        const copiedTag = entry.snippet_copied ? ' — Copied snippet' : ''
+        lines.push(`### Prompt (${ts})${copiedTag}`, '', (entry.prompt || '').trim(), '')
+        if (entry.response) {
+          lines.push('#### AI Assistant', '', entry.response.trim(), '')
+        }
+      }
+    } else {
+      lines.push('_No AI Assistant prompts were sent during this session._', '')
+    }
   }
 
   return `${lines.join('\n').trimEnd()}\n`

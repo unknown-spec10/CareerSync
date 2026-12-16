@@ -145,3 +145,45 @@ def test_ai_guru_evaluate_parses_and_uses_debrief_sized_budget(monkeypatch):
     profile = ai_guru_module._evaluate_with_llm("{}", "{}", "{}", "[]")
     assert profile == {"summary": "ok", "sessions_count": 3}
     assert seen["max_tokens"] == 4000
+
+
+def test_copilot_entry_persists_response_and_ts():
+    engine, db, sid = _db_with_session()
+    try:
+        with edit_notepad(db, sid) as (_session, notepad):
+            notepad.copilot_log.append(
+                CopilotEntry(
+                    ts="03:45",
+                    prompt="How do I evict expired timestamps?",
+                    response="Use a deque and pop from the left while timestamps are stale.",
+                )
+            )
+
+        stored = Notepad(**db.get(LiveSession, sid).notepad)
+        assert len(stored.copilot_log) == 1
+        assert stored.copilot_log[0].ts == "03:45"
+        assert "deque" in stored.copilot_log[0].response
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_copilot_messages_includes_bounded_tail_of_six_exchanges():
+    from app.live_interview.prompts import COPILOT_HISTORY_MAX_EXCHANGES, copilot_messages
+
+    problem = LiveProblem(id="rate-limiter", title="Rate Limiter", statement="Build a limiter.")
+    history = [
+        CopilotEntry(ts=f"00:{i:02d}", prompt=f"Question {i}", response=f"Answer {i}")
+        for i in range(8)
+    ]
+
+    messages = copilot_messages(problem, "def allow(): pass", "Latest question", history=history)
+
+    assert COPILOT_HISTORY_MAX_EXCHANGES == 6
+    # 2 system + 6*2 history + 1 latest user = 15 messages
+    assert len(messages) == 15
+    assert messages[2] == {"role": "user", "content": "Question 2"}
+    assert messages[3] == {"role": "assistant", "content": "Answer 2"}
+    assert messages[-3] == {"role": "user", "content": "Question 7"}
+    assert messages[-2] == {"role": "assistant", "content": "Answer 7"}
+    assert messages[-1] == {"role": "user", "content": "Latest question"}

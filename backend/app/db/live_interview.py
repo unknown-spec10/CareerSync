@@ -58,7 +58,7 @@ class LiveSession(Base):
     problem_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("live_problems.id"), nullable=False, index=True
     )
-    # Plain String by design (see module docstring): created | active |
+    # Plain String by design (see module docstring): created | active | paused |
     # evaluating | ready | abandoned.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="created", index=True)
     # "coding" | "discussion"; derived from the chosen problem at create time.
@@ -82,6 +82,10 @@ class LiveSession(Base):
     # column the recommendation pipeline reads as the interview signal.
     overall_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    paused_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    paused_total_sec: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     ended_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(

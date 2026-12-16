@@ -19,6 +19,7 @@ import InterviewerPanel from '../features/interview/components/InterviewerPanel'
 import CopilotPanel from '../features/interview/components/CopilotPanel'
 import FilterBar from '../features/jobs/components/FilterBar'
 import StudentDashboard from '../features/dashboard/pages/StudentDashboard'
+import JobsPage from '../features/jobs/pages/JobsPage'
 import LoginPage from '../features/auth/pages/LoginPage'
 import RegisterPage from '../features/auth/pages/RegisterPage'
 import ForgotPasswordPage from '../features/auth/pages/ForgotPasswordPage'
@@ -149,6 +150,68 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
 
     expect(locationInput).toHaveValue('Mumbai')
     expect(document.querySelector(`label[for="${locationInput.id}"]`)).not.toHaveClass('sr-only')
+  })
+
+  it('renders persistent visible labels for location and jee_rank in JobsPage upload modal', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'new@x.com', role: 'student' }))
+    sessionStorage.setItem('_secure_token', enc('tok'))
+    sessionStorage.setItem('_secure_login_time', enc(Date.now()))
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+      }
+      if (url.startsWith('/api/student/profile')) {
+        return Promise.resolve({ data: { skills: [], personal_info: {} } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url === '/api/jobs') {
+        return Promise.resolve({
+          data: {
+            jobs: [
+              {
+                id: 1,
+                title: 'Frontend Engineer',
+                company: 'Acme Corp',
+                location: 'Remote',
+                work_type: 'remote',
+              },
+            ],
+            total: 1,
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/jobs']}>
+        <Routes>
+          <Route path="/jobs" element={<JobsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('Frontend Engineer')
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+    const locationInput = within(dialog).getByLabelText('Preferred Location')
+    const jeeRankInput = within(dialog).getByLabelText('JEE Rank (Optional)')
+
+    await user.type(locationInput, 'Pune')
+    await user.type(jeeRankInput, '2500')
+
+    expect(locationInput).toHaveValue('Pune')
+    expect(jeeRankInput).toHaveValue(2500)
+    expect(document.querySelector(`label[for="${locationInput.id}"]`)).not.toHaveClass('sr-only')
+    expect(document.querySelector(`label[for="${jeeRankInput.id}"]`)).not.toHaveClass('sr-only')
   })
 
   it('exposes exact WCAG 1.3.5 autoComplete tokens across all 12 authentication inputs', async () => {

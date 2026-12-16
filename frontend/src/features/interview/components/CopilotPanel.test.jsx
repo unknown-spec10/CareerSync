@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 
@@ -44,6 +46,46 @@ describe('CopilotPanel error banner and draft binding', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /dismiss warning/i }))
     expect(setCopilotNotice).toHaveBeenCalledWith('')
+  })
+
+  it('moves focus to the prompt input when dismissing a warning while idle, and to the panel root when busy', async () => {
+    const user = userEvent.setup()
+
+    function StatefulCopilot({ copilotBusy }) {
+      const [copilotNotice, setCopilotNotice] = useState(
+        'Please wait 2s between copilot messages.'
+      )
+      return (
+        <CopilotPanel
+          iv={makeIv({
+            copilotBusy,
+            copilotNotice,
+            setCopilotNotice,
+          })}
+        />
+      )
+    }
+
+    // Idle: focus moves to the prompt input after the warning unmounts
+    const { unmount } = render(<StatefulCopilot copilotBusy={false} />)
+    const idleDismissBtn = screen.getByRole('button', { name: /dismiss warning/i })
+    idleDismissBtn.focus()
+    expect(idleDismissBtn).toHaveFocus()
+    await user.click(idleDismissBtn)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Prompt for AI Assistant')).toHaveFocus()
+    unmount()
+
+    // Busy: prompt input is disabled, so focus falls back to the panel root
+    const { container } = render(<StatefulCopilot copilotBusy={true} />)
+    const busyDismissBtn = screen.getByRole('button', { name: /dismiss warning/i })
+    busyDismissBtn.focus()
+    expect(busyDismissBtn).toHaveFocus()
+    await user.click(busyDismissBtn)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Prompt for AI Assistant')).toBeDisabled()
+    expect(container.firstChild).toHaveAttribute('tabindex', '-1')
+    expect(container.firstChild).toHaveFocus()
   })
 
   it('binds the input to iv.copilotDraft and clears draft on submit', () => {

@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Sequence
 
 import numpy as np
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.minilm_onnx import EMBEDDING_DIM, MODEL_NAME, get_encoder
@@ -268,14 +269,12 @@ class Embedder:
 
         job_ids = list({job_id for job_id, _ in pending})
         source_hashes = list({source_hash for _, source_hash in pending})
-        rows = (
-            self.db.query(JobEmbeddingsCache)
-            .filter(
+        rows = self.db.scalars(
+            select(JobEmbeddingsCache).where(
                 JobEmbeddingsCache.job_id.in_(job_ids),
                 JobEmbeddingsCache.source_hash.in_(source_hashes),
             )
-            .all()
-        )
+        ).all()
 
         existing_rows: dict[tuple[int, str], JobEmbeddingsCache] = {}
         for row in rows:
@@ -345,13 +344,12 @@ class Embedder:
             return self._job_cache[cache_key]
 
         # 2. Check DB cache using composite key
-        cached = (
-            self.db.query(JobEmbeddingsCache)
-            .filter(
-                JobEmbeddingsCache.job_id == job_id, JobEmbeddingsCache.source_hash == source_hash
+        cached = self.db.scalars(
+            select(JobEmbeddingsCache).where(
+                JobEmbeddingsCache.job_id == job_id,
+                JobEmbeddingsCache.source_hash == source_hash,
             )
-            .first()
-        )
+        ).first()
         if cached is not None and cached.embedding is not None:
             vector = coerce_embedding_vector(cached.embedding)
             if vector is not None and _is_fresh(vector):
@@ -419,15 +417,13 @@ class Embedder:
             return self._applicant_cache[cache_key]
 
         # 2. Check DB cache — this variant's row at this content hash
-        existing = (
-            self.db.query(ApplicantEmbedding)
-            .filter(
+        existing = self.db.scalars(
+            select(ApplicantEmbedding).where(
                 ApplicantEmbedding.applicant_id == applicant.id,
                 ApplicantEmbedding.embedding_model == variant,
                 ApplicantEmbedding.source_hash == source_hash,
             )
-            .first()
-        )
+        ).first()
         if existing is not None and existing.embedding_vector is not None:
             vector = coerce_embedding_vector(existing.embedding_vector)
             if vector is not None and _is_fresh(vector):
@@ -453,14 +449,12 @@ class Embedder:
         #    upserting on source_hash alone) turned one variant into another and orphaned
         #    the rest of the cache.
         try:
-            stale = (
-                self.db.query(ApplicantEmbedding)
-                .filter(
+            stale = self.db.scalars(
+                select(ApplicantEmbedding).where(
                     ApplicantEmbedding.applicant_id == applicant.id,
                     ApplicantEmbedding.embedding_model == variant,
                 )
-                .first()
-            )
+            ).first()
             if stale:
                 self.db.delete(stale)
                 self.db.flush()
@@ -495,15 +489,15 @@ class Embedder:
         default is the full-resume vector. Returns None when that variant is missing or
         its vector is stale (wrong dimensionality from the legacy Gemini era).
         """
-        row = (
-            self.db.query(ApplicantEmbedding)
-            .filter(
+        row = self.db.scalars(
+            select(ApplicantEmbedding)
+            .where(
                 ApplicantEmbedding.applicant_id == applicant_id,
                 ApplicantEmbedding.embedding_model == variant,
             )
             .order_by(ApplicantEmbedding.updated_at.desc())
-            .first()
-        )
+            .limit(1)
+        ).first()
         if row and row.embedding_vector is not None:
             vector = coerce_embedding_vector(row.embedding_vector)
             if vector is not None and _is_fresh(vector):

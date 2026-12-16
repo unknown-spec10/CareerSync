@@ -154,14 +154,15 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     `frontend/src/features/interview/hooks/useLiveInterview.js`, each behind its own
     `AbortController` (barge-in aborts the turn stream and stops TTS together; queued replies
     flush after the stream closes).
-16. **Abandon is explicit, never on unload** — the lobby's in-progress banner defaults to
+16. **Abandon is explicit, never on unload** - the lobby's in-progress banner defaults to
     **Resume** and offers **Abandon & start new**, which uses axios
-    `POST /api/live-interview/<id>/abandon`; the banner names the active role and mode and warns
-    that the 10 credits already charged for that session are forfeited. A reload leaves the session
-    CREATED/ACTIVE server-side and the lobby/workspace resume it via
-    `GET /api/live-interview/active` (a CREATED session is auto-started on resume). No
-    beacon exists any more: the retired HMAC abandon beacon was deleted with the written
-    flow at cutover.
+    `POST /api/live-interview/<id>/abandon`; the banner names the active role, mode and paused
+    state and warns that the 10 credits already charged for that session are forfeited. A reload
+    leaves the session CREATED/ACTIVE/PAUSED server-side; the lobby/workspace resume it via
+    `GET /api/live-interview/active` (a CREATED session is auto-started on resume, a paused one
+    opens the paused overlay). The workspace debounces CODE_SNAPSHOT autosave, retries a failed
+    save, keeps a localStorage draft with unload `pagehide` keepalive, offers explicit Pause/Resume
+    controls, and blocks sends/edits/executions once the time-limit or phase wrap-up dialog opens.
 17. **Role-first lobby, dual mode** — `Lobby.jsx` leads with the role (a `?job=` deep link, the
     resume's `target_role`, a catalog pick or free text), then the interview type, then the ranked
     recommendation and only then the setup form; changing either re-reads
@@ -217,7 +218,16 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     `closedby` provides light dismiss (`any`), no dismiss (`none`), or Esc-only (`closerequest`); `ConfirmDialog` maps `closeOnOverlayClick={false}` to `none` and `closeOnEscape` is the separate opt-in, and where the attribute is unsupported `useDialog`
     reproduces it from pointer press/release. Non-modal surfaces (the notification panel) use the
     Popover API instead of a dialog.
-21. **Feature placement** — new UI goes in a feature directory such as
+21. **Resilience and support** - `ErrorBoundary` catches render failures with a role-aware
+    recovery path, inline mode inside `DashboardLayout`, and a Report Bug clipboard action plus
+    prefilled support email; `DashboardLayout` keys the boundary on `pathname + search` so query-only
+    navigation resets it. `HelpSupportModal` is available from the desktop sidebar and mobile drawer
+    footer, offers `support@careersync.com` copy/mailto actions, and `shared/utils/support.js`
+    prefills only pathname (query strings and stacks are omitted) with raw and encoded body caps.
+    Public-board sticky filter scroll padding falls back to the document root when no
+    `ScrollableRegion` wraps the page; `DatePicker` is a labeled modal dialog with an inert
+    background and Tab trap, and `ResumeUploadModal` shares the protected-master-profile opt-in.
+22. **Feature placement** - new UI goes in a feature directory such as
     `frontend/src/features/interview/`: a page in `pages/`, a reusable piece in `components/`, data
     loading in `hooks/`, feature-only HTTP wrappers in `api/`. A page becomes reachable only when
     `frontend/src/app/App.jsx` imports it and adds a route; feature-agnostic pieces belong in

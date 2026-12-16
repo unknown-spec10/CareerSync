@@ -7,12 +7,15 @@ address, transport, or auth beyond this module. With ``RUNNER_URL`` unset
 the routes answer 503 before ever calling here.
 """
 
+import logging
 import threading
 from typing import Any
 
 import httpx
 
 from ..config import settings
+
+logger = logging.getLogger(__name__)
 
 _RUNNER_LIMITS = httpx.Limits(
     max_connections=20,
@@ -76,7 +79,9 @@ def run_code(
             headers=headers,
         )
     except httpx.HTTPError as exc:
-        raise RunnerError(f"cadence-runner unreachable at {settings.RUNNER_URL}: {exc}") from exc
+        logger.warning("cadence-runner unreachable at %s: %s", settings.RUNNER_URL, exc)
+        raise RunnerError("cadence-runner unreachable") from exc
     if resp.status_code != 200:
-        raise RunnerError(f"cadence-runner HTTP {resp.status_code}: {resp.text[:200]}")
+        logger.warning("cadence-runner HTTP %s: %s", resp.status_code, resp.text[:200])
+        raise RunnerError(f"cadence-runner returned HTTP {resp.status_code}")
     return resp.json()

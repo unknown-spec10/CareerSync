@@ -160,6 +160,16 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(screen.queryByText('Password changed successfully')).not.toBeInTheDocument()
   })
+
+  it('renders a clickable support@careersync.com link inside the deactivation dialog', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const supportLink = within(dialog).getByRole('link', { name: /support@careersync\.com/i })
+    expect(supportLink.getAttribute('href')).toMatch(/^mailto:support@careersync\.com\?/)
+  })
 })
 
 describe('SecuritySection — password visibility toggles', () => {
@@ -231,7 +241,11 @@ describe('SecuritySection — OAuth Set Password & Google account linking', () =
     const originalLocation = window.location
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { origin: 'http://localhost:3000', href: 'http://localhost:3000/student/profile' },
+      value: {
+        origin: 'http://localhost:3000',
+        pathname: '/student/profile',
+        href: 'http://localhost:3000/student/profile',
+      },
     })
     api.post.mockResolvedValueOnce({
       data: { auth_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=link%3A1' },

@@ -200,7 +200,7 @@ def test_rerank_jobs_purpose_preserves_ranking_order():
         (jobs[2], {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0),
     ]
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
     out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
     assert [e["job"].id for e in out] == [1, 3]
     assert out[0]["score"] >= out[1]["score"]
@@ -223,7 +223,7 @@ def test_rerank_diversity_cap_defers_same_employer_overflow():
     ]
     scored.append((other, {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0))
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
     out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
     top_ids = [e["job"].id for e in out[:3]]
     assert 99 in [e["job"].id for e in out[:4]]
@@ -241,7 +241,7 @@ def test_rerank_skill_gaps_purpose_surfaces_missing_skills():
     )
     scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.4}, 60.0)]
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
     out = rerank_scored(applicant, scored, mock_db, purpose="skill_gaps")
     assert out[0]["missing_skills"] == ["TensorFlow", "Kubernetes"]
     assert out[0]["gap_signal"] > 0.0
@@ -395,7 +395,7 @@ def test_rerank_has_no_stage_three_freshness_boost():
         (stale, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
     ]
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
 
     out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
     assert out[0]["score"] == out[1]["score"] == 60.0
@@ -407,7 +407,7 @@ def test_digest_and_jobs_share_the_ranking_score():
     job = MockJob(1, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
     scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0)]
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
 
     jobs = rerank_scored(applicant, scored, mock_db, purpose="jobs")
     digest = rerank_scored(applicant, scored, mock_db, purpose="digest")
@@ -474,7 +474,7 @@ def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypat
     monkeypatch.setattr(reranking_module, "generate_explanations_batch", fake_batch)
     monkeypatch.setattr(reranking_module, "generate_explanation", fake_single)
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
     applicant = make_applicant(["Python"])
     entries = [_explanation_entry(i) for i in range(1, 9)]
 
@@ -500,7 +500,7 @@ def test_attach_explanations_never_buys_employer_analysis(monkeypatch):
     # If the module tried to call it, this attribute would not exist after the import change.
     assert not hasattr(reranking_module, "generate_employer_match_analysis")
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
     out = reranking_module.attach_explanations(
         make_applicant(["Python"]), [_explanation_entry(1)], mock_db, top_n=5
     )
@@ -517,7 +517,7 @@ def test_digest_makes_no_llm_calls(monkeypatch):
         lambda *a, **k: calls.append("call") or ("LLM", "opencode"),
     )
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
     out = reranking_module.attach_explanations(
         make_applicant(["Python"]),
         [_explanation_entry(1)],

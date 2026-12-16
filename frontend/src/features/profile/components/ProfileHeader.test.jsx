@@ -96,4 +96,22 @@ describe('ProfileHeader completeness guidance', () => {
     expect(screen.queryByRole('button', { name: /add cgpa/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /add 2 more skills/i })).not.toBeInTheDocument()
   })
+
+  it('exposes an accessible name on the Remove Photo button and hides its icon from assistive tech', () => {
+    render(
+      <ProfileHeader
+        {...baseProps}
+        profile={{
+          full_name: 'Ada Lovelace',
+          profile_picture_url: 'https://example.com/avatar.png',
+        }}
+      />
+    )
+
+    const removeButton = screen.getByRole('button', { name: 'Remove Photo' })
+    expect(removeButton).toHaveAttribute('aria-label', 'Remove Photo')
+    const icon = removeButton.querySelector('svg')
+    expect(icon).not.toBeNull()
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+  })
 })

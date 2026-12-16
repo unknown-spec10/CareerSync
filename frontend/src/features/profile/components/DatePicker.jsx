@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import { forwardRef, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { AlertCircle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   MONTH_OPTIONS,
   addDaysToIso,
@@ -23,6 +23,8 @@ const NAV_BUTTON_CLASS =
 const FOOTER_BUTTON_CLASS =
   'rounded-card px-2 py-1 text-caption font-semibold transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
+const FOCUSABLE_SELECTOR = 'button, select, input, textarea, [href], [tabindex]'
+
 /**
  * App-themed calendar picker for profile dates.
  *
@@ -30,19 +32,26 @@ const FOOTER_BUTTON_CLASS =
  * grid with month/year selects, arrow-key day navigation, Today/Clear/Close
  * actions, light dismiss and focus return. Values are ISO `YYYY-MM-DD`.
  */
-export default function DatePicker({
-  id,
-  label,
-  value,
-  onChange,
-  min,
-  disabled = false,
-  placeholder = 'Select date',
-}) {
+const DatePicker = forwardRef(function DatePicker(
+  {
+    id,
+    label,
+    value,
+    onChange,
+    min,
+    disabled = false,
+    placeholder = 'Select date',
+    error,
+  },
+  ref
+) {
   const reactId = useId()
   const fieldId = id || `${reactId}-date`
   const labelId = `${fieldId}-label`
+  const valueId = `${fieldId}-value`
   const panelId = `${fieldId}-panel`
+  const hasError = Boolean(error)
+  const errorId = hasError ? `${fieldId}-error` : undefined
 
   const selectedIso = toDateInputValue(value)
   const minIso = toDateInputValue(min)
@@ -59,18 +68,61 @@ export default function DatePicker({
 
   const wrapperRef = useRef(null)
   const triggerRef = useRef(null)
+  const panelRef = useRef(null)
   const dayRefs = useRef(new Map())
   const focusDayOnRenderRef = useRef(false)
 
+  const setTriggerNode = useCallback(
+    (node) => {
+      triggerRef.current = node
+      if (typeof ref === 'function') {
+        ref(node)
+      } else if (ref) {
+        ref.current = node
+      }
+    },
+    [ref]
+  )
+
   useEffect(() => {
     if (!open) return undefined
-    const handlePointerDown = (event) => {
+    const handleOutsideInteraction = (event) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
         setOpen(false)
       }
     }
-    document.addEventListener('pointerdown', handlePointerDown)
-    return () => document.removeEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('pointerdown', handleOutsideInteraction)
+    document.addEventListener('focusin', handleOutsideInteraction)
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideInteraction)
+      document.removeEventListener('focusin', handleOutsideInteraction)
+    }
+  }, [open])
+
+  // The calendar is a modal dialog, so make everything outside its ancestor
+  // path inert while it is open (native inert removes them from tab order and
+  // pointer interaction even where a top-layer <dialog> is not used).
+  useEffect(() => {
+    if (!open) return undefined
+    const panel = panelRef.current
+    if (!panel || typeof document === 'undefined') return undefined
+    const changed = []
+    let node = panel
+    while (node && node !== document.body) {
+      const parent = node.parentElement
+      if (!parent) break
+      for (const sibling of parent.children) {
+        if (sibling === node || sibling === triggerRef.current) continue
+        if (!sibling.inert) {
+          sibling.inert = true
+          changed.push(sibling)
+        }
+      }
+      node = parent
+    }
+    return () => {
+      for (const element of changed) element.inert = false
+    }
   }, [open])
 
   useEffect(() => {
@@ -165,6 +217,30 @@ export default function DatePicker({
       event.preventDefault()
       event.stopPropagation()
       closeCalendar(true)
+      return
+    }
+
+    if (event.key === 'Tab') {
+      const panel = panelRef.current
+      if (!panel) return
+      const focusables = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+        (el) => !el.disabled && el.tabIndex >= 0
+      )
+      if (focusables.length === 0) return
+
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement
+
+      if (event.shiftKey) {
+        if (active === first || !panel.contains(active) || active === panel) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !panel.contains(active) || active === panel) {
+        event.preventDefault()
+        first.focus()
+      }
     }
   }
 
@@ -190,13 +266,16 @@ export default function DatePicker({
         {label}
       </label>
       <button
-        ref={triggerRef}
+        ref={setTriggerNode}
         id={fieldId}
         type="button"
         disabled={disabled}
+        aria-labelledby={`${labelId} ${valueId}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
+        aria-invalid={hasError}
+        aria-describedby={errorId}
         onClick={toggleCalendar}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && open) {
@@ -204,21 +283,36 @@ export default function DatePicker({
             closeCalendar(false)
           }
         }}
-        className={`app-input flex cursor-pointer items-center justify-between gap-2 text-left ${
-          displayValue ? '' : 'text-ink-subtle'
-        }`}
+        className={[
+          'app-input flex cursor-pointer items-center justify-between gap-2 text-left',
+          displayValue ? '' : 'text-ink-subtle',
+          hasError ? 'border-error focus:border-error focus:ring-error/20' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
-        <span className="min-w-0 truncate">
-          <span className="sr-only">{label}: </span>
+        <span id={valueId} className="min-w-0 truncate">
           {displayValue || placeholder}
         </span>
         <CalendarDays className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
       </button>
+      {hasError && (
+        <p
+          id={errorId}
+          role="alert"
+          className="mt-1.5 flex items-center gap-1.5 text-caption font-medium text-error-ink"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
 
       {open && (
         <div
+          ref={panelRef}
           id={panelId}
           role="dialog"
+          aria-modal="true"
           aria-label={`${label} calendar`}
           onKeyDown={handlePanelKeyDown}
           className="absolute left-0 top-[calc(100%+0.5rem)] z-50 w-[19rem] max-w-[calc(100vw-4rem)] rounded-card border border-hairline bg-surface-overlay p-4 text-ink shadow-soft-lg"
@@ -363,4 +457,8 @@ export default function DatePicker({
       )}
     </div>
   )
-}
+})
+
+DatePicker.displayName = 'DatePicker'
+
+export default DatePicker

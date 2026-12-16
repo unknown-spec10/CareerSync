@@ -253,4 +253,65 @@ describe('ApplicationTracker — status-change boundary', () => {
       expect(screen.getByText(job_title).closest('a')).toBeNull()
     })
   })
+
+  it('de-emphasizes rejected cards with opaque sunken surfaces instead of container opacity', () => {
+    renderTracker()
+
+    const rejectedCard = within(lane('Rejected')).getByText('Data Eng').closest('.surface-card')
+    expect(rejectedCard).not.toBeNull()
+    expect(rejectedCard).toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(rejectedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+
+    const appliedCard = within(lane('Applied')).getByText('Backend Dev').closest('.surface-card')
+    expect(appliedCard).not.toBeNull()
+    expect(appliedCard).not.toHaveClass('bg-surface-sunken', 'shadow-none')
+    expect(appliedCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
+
+  it('toggles cover letter preview only on cards that have a cover letter', async () => {
+    const withCoverLetter = [
+      {
+        id: 1,
+        application_id: 91,
+        job_id: 11,
+        job_title: 'Backend Dev',
+        company: 'Acme',
+        status: 'applied',
+        cover_letter: 'Excited to contribute to your Python platform team.',
+      },
+      {
+        id: 2,
+        application_id: 92,
+        job_id: 12,
+        job_title: 'Frontend Dev',
+        company: 'Globex',
+        status: 'applied',
+        cover_letter: null,
+      },
+    ]
+
+    renderTracker({ applications: withCoverLetter })
+
+    const applied = lane('Applied')
+    const toggleButtons = within(applied).getAllByRole('button', { name: /view cover letter/i })
+    expect(toggleButtons).toHaveLength(1)
+    expect(toggleButtons[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      within(applied).queryByText('Excited to contribute to your Python platform team.')
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(toggleButtons[0])
+    expect(within(applied).getByRole('button', { name: /hide cover letter/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    expect(
+      within(applied).getByText('Excited to contribute to your Python platform team.')
+    ).toBeInTheDocument()
+
+    await userEvent.click(within(applied).getByRole('button', { name: /hide cover letter/i }))
+    expect(
+      within(applied).queryByText('Excited to contribute to your Python platform team.')
+    ).not.toBeInTheDocument()
+  })
 })

@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 import logging
 
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -67,7 +68,7 @@ def consume_llm_call(limit: int) -> int:
             )
         else:
             # Portable fallback for a dialect without ON CONFLICT.
-            if db.query(LlmCallBudget).filter(LlmCallBudget.day == day).first() is None:
+            if db.scalars(select(LlmCallBudget).where(LlmCallBudget.day == day)).first() is None:
                 db.add(LlmCallBudget(day=day, calls=0, updated_at=now))
                 db.flush()
             statement = None
@@ -77,29 +78,27 @@ def consume_llm_call(limit: int) -> int:
 
         # Atomic conditional increment: the loser waits on the row (or SQLite's
         # write lock), re-evaluates the predicate, and updates zero rows.
-        updated = (
-            db.query(LlmCallBudget)
-            .filter(
+        updated = db.execute(
+            update(LlmCallBudget)
+            .where(
                 LlmCallBudget.day == day,
                 LlmCallBudget.calls < limit,
             )
-            .update(
-                {
-                    "calls": LlmCallBudget.calls + 1,
-                    "updated_at": now,
-                },
-                synchronize_session=False,
+            .values(
+                calls=LlmCallBudget.calls + 1,
+                updated_at=now,
             )
-        )
+            .execution_options(synchronize_session=False)
+        ).rowcount
         if not updated:
-            used = db.query(LlmCallBudget.calls).filter(LlmCallBudget.day == day).scalar() or 0
+            used = db.scalar(select(LlmCallBudget.calls).where(LlmCallBudget.day == day)) or 0
             db.rollback()
             raise LLMCallBudgetExceeded(
                 f"LLM_MAX_CALLS_PER_DAY={limit} reached ({used}/{limit}); "
                 "refusing further LLM calls today."
             )
 
-        used = db.query(LlmCallBudget.calls).filter(LlmCallBudget.day == day).scalar() or 0
+        used = db.scalar(select(LlmCallBudget.calls).where(LlmCallBudget.day == day)) or 0
         db.commit()
         return int(used)
     except LLMCallBudgetExceeded:
@@ -119,11 +118,11 @@ def prune_llm_budget(days: int = 7) -> int:
     cutoff = (utcnow().date() - datetime.timedelta(days=max(1, days))).isoformat()
     db = SessionLocal()
     try:
-        deleted = (
-            db.query(LlmCallBudget)
-            .filter(LlmCallBudget.day < cutoff)
-            .delete(synchronize_session=False)
-        )
+        deleted = db.execute(
+            delete(LlmCallBudget)
+            .where(LlmCallBudget.day < cutoff)
+            .execution_options(synchronize_session=False)
+        ).rowcount
         db.commit()
         return int(deleted or 0)
     except Exception as exc:  # noqa: BLE001 — a cleanup must not fail startup

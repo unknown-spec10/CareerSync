@@ -18,8 +18,13 @@ vi.mock('../shared/api/api', () => ({
 vi.mock('../features/interview/components/EditorPane', () => ({ default: () => <div data-testid="mock-editor" /> }))
 
 import api from '../shared/api/api'
+import { clearQueryCache } from '../shared/hooks/useCachedQuery'
+import ProfileHeader from '../features/profile/components/ProfileHeader'
 import ProfileSidebar from '../features/profile/components/ProfileSidebar'
 import ResumeSection from '../features/profile/components/ResumeSection'
+import ScorecardSection from '../features/profile/components/ScorecardSection'
+import CreditsDrawer from '../shared/components/CreditsDrawer'
+import DashboardLayout from '../shared/components/DashboardLayout'
 import InterviewerPanel from '../features/interview/components/InterviewerPanel'
 import Interview from '../features/interview/components/Interview'
 import Evaluating from '../features/interview/components/Evaluating'
@@ -80,6 +85,7 @@ const makeInterviewProp = (overrides = {}) => ({
 describe('Accessible primitives adoption across feature modules', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearQueryCache()
     sessionStorage.clear()
     localStorage.clear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -87,6 +93,7 @@ describe('Accessible primitives adoption across feature modules', () => {
   })
 
   afterEach(() => {
+    clearQueryCache()
     vi.restoreAllMocks()
   })
 
@@ -320,5 +327,149 @@ describe('Accessible primitives adoption across feature modules', () => {
     )
     const jobCount = await screen.findByText(/2 pending listings/i)
     expect(jobCount).toHaveAttribute('role', 'status')
+  })
+
+  it('ProfileHeader exposes an accessible progressbar for Profile Completeness', () => {
+    render(
+      <ProfileHeader
+        profile={{ full_name: 'Ada Lovelace' }}
+        editing={false}
+        savingProfile={false}
+        onToggleEdit={vi.fn()}
+        onSaveProfile={vi.fn()}
+        uploadingResume={false}
+        parsingResume={false}
+        onResumeUpload={vi.fn()}
+        completion={75}
+        missingItems={[]}
+        onJumpToSection={vi.fn()}
+        completionLoading={false}
+        onProfilePictureChange={vi.fn()}
+        toast={{ success: vi.fn(), error: vi.fn() }}
+      />
+    )
+
+    const bar = screen.getByRole('progressbar', { name: 'Profile Completeness' })
+    expect(bar).toHaveAttribute('aria-valuenow', '75')
+    expect(bar).toHaveAttribute('aria-valuemin', '0')
+    expect(bar).toHaveAttribute('aria-valuemax', '100')
+    expect(bar).toHaveAttribute('aria-labelledby')
+  })
+
+  it('ScorecardSection exposes role="meter" on the overall ATS dial and each breakdown bar with no unlabeled SVGs', () => {
+    const { container } = render(
+      <ScorecardSection
+        scorecard={{
+          total: 84,
+          target_job_title: 'Backend Engineer',
+          breakdown: {
+            keyword_match: 88,
+            completeness: 75,
+            experience_depth: 52,
+          },
+          suggestions: ['Great job on structure', 'Add measurable outcomes'],
+        }}
+        loading={false}
+        error={null}
+        selectedJobId=""
+        onSelectJob={vi.fn()}
+        recommendations={[]}
+        onRetry={vi.fn()}
+      />
+    )
+
+    const dial = screen.getByRole('meter', { name: 'Overall ATS resume score' })
+    expect(dial).toHaveAttribute('aria-valuenow', '84')
+    expect(dial).toHaveAttribute('aria-valuemin', '0')
+    expect(dial).toHaveAttribute('aria-valuemax', '100')
+    expect(dial).toHaveAttribute('aria-valuetext', '84%, EXCELLENT')
+    expect(dial.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+
+    const keywordMeter = screen.getByRole('meter', { name: 'Keyword Match (35%)' })
+    expect(keywordMeter).toHaveAttribute('aria-valuenow', '88')
+    expect(keywordMeter).toHaveAttribute('aria-valuemin', '0')
+    expect(keywordMeter).toHaveAttribute('aria-valuemax', '100')
+
+    const completenessMeter = screen.getByRole('meter', { name: 'Section Completeness (20%)' })
+    expect(completenessMeter).toHaveAttribute('aria-valuenow', '75')
+
+    const depthMeter = screen.getByRole('meter', { name: 'Experience Depth (20%)' })
+    expect(depthMeter).toHaveAttribute('aria-valuenow', '52')
+
+    const unlabeledSvgs = Array.from(container.querySelectorAll('svg')).filter(
+      (svg) => svg.getAttribute('aria-hidden') !== 'true' && !svg.getAttribute('aria-label')
+    )
+    expect(unlabeledSvgs).toHaveLength(0)
+  })
+
+  it('CreditsDrawer exposes role="meter" for weekly balance (including carryover) and daily usage', async () => {
+    api.get.mockResolvedValueOnce({ data: [] })
+
+    render(
+      <MemoryRouter>
+        <CreditsDrawer
+          isOpen
+          onClose={vi.fn()}
+          credits={{
+            current_credits: 120,
+            weekly_limit: 100,
+            usage_today: { credits: 30 },
+            limits: { max_daily_credits: 50 },
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const weeklyMeter = await screen.findByRole('meter', { name: 'Weekly credit balance' })
+    expect(weeklyMeter).toHaveAttribute('aria-valuenow', '100')
+    expect(weeklyMeter).toHaveAttribute('aria-valuemin', '0')
+    expect(weeklyMeter).toHaveAttribute('aria-valuemax', '100')
+    expect(weeklyMeter).toHaveAttribute('aria-valuetext', '120 of 100 weekly credits')
+
+    const dailyMeter = screen.getByRole('meter', { name: 'Daily usage' })
+    expect(dailyMeter).toHaveAttribute('aria-valuenow', '30')
+    expect(dailyMeter).toHaveAttribute('aria-valuemin', '0')
+    expect(dailyMeter).toHaveAttribute('aria-valuemax', '50')
+    expect(dailyMeter).toHaveAttribute('aria-valuetext', '30 of 50 credits used today')
+  })
+
+  it('DashboardLayout renders decorative aria-hidden wallet bars with no nested meter or progressbar roles inside buttons', async () => {
+    const user = userEvent.setup()
+    const student = { id: 5, email: 'sam@example.com', role: 'student', name: 'Sam Scholar' }
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify(student)))
+    sessionStorage.setItem('_secure_token', btoa(JSON.stringify('token')))
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: student })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 100 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <DashboardLayout>
+          <div>Body</div>
+        </DashboardLayout>
+      </MemoryRouter>
+    )
+
+    const desktopWallet = await screen.findByRole('button', { name: /ai credits/i })
+    await within(desktopWallet).findByText('60')
+    expect(desktopWallet.querySelector('[role="progressbar"], [role="meter"]')).toBeNull()
+    const desktopBar = desktopWallet.querySelector('[aria-hidden="true"].rounded-pill')
+    expect(desktopBar).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Open navigation menu' }))
+    const mobileWallet = screen.getByRole('button', { name: /^credits\s*60/i })
+    expect(mobileWallet.querySelector('[role="progressbar"], [role="meter"]')).toBeNull()
+    const mobileBar = mobileWallet.querySelector('[aria-hidden="true"].rounded-pill')
+    expect(mobileBar).not.toBeNull()
+    const mobileCoinsSvg = mobileWallet.querySelector('svg')
+    expect(mobileCoinsSvg).toHaveAttribute('aria-hidden', 'true')
   })
 })
