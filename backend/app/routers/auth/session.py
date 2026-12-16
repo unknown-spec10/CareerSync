@@ -22,6 +22,7 @@ from fastapi import (
     status,
 )
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -139,7 +140,7 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 
     # Check if email already exists
     try:
-        existing_user = db.query(User).filter(User.email == email).first()
+        existing_user = db.scalars(select(User).where(User.email == email)).first()
         if existing_user:
             raise HTTPException(status_code=400, detail="Email already registered")
     except HTTPException:
@@ -229,7 +230,7 @@ def login(
         refuse_login("login_locked", "Too many failed login attempts. Try again later.")
 
     # Find user
-    user = db.query(User).filter(User.email == email).first()
+    user = db.scalars(select(User).where(User.email == email)).first()
     if not user:
         _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")

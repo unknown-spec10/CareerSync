@@ -21,6 +21,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -244,7 +245,7 @@ def normalize_legacy_bookkeeping(db: DBSession) -> int:
     * ``session_id``          -> dropped; idempotency reads ``source_session_id``
     """
     rewritten = 0
-    for path in db.query(LearningPath).all():
+    for path in db.scalars(select(LearningPath)).all():
         skill_gaps = path.skill_gaps
         if not isinstance(skill_gaps, dict):
             continue
@@ -297,23 +298,24 @@ def purge_expired(db: DBSession, now: datetime.datetime | None = None) -> int:
     """
     cutoff = (now or utcnow()) - datetime.timedelta(days=SOFT_DELETE_RETENTION_DAYS)
 
-    expired = (
-        db.query(LearningPath)
-        .filter(
+    expired = db.scalars(
+        select(LearningPath).where(
             LearningPath.is_deleted.is_(True),
             LearningPath.deleted_at.isnot(None),
             LearningPath.deleted_at <= cutoff,
         )
-        .all()
-    )
+    ).all()
 
     undated = (
-        db.query(LearningPath)
-        .filter(
-            LearningPath.is_deleted.is_(True),
-            LearningPath.deleted_at.is_(None),
+        db.scalar(
+            select(func.count())
+            .select_from(LearningPath)
+            .where(
+                LearningPath.is_deleted.is_(True),
+                LearningPath.deleted_at.is_(None),
+            )
         )
-        .count()
+        or 0
     )
     if undated:
         logger.warning(

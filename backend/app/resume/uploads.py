@@ -42,6 +42,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import BackgroundTasks, UploadFile
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -585,7 +586,9 @@ def _mark_parse_processing(db: Session, applicant: Applicant) -> None:
     polls observe ``processing`` rather than ``None``.
     """
     now = utcnow()
-    record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
     if record is not None:
         record.parse_status = PARSE_STATUS_PROCESSING
         record.updated_at = now
@@ -620,18 +623,20 @@ def _upsert_upload_row(
         # rows are gone, nothing remembers which objects to prune.
         superseded = [
             path
-            for (path,) in db.query(Upload.storage_path)
-            .filter(
+            for path in db.scalars(
+                select(Upload.storage_path).where(
+                    Upload.applicant_id == applicant.id,
+                    Upload.file_type == "resume",
+                )
+            ).all()
+            if path
+        ]
+        db.execute(
+            delete(Upload).where(
                 Upload.applicant_id == applicant.id,
                 Upload.file_type == "resume",
             )
-            .all()
-            if path
-        ]
-        db.query(Upload).filter(
-            Upload.applicant_id == applicant.id,
-            Upload.file_type == "resume",
-        ).delete()
+        )
 
     upload = Upload(
         applicant_id=applicant.id,
@@ -766,20 +771,18 @@ def _prior_upload(
     if applicant is None:
         return None, None
 
-    prior = (
-        db.query(Upload)
-        .filter(
+    prior = db.scalars(
+        select(Upload).where(
             Upload.applicant_id == applicant.id,
             Upload.file_hash == resume_hash,
         )
-        .first()
-    )
+    ).first()
     if prior is None:
         return None, None
 
-    parsed_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
-    )
+    parsed_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
     return prior, parsed_record
 
 
@@ -894,7 +897,9 @@ def persist_parse_result(
         applicant.location_state = cleaned_state or None
 
     now = utcnow()
-    record = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
     if record is not None:
         record.raw_llm_output = parsed_result
         record.normalized = normalized
@@ -949,14 +954,12 @@ def _create_human_review_entry(db: Session, applicant_db_id: int, section_scores
         # time accumulated stale flags for the same applicant, so the review
         # queue grew on every retry and the newest result was buried. There is
         # one parse-confidence review per applicant: refresh it in place.
-        review = (
-            db.query(HumanReview)
-            .filter(
+        review = db.scalars(
+            select(HumanReview).where(
                 HumanReview.applicant_id == applicant_db_id,
                 HumanReview.field == "parse_confidence",
             )
-            .first()
-        )
+        ).first()
         if review is None:
             review = HumanReview(applicant_id=applicant_db_id, field="parse_confidence")
             db.add(review)

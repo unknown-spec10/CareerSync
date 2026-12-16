@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import desc, func, null, or_
+from sqlalchemy import delete, desc, func, null, or_, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -126,10 +126,10 @@ def cooldown_state(
     expiry by hand. One owner keeps the two answers — and the refresh bypass they
     gate — in step; both callers may still read the cost from ``CREDIT_CONFIG``.
     """
-    last_computed = (
-        db.query(func.max(JobRecommendation.computed_at))
-        .filter(JobRecommendation.applicant_id == applicant_id)
-        .scalar()
+    last_computed = db.scalar(
+        select(func.max(JobRecommendation.computed_at)).where(
+            JobRecommendation.applicant_id == applicant_id
+        )
     )
     if not last_computed:
         return None, False, None
@@ -190,15 +190,16 @@ def _not_dismissed_criterion():
 def _active_saved_count(db: Session, applicant_id: int, now: datetime.datetime) -> int:
     """Count saved, non-dismissed, publicly active jobs for an applicant."""
     return (
-        db.query(func.count(JobRecommendation.id))
-        .join(Job, JobRecommendation.job_id == Job.id)
-        .filter(
-            JobRecommendation.applicant_id == applicant_id,
-            JobRecommendation.is_saved.is_(True),
-            _not_dismissed_criterion(),
-            *active_job_criteria(now),
+        db.scalar(
+            select(func.count(JobRecommendation.id))
+            .join(Job, JobRecommendation.job_id == Job.id)
+            .where(
+                JobRecommendation.applicant_id == applicant_id,
+                JobRecommendation.is_saved.is_(True),
+                _not_dismissed_criterion(),
+                *active_job_criteria(now),
+            )
         )
-        .scalar()
         or 0
     )
 
@@ -207,13 +208,13 @@ def _sync_feedback(
     db: Session, applicant_id: int, job_id: int, action_type: str, active: bool
 ) -> None:
     """Ensure at most one UserFeedback row exists when active, or none when inactive."""
-    existing_query = db.query(UserFeedback).filter(
+    criteria = (
         UserFeedback.applicant_id == applicant_id,
         UserFeedback.job_id == job_id,
         UserFeedback.action_type == action_type,
     )
     if active:
-        if existing_query.first() is None:
+        if db.scalars(select(UserFeedback).where(*criteria)).first() is None:
             db.add(
                 UserFeedback(
                     applicant_id=applicant_id,
@@ -222,7 +223,9 @@ def _sync_feedback(
                 )
             )
     else:
-        existing_query.delete(synchronize_session=False)
+        db.execute(
+            delete(UserFeedback).where(*criteria).execution_options(synchronize_session=False)
+        )
 
 
 def _resolve_triage_target(
@@ -238,7 +241,7 @@ def _resolve_triage_target(
         raise HTTPException(status_code=404, detail="Applicant not found")
     authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
 
-    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(now)).first()
+    job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(now))).first()
     if not job:
         raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
     return applicant, job
@@ -259,14 +262,14 @@ def _apply_triage_update(
     opposite_action = "dismiss" if action == "save" else "save"
 
     def _apply() -> JobRecommendation | None:
-        rec = (
-            db.query(JobRecommendation)
-            .filter(
+        rec = db.scalars(
+            select(JobRecommendation)
+            .where(
                 JobRecommendation.applicant_id == resolved_id,
                 JobRecommendation.job_id == job.id,
             )
-            .first()
-        )
+            .limit(1)
+        ).first()
         if active:
             if rec is None:
                 rec = JobRecommendation(
@@ -366,11 +369,12 @@ def get_applicant_recommendations(
     # Bounded total of active recommendations, capped at MAX_PERSISTED_RECOMMENDATIONS
     # so a row set written by an older build cannot inflate the payload.
     raw_total = (
-        db.query(func.count(JobRecommendation.id))
-        .join(Job, JobRecommendation.job_id == Job.id)
-        .join(Employer, Job.employer_id == Employer.id)
-        .filter(*active_filters)
-        .scalar()
+        db.scalar(
+            select(func.count(JobRecommendation.id))
+            .join(Job, JobRecommendation.job_id == Job.id)
+            .join(Employer, Job.employer_id == Employer.id)
+            .where(*active_filters)
+        )
         or 0
     )
     bounded_total = min(raw_total, MAX_PERSISTED_RECOMMENDATIONS)
@@ -391,11 +395,11 @@ def get_applicant_recommendations(
     rec_limit = min(top_n, bounded_total) if include_recommended else 0
     effective_more_limit = min(limit, max(0, more_total - offset))
 
-    base_row_query = (
-        db.query(JobRecommendation, Job, Employer)
+    base_row_stmt = (
+        select(JobRecommendation, Job, Employer)
         .join(Job, JobRecommendation.job_id == Job.id)
         .join(Employer, Job.employer_id == Employer.id)
-        .filter(*active_filters)
+        .where(*active_filters)
         .order_by(
             desc(JobRecommendation.score),
             JobRecommendation.id.asc(),
@@ -406,14 +410,16 @@ def get_applicant_recommendations(
     more_rows = []
     if rec_limit > 0 and effective_more_limit > 0 and offset == 0:
         combined_limit = min(top_n + effective_more_limit, MAX_PERSISTED_RECOMMENDATIONS)
-        combined_rows = base_row_query.limit(combined_limit).all()
+        combined_rows = db.execute(base_row_stmt.limit(combined_limit)).all()
         rec_rows = combined_rows[:top_n]
         more_rows = combined_rows[top_n:]
     else:
         if rec_limit > 0:
-            rec_rows = base_row_query.limit(rec_limit).all()
+            rec_rows = db.execute(base_row_stmt.limit(rec_limit)).all()
         if effective_more_limit > 0:
-            more_rows = base_row_query.offset(top_n + offset).limit(effective_more_limit).all()
+            more_rows = db.execute(
+                base_row_stmt.offset(top_n + offset).limit(effective_more_limit)
+            ).all()
 
     # Cooldown Check
     last_computed, in_cooldown, cooldown_expires_at = cooldown_state(resolved_id, db)
@@ -430,31 +436,28 @@ def get_applicant_recommendations(
     if fetched_job_ids:
         target_job_ids = fetched_job_ids
         if getattr(current_user, "role", None) == "employer":
-            employer_id = db.query(Employer.id).filter(Employer.user_id == current_user.id).scalar()
+            employer_id = db.scalar(select(Employer.id).where(Employer.user_id == current_user.id))
             if employer_id is not None:
-                target_job_ids = {
-                    row[0]
-                    for row in db.query(Job.id)
-                    .filter(
-                        Job.employer_id == employer_id,
-                        Job.id.in_(fetched_job_ids),
-                    )
-                    .all()
-                }
+                target_job_ids = set(
+                    db.scalars(
+                        select(Job.id).where(
+                            Job.employer_id == employer_id,
+                            Job.id.in_(fetched_job_ids),
+                        )
+                    ).all()
+                )
         if target_job_ids:
-            app_rows = (
-                db.query(JobApplication.job_id, JobApplication.status)
-                .filter(
+            app_rows = db.execute(
+                select(JobApplication.job_id, JobApplication.status).where(
                     JobApplication.applicant_id == resolved_id,
                     JobApplication.job_id.in_(target_job_ids),
                 )
-                .all()
-            )
+            ).all()
             app_status_map = {job_id: status for job_id, status in app_rows}
 
-    parsed_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == resolved_id).first()
-    )
+    parsed_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == resolved_id)
+    ).first()
     candidate_skills = (
         profile_view.skill_names(profile_view.skill_entries(parsed_record))
         if parsed_record is not None
@@ -581,7 +584,9 @@ async def generate_recommendations_for_applicant(
                 else SimpleNamespace(id=actor_user_id, role=actor_role)
             )
             # Validate applicant and parsed data
-            applicant = worker_db.query(Applicant).filter(Applicant.id == applicant_id).first()
+            applicant = worker_db.scalars(
+                select(Applicant).where(Applicant.id == applicant_id)
+            ).first()
             if not applicant:
                 raise HTTPException(status_code=404, detail=API_MESSAGES["APPLICANT_NOT_FOUND"])
 
@@ -591,11 +596,9 @@ async def generate_recommendations_for_applicant(
             # runs before any charge or write.
             authorize_applicant_access(worker_db, actor, applicant, employer_scoped=False)
 
-            llm_record = (
-                worker_db.query(LLMParsedRecord)
-                .filter(LLMParsedRecord.applicant_id == applicant_id)
-                .first()
-            )
+            llm_record = worker_db.scalars(
+                select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant_id)
+            ).first()
             if not llm_record:
                 raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
 
@@ -637,9 +640,11 @@ async def generate_recommendations_for_applicant(
                         context=f"concurrent recommendation summary for applicant {applicant_id}",
                     )
                     count = (
-                        worker_db.query(func.count(JobRecommendation.id))
-                        .filter(JobRecommendation.applicant_id == applicant_id)
-                        .scalar()
+                        worker_db.scalar(
+                            select(func.count(JobRecommendation.id)).where(
+                                JobRecommendation.applicant_id == applicant_id
+                            )
+                        )
                         or 0
                     )
                     logger.info(

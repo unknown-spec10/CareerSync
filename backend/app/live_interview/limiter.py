@@ -10,6 +10,7 @@ request must not spend the applicant's allowance.
 import datetime
 
 from fastapi import HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DBSession
 
 from ..config import INTERVIEW_LIMITS, LIVE_INTERVIEW_CONFIG
@@ -22,15 +23,14 @@ def check_live_start_limits(applicant_id: int, db: DBSession) -> None:
     SESSION_START_MAX_DAILY sessions per 24h (live sessions only)."""
     now = utcnow()
     window = datetime.timedelta(seconds=INTERVIEW_LIMITS["SESSION_START_WINDOW_SECONDS"])
-    recent = (
-        db.query(LiveSession)
-        .filter(
+    recent = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.created_at >= now - window,
         )
         .order_by(LiveSession.created_at.desc())
-        .first()
-    )
+    ).first()
     if recent is not None:
         wait = int((recent.created_at + window - now).total_seconds())
         if wait > 0:
@@ -40,12 +40,15 @@ def check_live_start_limits(applicant_id: int, db: DBSession) -> None:
             )
 
     daily_count = (
-        db.query(LiveSession)
-        .filter(
-            LiveSession.applicant_id == applicant_id,
-            LiveSession.created_at >= now - datetime.timedelta(hours=24),
+        db.scalar(
+            select(func.count())
+            .select_from(LiveSession)
+            .where(
+                LiveSession.applicant_id == applicant_id,
+                LiveSession.created_at >= now - datetime.timedelta(hours=24),
+            )
         )
-        .count()
+        or 0
     )
     if daily_count >= INTERVIEW_LIMITS["SESSION_START_MAX_DAILY"]:
         raise HTTPException(
@@ -68,18 +71,22 @@ def check_live_turn_limits(db: DBSession, session_id: str) -> None:
     quick follow-up after an interrupted turn is human, a machine-gun of
     turns is not) and a hard per-session turn cap.
     """
-    count = db.query(LiveTurn).filter(LiveTurn.session_id == session_id).count()
+    count = (
+        db.scalar(
+            select(func.count()).select_from(LiveTurn).where(LiveTurn.session_id == session_id)
+        )
+        or 0
+    )
     if count >= int(LIVE_INTERVIEW_CONFIG["MAX_TURNS_PER_SESSION"]):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="This live session has reached its turn limit.",
         )
-    last = (
-        db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session_id)
+    last = db.scalars(
+        select(LiveTurn)
+        .where(LiveTurn.session_id == session_id)
         .order_by(LiveTurn.ts.desc(), LiveTurn.id.desc())
-        .first()
-    )
+    ).first()
     if last is not None:
         gap = _seconds_since(last.ts)
         minimum = float(LIVE_INTERVIEW_CONFIG["TURN_MIN_INTERVAL_SECONDS"])
@@ -94,27 +101,29 @@ def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
     """Pacing + volume guard for POST /copilot, counted from durable COPILOT
     events (recorded before streaming starts)."""
     count = (
-        db.query(LiveSessionEvent)
-        .filter(
-            LiveSessionEvent.session_id == session_id,
-            LiveSessionEvent.type == "COPILOT",
+        db.scalar(
+            select(func.count())
+            .select_from(LiveSessionEvent)
+            .where(
+                LiveSessionEvent.session_id == session_id,
+                LiveSessionEvent.type == "COPILOT",
+            )
         )
-        .count()
+        or 0
     )
     if count >= int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_CALLS_PER_SESSION"]):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="This live session has reached its copilot call limit.",
         )
-    last: LiveSessionEvent | None = (
-        db.query(LiveSessionEvent)
-        .filter(
+    last: LiveSessionEvent | None = db.scalars(
+        select(LiveSessionEvent)
+        .where(
             LiveSessionEvent.session_id == session_id,
             LiveSessionEvent.type == "COPILOT",
         )
         .order_by(LiveSessionEvent.created_at.desc(), LiveSessionEvent.id.desc())
-        .first()
-    )
+    ).first()
     if last is not None:
         gap = _seconds_since(last.created_at)
         minimum = float(LIVE_INTERVIEW_CONFIG["COPILOT_MIN_INTERVAL_SECONDS"])

@@ -5,7 +5,7 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, desc, func, or_
+from sqlalchemy import String, cast, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -207,12 +207,12 @@ def get_jobs(
 
     # Decoupled COUNT(*) avoids joining `employers` when `q` is absent and
     # strips any ORDER BY so the count never sorts.
-    total_count = db.query(func.count()).select_from(Job).filter(*filters).scalar() or 0
+    total_count = db.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
 
     # Explicit column projection: select only the fields rendered by JobCard,
     # Employer.company_name via outer join, and a bounded SQL prefix of description.
-    results = (
-        db.query(
+    results = db.execute(
+        select(
             Job.id,
             Job.title,
             Employer.company_name.label("company_name"),
@@ -227,12 +227,11 @@ def get_jobs(
             Job.expires_at,
         )
         .outerjoin(Employer, Job.employer_id == Employer.id)
-        .filter(*filters)
+        .where(*filters)
         .order_by(order_clause)
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
 
     jobs_list = []
     for row in results:
@@ -276,25 +275,23 @@ def get_job_details(
     # One predicate for public visibility: approved *and* unexpired. Re-writing it here
     # dropped the expiry half, so an expired job stayed readable through this endpoint
     # while `/api/jobs` correctly hid it (see `active_job_criteria` in app/db/helpers.py).
-    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+    job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))).first()
     if not job:
         raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
 
-    employer = db.query(Employer).filter(Employer.id == job.employer_id).first()
-    metadata = db.query(JobMetadata).filter(JobMetadata.job_id == job_id).first()
+    employer = db.scalars(select(Employer).where(Employer.id == job.employer_id)).first()
+    metadata = db.scalars(select(JobMetadata).where(JobMetadata.job_id == job_id)).first()
 
     recommendation_state = None
     if current_user is not None and getattr(current_user, "role", None) == "student":
         applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
-            rec = (
-                db.query(JobRecommendation)
-                .filter(
+            rec = db.scalars(
+                select(JobRecommendation).where(
                     JobRecommendation.applicant_id == applicant.id,
                     JobRecommendation.job_id == job_id,
                 )
-                .first()
-            )
+            ).first()
             recommendation_state = {
                 "is_saved": bool(rec.is_saved) if rec else False,
                 "is_dismissed": (rec.status == "dismissed") if rec else False,

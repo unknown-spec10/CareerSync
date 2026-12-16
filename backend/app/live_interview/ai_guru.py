@@ -11,6 +11,7 @@ persists nothing) when the provider is unavailable — never a fake profile.
 import json
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..core.llm_router import llm_router
@@ -126,7 +127,7 @@ def generate_live_ai_guru_profile(
     on None) and by GET /ai-guru when no profile exists yet.
     """
     try:
-        applicant = db.query(Applicant).filter_by(id=applicant_id).first()
+        applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first()
         if not applicant:
             logger.error("Live AI Guru: Applicant %d not found", applicant_id)
             return None
@@ -143,16 +144,15 @@ def generate_live_ai_guru_profile(
             "projects": fields["projects"],
         }
 
-        sessions = (
-            db.query(LiveSession)
-            .filter(
+        sessions = db.scalars(
+            select(LiveSession)
+            .where(
                 LiveSession.applicant_id == applicant_id,
                 LiveSession.status == "ready",
                 LiveSession.overall_score.isnot(None),
             )
             .order_by(LiveSession.created_at.asc())
-            .all()
-        )
+        ).all()
         if not sessions:
             logger.warning("Live AI Guru: no READY scored sessions for applicant %d", applicant_id)
             return None
@@ -162,9 +162,9 @@ def generate_live_ai_guru_profile(
 
         debrief_row = db.get(LiveDebrief, latest.id)
         payload = (debrief_row.payload or {}) if debrief_row else {}
-        transcript = (
-            db.query(LiveTurn).filter(LiveTurn.session_id == latest.id).order_by(LiveTurn.id).all()
-        )
+        transcript = db.scalars(
+            select(LiveTurn).where(LiveTurn.session_id == latest.id).order_by(LiveTurn.id)
+        ).all()
         convo = "\n".join(
             f"{'Candidate' if t.role == 'candidate' else 'Interviewer'}: {t.text}"
             for t in transcript
@@ -228,7 +228,7 @@ def generate_live_ai_guru_profile(
         profile_json["last_updated"] = utcnow().isoformat()
         profile_json["generated_from_session_id"] = latest.id
 
-        applicant_row = db.query(Applicant).filter_by(id=applicant_id).first()
+        applicant_row = db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first()
         if not applicant_row:
             logger.error(
                 "Live AI Guru: Applicant %d disappeared before the profile write", applicant_id

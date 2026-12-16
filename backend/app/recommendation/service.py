@@ -16,6 +16,7 @@ get_recommendations(). The 24-hour cooldown stays enforced in the router.
 
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from ..db import Employer, Job
@@ -156,7 +157,9 @@ def _present(
     job_ids = [e["job"].id for e in reranked]
     employers: dict[int, Employer | None] = {}
     if job_ids:
-        jobs = db.query(Job).options(joinedload(Job.employer)).filter(Job.id.in_(job_ids)).all()
+        jobs = db.scalars(
+            select(Job).options(joinedload(Job.employer)).where(Job.id.in_(job_ids))
+        ).all()
         employers = {j.id: getattr(j, "employer", None) for j in jobs}
 
     shaped = [_shape_entry(entry, employers, purpose) for entry in reranked]

@@ -8,6 +8,7 @@ import logging
 import secrets
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -58,7 +59,7 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
     email = payload.email.strip().lower()
     verify_key = f"verify:{email}"
 
-    user = db.query(User).filter(User.email == email).first()
+    user = db.scalars(select(User).where(User.email == email)).first()
     if not user:
         raise generic_error
 
@@ -139,7 +140,7 @@ def resend_verification_email(
             status_code=429,
             detail="Too many requests. Try again later.",
         )
-    user = db.query(User).filter(User.email == email).first()
+    user = db.scalars(select(User).where(User.email == email)).first()
     if not user or getattr(user, "is_verified", False):
         # Uniform response — no account-existence oracle, and no counter burned
         # for an address that cannot receive a code.

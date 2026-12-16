@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.time import utcnow
@@ -108,8 +109,8 @@ def _market_top_skills(db: Session, limit: int = 20) -> list:
         return list(cached[1])
 
     counts: Counter = Counter()
-    rows = db.query(Job.required_skills).filter(*active_job_criteria(utcnow())).all()
-    for (skills,) in rows:
+    rows = db.scalars(select(Job.required_skills).where(*active_job_criteria(utcnow()))).all()
+    for skills in rows:
         for name in profile_view.skill_names(skills):
             counts[name.lower()] += 1
 

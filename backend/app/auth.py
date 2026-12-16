@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .api_deps import get_db
@@ -89,7 +90,7 @@ async def _resolve_optional_user(
     # Deliberately separated from the credential checks: a failed lookup is
     # logged and re-raised, not silently reported as an anonymous caller.
     def _lookup_optional_user():
-        u = db.query(User).filter(User.id == user_id).first()
+        u = db.scalars(select(User).where(User.id == user_id)).first()
         rev = _token_is_revoked(payload, u) if u is not None else False
         return u, rev
 
@@ -289,7 +290,7 @@ def _active_user(db: Session, token: str, allow_purpose: str | None = None) -> "
         )
 
     user_id = int(user_id_raw)
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

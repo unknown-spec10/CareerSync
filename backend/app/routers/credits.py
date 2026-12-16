@@ -4,7 +4,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -88,20 +88,21 @@ def get_credit_transactions(
     applicant_id_val = getattr(applicant, "id", 0)
 
     # Get account
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id_val).first()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id_val)
+    ).first()
 
     if not account:
         return []
 
     # Get transactions
-    transactions = (
-        db.query(CreditTransaction)
-        .filter(CreditTransaction.account_id == account.id)
+    transactions = db.scalars(
+        select(CreditTransaction)
+        .where(CreditTransaction.account_id == account.id)
         .order_by(desc(CreditTransaction.created_at))
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
 
     return [
         {

@@ -36,11 +36,10 @@ from app.recommendation.embedder import (  # noqa: E402
 def make_mock_db():
     """Mock DB whose cache/interview lookups all miss."""
     mock_db = MagicMock()
-    q = mock_db.query.return_value
-    q.filter.return_value = q
-    q.order_by.return_value = q
-    q.first.return_value = None
-    q.all.return_value = []
+    s = mock_db.scalars.return_value
+    s.first.return_value = None
+    s.all.return_value = []
+    mock_db.execute.return_value.rowcount = 0
     return mock_db
 
 
@@ -94,7 +93,7 @@ def test_legacy_1536_dim_cache_treated_as_miss():
         source_hash="placeholder",  # replaced below with the real hash
     )
     mock_db = make_mock_db()
-    q = mock_db.query.return_value
+    s = mock_db.scalars.return_value
     applicant = MagicMock(spec=Applicant)
     applicant.id = 7
 
@@ -103,7 +102,7 @@ def test_legacy_1536_dim_cache_treated_as_miss():
     legacy_row.source_hash = source_hash
     # First .first() call (source_hash lookup) hits the legacy row;
     # second .first() call (stale model lookup) misses.
-    q.first.side_effect = [legacy_row, None]
+    s.first.side_effect = [legacy_row, None]
 
     embedder = Embedder(mock_db)
     vector = embedder.get_applicant_embedding(applicant=applicant, text=text, suffix="_skills")
@@ -162,8 +161,8 @@ def test_job_embedding_in_memory_cache_reuses_vector():
     first = embedder.get_job_embedding(job.id, lambda j: "Python", job)
     # Point the DB at a legacy row AFTER the first call: a cache hit must win
     # and the stale row must never be touched.
-    q = mock_db.query.return_value
-    q.first.side_effect = AssertionError("DB must not be hit on in-memory cache hit")
+    s = mock_db.scalars.return_value
+    s.first.side_effect = AssertionError("DB must not be hit on in-memory cache hit")
     second = embedder.get_job_embedding(job.id, lambda j: "Python", job)
     assert first == second
     assert mock_db.merge.call_count == 1
@@ -500,10 +499,16 @@ def test_offline_explanation_does_not_read_the_applicant_vector():
 
     session = MagicMock()
     session.query.side_effect = AssertionError("offline explanation queried the database")
+    session.scalars.side_effect = AssertionError("offline explanation queried the database")
+    session.scalar.side_effect = AssertionError("offline explanation queried the database")
+    session.execute.side_effect = AssertionError("offline explanation queried the database")
 
     text = _offline_explanation_with_embeddings(applicant, job, db=session)
 
     session.query.assert_not_called()
+    session.scalars.assert_not_called()
+    session.scalar.assert_not_called()
+    session.execute.assert_not_called()
     assert "Python" in text and "React" in text
 
 

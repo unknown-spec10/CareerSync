@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from sqlalchemy import select
 
 from ..config import INTERVIEW_CONFIG_V2, settings
 from ..core.time import utcnow
@@ -714,7 +715,9 @@ def load_youtube_cache(
         hit = cache.get(query.strip().lower())
         if hit and hit[0] > now:
             return hit[1]
-        row = db.query(SystemConfiguration).filter_by(key=youtube_cache_key(query)).first()
+        row = db.scalars(
+            select(SystemConfiguration).where(SystemConfiguration.key == youtube_cache_key(query))
+        ).first()
         if not row or not isinstance(row.value, dict):
             return None
         cached_at = row.value.get("cached_at")
@@ -756,7 +759,9 @@ def _save_youtube_cache_payload(
         }
         if negative:
             payload["negative"] = True
-        row = db.query(SystemConfiguration).filter_by(key=youtube_cache_key(query)).first()
+        row = db.scalars(
+            select(SystemConfiguration).where(SystemConfiguration.key == youtube_cache_key(query))
+        ).first()
         if row:
             row.value = payload
         else:

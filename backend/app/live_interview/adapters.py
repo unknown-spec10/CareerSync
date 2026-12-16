@@ -11,6 +11,7 @@ against live debrief payloads).
 
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..db import LiveSession
@@ -53,16 +54,15 @@ def fetch_live_interview_score(db: DBSession, applicant_id: int) -> float | None
     not a signal, so ``overall_score IS NOT NULL`` keeps a newer READY-but-
     unscored row from shadowing an older scored one.
     """
-    latest = (
-        db.query(LiveSession)
-        .filter(
+    latest = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.status == "ready",
             LiveSession.overall_score.isnot(None),
         )
         .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
-        .first()
-    )
+    ).first()
     if latest is not None and latest.overall_score is not None:
         return float(latest.overall_score)
     return None
