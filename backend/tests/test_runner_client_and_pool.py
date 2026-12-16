@@ -185,7 +185,8 @@ def test_execute_runner_error_returns_502_without_holding_db_or_mutating_notepad
         json={"code": "while True: pass", "language": "python"},
     )
     assert resp.status_code == 502
-    assert "cadence-runner timed out" in resp.json()["detail"]
+    assert resp.json()["detail"] == "Code execution service is temporarily unavailable."
+    assert "cadence-runner timed out" not in resp.json()["detail"]
     assert observed["in_transaction"] is False
     assert observed["checkedout"] == 0
     assert pool_engine.pool.checkedout() == 0

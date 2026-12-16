@@ -10,12 +10,12 @@ Grading runs inline inside GET /debrief polls — no post-response tasks.
 import logging
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..config import CREDIT_CONFIG
+from ..config import CREDIT_CONFIG, LIVE_INTERVIEW_CONFIG
 from ..core.credit_service import CreditService, commit_credits
 from ..core.time import utcnow
 from ..db import (
@@ -27,12 +27,18 @@ from ..db import (
     LiveTurn,
     active_job_criteria,
 )
+from ..routers.deps import rate_limit
 from . import runner_client
 from .ai_guru import generate_live_ai_guru_profile
 from .common import eval_locks, get_owned_live_session, start_lock
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
-from .limiter import check_live_start_limits
+from .limiter import (
+    check_live_events_limits,
+    check_live_execute_limits,
+    check_live_retry_eval_limits,
+    check_live_start_limits,
+)
 from .problems import (
     DISCUSSION,
     ROLE_CATALOG,
@@ -698,21 +704,38 @@ def _record_ai_usage(notepad: Notepad, event: AiAssistUsedEvent) -> None:
     else:
         notepad.copilot_log.append(entry)
 
+    max_entries = int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_LOG_ENTRIES"])
+    if max_entries > 0 and len(notepad.copilot_log) > max_entries:
+        del notepad.copilot_log[:-max_entries]
+
 
 @router.post("/{session_id}/events")
 def post_events(
     session_id: str,
     body: EventBatch,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
     applicant = _get_applicant(current_user, db)
-    get_owned_live_session(session_id, applicant, db)
+    session = get_owned_live_session(session_id, applicant, db)
+    assert session is not None
+    if session.status != "active":
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+    )
     with edit_notepad(db, session_id) as (session, notepad):
         if session.status != "active":
             raise HTTPException(
                 status_code=409, detail=f"Live session is {session.status}, not active."
             )
+        check_live_events_limits(db, session_id, len(body.events))
         for event in body.events:
             db.add(
                 LiveSessionEvent(
@@ -740,6 +763,7 @@ def _run_error(result: dict) -> str:
 def execute_code(
     session_id: str,
     body: ExecuteRequest,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
@@ -771,6 +795,14 @@ def execute_code(
     harness = str(harness)
     expected_case_ids = list(test_harness.get("case_ids", []))
 
+    check_live_execute_limits(db, session_id)
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+    )
+
     # End the read transaction and return the DB connection to the pool before
     # blocking on the runner HTTP call. Detached ORM objects must not be used below.
     db.rollback()
@@ -785,7 +817,11 @@ def execute_code(
             expected_case_ids=expected_case_ids,
         )
     except runner_client.RunnerError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        logger.warning("Code execution runner failed for session %s: %s", session_id, exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Code execution service is temporarily unavailable.",
+        )
 
     # Phase 3: check out a short-lived connection to persist the run result.
     with edit_notepad(db, session_id) as (_session, fresh):
@@ -945,6 +981,7 @@ def get_debrief(
 @router.post("/{session_id}/retry-eval")
 def retry_evaluation(
     session_id: str,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
@@ -958,6 +995,20 @@ def retry_evaluation(
             status_code=409,
             detail=f"no failed evaluation to retry (session is {session.status})",
         )
+    check_live_retry_eval_limits(db, session.id)
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+    )
+    db.add(
+        LiveSessionEvent(
+            session_id=session.id,
+            type="EVAL_RETRY",
+            payload={"previous_error": str((row.payload or {}).get("error", ""))[:200]},
+        )
+    )
     db.delete(row)
     db.commit()
     return {"session_id": session.id, "status": session.status}
