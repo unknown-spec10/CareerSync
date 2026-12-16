@@ -103,13 +103,14 @@ Before triggering a release, run the exact same verification commands that
 
 
 ```powershell
-# Backend tests + docs guard (from backend/)
+# Backend tests + docs guard (from backend/; Python 3.11, includes tests/test_docs.py)
 cd backend
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.lock
+ruff check .
+ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
-pytest tests/test_docs.py -q
 ```
 
 ```powershell
@@ -131,9 +132,12 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 
 ### Pipeline stages
 
-1. **Pre-release verification (`verify-backend`, `verify-docs`, `verify-frontend`)** — run with
-   read-only `contents: read` permissions. Any failure in backend tests, docs guard checks, or
-   any of the five frontend gates blocks image builds and deployment.
+1. **Pre-release verification (`verify-backend`, `verify-frontend`)** — run with
+   read-only `contents: read` permissions. `verify-backend` calls
+   `.github/workflows/_verify-backend.yml` on Python 3.11 with `backend/requirements-dev.lock`,
+   lockfile drift verification, Ruff checks, and the full backend test suite (including
+   `tests/test_docs.py`). Any failure in backend verification or any of the five frontend gates
+   blocks image builds and deployment.
 2. **Parallel image build and attestation (`build-api`, `build-web`)** — authenticate to GCP
    via Workload Identity Federation (`google-github-actions/auth`), build `linux/amd64` images
    with `provenance: true` and `sbom: true`, push commit-SHA tags to Artifact Registry, publish
