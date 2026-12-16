@@ -114,6 +114,20 @@ def _mask(val: str | None, keep: int = 4) -> str:
         return "<hidden>"
 
 
+def is_production_env() -> bool:
+    """True when running in production (APP_ENV=production, Render, or Cloud Run)."""
+    from ..auth import _is_production
+
+    return _is_production() or os.environ.get("K_SERVICE") is not None
+
+
+def is_demo_plan_switching_enabled() -> bool:
+    """True only when self-service demo plan switching is enabled outside production."""
+    if is_production_env():
+        return False
+    return bool(getattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", False))
+
+
 def validate_env():
     """Validate critical environment variables on startup and print a clear summary."""
     errors: list[str] = []
@@ -144,11 +158,7 @@ def validate_env():
     # or a managed PaaS such as Render/AWS). Local development may run with a weak
     # key but receives a loud warning.
     secret = settings.SECRET_KEY or ""
-    is_production = (
-        os.environ.get("RENDER") is not None
-        or os.environ.get("K_SERVICE") is not None
-        or getattr(settings, "APP_ENV", "development").lower() == "production"
-    )
+    is_production = is_production_env()
     if len(secret) < 32:
         if is_production:
             errors.append(

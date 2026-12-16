@@ -1,9 +1,10 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
+import datetime as dt
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from ..api_deps import get_db
 from ..auth import (
     get_current_user,
 )
+from ..config import CREDIT_CONFIG
 from ..core.time import utcnow
 from ..db import (
     CreditAccount,
@@ -21,6 +23,7 @@ from ..schemas import (
     CreditAccountResponse,
     CreditTransactionResponse,
 )
+from .deps import is_demo_plan_switching_enabled, rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -118,11 +121,23 @@ def get_credit_transactions(
 
 
 @router.post("/api/credits/upgrade")
-def upgrade_to_premium(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def upgrade_to_premium(
+    request: Request,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """
-    Upgrade student to premium tier.
-    Sets is_premium to True, increases weekly limit to 300, and adjusts current credits to 300.
+    Upgrade student to premium tier (demo-only self-service flow).
+    Sets is_premium to True, increases weekly limit to 300, and tops up current credits to 300
+    at most once per weekly refill window.
     """
+    if not is_demo_plan_switching_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Self-service demo plan switching is disabled.",
+        )
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
     from ..core.credit_service import CreditService, commit_credits
 
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -132,37 +147,57 @@ def upgrade_to_premium(current_user=Depends(get_current_user), db: Session = Dep
     credit_service = CreditService(db)
     account = credit_service.get_or_create_account(applicant.id)
 
+    if account.is_premium:
+        summary = credit_service.get_account_summary(applicant.id)
+        commit_credits(db, context=f"credit upgrade summary for applicant {applicant.id}")
+        return summary
+
     # Update fields
     account.is_premium = True
     account.weekly_credit_limit = 300
 
-    # Instantly set or add credits to 300
-    if account.current_credits < 300:
-        added_amount = 300 - account.current_credits
-        account.current_credits = 300
-        account.total_earned += added_amount
+    # Cap upgrade top-ups to at most once per weekly refill window so downgrade-then-upgrade
+    # loops cannot mint unlimited credits.
+    refill_window_start = utcnow() - dt.timedelta(days=CREDIT_CONFIG["CREDITS_REFILL_DAYS"])
+    recent_upgrade_topup = (
+        db.query(CreditTransaction.id)
+        .filter(
+            CreditTransaction.account_id == account.id,
+            CreditTransaction.transaction_type == "bonus",
+            CreditTransaction.activity_type == "bonus_credits",
+            CreditTransaction.amount > 0,
+            CreditTransaction.created_at >= refill_window_start,
+        )
+        .first()
+    )
 
-        # Log transaction
-        transaction = CreditTransaction(
-            account_id=account.id,
-            transaction_type="bonus",
-            amount=added_amount,
-            balance_after=account.current_credits,
-            activity_type="bonus_credits",
-            description="Upgraded to Pro: Instantly refilled to 300 credits",
-        )
-        db.add(transaction)
-    else:
-        # Just log standard upgrade
-        transaction = CreditTransaction(
-            account_id=account.id,
-            transaction_type="bonus",
-            amount=0,
-            balance_after=account.current_credits,
-            activity_type="bonus_credits",
-            description="Upgraded to Pro subscription tier",
-        )
-        db.add(transaction)
+    if not recent_upgrade_topup:
+        if account.current_credits < 300:
+            added_amount = 300 - account.current_credits
+            account.current_credits = 300
+            account.total_earned += added_amount
+
+            # Log transaction
+            transaction = CreditTransaction(
+                account_id=account.id,
+                transaction_type="bonus",
+                amount=added_amount,
+                balance_after=account.current_credits,
+                activity_type="bonus_credits",
+                description="Upgraded to Pro: Instantly refilled to 300 credits",
+            )
+            db.add(transaction)
+        else:
+            # Just log standard upgrade
+            transaction = CreditTransaction(
+                account_id=account.id,
+                transaction_type="bonus",
+                amount=0,
+                balance_after=account.current_credits,
+                activity_type="bonus_credits",
+                description="Upgraded to Pro subscription tier",
+            )
+            db.add(transaction)
 
     # The upgrade and its ledger row are one unit: the service only staged the
     # account, so the route commits once (logging and re-raising on failure).
@@ -175,11 +210,22 @@ def upgrade_to_premium(current_user=Depends(get_current_user), db: Session = Dep
 
 
 @router.post("/api/credits/downgrade")
-def downgrade_to_free(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def downgrade_to_free(
+    request: Request,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """
-    Downgrade student back to free tier.
+    Downgrade student back to free tier (demo-only self-service flow).
     Resets is_premium to False, sets weekly limit to 60, and caps credits at 60.
     """
+    if not is_demo_plan_switching_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Self-service demo plan switching is disabled.",
+        )
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
     from ..core.credit_service import CreditService, commit_credits
 
     applicant = latest_applicant_for_user(db, current_user.id)

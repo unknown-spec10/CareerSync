@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (62 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (63 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -107,7 +107,8 @@ in-memory SQLite stub). Test-only.
 | `SECRET_KEY` | `(empty)` | `[required]` HMAC key for JWTs. Shorter than 32 characters: in production (`APP_ENV=production` or `RENDER` set) startup fails and token signing raises; anywhere else the process generates one ephemeral key per boot — every restart logs everyone out, with a warning in the log. |
 | `JWT_ALGORITHM` | `HS256` | Algorithm read into `auth.ALGORITHM` at import and used for both signing and decoding. Changing it invalidates every token already issued. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Access-token lifetime (24 h). Raise for longer sessions, lower to shrink the stolen-token window; revocation also applies (see [troubleshooting.md](troubleshooting.md)). |
-| `APP_ENV` | `development` | Gates the `SECRET_KEY` hard-fail (both `validate_env()` and `auth._is_production()`); the string `production` is the only value that switches the behaviour on. Nothing else reads it. Compose sets `local`, which is treated as non-production. |
+| `APP_ENV` | `development` | Gates the `SECRET_KEY` hard-fail (both `validate_env()` and `auth._is_production()`) and disables self-service demo plan switching when set to `production`. Compose sets `local`, which is treated as non-production. |
+| `ALLOW_DEMO_PLAN_SWITCHING` | `False` | Opt-in flag for self-service demo plan switching (`POST /api/credits/upgrade` and `POST /api/credits/downgrade`). Always disabled in production (`APP_ENV=production`, `RENDER`, or `K_SERVICE`) regardless of this value. |
 | `ADMIN_EMAIL` | `(empty)` | With `ADMIN_PASSWORD`, seeds one verified, active `admin` user at startup (`backend/app/admin_seed.py`). Both empty → no seeding. An existing user with that email is left untouched, so changing the password here does not rotate it. |
 | `ADMIN_PASSWORD` | `(empty)` | Plaintext in the environment, hashed with bcrypt at seeding, never logged. Seeding failures are logged as a warning and do not block startup. |
 
