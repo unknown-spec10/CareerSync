@@ -7,6 +7,8 @@ import LoadingTransition from '../shared/components/LoadingTransition'
 import api from '../shared/api/api'
 import secureStorage from '../shared/utils/secureStorage'
 import { getAuthToken } from '../shared/utils/authToken'
+import { getDashboardPath } from '../shared/utils/navigation'
+import { buildSupportMailto } from '../shared/utils/support'
 import { routeTitleFor } from '../shared/utils/routeTitles'
 import { useTheme } from '../shared/hooks/useTheme'
 import { useDocumentTitle } from '../shared/hooks/useDocumentTitle'
@@ -58,7 +60,18 @@ function HomePage() {
   )
 }
 
-function NotFoundPage() {
+export function NotFoundPage() {
+  let user = null
+  try {
+    user = secureStorage.getItem('user')
+  } catch {
+    user = null
+  }
+  const isSignedIn = Boolean(user?.role)
+  const homePath = isSignedIn ? getDashboardPath(user.role, '/') : '/'
+  const homeLabel = isSignedIn ? 'Back to Dashboard' : 'Back to Home'
+  const supportMailto = buildSupportMailto({ subject: 'CareerSync Page Not Found' })
+
   return (
     <div className="flex items-center justify-center px-4 py-24">
       <div className="surface-card w-full max-w-md p-8 text-center">
@@ -69,13 +82,22 @@ function NotFoundPage() {
           that brought you here may be out of date.
         </p>
         <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">
-          <Link to="/" className="app-btn-primary">
-            Back to Home
+          <Link to={homePath} className="app-btn-primary">
+            {homeLabel}
           </Link>
           <Link to="/jobs" className="app-btn-secondary">
             Browse Jobs
           </Link>
         </div>
+        <p className="mt-5 text-caption text-ink-muted">
+          Still stuck?{' '}
+          <a
+            href={supportMailto}
+            className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
+          >
+            Contact Support
+          </a>
+        </p>
       </div>
     </div>
   )
