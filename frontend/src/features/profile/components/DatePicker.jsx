@@ -23,6 +23,8 @@ const NAV_BUTTON_CLASS =
 const FOOTER_BUTTON_CLASS =
   'rounded-card px-2 py-1 text-caption font-semibold transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
+const FOCUSABLE_SELECTOR = 'button, select, input, textarea, [href], [tabindex]'
+
 /**
  * App-themed calendar picker for profile dates.
  *
@@ -42,6 +44,7 @@ export default function DatePicker({
   const reactId = useId()
   const fieldId = id || `${reactId}-date`
   const labelId = `${fieldId}-label`
+  const valueId = `${fieldId}-value`
   const panelId = `${fieldId}-panel`
 
   const selectedIso = toDateInputValue(value)
@@ -59,18 +62,23 @@ export default function DatePicker({
 
   const wrapperRef = useRef(null)
   const triggerRef = useRef(null)
+  const panelRef = useRef(null)
   const dayRefs = useRef(new Map())
   const focusDayOnRenderRef = useRef(false)
 
   useEffect(() => {
     if (!open) return undefined
-    const handlePointerDown = (event) => {
+    const handleOutsideInteraction = (event) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
         setOpen(false)
       }
     }
-    document.addEventListener('pointerdown', handlePointerDown)
-    return () => document.removeEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('pointerdown', handleOutsideInteraction)
+    document.addEventListener('focusin', handleOutsideInteraction)
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideInteraction)
+      document.removeEventListener('focusin', handleOutsideInteraction)
+    }
   }, [open])
 
   useEffect(() => {
@@ -165,6 +173,30 @@ export default function DatePicker({
       event.preventDefault()
       event.stopPropagation()
       closeCalendar(true)
+      return
+    }
+
+    if (event.key === 'Tab') {
+      const panel = panelRef.current
+      if (!panel) return
+      const focusables = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+        (el) => !el.disabled && el.tabIndex >= 0
+      )
+      if (focusables.length === 0) return
+
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement
+
+      if (event.shiftKey) {
+        if (active === first || !panel.contains(active) || active === panel) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !panel.contains(active) || active === panel) {
+        event.preventDefault()
+        first.focus()
+      }
     }
   }
 
@@ -194,6 +226,7 @@ export default function DatePicker({
         id={fieldId}
         type="button"
         disabled={disabled}
+        aria-labelledby={`${labelId} ${valueId}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -208,8 +241,7 @@ export default function DatePicker({
           displayValue ? '' : 'text-ink-subtle'
         }`}
       >
-        <span className="min-w-0 truncate">
-          <span className="sr-only">{label}: </span>
+        <span id={valueId} className="min-w-0 truncate">
           {displayValue || placeholder}
         </span>
         <CalendarDays className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
@@ -217,8 +249,10 @@ export default function DatePicker({
 
       {open && (
         <div
+          ref={panelRef}
           id={panelId}
           role="dialog"
+          aria-modal="true"
           aria-label={`${label} calendar`}
           onKeyDown={handlePanelKeyDown}
           className="absolute left-0 top-[calc(100%+0.5rem)] z-50 w-[19rem] max-w-[calc(100vw-4rem)] rounded-card border border-hairline bg-surface-overlay p-4 text-ink shadow-soft-lg"
