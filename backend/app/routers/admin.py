@@ -10,7 +10,7 @@ import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import desc, func, or_
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -38,7 +38,13 @@ from ..db import (
     User,
     UserFeedback,
 )
-from ..db.helpers import latest_applicant_for_user, latest_applicant_ids_for_users
+from ..db.helpers import (
+    escape_like as _escape_like,
+)
+from ..db.helpers import (
+    latest_applicant_for_user,
+    latest_applicant_ids_for_users,
+)
 from ..schemas import AdminCreditAdjustment
 
 logger = logging.getLogger(__name__)
@@ -114,49 +120,108 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
     if applicant is not None:
         applicant_id = applicant.id
         counts["applications"] = (
-            db.query(JobApplication).filter(JobApplication.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(JobApplication)
+                .where(JobApplication.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["recommendations"] = (
-            db.query(JobRecommendation)
-            .filter(JobRecommendation.applicant_id == applicant_id)
-            .count()
+            db.scalar(
+                select(func.count())
+                .select_from(JobRecommendation)
+                .where(JobRecommendation.applicant_id == applicant_id)
+            )
+            or 0
         )
-        counts["uploads"] = db.query(Upload).filter(Upload.applicant_id == applicant_id).count()
+        counts["uploads"] = (
+            db.scalar(
+                select(func.count()).select_from(Upload).where(Upload.applicant_id == applicant_id)
+            )
+            or 0
+        )
         counts["interviews"] = (
-            db.query(InterviewSession).filter(InterviewSession.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(InterviewSession)
+                .where(InterviewSession.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["live_interviews"] = (
-            db.query(LiveSession).filter(LiveSession.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(LiveSession)
+                .where(LiveSession.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["learning_paths"] = (
-            db.query(LearningPath).filter(LearningPath.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(LearningPath)
+                .where(LearningPath.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["parsed_records"] = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(LLMParsedRecord)
+                .where(LLMParsedRecord.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["applicant_embeddings"] = (
-            db.query(ApplicantEmbedding)
-            .filter(ApplicantEmbedding.applicant_id == applicant_id)
-            .count()
+            db.scalar(
+                select(func.count())
+                .select_from(ApplicantEmbedding)
+                .where(ApplicantEmbedding.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["user_feedback"] = (
-            db.query(UserFeedback).filter(UserFeedback.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(UserFeedback)
+                .where(UserFeedback.applicant_id == applicant_id)
+            )
+            or 0
         )
         counts["human_reviews"] = (
-            db.query(HumanReview).filter(HumanReview.applicant_id == applicant_id).count()
+            db.scalar(
+                select(func.count())
+                .select_from(HumanReview)
+                .where(HumanReview.applicant_id == applicant_id)
+            )
+            or 0
         )
-        account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
+        account = db.scalars(
+            select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+        ).first()
         if account is not None:
             counts["credit_accounts"] = 1
             counts["credit_transactions"] = (
-                db.query(CreditTransaction)
-                .filter(CreditTransaction.account_id == account.id)
-                .count()
+                db.scalar(
+                    select(func.count())
+                    .select_from(CreditTransaction)
+                    .where(CreditTransaction.account_id == account.id)
+                )
+                or 0
             )
             counts["credit_usage_stats"] = (
-                db.query(CreditUsageStats).filter(CreditUsageStats.account_id == account.id).count()
+                db.scalar(
+                    select(func.count())
+                    .select_from(CreditUsageStats)
+                    .where(CreditUsageStats.account_id == account.id)
+                )
+                or 0
             )
-    counts["audit_entries"] = db.query(AuditLog).filter(AuditLog.user_id == user.id).count()
+    counts["audit_entries"] = (
+        db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.user_id == user.id))
+        or 0
+    )
     return counts
 
 
@@ -236,15 +301,6 @@ def _user_dict(
     }
 
 
-def _escape_like(value: str) -> str:
-    """Make a literal LIKE/ILIKE substring out of user-supplied text.
-
-    ``%`` and ``_`` are wildcards to SQL, so a search for "%" must match only
-    addresses that actually contain that character — not every account.
-    """
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 # ============================================================
 # OVERVIEW
 # ============================================================
@@ -263,8 +319,6 @@ def admin_overview(
     cost ~1.3 s while a single statement of correlated sub-selects costs ~140 ms.
     Every extra round trip is pure latency, not work.
     """
-    from sqlalchemy import select
-
     job_status_counts = [
         func.count(Job.id).filter(Job.status == status_value).label(f"jobs_{status_value}")
         for status_value in VALID_JOB_STATUSES
@@ -289,8 +343,10 @@ def admin_overview(
 
     # Two row-set reads remain: they cannot be folded into the statement above
     # without a JSON aggregate, which SQLite (used by the test suite) lacks.
-    latest_audits = db.query(AuditLog).order_by(desc(AuditLog.id)).limit(10).all()
-    recent_attempts = db.query(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10).all()
+    latest_audits = db.scalars(select(AuditLog).order_by(desc(AuditLog.id)).limit(10)).all()
+    recent_attempts = db.scalars(
+        select(SecurityAttempt).order_by(desc(SecurityAttempt.id)).limit(10)
+    ).all()
 
     users_total = agg["users_total"] or 0
     applicants_total = agg["applicants_total"] or 0
@@ -351,18 +407,18 @@ def admin_list_users(
 ):
     """Paginated user list with optional email/name search."""
     skip, limit = _clamp_pagination(skip, limit)
-    query = db.query(User)
+    stmt = select(User)
     if search:
         pattern = f"%{_escape_like(search.strip())}%"
         # Explicit escape char: the search text is data, not a wildcard pattern.
-        query = query.filter(
+        stmt = stmt.where(
             or_(
                 User.email.ilike(pattern, escape="\\"),
                 User.name.ilike(pattern, escape="\\"),
             )
         )
-    total = query.count()
-    users = query.order_by(desc(User.id)).offset(skip).limit(limit).all()
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    users = db.scalars(stmt.order_by(desc(User.id)).offset(skip).limit(limit)).all()
     applicant_ids = latest_applicant_ids_for_users(db, [u.id for u in users])
     return {
         "users": [_user_dict(u, applicant_id=applicant_ids.get(u.id)) for u in users],
@@ -379,7 +435,7 @@ def admin_update_user(
 ):
     """Set ``is_active`` only. Self-deactivation is rejected; role changes
     are rejected by the request schema (extra fields → 422)."""
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current_user.id and payload.is_active is False:
@@ -441,7 +497,7 @@ def admin_delete_user(
     applicant's `job_applications` and `job_recommendations` rows. That is other users'
     data, so it is refused rather than cascaded — even with ``force=true``.
     """
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current_user.id:
@@ -457,7 +513,10 @@ def admin_delete_user(
 
     employer = getattr(user, "employer", None)
     if employer is not None:
-        owned_jobs = db.query(Job).filter(Job.employer_id == employer.id).count()
+        owned_jobs = (
+            db.scalar(select(func.count()).select_from(Job).where(Job.employer_id == employer.id))
+            or 0
+        )
         if owned_jobs:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -486,8 +545,10 @@ def admin_delete_user(
         # ON DELETE CASCADE. Delete them explicitly so force=true is complete
         # even where the database does not enforce foreign keys (the test stub).
         for model in (ApplicantEmbedding, UserFeedback):
-            db.query(model).filter(model.applicant_id == applicant.id).delete(
-                synchronize_session=False
+            db.execute(
+                delete(model)
+                .where(model.applicant_id == applicant.id)
+                .execution_options(synchronize_session=False)
             )
 
     email = user.email
@@ -543,15 +604,14 @@ def admin_list_jobs(
     skip, limit = _clamp_pagination(skip, limit)
     # joinedload: the response reads job.employer for every row; lazy loading
     # costs one round trip per row (~160 ms each → ~3.2 s for 20 rows).
-    base = db.query(Job).filter(Job.status == status_filter)
-    total = base.count()
-    jobs = (
+    base = select(Job).where(Job.status == status_filter)
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    jobs = db.scalars(
         base.options(joinedload(Job.employer))
         .order_by(desc(Job.created_at))
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
     out = []
     for job in jobs:
         company = job.employer.company_name if getattr(job, "employer", None) else None
@@ -579,12 +639,11 @@ def admin_get_job_detail(
     db: Session = Depends(get_db),
 ):
     """Full job listing and employer trust details for admin moderation review."""
-    job = (
-        db.query(Job)
+    job = db.scalars(
+        select(Job)
         .options(joinedload(Job.employer), joinedload(Job.reviewer))
-        .filter(Job.id == job_id)
-        .first()
-    )
+        .where(Job.id == job_id)
+    ).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -634,7 +693,7 @@ def admin_get_job_detail(
 def _transition_job_from_pending(
     db: Session, job_id: int, new_status: str, admin_user, reason: str | None = None
 ) -> Job:
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if getattr(job, "status", None) != "pending":
@@ -711,8 +770,8 @@ def admin_list_credit_transactions(
     """Paginated credit transactions, newest first, with optional exact
     applicant/user ID or user-email search filter."""
     skip, limit = _clamp_pagination(skip, limit)
-    query = (
-        db.query(
+    stmt = (
+        select(
             CreditTransaction, User.email.label("user_email"), Applicant.id.label("applicant_id")
         )
         .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
@@ -720,15 +779,15 @@ def admin_list_credit_transactions(
         .join(User, Applicant.user_id == User.id)
     )
     if applicant_id is not None:
-        query = query.filter(Applicant.id == applicant_id)
+        stmt = stmt.where(Applicant.id == applicant_id)
     if user_id is not None:
-        query = query.filter(User.id == user_id)
+        stmt = stmt.where(User.id == user_id)
     if search and search.strip():
         pattern = f"%{_escape_like(search.strip())}%"
         # Explicit escape char: the search text is data, not a wildcard pattern.
-        query = query.filter(User.email.ilike(pattern, escape="\\"))
-    total = query.count()
-    rows = query.order_by(desc(CreditTransaction.id)).offset(skip).limit(limit).all()
+        stmt = stmt.where(User.email.ilike(pattern, escape="\\"))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(desc(CreditTransaction.id)).offset(skip).limit(limit)).all()
     transactions = []
     for tx, user_email, row_applicant_id in rows:
         created = getattr(tx, "created_at", None)
@@ -750,23 +809,20 @@ def admin_list_credit_transactions(
     if applicant_id is not None or user_id is not None:
         resolved_applicant_id = applicant_id
         if resolved_applicant_id is not None and user_id is not None:
-            match = (
-                db.query(Applicant.id)
-                .filter(Applicant.id == resolved_applicant_id, Applicant.user_id == user_id)
-                .first()
+            resolved_applicant_id = db.scalar(
+                select(Applicant.id).where(
+                    Applicant.id == resolved_applicant_id, Applicant.user_id == user_id
+                )
             )
-            resolved_applicant_id = match[0] if match is not None else None
         elif resolved_applicant_id is None and user_id is not None:
             applicant = latest_applicant_for_user(db, user_id)
             resolved_applicant_id = applicant.id if applicant is not None else None
 
         current_credits = None
         if resolved_applicant_id is not None:
-            account = (
-                db.query(CreditAccount)
-                .filter(CreditAccount.applicant_id == resolved_applicant_id)
-                .first()
-            )
+            account = db.scalars(
+                select(CreditAccount).where(CreditAccount.applicant_id == resolved_applicant_id)
+            ).first()
             if account is not None:
                 current_credits = account.current_credits
         response["current_credits"] = current_credits
@@ -791,7 +847,7 @@ def admin_adjust_credits(
     """
     from ..core.credit_service import CreditService, commit_credits
 
-    applicant = db.query(Applicant).filter(Applicant.id == payload.applicant_id).first()
+    applicant = db.scalars(select(Applicant).where(Applicant.id == payload.applicant_id)).first()
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant not found")
 
@@ -803,14 +859,15 @@ def admin_adjust_credits(
     # WHERE clause is the balance floor, then apply the delta under that lock.
     # rowcount 0 means the floor was crossed in the database, not in a stale ORM
     # object, and is a malformed adjustment (400).
-    locked = (
-        db.query(CreditAccount)
-        .filter(
+    locked = db.execute(
+        update(CreditAccount)
+        .where(
             CreditAccount.id == account.id,
             func.coalesce(CreditAccount.current_credits, 0) + payload.amount >= 0,
         )
-        .update({CreditAccount.id: CreditAccount.id}, synchronize_session=False)
-    )
+        .values(id=CreditAccount.id)
+        .execution_options(synchronize_session=False)
+    ).rowcount
     if not locked:
         db.rollback()
         raise HTTPException(
@@ -878,7 +935,7 @@ def admin_list_config(
     db: Session = Depends(get_db),
 ):
     """Read-only list of SystemConfiguration key/value entries."""
-    entries = db.query(SystemConfiguration).order_by(SystemConfiguration.key.asc()).all()
+    entries = db.scalars(select(SystemConfiguration).order_by(SystemConfiguration.key.asc())).all()
     return {
         "config": [
             {
@@ -904,13 +961,13 @@ def admin_list_audit_logs(
 ):
     """Paginated audit logs, newest first, filterable by actor or action."""
     skip, limit = _clamp_pagination(skip, limit)
-    query = db.query(AuditLog)
+    stmt = select(AuditLog)
     if actor is not None:
-        query = query.filter(AuditLog.user_id == actor)
+        stmt = stmt.where(AuditLog.user_id == actor)
     if action:
-        query = query.filter(AuditLog.action == action)
-    total = query.count()
-    rows = query.order_by(desc(AuditLog.id)).offset(skip).limit(limit).all()
+        stmt = stmt.where(AuditLog.action == action)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(desc(AuditLog.id)).offset(skip).limit(limit)).all()
     return {
         "logs": [
             {

@@ -20,6 +20,7 @@ silently drift.
 | `POST` | `/api/interview/generate-learning-path/{session_id}` | `trigger_generate_learning_path` | user |
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
 | `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
+| `POST` | `/api/learning-paths/generate` | `trigger_standalone_learning_path` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
@@ -111,6 +112,9 @@ silently drift.
 | `GET` | `/api/student/resume/preview` | `preview_resume` | user |
 | `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
+| `GET` | `/api/student/resumes` | `list_student_resumes` | user |
+| `DELETE` | `/api/student/resumes/{upload_id}` | `delete_student_resume` | user |
+| `PATCH` | `/api/student/resumes/{upload_id}` | `update_student_resume` | user |
 
 ## Recommendations
 
@@ -145,9 +149,13 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/interview/ai-guru` | `get_ai_guru_legacy` | user |
+| `POST` | `/api/interview/ai-guru/coach` | `coach_ai_guru_legacy` | user |
+| `POST` | `/api/interview/ai-guru/refresh` | `refresh_ai_guru_legacy` | user |
 | `POST` | `/api/interview/transcribe` | `transcribe_audio` | user |
 | `GET` | `/api/live-interview/active` | `get_active_session` | user |
 | `GET` | `/api/live-interview/ai-guru` | `get_ai_guru` | user |
+| `POST` | `/api/live-interview/ai-guru/coach` | `coach_ai_guru` | user |
+| `POST` | `/api/live-interview/ai-guru/refresh` | `refresh_ai_guru` | user |
 | `GET` | `/api/live-interview/history` | `get_live_history` | user |
 | `GET` | `/api/live-interview/problems` | `list_problems` | user |
 | `POST` | `/api/live-interview/sessions` | `create_session` | user |
@@ -157,10 +165,12 @@ silently drift.
 | `POST` | `/api/live-interview/{session_id}/end` | `end_session` | user |
 | `POST` | `/api/live-interview/{session_id}/events` | `post_events` | user |
 | `POST` | `/api/live-interview/{session_id}/execute` | `execute_code` | user |
+| `POST` | `/api/live-interview/{session_id}/pause` | `pause_session` | user |
+| `POST` | `/api/live-interview/{session_id}/resume` | `resume_session` | user |
 | `POST` | `/api/live-interview/{session_id}/retry-eval` | `retry_evaluation` | user |
 | `POST` | `/api/live-interview/{session_id}/start` | `start_session` | user |
 | `POST` | `/api/live-interview/{session_id}/turn` | `interviewer_turn` | user |
 
 ---
 
-**83 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

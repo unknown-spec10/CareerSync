@@ -417,7 +417,7 @@ def test_optional_user_logs_and_reraises_database_failures(env, monkeypatch, cap
 
     token = create_access_token({"sub": str(ALICE_ID)})
     broken = MagicMock()
-    broken.query.side_effect = RuntimeError("database is down")
+    broken.scalars.side_effect = RuntimeError("database is down")
     with caplog.at_level(logging.ERROR, logger="app.auth"):
         with pytest.raises(RuntimeError, match="database is down"):
             asyncio.run(get_current_user_optional(_request(), _creds(token), broken))

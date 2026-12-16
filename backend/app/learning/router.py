@@ -10,6 +10,7 @@ keeps its original interview-prefixed path so the frontend API contract
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm import load_only
 from sqlalchemy.orm.attributes import flag_modified
@@ -19,6 +20,7 @@ from ..auth import require_role
 from ..db import Applicant, LearningPath
 from ..live_interview.common import get_owned_live_session
 from ..schemas import (
+    LearningPathGenerateRequest,
     LearningPathProgressUpdate,
     LearningPathResponse,
     LearningPathSummary,
@@ -29,6 +31,7 @@ from .generator import (
     InvalidGeneratedPath,
     PathPurgedError,
     generate_learning_path,
+    generate_standalone_learning_path,
 )
 from .paths import collect_item_keys, compute_progress, is_deleted, restore, soft_delete
 from .prompts import ProviderOutputUnavailable
@@ -51,6 +54,7 @@ interview_learning_router = APIRouter(prefix="/api/interview", tags=["Interview 
 _VALUE_ERROR_STATUSES = (
     ("Interview session not found.", 404),
     ("Applicant profile not found.", 404),
+    ("Job not found.", 404),
     ("Interview session is not completed yet.", 409),
     ("Insufficient credits", 402),
     ("Daily usage limit reached", 402),
@@ -121,6 +125,59 @@ def trigger_generate_learning_path(
         )
 
 
+@router.post("/generate")
+def trigger_standalone_learning_path(
+    payload: LearningPathGenerateRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Generate a standalone learning path from a custom goal or a job's missing skills.
+
+    Charges 10 credits for new paths and enforces the daily generation cap.
+    Repeat requests for the same job return (or restore) the existing path without
+    charging a second time.
+    """
+    applicant = _get_applicant(current_user, db)
+    mode = "job" if payload.job_id is not None else "manual"
+
+    try:
+        path = generate_standalone_learning_path(
+            applicant.id,
+            db,
+            mode=mode,
+            target_role=payload.target_role,
+            experience_level=payload.experience_level,
+            focus_skills=payload.focus_skills,
+            job_id=payload.job_id,
+            request_key=payload.idempotency_key,
+        )
+        response = {
+            "path_id": path.get("path_id"),
+            "already_exists": path.get("already_exists", False),
+        }
+        if "generation_source" in path:
+            response["generation_source"] = path["generation_source"]
+        return response
+    except HTTPException:
+        raise
+    except CreditChargeFailed as e:
+        raise HTTPException(status_code=402, detail=str(e)) from e
+    except InvalidGeneratedPath as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except ProviderOutputUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    except PathPurgedError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        message = str(e)
+        raise HTTPException(status_code=_value_error_status(message), detail=message) from e
+    except Exception as e:
+        logger.error("Error generating standalone learning path: %s", e, exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Internal server error generating learning path."
+        )
+
+
 @router.get("/{path_id}", response_model=LearningPathResponse)
 def get_learning_path_by_id(
     path_id: int, db: DBSession = Depends(get_db), current_user=Depends(require_role("student"))
@@ -132,7 +189,12 @@ def get_learning_path_by_id(
     restored, so the detail page cannot open a row in the trash.
     """
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path or is_deleted(path):
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
@@ -152,15 +214,13 @@ def get_learning_path_by_session(
     """
     applicant = _get_applicant(current_user, db)
     get_owned_live_session(session_id, applicant, db)
-    path = (
-        db.query(LearningPath)
-        .filter_by(
-            applicant_id=applicant.id,
-            generated_from="interview",
-            source_session_id=str(session_id),
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.applicant_id == applicant.id,
+            LearningPath.generated_from == "interview",
+            LearningPath.source_session_id == str(session_id),
         )
-        .first()
-    )
+    ).first()
     if path is None or is_deleted(path):
         return {"path_id": None}
     return {"path_id": path.id}
@@ -189,7 +249,7 @@ def get_learning_paths_by_applicant(
     # Existence first: a 403 for an unknown id would confirm nothing but leaks the
     # distinction between "someone else's profile" and "no such profile". Resolve the
     # row, then check ownership.
-    target = db.query(Applicant).filter_by(id=applicant_id).first()
+    target = db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first()
     if target is None:
         raise HTTPException(status_code=404, detail="Applicant not found.")
     if applicant.id != applicant_id:
@@ -197,8 +257,8 @@ def get_learning_paths_by_applicant(
             status_code=403, detail="Unauthorized access to applicant learning paths."
         )
 
-    return (
-        db.query(LearningPath)
+    return db.scalars(
+        select(LearningPath)
         # Deferred columns are never serialised by LearningPathSummary, so stop
         # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
         # tiebreaker, hence the second sort key.
@@ -215,12 +275,11 @@ def get_learning_paths_by_applicant(
                 LearningPath.deleted_at,
             )
         )
-        .filter_by(applicant_id=applicant_id)
+        .where(LearningPath.applicant_id == applicant_id)
         .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
 
 
 @router.patch("/{path_id}/progress", response_model=LearningPathResponse)
@@ -232,7 +291,12 @@ def update_learning_path_progress(
 ):
     """Toggle or set completion for a single item in a learning path."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -276,7 +340,12 @@ def rename_learning_path(
 ):
     """Rename a learning path title."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -297,7 +366,12 @@ def mark_learning_path_completed(
 ):
     """Mark a learning path as completed."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -321,7 +395,12 @@ def soft_delete_learning_path(
 ):
     """Soft delete a learning path (deletes permanently after 30 days)."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -343,7 +422,12 @@ def restore_learning_path(
 ):
     """Restore a soft-deleted learning path."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if not is_deleted(path):

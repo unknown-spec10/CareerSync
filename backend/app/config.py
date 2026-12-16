@@ -159,6 +159,10 @@ class Settings(BaseSettings):
     # Runtime environment: "development" | "production".
     # In production a strong SECRET_KEY (>= 32 chars) is REQUIRED at startup.
     APP_ENV: str = "development"
+    # Explicit opt-in for self-service demo plan switching (/api/credits/upgrade, /downgrade).
+    # Disabled by default; production deployments must opt in deliberately (the Cloud Run
+    # demo config does, with repeat top-ups capped to one per weekly refill window).
+    ALLOW_DEMO_PLAN_SWITCHING: bool = False
 
     # Skill taxonomy JSON file paths
     # Default: kept inside the resume sub-package with the parser; the curator
@@ -174,19 +178,15 @@ class Settings(BaseSettings):
     # SKILL NORMALIZATION THRESHOLD
     # Configurable via .env so it can be tuned without code changes.
     # ============================================================================
-    # Pass 1: rapidfuzz WRatio threshold (0-100 scale). There is no env knob for
-    # pass 2: SemanticMatcher's methods carry the 0.70 cosine default inline.
+    # rapidfuzz WRatio threshold (0-100 scale) for resume skill normalization.
     SKILL_FUZZY_THRESHOLD: float = 82.0
 
     # ============================================================================
-    # SEMANTIC SKILL MATCHING
-    # Uses embeddings + taxonomy for intelligent skill normalization & matching.
-    # P1-17 deleted SEMANTIC_MATCHING_ENABLED (the matcher enables itself from
-    # ONNX runtime + model availability in core/semantic_matching.py, so the
-    # toggle never changed a run) and SKILL_SEMANTIC_THRESHOLD (no reader).
-    # SEMANTIC_SIMILARITY_THRESHOLD was the last of them: its only reader was the
-    # --threshold default of the manual probe tests/probe_semantic_indexing_strategy.py,
-    # which now carries its own module constant. Nothing here is a semantic knob.
+    # EMBEDDING CACHE
+    # Offline MiniLM embeddings are enabled automatically from ONNX runtime +
+    # model availability in core/minilm_onnx.py. Legacy semantic skill-matching
+    # env toggles (SEMANTIC_MATCHING_ENABLED, SKILL_SEMANTIC_THRESHOLD,
+    # SEMANTIC_SIMILARITY_THRESHOLD) have been removed.
     # ============================================================================
     EMBEDDING_CACHE_MAX_ITEMS: int = 2000  # In-memory embedding cache cap
 
@@ -226,6 +226,11 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_DB_BACKED: bool = True
+    # Comma-separated IP addresses or CIDRs of trusted reverse proxies whose
+    # X-Forwarded-For header may be read. Empty by default so direct peers
+    # cannot spoof X-Forwarded-For. Automatically trusted on Cloud Run when
+    # K_SERVICE is set.
+    TRUSTED_PROXY_CIDRS: str = ""
     # Number of rightmost X-Forwarded-For entries appended by *our own*
     # proxies (entries to strip before reading the client address). Cloud
     # Run's front end appends the client IP itself as the rightmost entry, so
@@ -233,6 +238,9 @@ class Settings(BaseSettings):
     # any client-supplied prefix to its left is never selected. Raise it only
     # behind an additional append-proxy (e.g. nginx adding its own entry).
     TRUSTED_PROXY_HOPS: int = 0
+    # Maximum number of keys retained in the in-process HTTP rate-limit cache
+    # before oldest entries are evicted.
+    RATE_LIMIT_MAX_KEYS: int = 10_000
 
     # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
     PG_POOL_SIZE: int = 3
@@ -372,11 +380,26 @@ LIVE_INTERVIEW_CONFIG = {
     "COPILOT_MIN_INTERVAL_SECONDS": 2,  # min gap between copilot calls
     "MAX_TURNS_PER_SESSION": 200,  # hard cap on transcript turns per session
     "MAX_COPILOT_CALLS_PER_SESSION": 50,  # hard cap on copilot calls per session
+    "MAX_COPILOT_LOG_ENTRIES": 50,  # hard cap on notepad.copilot_log entries per session
+    "MAX_EVENTS_PER_SESSION": 500,  # hard cap on telemetry/event rows per session
+    "EVENTS_RATE_LIMIT_MAX_REQUESTS": 20,  # max /events batches per user per window
+    "EVENTS_RATE_LIMIT_WINDOW_SECONDS": 60,
+    "MAX_EXECUTES_PER_SESSION": 60,  # hard cap on /execute runs per session
+    "EXECUTE_MIN_INTERVAL_SECONDS": 2,  # min gap between /execute runs
+    "EXECUTE_RATE_LIMIT_MAX_REQUESTS": 15,  # max /execute calls per user per window
+    "EXECUTE_RATE_LIMIT_WINDOW_SECONDS": 60,
+    "MAX_DEBRIEF_RETRIES_PER_SESSION": 3,  # cumulative cap on /retry-eval per session
+    "RETRY_EVAL_RATE_LIMIT_MAX_REQUESTS": 5,  # max /retry-eval calls per user per window
+    "RETRY_EVAL_RATE_LIMIT_WINDOW_SECONDS": 60,
     "DEBRIEF_MAX_TOKENS": 4000,  # reasoning headroom + full rubric JSON
     "DEBRIEF_TIMEOUT_SECONDS": 120,  # one grading call inside a GET /debrief poll
     "SSE_STREAM_TIMEOUT_SECONDS": 120,  # max lifetime of one turn/copilot stream
     "SSE_HEARTBEAT_INTERVAL_SECONDS": 15,
     "SSE_PRODUCER_STOP_SECONDS": 1.0,  # bounded wait for the stream producer after abort
+    "AI_GURU_REFRESH_MIN_INTERVAL_SECONDS": 30,  # min gap between manual AI Guru refreshes
+    "AI_GURU_REFRESH_MAX_HOURLY": 6,  # max manual AI Guru refreshes per hour per user
+    "AI_GURU_COACH_MIN_INTERVAL_SECONDS": 2,  # min gap between AI Guru coach questions
+    "AI_GURU_COACH_MAX_HOURLY": 30,  # max AI Guru coach questions per hour per user
 }
 
 # Rate limiting & cost safeguards for mock interview system
@@ -412,6 +435,9 @@ MAX_FILE_SIZE_MB = 10
 # Cap how many marksheet attachments a single upload request can include so a
 # caller cannot fan out unbounded storage writes in one request.
 MAX_MARKSHEETS_PER_UPLOAD = 5
+# Per-student active resume library limit (archived resumes referenced by past
+# job applications do not count against this cap).
+MAX_RESUMES_PER_APPLICANT = 10
 # A DOCX is a ZIP; the compressed upload cap alone does not bound what the XML
 # reader expands. 20 MB of uncompressed parts is far above a real resume and
 # small enough that a zip bomb cannot exhaust the 2 GiB Cloud Run instance.

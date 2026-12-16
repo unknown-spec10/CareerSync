@@ -412,3 +412,156 @@ def test_concurrent_stale_ai_guru_requests_regenerate_once(tmp_path, monkeypatch
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
         local_engine.dispose()
+
+
+# ------------------------------------------------------------------ generation_failed & links
+
+
+def test_generation_failed_when_scored_session_exists_and_llm_returns_none(env, monkeypatch):
+    """A student with completed sessions must never see no_sessions when LLM fails."""
+    db = env["db"]
+    if db.get(LiveProblem, "rate-limiter") is None:
+        db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
+        db.flush()
+    empty_applicant = env["applicants"][STUDENT_ID]
+    db.add(
+        LiveSession(
+            id="sess-failed-gen",
+            applicant_id=empty_applicant.id,
+            problem_id="rate-limiter",
+            status="ready",
+            overall_score=0.72,
+            completed_at=utcnow(),
+        )
+    )
+    db.commit()
+
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: None)
+
+    login_as(env, STUDENT_ID)
+    resp = env["client"].get(URL)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "generation_failed"
+    assert body["sessions_count"] == 1
+    assert isinstance(body["message"], str) and body["message"].strip()
+
+
+def test_profile_attaches_deterministic_practice_links_and_session_links(env):
+    seeded = env["applicants"][SEEDED_STUDENT_ID]
+    s1 = _ready_session(env, "sess-link-1", score=0.6)
+    s2 = _ready_session(env, "sess-link-2", score=0.8)
+    seeded.candidate_profile = {
+        "summary": "Clear explanations.",
+        "sessions_count": 2,
+        "generated_from_session_id": s2.id,
+        "weaknesses": [
+            "System design depth under time pressure",
+            "Testing boundary inputs before finishing",
+        ],
+        "technical_skills": {
+            "Problem Solving": {"level": "Strong", "score_history": [0.6, 0.8]},
+        },
+    }
+    env["db"].commit()
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].get(URL)
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert len(body["practice_links"]) == 2
+    assert body["practice_links"][0]["mode"] == "discussion"
+    assert body["practice_links"][0]["url"].startswith("/dashboard/interview?problem=")
+    assert "&mode=discussion" in body["practice_links"][0]["url"]
+    assert body["practice_links"][1]["problem_slug"] == "bracket-validation"
+    assert (
+        body["practice_links"][1]["url"]
+        == "/dashboard/interview?problem=bracket-validation&mode=coding"
+    )
+
+    assert [link["session_id"] for link in body["session_links"]] == [s1.id, s2.id]
+    assert body["session_links"][0]["url"] == f"/dashboard/interview/results/{s1.id}"
+    assert body["session_links"][1]["url"] == f"/dashboard/interview/results/{s2.id}"
+
+
+# ------------------------------------------------------------------ refresh & coach
+
+
+def test_refresh_endpoint_regenerates_and_enforces_rate_limit(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    session = _ready_session(env, "sess-refresh-1")
+    monkeypatch.setattr(
+        live_sessions_module,
+        "generate_live_ai_guru_profile",
+        lambda applicant_id, db, latest_session_id=None: {
+            "summary": "Refreshed profile",
+            "sessions_count": 1,
+            "generated_from_session_id": latest_session_id,
+            "weaknesses": ["Caching eviction edge cases"],
+            "technical_skills": {"Problem Solving": {"level": "Good", "score_history": [0.7]}},
+        },
+    )
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].post(f"{URL}/refresh")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["summary"] == "Refreshed profile"
+    assert body["generated_from_session_id"] == session.id
+    assert body["practice_links"][0]["problem_slug"] == "ttl-lru-cache"
+    assert body["session_links"][0]["session_id"] == session.id
+
+    # Rapid second refresh hits per-user rate limit.
+    resp2 = env["client"].post(f"{URL}/refresh")
+    assert resp2.status_code == 429
+    reset_ai_guru_limits()
+
+
+def test_refresh_endpoint_returns_503_when_llm_fails(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    _ready_session(env, "sess-refresh-fail")
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: None)
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].post(f"{URL}/refresh")
+    assert resp.status_code == 503
+    reset_ai_guru_limits()
+
+
+def test_coach_endpoint_returns_grounded_answer_and_enforces_rate_limit(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    captured = {}
+
+    def _fake_coach(applicant_id, db, question, history=None):
+        captured["applicant_id"] = applicant_id
+        captured["question"] = question
+        captured["history"] = history
+        return "- Pause 60 seconds to list empty and boundary inputs before declaring done."
+
+    monkeypatch.setattr(live_sessions_module, "answer_ai_guru_question", _fake_coach)
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].post(
+        f"{URL}/coach",
+        json={
+            "question": "How do I avoid rushing edge cases?",
+            "history": [{"role": "user", "text": "Hi"}, {"role": "assistant", "text": "Hello!"}],
+        },
+    )
+    assert resp.status_code == 200
+    assert "60 seconds" in resp.json()["answer"]
+    assert captured["question"] == "How do I avoid rushing edge cases?"
+    assert len(captured["history"]) == 2
+
+    # Rapid second coach question hits per-user rate limit.
+    resp2 = env["client"].post(f"{URL}/coach", json={"question": "Another question?"})
+    assert resp2.status_code == 429
+    reset_ai_guru_limits()

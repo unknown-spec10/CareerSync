@@ -3,9 +3,10 @@
 
 import logging
 import re
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, desc, func, or_
+from sqlalchemy import String, cast, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -21,7 +22,7 @@ from ..db import (
     JobRecommendation,
     active_job_criteria,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import escape_like, latest_applicant_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ router = APIRouter()
 
 DESCRIPTION_PREVIEW_MAX_CHARS = 300
 DESCRIPTION_SQL_PREFIX_LEN = 450
+MAX_SKILL_FILTERS = 10
 
 _LEADING_HEADING_RE = re.compile(r"^(#{1,3}\s+[^\n]+)")
 _INCOMPLETE_LINK_URL_RE = re.compile(r"\[([^\]]*)\]\([^)]*$")
@@ -139,10 +141,10 @@ def _format_description_preview(
 def get_jobs(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
-    location: str | None = None,
-    q: str | None = None,
-    work_type: str | None = None,
-    skills: str | None = None,
+    location: Annotated[str | None, Query(max_length=120)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    work_type: Annotated[str | None, Query(max_length=50)] = None,
+    skills: Annotated[str | None, Query(max_length=500)] = None,
     sort: str | None = "recent",
     db: Session = Depends(get_db),
 ):
@@ -168,21 +170,24 @@ def get_jobs(
     # matched, so required_skills is part of this OR clause and the frontend
     # sends only `q` (no separate `skills` param).
     if q:
-        search_pattern = f"%{q}%"
+        search_pattern = f"%{escape_like(q)}%"
         filters.append(
             or_(
-                Job.title.ilike(search_pattern),
-                Job.description.ilike(search_pattern),
-                Job.employer.has(Employer.company_name.ilike(search_pattern)),
-                cast(Job.required_skills, String).ilike(search_pattern),
+                Job.title.ilike(search_pattern, escape="\\"),
+                Job.description.ilike(search_pattern, escape="\\"),
+                Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
+                cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
             )
         )
 
     # 2. Location filter
     if location:
-        loc_pattern = f"%{location}%"
+        loc_pattern = f"%{escape_like(location)}%"
         filters.append(
-            or_(Job.location_city.ilike(loc_pattern), Job.location_state.ilike(loc_pattern))
+            or_(
+                Job.location_city.ilike(loc_pattern, escape="\\"),
+                Job.location_state.ilike(loc_pattern, escape="\\"),
+            )
         )
 
     # 3. Work Type filter
@@ -191,9 +196,16 @@ def get_jobs(
 
     # 4. Skills filter
     if skills:
-        skill_list = [s.strip().lower() for s in skills.split(",") if s.strip()]
+        skill_list = list(dict.fromkeys(s.strip().lower() for s in skills.split(",") if s.strip()))
+        if len(skill_list) > MAX_SKILL_FILTERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"At most {MAX_SKILL_FILTERS} skill filters are allowed",
+            )
         for s in skill_list:
-            filters.append(cast(Job.required_skills, String).ilike(f"%{s}%"))
+            filters.append(
+                cast(Job.required_skills, String).ilike(f"%{escape_like(s)}%", escape="\\")
+            )
 
     # 5. Sorting. `relevance` keeps the applied ranking order: the public list has no
     # persisted relevance score, so it and `recent` both order newest-first. An unknown
@@ -207,12 +219,12 @@ def get_jobs(
 
     # Decoupled COUNT(*) avoids joining `employers` when `q` is absent and
     # strips any ORDER BY so the count never sorts.
-    total_count = db.query(func.count()).select_from(Job).filter(*filters).scalar() or 0
+    total_count = db.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
 
     # Explicit column projection: select only the fields rendered by JobCard,
     # Employer.company_name via outer join, and a bounded SQL prefix of description.
-    results = (
-        db.query(
+    results = db.execute(
+        select(
             Job.id,
             Job.title,
             Employer.company_name.label("company_name"),
@@ -227,12 +239,11 @@ def get_jobs(
             Job.expires_at,
         )
         .outerjoin(Employer, Job.employer_id == Employer.id)
-        .filter(*filters)
+        .where(*filters)
         .order_by(order_clause)
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
 
     jobs_list = []
     for row in results:
@@ -276,25 +287,23 @@ def get_job_details(
     # One predicate for public visibility: approved *and* unexpired. Re-writing it here
     # dropped the expiry half, so an expired job stayed readable through this endpoint
     # while `/api/jobs` correctly hid it (see `active_job_criteria` in app/db/helpers.py).
-    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+    job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))).first()
     if not job:
         raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
 
-    employer = db.query(Employer).filter(Employer.id == job.employer_id).first()
-    metadata = db.query(JobMetadata).filter(JobMetadata.job_id == job_id).first()
+    employer = db.scalars(select(Employer).where(Employer.id == job.employer_id)).first()
+    metadata = db.scalars(select(JobMetadata).where(JobMetadata.job_id == job_id)).first()
 
     recommendation_state = None
     if current_user is not None and getattr(current_user, "role", None) == "student":
         applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
-            rec = (
-                db.query(JobRecommendation)
-                .filter(
+            rec = db.scalars(
+                select(JobRecommendation).where(
                     JobRecommendation.applicant_id == applicant.id,
                     JobRecommendation.job_id == job_id,
                 )
-                .first()
-            )
+            ).first()
             recommendation_state = {
                 "is_saved": bool(rec.is_saved) if rec else False,
                 "is_dismissed": (rec.status == "dismissed") if rec else False,

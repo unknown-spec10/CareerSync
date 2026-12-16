@@ -8,10 +8,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+import bcrypt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from jose import JWTError, jwt
-from passlib.context import CryptContext
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .api_deps import get_db
@@ -23,9 +24,6 @@ if TYPE_CHECKING:  # the ORM package is imported lazily below (it builds the eng
     from .db import User
 
 logger = logging.getLogger(__name__)
-
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # Stored in password_hash for accounts whose only credential is a third-party
 # provider. bcrypt can never produce this string, so no password can match it;
@@ -89,7 +87,7 @@ async def _resolve_optional_user(
     # Deliberately separated from the credential checks: a failed lookup is
     # logged and re-raised, not silently reported as an anonymous caller.
     def _lookup_optional_user():
-        u = db.query(User).filter(User.id == user_id).first()
+        u = db.scalars(select(User).where(User.id == user_id)).first()
         rev = _token_is_revoked(payload, u) if u is not None else False
         return u, rev
 
@@ -191,6 +189,16 @@ def _active_secret_key() -> str:
     return _EPHEMERAL_SECRET_KEY
 
 
+def _encode_password(password: str) -> bytes:
+    """Encode a password as UTF-8 and truncate to bcrypt's 72-byte limit.
+
+    bcrypt >= 4.0 raises ValueError for inputs longer than 72 bytes; slicing
+    the UTF-8 bytes preserves the exact behavior of legacy bcrypt 3.x/passlib
+    so existing password hashes continue to verify identically.
+    """
+    return password.encode("utf-8")[:72]
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against a hash.
 
@@ -201,14 +209,20 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     if not hashed_password or hashed_password == OAUTH_PASSWORD_SENTINEL:
         return False
     try:
-        return pwd_context.verify(plain_password, hashed_password)
-    except Exception:
+        return bcrypt.checkpw(
+            _encode_password(plain_password),
+            hashed_password.encode("utf-8"),
+        )
+    except (ValueError, TypeError, AttributeError):
         return False
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password"""
-    return pwd_context.hash(password)
+    """Hash a password using bcrypt ($2b$, 12 rounds)."""
+    return bcrypt.hashpw(
+        _encode_password(password),
+        bcrypt.gensalt(rounds=12),
+    ).decode("utf-8")
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -289,7 +303,7 @@ def _active_user(db: Session, token: str, allow_purpose: str | None = None) -> "
         )
 
     user_id = int(user_id_raw)
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -1,6 +1,7 @@
 import logging
 import re
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from ...db import Job, UserFeedback
@@ -31,9 +32,9 @@ class PersonalizationScorer:
         if not applicant_ids:
             return
 
-        feedbacks = (
-            self.db.query(UserFeedback).filter(UserFeedback.applicant_id.in_(applicant_ids)).all()
-        )
+        feedbacks = self.db.scalars(
+            select(UserFeedback).where(UserFeedback.applicant_id.in_(applicant_ids))
+        ).all()
 
         action_weights = {"click": 0.05, "save": 0.10, "apply": 0.15, "dismiss": -0.10}
 
@@ -49,9 +50,9 @@ class PersonalizationScorer:
 
         # Fetch all unique jobs the users have interacted with
         job_ids = list({f.job_id for f in feedbacks})
-        interacted_jobs = (
-            self.db.query(Job).options(joinedload(Job.meta)).filter(Job.id.in_(job_ids)).all()
-        )
+        interacted_jobs = self.db.scalars(
+            select(Job).options(joinedload(Job.meta)).where(Job.id.in_(job_ids))
+        ).all()
         interacted_jobs_dict = {j.id: j for j in interacted_jobs}
 
         for f in feedbacks:

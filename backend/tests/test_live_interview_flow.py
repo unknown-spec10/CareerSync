@@ -1616,3 +1616,303 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         f"Expected projected history query ({projected_elapsed:.4f}s) to be faster than "
         f"full-entity query ({full_elapsed:.4f}s)"
     )
+
+
+def test_copilot_multi_turn_context_reload_and_debrief_log(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    seen_payloads: list[list[dict]] = []
+
+    async def _capturing_stream(*, messages, **_kwargs):
+        seen_payloads.append(list(messages))
+        if len(seen_payloads) == 1:
+            yield "Use a deque for sliding-window timestamps."
+        else:
+            yield "Pop from the left while timestamps are older than window_sec."
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _capturing_stream)
+
+    r1 = client.post(
+        f"/api/live-interview/{sid}/copilot",
+        json={"prompt": "What data structure fits a sliding window?"},
+    )
+    assert r1.status_code == 200, r1.text
+    assert "event: complete" in r1.text
+
+    # Backdate pacing event so the second copilot call runs immediately.
+    db.expire_all()
+    for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+        ev.created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+
+    r2 = client.post(
+        f"/api/live-interview/{sid}/copilot",
+        json={"prompt": "How do I evict stale entries from it?"},
+    )
+    assert r2.status_code == 200, r2.text
+    assert "event: complete" in r2.text
+
+    # Second model payload must include the first prompt and assistant reply.
+    assert len(seen_payloads) == 2
+    second_msgs = seen_payloads[1]
+    assert {"role": "user", "content": "What data structure fits a sliding window?"} in second_msgs
+    assert {
+        "role": "assistant",
+        "content": "Use a deque for sliding-window timestamps.",
+    } in second_msgs
+    assert second_msgs[-1] == {
+        "role": "user",
+        "content": "How do I evict stale entries from it?",
+    }
+
+    # Simulate copying a snippet from the first reply.
+    ev_resp = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "AI_ASSIST_USED",
+                    "prompt": "What data structure fits a sliding window?",
+                    "response_summary": "Use a deque",
+                    "pasted": True,
+                    "ts": "01:05",
+                }
+            ]
+        },
+    )
+    assert ev_resp.status_code == 200
+
+    # Reload via GET /active restores full copilot thread.
+    active = client.get("/api/live-interview/active")
+    assert active.status_code == 200
+    active_log = active.json()["copilot_log"]
+    assert len(active_log) == 2
+    assert active_log[0]["prompt"] == "What data structure fits a sliding window?"
+    assert active_log[0]["response"] == "Use a deque for sliding-window timestamps."
+    assert active_log[0]["snippet_copied"] is True
+    assert active_log[0]["ts"]
+    assert active_log[1]["prompt"] == "How do I evict stale entries from it?"
+    assert (
+        active_log[1]["response"] == "Pop from the left while timestamps are older than window_sec."
+    )
+
+    # End session and verify GET /debrief includes copilot_log.
+    assert (
+        client.post(f"/api/live-interview/{sid}/end", json={"final_code": "pass"}).status_code
+        == 200
+    )
+    from app.live_interview import sessions as live_sessions_mod
+    from app.live_interview.schemas import DebriefPayload, RubricItem
+
+    monkeypatch.setattr(
+        live_sessions_mod,
+        "grade_debrief",
+        lambda _db, _sess: DebriefPayload(
+            executive_summary="Good sliding-window reasoning.",
+            rubric={
+                "problem_solving": RubricItem(score=4, max=5, summary="Solid"),
+                "code_quality": RubricItem(score=4, max=5, summary="Clean"),
+                "communication": RubricItem(score=4, max=5, summary="Clear"),
+                "ai_collaboration": RubricItem(score=3, max=5, summary="Used deque hint"),
+            },
+            key_moments=[],
+            study_plan=[],
+        ),
+    )
+    monkeypatch.setattr(live_sessions_mod, "generate_live_ai_guru_profile", lambda *a, **k: None)
+
+    debrief = client.get(f"/api/live-interview/{sid}/debrief")
+    assert debrief.status_code == 200
+    debrief_body = debrief.json()
+    assert debrief_body["status"] == "READY"
+    assert len(debrief_body["copilot_log"]) == 2
+    assert debrief_body["copilot_log"][0]["snippet_copied"] is True
+    assert (
+        debrief_body["copilot_log"][0]["response"] == "Use a deque for sliding-window timestamps."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Pause / resume lifecycle and elapsed-time exclusion
+# ---------------------------------------------------------------------------
+
+
+def _parse_sse_events(raw_text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    event_name = None
+    for line in raw_text.splitlines():
+        if line.startswith("event: "):
+            event_name = line[len("event: ") :].strip()
+        elif line.startswith("data: ") and event_name is not None:
+            events.append((event_name, json.loads(line[len("data: ") :])))
+            event_name = None
+    return events
+
+
+def test_pause_resume_preserves_remaining_time_across_active_and_turn(env, monkeypatch):
+    client = env["client"]
+    db = env["db"]
+    sid = _started_session(env, "rate-limiter", "python")
+
+    # Simulate 300s of active time before pausing.
+    row = db.get(LiveSession, sid)
+    assert row is not None
+    t0 = utcnow() - datetime.timedelta(seconds=300)
+    row.started_at = t0
+    db.commit()
+
+    paused = client.post(f"/api/live-interview/{sid}/pause")
+    assert paused.status_code == 200, paused.text
+    p_body = paused.json()
+    assert p_body["status"] == "paused"
+    assert p_body["paused_at"] is not None
+    assert p_body["paused_total_sec"] == 0
+    assert abs(p_body["remaining_sec"] - (row.duration_sec - 300)) <= 1
+
+    # Idempotent pause keeps paused_at intact.
+    paused_again = client.post(f"/api/live-interview/{sid}/pause")
+    assert paused_again.status_code == 200
+    assert paused_again.json()["paused_at"] == p_body["paused_at"]
+
+    # Simulate a 2-minute (120s) pause by shifting started_at and paused_at back 120s.
+    db.expire_all()
+    row = db.get(LiveSession, sid)
+    assert row is not None and row.paused_at is not None
+    row.started_at = row.started_at - datetime.timedelta(seconds=120)
+    row.paused_at = row.paused_at - datetime.timedelta(seconds=120)
+    db.commit()
+
+    # GET /active while paused returns the paused session with frozen remaining_sec.
+    active_while_paused = client.get("/api/live-interview/active")
+    assert active_while_paused.status_code == 200
+    a_paused = active_while_paused.json()
+    assert a_paused["status"] == "paused"
+    assert a_paused["session_id"] == sid
+    assert abs(a_paused["remaining_sec"] - (row.duration_sec - 300)) <= 1
+
+    # Creating a new session while paused reuses the paid paused session (no extra charge).
+    reused = _create(client, "lru-cache", "python")
+    assert reused.status_code == 200
+    assert reused.json()["session_id"] == sid
+    assert reused.json()["status"] == "paused"
+    assert _credits(db, env["applicant"].id) == 50
+
+    # Resume folds the 120s pause into paused_total_sec and keeps remaining_sec intact.
+    resumed = client.post(f"/api/live-interview/{sid}/resume")
+    assert resumed.status_code == 200, resumed.text
+    r_body = resumed.json()
+    assert r_body["status"] == "active"
+    assert r_body["paused_at"] is None
+    assert abs(r_body["paused_total_sec"] - 120) <= 1
+    assert abs(r_body["remaining_sec"] - (row.duration_sec - 300)) <= 1
+
+    # GET /active after resume matches the preserved countdown.
+    active_after = client.get("/api/live-interview/active")
+    assert active_after.status_code == 200
+    assert abs(active_after.json()["remaining_sec"] - (row.duration_sec - 300)) <= 1
+
+    # POST /turn state_sync also excludes paused_total_sec.
+    monkeypatch.setattr(
+        llm_router,
+        "agenerate_chat_completion_stream",
+        _fake_stream(["Great, let's continue."]),
+    )
+    turn_resp = client.post(
+        f"/api/live-interview/{sid}/turn",
+        json={"trigger": "USER_MESSAGE", "text": "Back from pause."},
+    )
+    assert turn_resp.status_code == 200, turn_resp.text
+    events = _parse_sse_events(turn_resp.text)
+    state_sync = next(data for name, data in events if name == "state_sync")
+    assert abs(state_sync["remaining_sec"] - (row.duration_sec - 300)) <= 2
+
+
+def test_paused_session_rejects_turn_copilot_execute_events_with_409(env):
+    client = env["client"]
+    sid = _started_session(env, "rate-limiter", "python")
+
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/turn",
+            json={"trigger": "USER_MESSAGE", "text": "hello"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/copilot",
+            json={"prompt": "hint please"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/execute",
+            json={"code": "print(1)", "language": "python"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/events",
+            json={
+                "events": [
+                    {
+                        "type": "CODE_SNAPSHOT",
+                        "code": "x = 1",
+                        "language": "python",
+                        "diff_summary": "+1",
+                    }
+                ]
+            },
+        ).status_code
+        == 409
+    )
+
+    debrief = client.get(f"/api/live-interview/{sid}/debrief")
+    assert debrief.status_code == 200
+    assert debrief.json()["status"] == "NOT_ENDED"
+    assert debrief.json()["session_status"] == "paused"
+
+
+def test_end_and_abandon_accept_paused_sessions_and_invalid_pause_transitions_409(env):
+    client = env["client"]
+    db = env["db"]
+
+    # Created session cannot be paused or resumed.
+    created = _create(client, "rate-limiter", "python")
+    assert created.status_code == 200
+    created_sid = created.json()["session_id"]
+    assert client.post(f"/api/live-interview/{created_sid}/pause").status_code == 409
+    assert client.post(f"/api/live-interview/{created_sid}/resume").status_code == 409
+
+    # Start, pause, then end while paused -> evaluating with finalized pause.
+    assert client.post(f"/api/live-interview/{created_sid}/start").status_code == 200
+    assert client.post(f"/api/live-interview/{created_sid}/pause").status_code == 200
+    ended = client.post(
+        f"/api/live-interview/{created_sid}/end", json={"final_code": "def f(): pass"}
+    )
+    assert ended.status_code == 200
+    assert ended.json()["status"] == "evaluating"
+    db.expire_all()
+    ended_row = db.get(LiveSession, created_sid)
+    assert ended_row is not None and ended_row.paused_at is None
+
+
+def test_abandon_accepts_paused_session_and_clears_paused_at(env):
+    client = env["client"]
+    db = env["db"]
+
+    sid = _started_session(env, "lru-cache", "python")
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+    abandoned = client.post(f"/api/live-interview/{sid}/abandon")
+    assert abandoned.status_code == 200
+    assert abandoned.json()["status"] == "abandoned"
+    db.expire_all()
+    abandoned_row = db.get(LiveSession, sid)
+    assert abandoned_row is not None and abandoned_row.paused_at is None
+    assert client.post(f"/api/live-interview/{sid}/resume").status_code == 409

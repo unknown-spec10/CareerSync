@@ -3,8 +3,15 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
-vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
-import useLiveInterview from '../hooks/useLiveInterview'
+vi.mock('../hooks/useLiveInterview', () => ({
+  default: vi.fn(),
+  clearLiveSessionDraft: vi.fn(),
+}))
+vi.mock('../../../shared/api/api', () => ({
+  default: { post: vi.fn().mockResolvedValue({ data: {} }) },
+}))
+import api from '../../../shared/api/api'
+import useLiveInterview, { clearLiveSessionDraft } from '../hooks/useLiveInterview'
 import InterviewPage from './InterviewPage'
 
 const RANKED = [
@@ -298,10 +305,11 @@ describe('InterviewPage (role-first lobby)', () => {
     const dialog = screen.getByRole('dialog', { hidden: true })
     expect(within(dialog).getByText('All interviews')).toBeInTheDocument()
     expect(within(dialog).getByText('Showing 7 of 7')).toBeInTheDocument()
-    expect(within(dialog).getByRole('link', { name: /Problem #7/i })).toHaveAttribute(
+    expect(within(dialog).getByRole('link', { name: /Problem #1/i })).toHaveAttribute(
       'href',
-      '/dashboard/interview/results/sess-7'
+      '/dashboard/interview/results/sess-1'
     )
+    expect(within(dialog).getByText('Problem #7').closest('a')).toBeNull()
 
     // Filter by discussion mode
     await user.selectOptions(within(dialog).getByLabelText('Filter by mode'), 'discussion')
@@ -355,5 +363,64 @@ describe('InterviewPage (role-first lobby)', () => {
     const abandonedTitle = within(historyCard).getByText('Rate Limiter')
     expect(abandonedTitle.closest('a')).toBeNull()
     expect(within(historyCard).getByText('Abandoned')).toBeInTheDocument()
+  })
+
+  it('routes active, created, and paused rows in All interviews to the live workspace and keeps abandoned static', async () => {
+    const user = userEvent.setup()
+    const history = [
+      { session_id: 's-active', problem_title: 'Active Problem', status: 'active', mode: 'coding', created_at: '2026-12-10T10:00:00Z' },
+      { session_id: 's-created', problem_title: 'Created Problem', status: 'created', mode: 'coding', created_at: '2026-12-10T09:00:00Z' },
+      { session_id: 's-paused', problem_title: 'Paused Problem', status: 'paused', mode: 'coding', created_at: '2026-12-10T08:00:00Z' },
+      { session_id: 's-ready', problem_title: 'Ready Problem', status: 'ready', mode: 'coding', overall_score: 0.9, created_at: '2026-12-10T07:00:00Z' },
+      { session_id: 's-eval', problem_title: 'Eval Problem', status: 'evaluating', mode: 'coding', created_at: '2026-12-10T06:00:00Z' },
+      { session_id: 's-abandoned', problem_title: 'Abandoned Problem', status: 'abandoned', mode: 'coding', created_at: '2026-12-10T05:00:00Z' },
+    ]
+    useLiveInterview.mockReturnValue(baseState({ history }))
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /View all \(6\)/i }))
+    const dialog = screen.getByRole('dialog', { hidden: true })
+
+    expect(within(dialog).getByRole('link', { name: /Active Problem/i })).toHaveAttribute('href', '/dashboard/interview/s-active')
+    expect(within(dialog).getByRole('link', { name: /Created Problem/i })).toHaveAttribute('href', '/dashboard/interview/s-created')
+    const pausedLink = within(dialog).getByRole('link', { name: /Paused Problem/i })
+    expect(pausedLink).toHaveAttribute('href', '/dashboard/interview/s-paused')
+    expect(within(pausedLink).getByText('Paused')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /Ready Problem/i })).toHaveAttribute('href', '/dashboard/interview/results/s-ready')
+    expect(within(dialog).getByText('Abandoned Problem').closest('a')).toBeNull()
+  })
+
+  it('requires confirmation before abandoning a session and cancels cleanly without calling /abandon', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi.fn().mockResolvedValue({
+        status: 'paused',
+        session_id: 'sess-9',
+        problem: { title: 'Design an LRU Cache' },
+        role: { title: 'Backend Engineer' },
+        mode: 'coding',
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const banner = await screen.findByRole('status')
+    expect(within(banner).getByText(/\(paused\)/i)).toBeInTheDocument()
+
+    await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    expect(within(dialog).getByText('Abandon interview?')).toBeInTheDocument()
+    expect(within(dialog).getByText(/10 credits.*non-refundable/i)).toBeInTheDocument()
+
+    // Dismissing does not call /abandon.
+    await user.click(within(dialog).getByRole('button', { name: /Keep session/i }))
+    expect(api.post).not.toHaveBeenCalled()
+
+    // Confirming calls /abandon and clears the local draft.
+    await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+    const confirmDialog = screen.getByRole('dialog', { hidden: true })
+    await user.click(within(confirmDialog).getByRole('button', { name: /Abandon session/i }))
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/abandon')
+    expect(clearLiveSessionDraft).toHaveBeenCalledWith('sess-9')
   })
 })

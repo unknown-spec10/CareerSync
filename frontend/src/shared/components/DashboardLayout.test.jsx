@@ -670,3 +670,96 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(main).not.toHaveAttribute('role')
   })
 })
+
+function CrashOnDashboard() {
+  const { pathname } = useLocation()
+  if (pathname === '/student/dashboard') {
+    throw new Error('Simulated dashboard crash')
+  }
+  return <div data-testid="recovered-page">Loaded {pathname}</div>
+}
+
+describe('DashboardLayout — Help & Support modal and nested ErrorBoundary', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    mockStudentServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('opens HelpSupportModal from the desktop sidebar footer with mailto:support@careersync.com', async () => {
+    renderLayout()
+
+    const helpButton = await screen.findByRole('button', { name: /^help & support$/i })
+    expect(helpButton).toHaveAccessibleName('Help & Support')
+
+    await act(async () => helpButton.click())
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Help & Support')
+    const directEmail = within(dialog).getByRole('link', { name: /support@careersync\.com/i })
+    expect(directEmail).toHaveAttribute('href', 'mailto:support@careersync.com')
+
+    const reportLink = within(dialog).getByRole('link', { name: /report an issue/i })
+    expect(reportLink.getAttribute('href')).toMatch(/^mailto:support@careersync\.com\?/)
+  })
+
+  it('keeps Help & Support accessible name clean when the desktop sidebar is collapsed', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    const helpButton = screen.getByRole('button', { name: /^help & support$/i })
+    expect(helpButton).toHaveAccessibleName('Help & Support')
+  })
+
+  it('opens HelpSupportModal from the mobile drawer footer with mailto:support@careersync.com', async () => {
+    renderLayout()
+
+    const openMenuButton = await screen.findByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileHelpButton = within(mobileDrawer).getByRole('button', { name: /^help & support$/i })
+    await act(async () => mobileHelpButton.click())
+
+    const helpDialog = await screen.findByRole('dialog', { name: /help & support/i })
+    const directEmail = within(helpDialog).getByRole('link', { name: /support@careersync\.com/i })
+    expect(directEmail).toHaveAttribute('href', 'mailto:support@careersync.com')
+  })
+
+  it('keeps sidebar navigation mounted when a child route crashes and resets on navigation', async () => {
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <DashboardLayout>
+          <CrashOnDashboard />
+        </DashboardLayout>
+      </MemoryRouter>
+    )
+
+    // Inline error boundary renders inside <main> while sidebar & header stay intact
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Oops! Something went wrong')
+    expect(alert).toHaveTextContent('Simulated dashboard crash')
+    expect(screen.getByRole('navigation', { name: /primary navigation/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^help & support$/i })).toBeInTheDocument()
+
+    // Navigating via a sidebar link resets the keyed ErrorBoundary
+    const jobsLink = screen.getByRole('link', { name: /^recommended jobs$/i })
+    await act(async () => jobsLink.click())
+
+    expect(await screen.findByTestId('recovered-page')).toHaveTextContent('Loaded /jobs')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})

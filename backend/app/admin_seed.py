@@ -8,6 +8,7 @@ credential values.
 
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ def ensure_admin_user(db: Session, email: str, password: str):
     if not normalized or not password:
         return None
 
-    existing = db.query(User).filter(User.email == normalized).first()
+    existing = db.scalars(select(User).where(User.email == normalized)).first()
     if existing is not None:
         return existing
 

@@ -10,12 +10,13 @@ Grading runs inline inside GET /debrief polls — no post-response tasks.
 import logging
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..config import CREDIT_CONFIG
+from ..config import CREDIT_CONFIG, LIVE_INTERVIEW_CONFIG
 from ..core.credit_service import CreditService, commit_credits
 from ..core.time import utcnow
 from ..db import (
@@ -28,12 +29,35 @@ from ..db import (
     LiveTurn,
     active_job_criteria,
 )
+from ..routers.deps import rate_limit
 from . import runner_client
-from .ai_guru import generate_live_ai_guru_profile
-from .common import ai_guru_locks, eval_locks, get_owned_live_session, start_lock
+from .ai_guru import (
+    answer_ai_guru_question,
+    build_practice_links,
+    build_session_links,
+    generate_live_ai_guru_profile,
+)
+from .common import (
+    ai_guru_locks,
+    elapsed_seconds,
+    eval_locks,
+    execute_locks,
+    finalize_open_pause,
+    get_owned_live_session,
+    retry_eval_locks,
+    session_operation_lock,
+    start_lock,
+)
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
-from .limiter import check_live_start_limits
+from .limiter import (
+    check_ai_guru_coach_limits,
+    check_ai_guru_refresh_limits,
+    check_live_events_limits,
+    check_live_execute_limits,
+    check_live_retry_eval_limits,
+    check_live_start_limits,
+)
 from .problems import (
     DISCUSSION,
     ROLE_CATALOG,
@@ -46,6 +70,7 @@ from .problems import (
 )
 from .schemas import (
     AiAssistUsedEvent,
+    AiGuruCoachRequest,
     CodeSnapshotEvent,
     CreateSession,
     EndRequest,
@@ -296,7 +321,9 @@ def list_problems(
     job = None
     role = None
     if job_id is not None:
-        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+        job = db.scalars(
+            select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))
+        ).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -320,16 +347,16 @@ def list_problems(
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}
     order = {row["id"]: index for index, row in enumerate(ranked_all)}
-    rows = (
-        db.query(
-            LiveProblem.id,
-            LiveProblem.title,
-            LiveProblem.difficulty,
-            LiveProblem.duration_sec,
-            LiveProblem.mode,
-        )
-        .order_by(LiveProblem.id)
-        .all()
+    rows = list(
+        db.execute(
+            select(
+                LiveProblem.id,
+                LiveProblem.title,
+                LiveProblem.difficulty,
+                LiveProblem.duration_sec,
+                LiveProblem.mode,
+            ).order_by(LiveProblem.id)
+        ).all()
     )
     rows.sort(key=lambda problem: order.get(problem.id, len(order)))
     ranked = [
@@ -382,7 +409,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # student actually chose, so a role-less create behaves as before.
     role = None
     if data.job_id is not None:
-        job = db.query(Job).filter(Job.id == data.job_id, *active_job_criteria(utcnow())).first()
+        job = db.scalars(
+            select(Job).where(Job.id == data.job_id, *active_job_criteria(utcnow()))
+        ).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -401,15 +430,15 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # silently dropped into the wrong interview; an ACTIVE session is already
     # running and is returned untouched (the lobby offers Resume, or Abandon
     # and start new with the credit warning).
-    existing = (
-        db.query(LiveSession)
-        .filter(
+    existing = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant.id,
-            LiveSession.status.in_(("created", "active")),
+            LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
-        .first()
-    )
+        .limit(1)
+    ).first()
     if existing is not None:
         existing_problem = db.get(LiveProblem, existing.problem_id)
         assert existing_problem is not None
@@ -536,6 +565,64 @@ def start_session(
     }
 
 
+@router.post("/{session_id}/pause")
+def pause_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Pause an active session so the countdown clock freezes."""
+    applicant = _get_applicant(current_user, db)
+    get_owned_live_session(session_id, applicant, db)
+    with edit_notepad(db, session_id) as (session, _notepad):
+        if session.status == "active":
+            session.status = "paused"
+            session.paused_at = utcnow()
+        elif session.status != "paused":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Live session is {session.status}, cannot pause.",
+            )
+        remaining_sec = max(0, session.duration_sec - elapsed_seconds(session))
+        result = {
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": session.paused_at.isoformat() if session.paused_at else None,
+            "paused_total_sec": int(session.paused_total_sec or 0),
+            "remaining_sec": remaining_sec,
+        }
+    return result
+
+
+@router.post("/{session_id}/resume")
+def resume_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Resume a paused session and fold the paused interval into paused_total_sec."""
+    applicant = _get_applicant(current_user, db)
+    get_owned_live_session(session_id, applicant, db)
+    with edit_notepad(db, session_id) as (session, _notepad):
+        if session.status == "paused":
+            finalize_open_pause(session)
+            session.status = "active"
+        elif session.status != "active":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Live session is {session.status}, cannot resume.",
+            )
+        remaining_sec = max(0, session.duration_sec - elapsed_seconds(session))
+        result = {
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": None,
+            "paused_total_sec": int(session.paused_total_sec or 0),
+            "remaining_sec": remaining_sec,
+        }
+    return result
+
+
 def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
     def turn_ts(ts) -> str:
         e = 0
@@ -545,10 +632,21 @@ def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
 
     return [
         {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
-        for t in db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
-        .order_by(LiveTurn.id)
-        .all()
+        for t in db.scalars(
+            select(LiveTurn).where(LiveTurn.session_id == session.id).order_by(LiveTurn.id)
+        ).all()
+    ]
+
+
+def _session_copilot_log(notepad: Notepad) -> list[dict]:
+    return [
+        {
+            "ts": entry.ts,
+            "prompt": entry.prompt,
+            "response": entry.response,
+            "snippet_copied": entry.snippet_copied,
+        }
+        for entry in notepad.copilot_log
     ]
 
 
@@ -569,6 +667,7 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         "language": notepad.code_state.language,
         "final_code": notepad.code_state.current_code,
         "transcript": _session_transcript(db, session),
+        "copilot_log": _session_copilot_log(notepad),
     }
 
 
@@ -581,22 +680,20 @@ def get_active_session(
     reload-resume path (a refresh must not orphan a paid session). Scoped
     per applicant: never another user's session."""
     applicant = _get_applicant(current_user, db)
-    session = (
-        db.query(LiveSession)
-        .filter(
+    session = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant.id,
-            LiveSession.status.in_(("created", "active")),
+            LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
-        .first()
-    )
+        .limit(1)
+    ).first()
     if session is None:
         return {"status": "none"}
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
-    elapsed = 0
-    if session.started_at is not None:
-        elapsed = max(0, int((utcnow() - session.started_at).total_seconds()))
+    elapsed = elapsed_seconds(session)
 
     transcript = _session_transcript(db, session)
     role_out = _session_role(session)
@@ -612,7 +709,10 @@ def get_active_session(
         "phase": str(notepad.phase),
         "remaining_sec": max(0, session.duration_sec - elapsed),
         "duration_sec": session.duration_sec,
+        "paused_at": session.paused_at.isoformat() if session.paused_at else None,
+        "paused_total_sec": int(session.paused_total_sec or 0),
         "transcript": transcript,
+        "copilot_log": _session_copilot_log(notepad),
         "execution_enabled": execution_enabled(),
     }
 
@@ -627,9 +727,12 @@ def abandon_session(
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
-    if session.status in ("created", "active"):
+    if session.status in ("created", "active", "paused"):
+        now = utcnow()
+        if session.status == "paused":
+            finalize_open_pause(session, now)
         session.status = "abandoned"
-        session.ended_at = utcnow()
+        session.ended_at = now
         db.commit()
         db.refresh(session)
     return {"session_id": session.id, "status": session.status}
@@ -642,8 +745,8 @@ def get_live_history(
 ):
     """Caller's live sessions, newest first (lobby list)."""
     applicant = _get_applicant(current_user, db)
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             LiveSession.id.label("session_id"),
             LiveSession.status,
             LiveSession.mode.label("session_mode"),
@@ -659,11 +762,10 @@ def get_live_history(
             LiveProblem.mode.label("problem_mode"),
         )
         .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
-        .filter(LiveSession.applicant_id == applicant.id)
+        .where(LiveSession.applicant_id == applicant.id)
         .order_by(LiveSession.created_at.desc())
         .limit(50)
-        .all()
-    )
+    ).all()
     return [
         {
             "session_id": row.session_id,
@@ -699,21 +801,39 @@ def _record_ai_usage(notepad: Notepad, event: AiAssistUsedEvent) -> None:
     else:
         notepad.copilot_log.append(entry)
 
+    max_entries = int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_LOG_ENTRIES"])
+    if max_entries > 0 and len(notepad.copilot_log) > max_entries:
+        del notepad.copilot_log[:-max_entries]
+
 
 @router.post("/{session_id}/events")
 def post_events(
     session_id: str,
     body: EventBatch,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
     applicant = _get_applicant(current_user, db)
-    get_owned_live_session(session_id, applicant, db)
+    session = get_owned_live_session(session_id, applicant, db)
+    assert session is not None
+    if session.status != "active":
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/events",
+    )
     with edit_notepad(db, session_id) as (session, notepad):
         if session.status != "active":
             raise HTTPException(
                 status_code=409, detail=f"Live session is {session.status}, not active."
             )
+        check_live_events_limits(db, session_id, len(body.events))
         for event in body.events:
             db.add(
                 LiveSessionEvent(
@@ -741,66 +861,96 @@ def _run_error(result: dict) -> str:
 def execute_code(
     session_id: str,
     body: ExecuteRequest,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
     """Run code via the runner. Phase 1: no runner configured -> 503 before
     any work (the frontend hides Run off the same flag)."""
-    # Phase 1: validate and copy required fields into plain Python values.
-    applicant = _get_applicant(current_user, db)
-    session = get_owned_live_session(session_id, applicant, db)
-    assert session is not None
-    if session.mode and session.mode != "coding":
-        raise HTTPException(
-            status_code=400,
-            detail="Code execution is not available in discussion mode.",
-        )
-    if session.status != "active":
-        raise HTTPException(
-            status_code=409, detail=f"Live session is {session.status}, not active."
-        )
-    if not execution_enabled():
-        raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
-    problem = db.get(LiveProblem, session.problem_id)
-    assert problem is not None
-    language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
-    test_harness = problem.test_harness or {}
-    harness = test_harness.get(language)
-    if not harness:
-        raise HTTPException(status_code=400, detail=f"no test harness for language '{language}'")
-    harness = str(harness)
-    expected_case_ids = list(test_harness.get("case_ids", []))
+    def _load_execute_context() -> tuple[str, str, list[str]]:
+        applicant = _get_applicant(current_user, db)
+        session = get_owned_live_session(session_id, applicant, db)
+        assert session is not None
+        if session.mode and session.mode != "coding":
+            raise HTTPException(
+                status_code=400,
+                detail="Code execution is not available in discussion mode.",
+            )
+        if session.status != "active":
+            raise HTTPException(
+                status_code=409, detail=f"Live session is {session.status}, not active."
+            )
+        if not execution_enabled():
+            raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
-    # End the read transaction and return the DB connection to the pool before
-    # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+        problem = db.get(LiveProblem, session.problem_id)
+        assert problem is not None
+        language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
+        test_harness = problem.test_harness or {}
+        harness = test_harness.get(language)
+        if not harness:
+            raise HTTPException(
+                status_code=400, detail=f"no test harness for language '{language}'"
+            )
+        return language, str(harness), list(test_harness.get("case_ids", []))
+
+    # Ownership/state checks run before the rate-limit allowance is spent. Release the
+    # read connection before waiting on the per-session lock so queued requests do not
+    # exhaust the DB pool.
+    _load_execute_context()
     db.rollback()
     db.close()
 
-    # Phase 2: execute code on the runner with no DB connection checked out.
-    try:
-        result = runner_client.run_code(
-            language,
-            body.code,
-            harness,
-            expected_case_ids=expected_case_ids,
-        )
-    except runner_client.RunnerError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/execute",
+    )
 
-    # Phase 3: check out a short-lived connection to persist the run result.
-    with edit_notepad(db, session_id) as (_session, fresh):
-        fresh.record_run(
-            result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
-        )
-        db.add(
-            LiveSessionEvent(
-                session_id=session_id,
-                type="CODE_RUN",
-                payload={k: result.get(k) for k in ("passed", "failed", "exec_time_ms", "cases")},
+    # Serialize context re-check + limit check + runner + CODE_RUN persistence per session
+    # so concurrent requests cannot both pass the count/pacing guard.
+    with session_operation_lock(execute_locks, session_id):
+        language, harness, expected_case_ids = _load_execute_context()
+        check_live_execute_limits(db, session_id)
+
+        # End the read transaction and return the DB connection to the pool before
+        # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+        db.rollback()
+        db.close()
+
+        # Phase 2: execute code on the runner with no DB connection checked out.
+        try:
+            result = runner_client.run_code(
+                language,
+                body.code,
+                harness,
+                expected_case_ids=expected_case_ids,
             )
-        )
-        consecutive_failures = fresh.execution_state.consecutive_failures
+        except runner_client.RunnerError as exc:
+            logger.warning("Code execution runner failed for session %s: %s", session_id, exc)
+            raise HTTPException(
+                status_code=502,
+                detail="Code execution service is temporarily unavailable.",
+            )
+
+        # Phase 3: check out a short-lived connection to persist the run result.
+        with edit_notepad(db, session_id) as (_session, fresh):
+            fresh.record_run(
+                result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
+            )
+            db.add(
+                LiveSessionEvent(
+                    session_id=session_id,
+                    type="CODE_RUN",
+                    payload={
+                        k: result.get(k) for k in ("passed", "failed", "exec_time_ms", "cases")
+                    },
+                )
+            )
+            consecutive_failures = fresh.execution_state.consecutive_failures
 
     return {
         **result,
@@ -821,9 +971,12 @@ def end_session(
     applicant = _get_applicant(current_user, db)
     get_owned_live_session(session_id, applicant, db)
     with edit_notepad(db, session_id) as (session, notepad):
-        if session.status in ("created", "active"):
+        if session.status in ("created", "active", "paused"):
+            now = utcnow()
+            if session.status == "paused":
+                finalize_open_pause(session, now)
             session.status = "evaluating"
-            session.ended_at = utcnow()
+            session.ended_at = now
             if body.final_code:
                 notepad.code_state.current_code = body.final_code
         result = {"session_id": session.id, "status": session.status}
@@ -873,7 +1026,7 @@ def get_debrief(
             **_debrief_review_data(db, session),
             **(row.payload or {}),
         }
-    if session.status in ("created", "active"):
+    if session.status in ("created", "active", "paused"):
         return {
             "session_id": session.id,
             "status": "NOT_ENDED",
@@ -953,6 +1106,7 @@ def get_debrief(
 @router.post("/{session_id}/retry-eval")
 def retry_evaluation(
     session_id: str,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
@@ -966,28 +1120,69 @@ def retry_evaluation(
             status_code=409,
             detail=f"no failed evaluation to retry (session is {session.status})",
         )
-    db.delete(row)
-    db.commit()
-    return {"session_id": session.id, "status": session.status}
-
-
-def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:
-    return (
-        db.query(LiveSession)
-        .filter(
-            LiveSession.applicant_id == applicant_id,
-            LiveSession.status == "ready",
-            LiveSession.overall_score.isnot(None),
-        )
-        .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
-        .first()
+    db.rollback()
+    db.close()
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/retry-eval",
     )
+    with session_operation_lock(retry_eval_locks, session_id):
+        applicant = _get_applicant(current_user, db)
+        session = get_owned_live_session(session_id, applicant, db)
+        assert session is not None
+        row = db.get(LiveDebrief, session.id)
+        if row is None or "error" not in (row.payload or {}):
+            raise HTTPException(
+                status_code=409,
+                detail=f"no failed evaluation to retry (session is {session.status})",
+            )
+        check_live_retry_eval_limits(db, session.id)
+        db.add(
+            LiveSessionEvent(
+                session_id=session.id,
+                type="EVAL_RETRY",
+                payload={"previous_error": str((row.payload or {}).get("error", ""))[:200]},
+            )
+        )
+        db.delete(row)
+        db.commit()
+        return {"session_id": session.id, "status": session.status}
+
+
+def _scored_sessions(db: DBSession, applicant_id: int) -> list[LiveSession]:
+    """Chronological list (oldest first) of READY scored live sessions."""
+    return list(
+        db.scalars(
+            select(LiveSession)
+            .where(
+                LiveSession.applicant_id == applicant_id,
+                LiveSession.status == "ready",
+                LiveSession.overall_score.isnot(None),
+            )
+            .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
+        ).all()
+    )
+
+
+def _enrich_ai_guru_profile(profile: dict, scored_sessions: list[LiveSession]) -> dict:
+    """Attach deterministic practice_links and session_links without mutating
+    the stored profile JSON or reshaping minimal test fixtures."""
+    out = dict(profile)
+    if out.get("weaknesses"):
+        out["practice_links"] = build_practice_links(out["weaknesses"])
+    if out.get("technical_skills") and scored_sessions:
+        out["session_links"] = build_session_links(scored_sessions)
+    return out
 
 
 def _ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
     applicant_id = applicant.id
-    latest = _latest_scored_session(db, applicant_id)
+    scored_sessions = _scored_sessions(db, applicant_id)
+    latest = scored_sessions[-1] if scored_sessions else None
     profile = applicant.candidate_profile or {}
 
     # AI Guru regenerates on demand whenever the stored profile predates the
@@ -996,7 +1191,7 @@ def _ai_guru_profile(db: DBSession, current_user):
         latest is None or profile.get("generated_from_session_id") == latest.id
     )
     if fresh:
-        return profile
+        return _enrich_ai_guru_profile(profile, scored_sessions)
     if latest is None:
         return {
             "status": "no_sessions",
@@ -1014,13 +1209,14 @@ def _ai_guru_profile(db: DBSession, current_user):
         applicant = db.get(Applicant, applicant_id)
         if applicant is None:
             raise HTTPException(status_code=404, detail="Applicant profile not found.")
-        latest = _latest_scored_session(db, applicant_id)
+        scored_sessions = _scored_sessions(db, applicant_id)
+        latest = scored_sessions[-1] if scored_sessions else None
         profile = applicant.candidate_profile or {}
         fresh = bool(profile) and (
             latest is None or profile.get("generated_from_session_id") == latest.id
         )
         if fresh:
-            return profile
+            return _enrich_ai_guru_profile(profile, scored_sessions)
         if latest is None:
             return {
                 "status": "no_sessions",
@@ -1029,14 +1225,56 @@ def _ai_guru_profile(db: DBSession, current_user):
 
         regenerated = generate_live_ai_guru_profile(applicant_id, db, latest_session_id=latest.id)
         if regenerated:
-            return regenerated
+            return _enrich_ai_guru_profile(regenerated, scored_sessions)
         # Generation is best-effort: never hide an existing profile behind an error.
         if profile:
-            return profile
+            return _enrich_ai_guru_profile(profile, scored_sessions)
+        return {
+            "status": "generation_failed",
+            "sessions_count": len(scored_sessions),
+            "message": "We couldn't generate your AI Guru insights right now. Please try refreshing.",
+        }
+
+
+def _refresh_ai_guru_profile(db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    scored_sessions = _scored_sessions(db, applicant.id)
+    latest = scored_sessions[-1] if scored_sessions else None
+    if latest is None:
         return {
             "status": "no_sessions",
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
+    check_ai_guru_refresh_limits(applicant.id)
+    regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
+    if not regenerated:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Guru could not refresh your insights right now. Please try again in a moment.",
+        )
+    return _enrich_ai_guru_profile(regenerated, scored_sessions)
+
+
+def _ai_guru_coach(body: AiGuruCoachRequest, db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Please enter a question for AI Guru.")
+    scored_sessions = _scored_sessions(db, applicant.id)
+    if not applicant.candidate_profile and not scored_sessions:
+        raise HTTPException(
+            status_code=400,
+            detail="Complete at least one live interview session before asking AI Guru.",
+        )
+    check_ai_guru_coach_limits(applicant.id)
+    history = [{"role": t.role, "text": t.text} for t in body.history]
+    answer = answer_ai_guru_question(applicant.id, db, question, history=history)
+    if not answer:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Guru coaching is temporarily unavailable. Please try again in a moment.",
+        )
+    return {"answer": answer}
 
 
 @router.get("/ai-guru")
@@ -1047,6 +1285,25 @@ def get_ai_guru(
     """Stored cumulative profile, regenerated on demand when stale (serialized
     per applicant); same contract as the legacy route."""
     return _ai_guru_profile(db, current_user)
+
+
+@router.post("/ai-guru/refresh")
+def refresh_ai_guru(
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Force-regenerate the caller's AI Guru profile on demand."""
+    return _refresh_ai_guru_profile(db, current_user)
+
+
+@router.post("/ai-guru/coach")
+def coach_ai_guru(
+    body: AiGuruCoachRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Answer a follow-up coaching question grounded in the caller's AI Guru profile."""
+    return _ai_guru_coach(body, db, current_user)
 
 
 # Legacy-path alias: the frontend's AI Guru page (and existing bookmarks)
@@ -1063,3 +1320,22 @@ def get_ai_guru_legacy(
 ):
     """Legacy-path alias of GET /api/live-interview/ai-guru (same handler)."""
     return _ai_guru_profile(db, current_user)
+
+
+@legacy_ai_guru_router.post("/ai-guru/refresh")
+def refresh_ai_guru_legacy(
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Legacy-path alias of POST /api/live-interview/ai-guru/refresh (same handler)."""
+    return _refresh_ai_guru_profile(db, current_user)
+
+
+@legacy_ai_guru_router.post("/ai-guru/coach")
+def coach_ai_guru_legacy(
+    body: AiGuruCoachRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Legacy-path alias of POST /api/live-interview/ai-guru/coach (same handler)."""
+    return _ai_guru_coach(body, db, current_user)

@@ -50,6 +50,12 @@ def test_the_same_applicant_shares_one_lock():
     assert _generation_lock(101) is _generation_lock(101)
 
 
+def test_profile_and_recommendation_routes_share_the_same_lock():
+    from app.routers.profile import _recommendation_lock
+
+    assert _recommendation_lock(404) is _generation_lock(404)
+
+
 def test_different_applicants_get_different_locks():
     assert _generation_lock(201) is not _generation_lock(202)
 

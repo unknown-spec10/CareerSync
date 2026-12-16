@@ -147,11 +147,11 @@ def fixture_client(env):
 def test_change_password_sets_revocation_timestamp(env, client):
     import datetime
 
-    from app.auth import pwd_context
+    from app.auth import get_password_hash
 
     # Seed a properly-formatted hash so verify_password behaves normally.
     user = env["user"]
-    user.password_hash = pwd_context.hash("correct-old")
+    user.password_hash = get_password_hash("correct-old")
     db = env["db"]
     db.commit()
 

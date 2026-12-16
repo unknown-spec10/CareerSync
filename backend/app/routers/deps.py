@@ -5,14 +5,17 @@
 
 import asyncio
 import datetime as dt
+import ipaddress
 import logging
 import os
 import threading
-from collections import defaultdict
+from collections import OrderedDict
+from functools import lru_cache
 from time import time
 from typing import Optional
 
 from fastapi import HTTPException, Request, UploadFile, status
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path, settings
@@ -25,8 +28,12 @@ logger = logging.getLogger(__name__)
 # Background tasks are run natively using FastAPI BackgroundTasks.
 
 
-rate_limiting_storage = defaultdict(list)
+rate_limiting_storage: OrderedDict[str, tuple[list[float], float]] = OrderedDict()
 _rate_limit_lock = threading.Lock()
+_earliest_expiry: float = float("inf")
+
+_MAX_XFF_HEADER_LEN = 4096
+_MAX_IP_STR_LEN = 45  # max length of an IPv4-mapped IPv6 address
 
 # Failed verification/reset-code attempt tracking.
 # BACKED BY THE security_attempts TABLE (migration 0007) so lockouts hold
@@ -44,10 +51,14 @@ def _prune_attempts(
     from ..db import SecurityAttempt
 
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
-    db.query(SecurityAttempt).filter(
-        SecurityAttempt.attempt_key == key,
-        SecurityAttempt.created_at < cutoff,
-    ).delete(synchronize_session=False)
+    db.execute(
+        delete(SecurityAttempt)
+        .where(
+            SecurityAttempt.attempt_key == key,
+            SecurityAttempt.created_at < cutoff,
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _count_attempts(
@@ -57,12 +68,15 @@ def _count_attempts(
 
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
     return (
-        db.query(SecurityAttempt)
-        .filter(
-            SecurityAttempt.attempt_key == key,
-            SecurityAttempt.created_at >= cutoff,
+        db.scalar(
+            select(func.count())
+            .select_from(SecurityAttempt)
+            .where(
+                SecurityAttempt.attempt_key == key,
+                SecurityAttempt.created_at >= cutoff,
+            )
         )
-        .count()
+        or 0
     )
 
 
@@ -81,8 +95,10 @@ def _record_failed_code_attempt(
 def _clear_code_attempts(db: Session, key: str) -> None:
     from ..db import SecurityAttempt
 
-    db.query(SecurityAttempt).filter(SecurityAttempt.attempt_key == key).delete(
-        synchronize_session=False
+    db.execute(
+        delete(SecurityAttempt)
+        .where(SecurityAttempt.attempt_key == key)
+        .execution_options(synchronize_session=False)
     )
     db.commit()
 
@@ -112,6 +128,23 @@ def _mask(val: str | None, keep: int = 4) -> str:
         return ("*" * (len(s) - keep)) + s[-keep:]
     except Exception:
         return "<hidden>"
+
+
+def is_production_env() -> bool:
+    """True when running in production (APP_ENV=production, Render, or Cloud Run)."""
+    from ..auth import _is_production
+
+    return _is_production() or os.environ.get("K_SERVICE") is not None
+
+
+def is_demo_plan_switching_enabled() -> bool:
+    """True only when self-service demo plan switching is explicitly opted in.
+
+    Production deployments default to disabled; the committed Cloud Run demo
+    config opts in explicitly so the Upgrade page remains testable while its
+    anti-refill logic prevents repeat top-ups.
+    """
+    return bool(getattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", False))
 
 
 def validate_env():
@@ -144,11 +177,7 @@ def validate_env():
     # or a managed PaaS such as Render/AWS). Local development may run with a weak
     # key but receives a loud warning.
     secret = settings.SECRET_KEY or ""
-    is_production = (
-        os.environ.get("RENDER") is not None
-        or os.environ.get("K_SERVICE") is not None
-        or getattr(settings, "APP_ENV", "development").lower() == "production"
-    )
+    is_production = is_production_env()
     if len(secret) < 32:
         if is_production:
             errors.append(
@@ -226,61 +255,140 @@ def validate_env():
     logger.info("✓ Environment validation passed")
 
 
+@lru_cache(maxsize=32)
+def _parse_trusted_proxy_networks(
+    raw: str,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse comma-separated IP/CIDR strings into network objects."""
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in (raw or "").split(","):
+        entry = item.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid TRUSTED_PROXY_CIDRS entry: %r", entry)
+    return tuple(networks)
+
+
+def _is_trusted_proxy(peer_host: str | None) -> bool:
+    """Return True only when X-Forwarded-For from ``peer_host`` should be trusted."""
+    if os.environ.get("K_SERVICE"):
+        return True
+    if not peer_host:
+        return False
+    networks = _parse_trusted_proxy_networks(settings.TRUSTED_PROXY_CIDRS)
+    if not networks:
+        return False
+    try:
+        peer_ip = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    return any(peer_ip in net for net in networks)
+
+
 def _client_ip(request: Request) -> str:
     """The rightmost untrusted X-Forwarded-For address, or the socket peer.
 
-    ``request.client.host`` behind Cloud Run's front end is not reliably the
-    visitor; keying limits on it can bucket every user together (or rate-limit
-    the proxy). A client can append entries on the left, so only entries added
-    by our own proxies may be stripped from the right: with the default
-    ``TRUSTED_PROXY_HOPS=0`` (Cloud Run's front end appends the client IP
-    itself as the rightmost entry) the rightmost entry wins and a spoofed
-    prefix is never selected.
+    ``X-Forwarded-For`` is only consulted when the immediate socket peer is
+    trusted — either running on Cloud Run (``K_SERVICE`` set) or matching
+    ``TRUSTED_PROXY_CIDRS``. Direct peers cannot spoof forwarding headers.
+
+    When trusted, only entries added by our own proxies are stripped from the
+    right: with the default ``TRUSTED_PROXY_HOPS=0`` (Cloud Run's front end
+    appends the client IP itself as the rightmost entry) the rightmost entry
+    wins and a spoofed prefix is never selected. Candidate values are validated
+    with :func:`ipaddress.ip_address` before acceptance.
     """
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not _is_trusted_proxy(peer):
+        return peer
+
     forwarded = request.headers.get("x-forwarded-for") or ""
+    if not forwarded or len(forwarded) > _MAX_XFF_HEADER_LEN:
+        return peer
+
     parts = [part.strip() for part in forwarded.split(",") if part.strip()]
     if not parts:
-        return request.client.host if request.client else "unknown"
+        return peer
 
     try:
         hops = max(0, int(settings.TRUSTED_PROXY_HOPS))
     except (TypeError, ValueError):
-        hops = 1
+        hops = 0
+
     if hops == 0:
-        return parts[-1]
-    index = len(parts) - hops - 1
-    return parts[index] if index >= 0 else parts[0]
+        candidate = parts[-1]
+    else:
+        index = len(parts) - hops - 1
+        candidate = parts[index] if index >= 0 else parts[0]
+
+    if len(candidate) > _MAX_IP_STR_LEN:
+        return peer
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer
 
 
 def rate_limit(
     request: Request,
     max_requests: int = 5,
-    window: int = 60,
+    window: int | float = 60,
     *,
     key: str | None = None,
+    bucket: str | None = None,
 ) -> bool:
-    """Per-identity, per-path soft throttle.
+    """Per-identity, per-bucket soft throttle.
 
     Authenticated callers pass ``key=f"user:{id}"``; the unauthenticated auth
-    routes fall back to the client IP. It is in-process by design: one Cloud Run
-    instance is a correctness constraint for this SQLite profile.
+    routes fall back to the client IP. ``bucket`` overrides the default endpoint
+    path for parameterized routes (so e.g. per-session paths share one per-user
+    quota). It is in-process by design: one Cloud Run instance is a correctness
+    constraint for this SQLite profile.
     """
+    global _earliest_expiry
+
     identity = key or _client_ip(request)
-    endpoint = request.url.path
+    endpoint = bucket or request.url.path
     storage_key = f"{identity}:{endpoint}"
+
+    try:
+        max_keys = max(1, int(settings.RATE_LIMIT_MAX_KEYS))
+    except (TypeError, ValueError):
+        max_keys = 10_000
 
     current_time = time()
     with _rate_limit_lock:
+        if not rate_limiting_storage:
+            _earliest_expiry = float("inf")
+        elif current_time >= _earliest_expiry:
+            expired_keys = [
+                k for k, (_, exp) in rate_limiting_storage.items() if exp <= current_time
+            ]
+            for k in expired_keys:
+                del rate_limiting_storage[k]
+            _earliest_expiry = min(
+                (exp for _, exp in rate_limiting_storage.values()),
+                default=float("inf"),
+            )
+
         # Clean old requests outside the window
-        recent = [
-            req_time
-            for req_time in rate_limiting_storage[storage_key]
-            if current_time - req_time < window
-        ]
-        rate_limiting_storage[storage_key] = recent
+        entry = rate_limiting_storage.get(storage_key)
+        recent = (
+            [req_time for req_time in entry[0] if current_time - req_time < window] if entry else []
+        )
 
         # Check if limit exceeded
         if len(recent) >= max_requests:
+            if recent:
+                expires_at = recent[-1] + window
+                rate_limiting_storage[storage_key] = (recent, expires_at)
+                rate_limiting_storage.move_to_end(storage_key)
+                _earliest_expiry = min(_earliest_expiry, expires_at)
+            elif storage_key in rate_limiting_storage:
+                del rate_limiting_storage[storage_key]
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds.",
@@ -288,6 +396,13 @@ def rate_limit(
 
         # Add current request
         recent.append(current_time)
+        expires_at = current_time + window
+        rate_limiting_storage[storage_key] = (recent, expires_at)
+        rate_limiting_storage.move_to_end(storage_key)
+        _earliest_expiry = min(_earliest_expiry, expires_at)
+
+        while len(rate_limiting_storage) > max_keys:
+            rate_limiting_storage.popitem(last=False)
     return True
 
 
@@ -295,12 +410,12 @@ def resolve_applicant(db: Session, applicant_id) -> Optional["Applicant"]:
     """Resolve an applicant identifier (integer DB id or external ``app_<uuid>`` string)."""
     try:
         if str(applicant_id).isdigit():
-            found = db.query(Applicant).filter(Applicant.id == int(applicant_id)).first()
+            found = db.scalars(select(Applicant).where(Applicant.id == int(applicant_id))).first()
             if found:
                 return found
     except (TypeError, ValueError):
         pass
-    return db.query(Applicant).filter(Applicant.applicant_id == str(applicant_id)).first()
+    return db.scalars(select(Applicant).where(Applicant.applicant_id == str(applicant_id))).first()
 
 
 def authorize_applicant_access(db: Session, current_user, applicant, employer_scoped: bool = True):
@@ -325,17 +440,16 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
     if employer_scoped and role == "employer":
         from ..db import Employer, Job, JobApplication
 
-        employer = db.query(Employer).filter(Employer.user_id == current_user.id).first()
+        employer = db.scalars(select(Employer).where(Employer.user_id == current_user.id)).first()
         if employer:
-            linked = (
-                db.query(JobApplication.id)
+            linked = db.execute(
+                select(JobApplication.id)
                 .join(Job, JobApplication.job_id == Job.id)
-                .filter(
+                .where(
                     JobApplication.applicant_id == applicant.id,
                     Job.employer_id == employer.id,
                 )
-                .first()
-            )
+            ).first()
             if linked:
                 return
     raise HTTPException(
@@ -358,7 +472,7 @@ async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_
     max_size_bytes = max_size_mb * 1024 * 1024
     if file_size > max_size_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"File size exceeds maximum allowed size of {max_size_mb}MB",
         )
     return True
@@ -375,7 +489,7 @@ def get_user_or_404(db: Session, user_id: int):
     """
     from ..db import User
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user

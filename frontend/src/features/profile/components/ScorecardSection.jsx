@@ -1,4 +1,7 @@
+import { useId } from 'react'
 import { AlertTriangle, Award, CheckCircle, Sparkles } from 'lucide-react'
+import CircularGauge from '../../../shared/components/CircularGauge'
+import ProgressBar from '../../../shared/components/ProgressBar'
 
 const BREAKDOWN_LABELS = {
   keyword_match: 'Keyword Match (35%)',
@@ -9,6 +12,7 @@ const BREAKDOWN_LABELS = {
 }
 
 const scoreColor = (value) => (value >= 80 ? '#10b981' : value >= 60 ? '#f59e0b' : '#ef4444')
+const scoreRating = (value) => (value >= 80 ? 'EXCELLENT' : value >= 60 ? 'AVERAGE' : 'NEEDS FIXES')
 
 /**
  * ATS grader. Renders nothing until there is a scorecard, but a failure is
@@ -25,6 +29,9 @@ export default function ScorecardSection({
   onRetry,
   headingRef,
 }) {
+  const breakdownIdPrefix = useId()
+  const totalRating = scorecard ? scoreRating(scorecard.total) : ''
+
   return (
     <>
       {error && !scorecard && !loading && (
@@ -89,41 +96,22 @@ export default function ScorecardSection({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               {/* Left: Dial Column */}
               <div className="lg:col-span-4 flex flex-col items-center text-center">
-                <div className="relative w-36 h-36 flex items-center justify-center">
-                  {/* Circle Background */}
-                  <svg className="w-full h-full transform -rotate-90">
-                    <circle
-                      cx="72"
-                      cy="72"
-                      r="56"
-                      className="stroke-hairline-strong fill-none"
-                      strokeWidth="10"
-                    />
-                    <circle
-                      cx="72"
-                      cy="72"
-                      r="56"
-                      className="fill-none transition-[stroke-dashoffset] duration-700 motion-reduce:transition-none"
-                      strokeWidth="10"
-                      strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 56}
-                      strokeDashoffset={2 * Math.PI * 56 - (scorecard.total / 100) * 2 * Math.PI * 56}
-                      style={{ stroke: scoreColor(scorecard.total) }}
-                    />
-                  </svg>
-                  <div className="absolute flex flex-col items-center">
-                    <span className="text-title-lg text-ink font-mono">
-                      {scorecard.total}%
-                    </span>
-                    <span className="text-overline text-ink-subtle uppercase mt-0.5">
-                      {scorecard.total >= 80
-                        ? 'EXCELLENT'
-                        : scorecard.total >= 60
-                          ? 'AVERAGE'
-                          : 'NEEDS FIXES'}
-                    </span>
-                  </div>
-                </div>
+                <CircularGauge
+                  role="meter"
+                  value={scorecard.total}
+                  min={0}
+                  max={100}
+                  label="Overall ATS resume score"
+                  valueText={`${scorecard.total}%, ${totalRating}`}
+                  strokeColor={scoreColor(scorecard.total)}
+                >
+                  <span className="text-title-lg text-ink font-mono">
+                    {scorecard.total}%
+                  </span>
+                  <span className="text-overline text-ink-subtle uppercase mt-0.5">
+                    {totalRating}
+                  </span>
+                </CircularGauge>
                 <p className="text-caption text-ink-muted mt-4 leading-normal max-w-[200px]">
                   Matched against <strong className="text-ink">{scorecard.target_job_title || 'General Market Demand'}</strong>
                 </p>
@@ -133,30 +121,34 @@ export default function ScorecardSection({
               <div className="lg:col-span-8 space-y-4">
                 {/* Progress bars */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
-                  {Object.entries(scorecard.breakdown || {}).map(([key, val]) => (
-                    <div key={key}>
-                      <div className="flex justify-between text-caption font-semibold mb-1">
-                        <span className="text-ink-muted">{BREAKDOWN_LABELS[key] || key}</span>
-                        <span className="font-mono text-ink">{val}%</span>
-                      </div>
-                      <div className="w-full bg-surface-raised rounded-pill h-1.5 overflow-hidden">
-                        <div
-                          className="h-full rounded-pill transition-all duration-500"
-                          style={{
-                            width: `${val}%`,
-                            backgroundColor: scoreColor(val),
-                          }}
+                  {Object.entries(scorecard.breakdown || {}).map(([key, val]) => {
+                    const labelId = `${breakdownIdPrefix}-${key}`
+                    return (
+                      <div key={key}>
+                        <div className="flex justify-between text-caption font-semibold mb-1">
+                          <span id={labelId} className="text-ink-muted">{BREAKDOWN_LABELS[key] || key}</span>
+                          <span className="font-mono text-ink">{val}%</span>
+                        </div>
+                        <ProgressBar
+                          role="meter"
+                          value={val}
+                          min={0}
+                          max={100}
+                          labelledBy={labelId}
+                          className="w-full bg-surface-raised rounded-pill h-1.5 overflow-hidden"
+                          barClassName="h-full rounded-pill transition-all duration-500"
+                          barStyle={{ backgroundColor: scoreColor(val) }}
                         />
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 {/* Top Actionable Suggestions */}
                 {scorecard.suggestions && scorecard.suggestions.length > 0 && (
                   <div className="mt-4 pt-4 border-t border-hairline">
                     <h5 className="app-label mb-2.5 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-primary-500 dark:text-primary-400" />
+                      <Sparkles className="w-3.5 h-3.5 text-primary-500 dark:text-primary-400" aria-hidden="true" />
                       Improvement Checklist
                     </h5>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -172,9 +164,9 @@ export default function ScorecardSection({
                             }`}
                           >
                             {isPositive ? (
-                              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0 mt-0.5" />
+                              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
                             ) : (
-                              <AlertTriangle className="w-4 h-4 text-warning-ink flex-shrink-0 mt-0.5" />
+                              <AlertTriangle className="w-4 h-4 text-warning-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
                             )}
                             <span className="leading-tight">{sugg}</span>
                           </div>

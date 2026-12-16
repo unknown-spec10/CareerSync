@@ -137,3 +137,16 @@ class DebriefPayload(BaseModel):
     rubric: dict[str, RubricItem]
     key_moments: list[KeyMoment]
     study_plan: list[StudyPlanItem]
+
+
+# --- AI Guru coaching ------------------------------------------------------
+
+
+class AiGuruCoachTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=4_000)
+
+
+class AiGuruCoachRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2_000)
+    history: list[AiGuruCoachTurn] = Field(default_factory=list, max_length=12)

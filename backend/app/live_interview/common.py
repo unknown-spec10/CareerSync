@@ -7,15 +7,44 @@ the production port.
 """
 
 import asyncio
+import datetime
 import threading
 import weakref
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
+from ..core.time import utcnow
 from ..db import Applicant, LiveSession
+
+
+def elapsed_seconds(session: LiveSession, now: datetime.datetime | None = None) -> int:
+    """Active elapsed seconds for a live session, excluding paused intervals."""
+    if session.started_at is None:
+        return 0
+    current = now or utcnow()
+    effective_now = (
+        session.paused_at
+        if session.status == "paused" and session.paused_at is not None
+        else current
+    )
+    raw_elapsed = int((effective_now - session.started_at).total_seconds())
+    paused_total = int(session.paused_total_sec or 0)
+    return max(0, raw_elapsed - paused_total)
+
+
+def finalize_open_pause(session: LiveSession, now: datetime.datetime | None = None) -> None:
+    """Fold an open pause interval into ``paused_total_sec`` and clear ``paused_at``."""
+    if session.paused_at is None:
+        return
+    current = now or utcnow()
+    delta = max(0, int((current - session.paused_at).total_seconds()))
+    session.paused_total_sec = int(session.paused_total_sec or 0) + delta
+    session.paused_at = None
 
 
 def get_owned_live_session(
@@ -32,7 +61,7 @@ def get_owned_live_session(
     reveal whether an id exists. ``required=False`` ⇒ missing is None;
     someone else's session still 403s.
     """
-    session = db.query(LiveSession).filter_by(id=session_id).first()
+    session = db.scalars(select(LiveSession).where(LiveSession.id == session_id)).first()
     if not session:
         if not required:
             return None
@@ -119,8 +148,20 @@ class _LockRegistry:
 # one copilot stream per session at a time (async non-blocking acquire, separate
 # from turn_locks so copilot can run mid-turn); one debrief grading attempt per
 # session at a time (sync non-blocking acquire); one on-demand AI Guru
-# regeneration per applicant at a time (sync blocking acquire).
+# regeneration per applicant at a time (sync blocking acquire); code execution
+# and evaluation retries serialize their limit-check-plus-record sequence across
+# concurrent requests.
 turn_locks = _LockRegistry(asyncio.Lock)
 copilot_locks = _LockRegistry(asyncio.Lock)
 eval_locks = _LockRegistry(threading.Lock)
 ai_guru_locks = _LockRegistry(threading.Lock)
+execute_locks = _LockRegistry(threading.Lock)
+retry_eval_locks = _LockRegistry(threading.Lock)
+
+
+@contextmanager
+def session_operation_lock(registry: _LockRegistry, session_id: str):
+    """Hold a registry lock while keeping its weak-registry handle alive."""
+    handle, lock = registry.acquire_handle(session_id)
+    with lock:
+        yield handle

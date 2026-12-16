@@ -159,6 +159,37 @@ describe('useLiveInterview resume/join', () => {
     expect(result.current.session.role.company).toBe('Acme')
     expect(result.current.mode).toBe('coding')
   })
+
+  it('resumeFrom rehydrates copilot thread from copilot_log', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('active'),
+        copilot_log: [
+          {
+            ts: '02:15',
+            prompt: 'How do I use heapq in Python?',
+            response: 'Use `heapq.heappush` and `heapq.heappop` on a list.',
+            snippet_copied: true,
+          },
+        ],
+      })
+    })
+
+    expect(result.current.copilot).toHaveLength(2)
+    expect(result.current.copilot[0]).toMatchObject({
+      role: 'user',
+      text: 'How do I use heapq in Python?',
+      ts: '02:15',
+    })
+    expect(result.current.copilot[1]).toMatchObject({
+      role: 'assistant',
+      text: 'Use `heapq.heappush` and `heapq.heappop` on a list.',
+      prompt: 'How do I use heapq in Python?',
+      ts: '02:15',
+    })
+  })
 })
 
 describe('useLiveInterview lobby state and turn pacing', () => {
@@ -847,5 +878,165 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
       result.current.reset()
     })
     expect(recorder.clearRecorder).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and wrap-up', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('persists code with 2s debounced CODE_SNAPSHOT and recovers unsaved localStorage draft immediately on reload', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+      const { result, unmount } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      act(() => {
+        result.current.onCodeChange('def is_allowed(u): return True')
+      })
+
+      // Draft is immediately stored under session-scoped localStorage key before 2s debounce fires.
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('def is_allowed')
+      expect(api.post).not.toHaveBeenCalled()
+
+      // Simulate an immediate reload before the 2s debounce fires.
+      unmount()
+      const { result: reloaded } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await reloaded.current.resumeFrom(activeState('active'))
+      })
+      expect(reloaded.current.codeByLang.python).toBe('def is_allowed(u): return True')
+
+      // Advance 2 seconds: debounced CODE_SNAPSHOT fires and clears the local draft.
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          expect.objectContaining({
+            type: 'CODE_SNAPSHOT',
+            code: 'def is_allowed(u): return True',
+            language: 'python',
+          }),
+        ],
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      expect(reloaded.current.saveStatus).toBe('saved')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes dirty code with keepalive fetch on pagehide and registers beforeunload warning', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      act(() => {
+        result.current.onCodeChange('x = 42')
+      })
+
+      const unloadEvent = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(unloadEvent)
+      expect(unloadEvent.defaultPrevented).toBe(true)
+
+      window.dispatchEvent(new Event('pagehide'))
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/live-interview/sess-9/events',
+        expect.objectContaining({
+          method: 'POST',
+          keepalive: true,
+        })
+      )
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('pauses and resumes cleanly, freezing the clock and blocking mic/idle while paused', async () => {
+    const recorder = makeRecorderMock()
+    mockUseAudioRecorder.mockReturnValue(recorder)
+    api.post
+      .mockResolvedValueOnce({ data: { ok: true } }) // flush CODE_SNAPSHOT
+      .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'paused', remaining_sec: 1694 } }) // /pause
+      .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'active', remaining_sec: 1694 } }) // /resume
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    act(() => {
+      result.current.onCodeChange('x = 99')
+    })
+
+    await act(async () => {
+      const ok = await result.current.pauseSession()
+      expect(ok).toBe(true)
+    })
+
+    expect(api.post).toHaveBeenNthCalledWith(
+      1,
+      '/api/live-interview/sess-9/events',
+      expect.any(Object)
+    )
+    expect(api.post).toHaveBeenNthCalledWith(2, '/api/live-interview/sess-9/pause')
+    expect(result.current.paused).toBe(true)
+    expect(result.current.getRemainingSec()).toBe(1694)
+    expect(recorder.clearRecorder).toHaveBeenCalled()
+
+    // Mic toggle is ignored while paused.
+    act(() => {
+      result.current.toggleMic()
+    })
+    expect(recorder.startRecording).not.toHaveBeenCalled()
+
+    await act(async () => {
+      const ok = await result.current.resumeSession()
+      expect(ok).toBe(true)
+    })
+    expect(api.post).toHaveBeenNthCalledWith(3, '/api/live-interview/sess-9/resume')
+    expect(result.current.paused).toBe(false)
+    expect(result.current.getRemainingSec()).toBe(1694)
+  })
+
+  it('transitions to wrapUp on turn_complete with phase_ended: true and on clock reaching 00:00', async () => {
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('token', { delta: 'Thanks for your time!' })
+      onEvent('turn_complete', { turn_id: '12', phase_ended: true })
+    })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    await act(async () => {
+      result.current.send('That wraps up my solution.')
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      expect(result.current.wrapUp).toBe(true)
+    })
+    expect(result.current.wrapUpReason).toBe('phase_ended')
+
+    // Also verify 00:00 time expiration sets wrapUpReason = 'time_expired'.
+    const { result: expiredHook } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await expiredHook.current.resumeFrom({ ...activeState('active'), remaining_sec: 0 })
+    })
+    expect(expiredHook.current.wrapUp).toBe(true)
+    expect(expiredHook.current.wrapUpReason).toBe('time_expired')
   })
 })

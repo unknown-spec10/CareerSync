@@ -31,7 +31,7 @@ repos:
 
       - id: frontend-eslint
         name: Lint frontend JavaScript and JSX with ESLint
-        entry: node frontend/node_modules/eslint/bin/eslint.js --resolve-plugins-relative-to frontend --max-warnings 0
+        entry: node frontend/node_modules/eslint/bin/eslint.js --config frontend/eslint.config.mjs --max-warnings 0
         language: system
         files: ^frontend/.*\.jsx?$
         exclude: ^frontend/dist/

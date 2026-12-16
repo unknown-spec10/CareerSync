@@ -22,6 +22,7 @@ from fastapi import (
     status,
 )
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -139,7 +140,7 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 
     # Check if email already exists
     try:
-        existing_user = db.query(User).filter(User.email == email).first()
+        existing_user = db.scalars(select(User).where(User.email == email)).first()
         if existing_user:
             raise HTTPException(status_code=400, detail="Email already registered")
     except HTTPException:
@@ -229,7 +230,7 @@ def login(
         refuse_login("login_locked", "Too many failed login attempts. Try again later.")
 
     # Find user
-    user = db.query(User).filter(User.email == email).first()
+    user = db.scalars(select(User).where(User.email == email)).first()
     if not user:
         _record_failed_code_attempt(db, login_key)
         refuse_login("invalid_credentials", "Incorrect email or password")
@@ -345,11 +346,14 @@ def deactivate_account(current_user=Depends(get_current_user), db: Session = Dep
 
 @router.post("/api/auth/profile/picture")
 async def upload_profile_picture(
+    request: Request,
     file: UploadFile = File(...),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
     from ...core.storage import get_storage_client
     from ..media import avatar_key, avatar_object_key, avatar_public_url
 
@@ -361,13 +365,22 @@ async def upload_profile_picture(
             detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",
         )
 
-    # 2. Validate file size (max 2MB)
+    # 2. Validate file size (max 2MB) before reading bytes into memory
     max_size_bytes = 2 * 1024 * 1024
-    content = await file.read()
-    if len(content) > max_size_bytes:
+
+    def _measure_size() -> int:
+        file.file.seek(0, 2)
+        size = file.file.tell()
+        file.file.seek(0)
+        return size
+
+    file_size = await asyncio.to_thread(_measure_size)
+    if file_size > max_size_bytes:
         raise HTTPException(status_code=400, detail="File size exceeds maximum limit of 2MB")
+
     # 2b. Magic-bytes sniffing: extension alone is not trustworthy.
-    if not _looks_like_image(content, file_ext):
+    header = await file.read(12)
+    if not _looks_like_image(header, file_ext):
         raise HTTPException(
             status_code=400,
             detail="Invalid image format. Supported formats: JPG, JPEG, PNG, WEBP, GIF",

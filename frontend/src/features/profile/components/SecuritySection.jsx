@@ -6,6 +6,7 @@ import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { logout } from '../../../shared/utils/logout'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
+import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import PasswordInput from '../../../shared/components/PasswordInput'
 
@@ -232,7 +233,17 @@ export default function SecuritySection({ accountActive, toast }) {
         loading={deactivating}
         onConfirm={performDeactivateAccount}
         onClose={() => !deactivating && setDeactivateDialogOpen(false)}
-      />
+      >
+        <p className="text-caption text-ink-muted">
+          Need help or want to reactivate later?{' '}
+          <a
+            href={buildSupportMailto({ subject: 'CareerSync Account Reactivation' })}
+            className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
+          >
+            {SUPPORT_EMAIL}
+          </a>
+        </p>
+      </ConfirmDialog>
     </>
   )
 }
