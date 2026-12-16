@@ -159,6 +159,10 @@ class Settings(BaseSettings):
     # Runtime environment: "development" | "production".
     # In production a strong SECRET_KEY (>= 32 chars) is REQUIRED at startup.
     APP_ENV: str = "development"
+    # Explicit opt-in for self-service demo plan switching (/api/credits/upgrade, /downgrade).
+    # Disabled by default; production deployments must opt in deliberately (the Cloud Run
+    # demo config does, with repeat top-ups capped to one per weekly refill window).
+    ALLOW_DEMO_PLAN_SWITCHING: bool = False
 
     # Skill taxonomy JSON file paths
     # Default: kept inside the resume sub-package with the parser; the curator

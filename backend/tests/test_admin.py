@@ -824,8 +824,13 @@ def _downgraded_account(db_session) -> CreditAccount:
     )
 
 
-def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
+def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session, monkeypatch):
     """C28: the 100 -> 60 burn belongs in total_spent, so the account still balances."""
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     login_as(auth_client, STUDENT_ID)
     db = db_session["db"]
     _premium_account(db_session)
@@ -847,7 +852,12 @@ def test_downgrade_books_the_lost_credits_as_spend(auth_client, db_session):
     assert totals["total_spent"] == 40, "admin spend must include the downgrade burn"
 
 
-def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_session):
+def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_session, monkeypatch):
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     login_as(auth_client, STUDENT_ID)
     db = db_session["db"]
     _premium_account(db_session)
