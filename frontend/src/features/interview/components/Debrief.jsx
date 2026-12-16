@@ -248,7 +248,7 @@ export default function Debrief({
                               {rubricLabelFor(key)}
                             </span>
                             {isWeakest && (
-                              <span className="rounded-pill bg-error/10 px-2.5 py-0.5 text-caption text-error">
+                              <span className="rounded-pill bg-error/10 px-2.5 py-0.5 text-caption text-error-ink">
                                 Weakest area
                               </span>
                             )}
@@ -263,7 +263,7 @@ export default function Debrief({
                           />
                           <span
                             className={`text-body font-semibold tabular-nums whitespace-nowrap ${
-                              isWeakest ? 'text-error' : 'text-ink'
+                              isWeakest ? 'text-error-ink' : 'text-ink'
                             }`}
                           >
                             {item.score.toFixed(1)}

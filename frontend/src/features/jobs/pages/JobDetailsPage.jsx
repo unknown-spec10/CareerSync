@@ -533,7 +533,7 @@ export default function JobDetailsPage() {
               className="surface-card p-6"
             >
               <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-pill flex items-center justify-center mb-4 mx-auto">
-                <Briefcase className="w-8 h-8 text-success" />
+                <Briefcase className="w-8 h-8 text-success-ink" />
               </div>
               <h1 className="font-display text-title-lg text-ink text-center mb-2">{job?.title}</h1>
               
@@ -579,7 +579,7 @@ export default function JobDetailsPage() {
               className="surface-card p-6"
             >
               <div className="flex items-center space-x-2 mb-4">
-                <Award className="w-5 h-5 text-primary-400" />
+                <Award className="w-5 h-5 text-primary" />
                 <h2 className="app-section-title">Requirements</h2>
               </div>
               <div className="space-y-3">
@@ -606,7 +606,7 @@ export default function JobDetailsPage() {
                 className="surface-card p-6"
               >
                 <div className="flex items-center space-x-2 mb-4">
-                  <Building2 className="w-5 h-5 text-primary-400" />
+                  <Building2 className="w-5 h-5 text-primary" />
                   <h2 className="app-section-title">About Company</h2>
                 </div>
                 <div className="space-y-2">
@@ -686,7 +686,7 @@ export default function JobDetailsPage() {
                         )}
                         <span>{skillName}</span>
                         {skillLevel && (
-                          <span className="ml-1.5 text-xs opacity-80 font-normal">({skillLevel})</span>
+                          <span className="ml-1.5 text-xs font-normal">({skillLevel})</span>
                         )}
                       </span>
                     )
@@ -716,7 +716,7 @@ export default function JobDetailsPage() {
                       >
                         <span>{skillName}</span>
                         {skillLevel && (
-                          <span className="ml-1.5 text-xs opacity-80 font-normal">({skillLevel})</span>
+                          <span className="ml-1.5 text-xs font-normal">({skillLevel})</span>
                         )}
                       </span>
                     )
@@ -862,7 +862,7 @@ export default function JobDetailsPage() {
                         : 'Build Learning Path for Missing Skills'}
                     </span>
                     {!buildingPath && (
-                      <span className="text-caption font-normal opacity-80">(10 credits)</span>
+                      <span className="text-caption font-normal">(10 credits)</span>
                     )}
                   </button>
                   {learningPathError && (

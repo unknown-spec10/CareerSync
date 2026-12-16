@@ -192,7 +192,7 @@ export default function Evaluating({ sid, onReady }) {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
-          <Clock size={32} className="text-warning" aria-hidden="true" />
+          <Clock size={32} className="text-warning-ink" aria-hidden="true" />
           <p className="font-display text-title text-ink">
             Evaluation is taking longer than expected
           </p>
@@ -220,7 +220,7 @@ export default function Evaluating({ sid, onReady }) {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
-          <AlertTriangle size={32} className="text-warning" aria-hidden="true" />
+          <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
           <p className="font-display text-title text-ink">Evaluation failed</p>
           <p className="font-body text-body text-ink-muted text-pretty">
             {message} You can retry — your transcript and code are preserved.

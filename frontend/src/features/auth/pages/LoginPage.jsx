@@ -348,7 +348,7 @@ export default function LoginPage() {
         {/* Footer info */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-white/70 text-caption">
-            <Sparkles className="w-4 h-4 text-primary-400" />
+            <Sparkles className="w-4 h-4 text-primary-300" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>

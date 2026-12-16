@@ -63,7 +63,7 @@ const InterviewClock = memo(function InterviewClock({
   }
   return (
     <div className="flex items-center gap-xs">
-      <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
+      <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning-ink' : 'text-ink'}`}>
         {mmss(remainingSec)}
       </span>
     </div>
