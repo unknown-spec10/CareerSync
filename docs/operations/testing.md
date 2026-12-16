@@ -97,7 +97,7 @@ real defects, each now covered by a regression suite (`test_learning_path_respon
 The per-defect history is in [status.md](../reference/status.md).
 
 **Run these suites in the pinned venv.** In an interpreter without `onnxruntime` and
-`google-cloud-storage`, or with a newer `bcrypt`, the same command reports two dozen
+`google-cloud-storage`, the same command reports two dozen
 environment failures that look like regressions. The venv's counts are the only ones worth
 quoting.
 
