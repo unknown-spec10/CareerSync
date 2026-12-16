@@ -8,7 +8,12 @@ Covers validate_env():
 """
 
 import ast
+import hashlib
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -172,3 +177,208 @@ def test_sqlite_database_path_is_under_tmp():
     assert re.search(r'^DB_BACKEND: "sqlite"', config, re.M), "API is not the SQLite profile"
     script = _deploy_script()
     assert "CONFIG_FILE=${CONFIG_FILE:-deploy/cloudrun/config.demo.yaml}" in script
+
+
+@pytest.mark.parametrize(
+    ("urls_changed", "api_image_ref"),
+    [
+        (
+            False,
+            "deepdocker2023/careersync-api@sha256:" + "a" * 64,
+        ),
+        (
+            True,
+            "docker.io/deepdocker2023/careersync-api@sha256:" + "b" * 64,
+        ),
+    ],
+    ids=["unchanged-urls-short-ref", "changed-urls-dockerio-ref"],
+)
+def test_deploy_script_deploy_only_smoke(
+    tmp_path: Path, urls_changed: bool, api_image_ref: str
+) -> None:
+    """Execute deploy/cloudrun/deploy.sh --deploy-only with stub gcloud and curl binaries."""
+    bash = shutil.which("bash")
+    assert bash, "bash is required to run deploy/cloudrun/deploy.sh"
+
+    repo_root = Path(__file__).resolve().parents[2]
+    generated_dir = repo_root / "deploy" / "cloudrun" / ".generated"
+    existed_before = generated_dir.exists()
+    existing_entries = set(generated_dir.iterdir()) if existed_before else set()
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gcloud_log = tmp_path / "gcloud.log"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+
+    stub_gcloud = bin_dir / "gcloud"
+    stub_gcloud.write_text(
+        """#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$STUB_GCLOUD_LOG"
+
+cmd_str="$*"
+service=""
+format=""
+args=("$@")
+for ((i=0; i<${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    --format=*) format="${args[$i]#--format=}" ;;
+    --format) format="${args[$((i+1))]}" ;;
+  esac
+done
+
+if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "deploy" ]; then
+  service="${args[2]}"
+  touch "${STUB_STATE_DIR}/deployed_${service}"
+  exit 0
+fi
+
+if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]:-}" = "update" ]; then
+  service="${args[3]}"
+  touch "${STUB_STATE_DIR}/updated_${service}"
+  exit 0
+fi
+
+if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]:-}" = "update-traffic" ]; then
+  exit 0
+fi
+
+if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "revisions" ] && [ "${args[2]:-}" = "describe" ]; then
+  echo "True"
+  exit 0
+fi
+
+if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]:-}" = "describe" ]; then
+  service="${args[3]}"
+  case "$format" in
+    *"latestCreatedRevisionName"*)
+      if [ "$service" = "careersync-api" ] && [ -f "${STUB_STATE_DIR}/updated_${service}" ]; then
+        echo "${service}-00002"
+      else
+        echo "${service}-00001"
+      fi
+      ;;
+    *"status.traffic[?tag="*)
+      echo "https://canary-${service}.example.run.app"
+      ;;
+    *"status.traffic[?percent=="*)
+      echo "${service}-00000"
+      ;;
+    *"status.url"*)
+      if [ "${STUB_URLS_CHANGED}" = "true" ] && [ ! -f "${STUB_STATE_DIR}/deployed_${service}" ]; then
+        echo "https://old-${service}.example.run.app"
+      else
+        echo "https://${service}.example.run.app"
+      fi
+      ;;
+    *)
+      echo "unexpected describe format: ${format} (${cmd_str})" >&2
+      exit 1
+      ;;
+  esac
+  exit 0
+fi
+
+echo "unexpected gcloud command: ${cmd_str}" >&2
+exit 1
+""",
+        encoding="utf-8",
+    )
+    stub_gcloud.chmod(0o755)
+
+    stub_curl = bin_dir / "curl"
+    stub_curl.write_text("#!/usr/bin/env bash\nprintf '200'\n", encoding="utf-8")
+    stub_curl.chmod(0o755)
+
+    tag = f"smoke-{'changed' if urls_changed else 'unchanged'}"
+    project = "test-project-123"
+    region = "us-central1"
+    web_digest = "sha256:" + "c" * 64
+    web_image_ref = f"{region}-docker.pkg.dev/{project}/careersync/web@{web_digest}"
+    expected_api_digest = api_image_ref.rsplit("@", 1)[1]
+
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+            "PROJECT": project,
+            "REGION": region,
+            "TAG": tag,
+            "API_IMAGE_REF": api_image_ref,
+            "WEB_IMAGE_REF": web_image_ref,
+            "STUB_GCLOUD_LOG": str(gcloud_log),
+            "STUB_STATE_DIR": str(state_dir),
+            "STUB_URLS_CHANGED": "true" if urls_changed else "false",
+        }
+    )
+
+    try:
+        result = subprocess.run(
+            [bash, "deploy/cloudrun/deploy.sh", "--deploy-only"],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"deploy.sh failed (rc={result.returncode}):\n"
+            f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+        )
+
+        gcloud_calls = gcloud_log.read_text(encoding="utf-8").splitlines()
+        assert gcloud_calls, "expected stub gcloud to be invoked"
+        for call in gcloud_calls:
+            assert f"--project {project}" in call, f"gcloud call missing --project: {call}"
+
+        update_calls = [c for c in gcloud_calls if c.startswith("run services update ")]
+        if urls_changed:
+            assert len(update_calls) == 1, f"expected 1 env update call, got {update_calls}"
+        else:
+            assert not update_calls, (
+                f"unexpected env update calls when URLs unchanged: {update_calls}"
+            )
+
+        manifest_path = generated_dir / f"release-{tag}.json"
+        checksum_path = generated_dir / f"release-{tag}.json.sha256"
+        assert manifest_path.is_file(), f"missing manifest: {manifest_path}"
+        assert checksum_path.is_file(), f"missing checksum: {checksum_path}"
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["release_tag"] == tag
+        assert manifest["project"] == project
+        assert manifest["region"] == region
+        assert manifest["services"]["api"] == {
+            "service": "careersync-api",
+            "image_tag": f"{api_image_ref.split('@', 1)[0]}:{tag}",
+            "image_digest": expected_api_digest,
+            "image_ref": api_image_ref,
+            "revision": "careersync-api-00002" if urls_changed else "careersync-api-00001",
+            "url": "https://careersync-api.example.run.app",
+        }
+        assert manifest["services"]["web"] == {
+            "service": "careersync-web",
+            "image_tag": f"{web_image_ref.split('@', 1)[0]}:{tag}",
+            "image_digest": web_digest,
+            "image_ref": web_image_ref,
+            "revision": "careersync-web-00001",
+            "url": "https://careersync-web.example.run.app",
+        }
+
+        expected_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        checksum_line = checksum_path.read_text(encoding="utf-8").strip()
+        assert checksum_line.split()[0] == expected_sha
+        assert checksum_line.split()[-1] == manifest_path.name
+        assert "Done." in result.stdout
+        assert f"deploy/cloudrun/.generated/release-{tag}.json" in result.stdout
+    finally:
+        if generated_dir.exists():
+            for entry in generated_dir.iterdir():
+                if entry not in existing_entries:
+                    if entry.is_dir():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+            if not existed_before and not any(generated_dir.iterdir()):
+                generated_dir.rmdir()

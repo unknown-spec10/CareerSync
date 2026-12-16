@@ -93,6 +93,10 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
     pytest tests/ -q --ignore=tests/test_api.py
   "
 
+# Cloud Run deploy script syntax and lint (matching CI)
+bash -n deploy/cloudrun/deploy.sh
+shellcheck deploy/cloudrun/deploy.sh
+
 # Container builds (same targets as .github/workflows/container-and-python-ci.yml)
 docker build -t careersync-backend backend/
 docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
