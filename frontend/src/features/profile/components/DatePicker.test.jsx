@@ -26,11 +26,12 @@ describe('DatePicker', () => {
     const onValue = vi.fn()
     render(<Harness initial="2024-05-15" onValue={onValue} />)
 
-    const trigger = screen.getByRole('button', { name: /start date/i })
-    expect(trigger).toHaveTextContent('May 15, 2024')
+    const trigger = screen.getByRole('button', { name: 'Start Date May 15, 2024' })
+    expect(trigger).toHaveAccessibleName('Start Date May 15, 2024')
     await user.click(trigger)
 
     const calendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    expect(calendar).toHaveAttribute('aria-modal', 'true')
     expect(within(calendar).getByLabelText('Month')).toHaveValue('5')
     expect(within(calendar).getByLabelText('Year')).toHaveValue('2024')
 
@@ -38,7 +39,7 @@ describe('DatePicker', () => {
     expect(onValue).toHaveBeenLastCalledWith('2024-05-20')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
-    expect(trigger).toHaveTextContent('May 20, 2024')
+    expect(trigger).toHaveAccessibleName('Start Date May 20, 2024')
   })
 
   it('navigates months and years from the header', async () => {
@@ -80,12 +81,74 @@ describe('DatePicker', () => {
     const user = userEvent.setup()
     render(<Harness initial="2024-05-15" />)
 
-    const trigger = screen.getByRole('button', { name: /start date/i })
+    const trigger = screen.getByRole('button', { name: 'Start Date May 15, 2024' })
     await user.click(trigger)
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    const calendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    expect(calendar).toHaveAttribute('aria-modal', 'true')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+  })
+
+  it('traps Tab and Shift+Tab focus inside the modal calendar dialog', async () => {
+    const user = userEvent.setup()
+    render(
+      <div>
+        <Harness initial="2024-05-15" />
+        <button type="button">Outside action</button>
+      </div>
+    )
+
+    const trigger = screen.getByRole('button', { name: 'Start Date May 15, 2024' })
+    await user.click(trigger)
+    const calendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    expect(calendar).toHaveAttribute('aria-modal', 'true')
+
+    const prevButton = within(calendar).getByRole('button', { name: 'Previous month' })
+    const closeButton = within(calendar).getByRole('button', { name: 'Close' })
+    const outsideButton = screen.getByRole('button', { name: 'Outside action' })
+
+    closeButton.focus()
+    expect(closeButton).toHaveFocus()
+    await user.tab()
+    expect(prevButton).toHaveFocus()
+    expect(outsideButton).not.toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(closeButton).toHaveFocus()
+    expect(outsideButton).not.toHaveFocus()
+  })
+
+  it('skips disabled controls when wrapping Tab and Shift+Tab and dismisses on outside focus', async () => {
+    const user = userEvent.setup()
+    render(
+      <div>
+        <Harness min="2099-05-10" />
+        <button type="button">Outside action</button>
+      </div>
+    )
+
+    const trigger = screen.getByRole('button', { name: 'Start Date Select date' })
+    expect(trigger).toHaveAccessibleName('Start Date Select date')
+    await user.click(trigger)
+
+    const calendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
+    expect(within(calendar).getByRole('button', { name: 'Previous month' })).toBeDisabled()
+    expect(within(calendar).getByRole('button', { name: 'Today' })).toBeDisabled()
+
+    const monthSelect = within(calendar).getByLabelText('Month')
+    const closeButton = within(calendar).getByRole('button', { name: 'Close' })
+    const outsideButton = screen.getByRole('button', { name: 'Outside action' })
+
+    closeButton.focus()
+    await user.tab()
+    expect(monthSelect).toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(closeButton).toHaveFocus()
+
+    outsideButton.focus()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('respects min dates and supports Clear and Today', async () => {
@@ -106,6 +169,6 @@ describe('DatePicker', () => {
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(onValue).toHaveBeenLastCalledWith('')
-    expect(trigger).toHaveTextContent('Select date')
+    expect(trigger).toHaveAccessibleName('Start Date Select date')
   })
 })
