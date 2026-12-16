@@ -4,7 +4,7 @@ Pydantic models for API request/response schemas
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -189,6 +189,60 @@ class LearningPathTitleUpdate(BaseModel):
         if len(cleaned) > 160:
             raise ValueError("Title must be 160 characters or fewer")
         return cleaned
+
+
+class LearningPathGenerateRequest(BaseModel):
+    """Request payload for standalone learning path generation (manual or job mode)."""
+
+    job_id: int | None = Field(None, gt=0)
+    target_role: str | None = Field(None, max_length=120)
+    experience_level: Literal["junior", "mid-level", "senior"] | None = None
+    focus_skills: list[str] | None = None
+    idempotency_key: str | None = Field(None, max_length=128)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _normalize_idempotency_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("focus_skills")
+    @classmethod
+    def _normalize_focus_skills(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            skill = " ".join(str(raw or "").split()).strip()
+            if not skill:
+                continue
+            if len(skill) > 80:
+                raise ValueError("Each focus skill must be 80 characters or fewer")
+            if (
+                "@" in skill
+                or "://" in skill
+                or any(token in skill for token in ("<", ">", "{", "}", "`"))
+            ):
+                raise ValueError("Focus skills must be skill names, not contact details or markup")
+            key = skill.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(skill)
+        if len(cleaned) > 5:
+            raise ValueError("Select at most 5 focus skills")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _reject_mixed_job_and_manual_fields(self):
+        if self.job_id is not None and any(
+            value is not None
+            for value in (self.target_role, self.experience_level, self.focus_skills)
+        ):
+            raise ValueError("Provide either job_id or manual goal fields, not both")
+        return self
 
 
 class LearningPathResponse(BaseModel):

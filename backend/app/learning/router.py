@@ -20,6 +20,7 @@ from ..auth import require_role
 from ..db import Applicant, LearningPath
 from ..live_interview.common import get_owned_live_session
 from ..schemas import (
+    LearningPathGenerateRequest,
     LearningPathProgressUpdate,
     LearningPathResponse,
     LearningPathSummary,
@@ -30,6 +31,7 @@ from .generator import (
     InvalidGeneratedPath,
     PathPurgedError,
     generate_learning_path,
+    generate_standalone_learning_path,
 )
 from .paths import collect_item_keys, compute_progress, is_deleted, restore, soft_delete
 from .prompts import ProviderOutputUnavailable
@@ -52,6 +54,7 @@ interview_learning_router = APIRouter(prefix="/api/interview", tags=["Interview 
 _VALUE_ERROR_STATUSES = (
     ("Interview session not found.", 404),
     ("Applicant profile not found.", 404),
+    ("Job not found.", 404),
     ("Interview session is not completed yet.", 409),
     ("Insufficient credits", 402),
     ("Daily usage limit reached", 402),
@@ -117,6 +120,59 @@ def trigger_generate_learning_path(
         raise HTTPException(status_code=_value_error_status(message), detail=message) from e
     except Exception as e:
         logger.error("Error generating learning path: %s", e, exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Internal server error generating learning path."
+        )
+
+
+@router.post("/generate")
+def trigger_standalone_learning_path(
+    payload: LearningPathGenerateRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Generate a standalone learning path from a custom goal or a job's missing skills.
+
+    Charges 10 credits for new paths and enforces the daily generation cap.
+    Repeat requests for the same job return (or restore) the existing path without
+    charging a second time.
+    """
+    applicant = _get_applicant(current_user, db)
+    mode = "job" if payload.job_id is not None else "manual"
+
+    try:
+        path = generate_standalone_learning_path(
+            applicant.id,
+            db,
+            mode=mode,
+            target_role=payload.target_role,
+            experience_level=payload.experience_level,
+            focus_skills=payload.focus_skills,
+            job_id=payload.job_id,
+            request_key=payload.idempotency_key,
+        )
+        response = {
+            "path_id": path.get("path_id"),
+            "already_exists": path.get("already_exists", False),
+        }
+        if "generation_source" in path:
+            response["generation_source"] = path["generation_source"]
+        return response
+    except HTTPException:
+        raise
+    except CreditChargeFailed as e:
+        raise HTTPException(status_code=402, detail=str(e)) from e
+    except InvalidGeneratedPath as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except ProviderOutputUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    except PathPurgedError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        message = str(e)
+        raise HTTPException(status_code=_value_error_status(message), detail=message) from e
+    except Exception as e:
+        logger.error("Error generating standalone learning path: %s", e, exc_info=True)
         raise HTTPException(
             status_code=500, detail="Internal server error generating learning path."
         )

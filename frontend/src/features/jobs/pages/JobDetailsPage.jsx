@@ -2,12 +2,13 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, FileText
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, FileText, BookOpen
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
@@ -37,6 +38,9 @@ export default function JobDetailsPage() {
   const [isSaved, setIsSaved] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
   const [triageBusy, setTriageBusy] = useState(false)
+  const [buildingPath, setBuildingPath] = useState(false)
+  const [learningPathError, setLearningPathError] = useState('')
+  const [learningPathCreditError, setLearningPathCreditError] = useState(false)
   // The job the server has confirmed as applied (a 2xx apply, or a 409) while
   // the shared list read is failing. It lives in state so the button flips even
   // when the re-read fails; a successful read clears it. Keying it by job id
@@ -90,10 +94,13 @@ export default function JobDetailsPage() {
   // still reach the handler. The refs close that gap (same pattern as JobsPage).
   const applyingRef = useRef(false)
   const triageInFlightRef = useRef(false)
+  const buildingPathRef = useRef(false)
 
   useEffect(() => {
     setIsSaved(Boolean(data?.recommendation_state?.is_saved))
     setIsDismissed(Boolean(data?.recommendation_state?.is_dismissed))
+    setLearningPathError('')
+    setLearningPathCreditError(false)
   }, [data, jobId])
 
   // One loader per job: the mount read and the failure card's Retry.
@@ -346,6 +353,44 @@ export default function JobDetailsPage() {
     } finally {
       triageInFlightRef.current = false
       setTriageBusy(false)
+    }
+  }
+
+  const handleBuildLearningPath = async () => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can build learning paths.')
+      return
+    }
+    if (buildingPathRef.current) return
+
+    buildingPathRef.current = true
+    setBuildingPath(true)
+    setLearningPathError('')
+    setLearningPathCreditError(false)
+    try {
+      const { data: resData } = await api.post('/api/learning-paths/generate', {
+        job_id: Number(jobId),
+      })
+      invalidate(CACHE_KEYS.credits)
+      if (resData?.already_exists) {
+        toast.info('Opening your existing learning path for this job.')
+      }
+      if (resData?.path_id) {
+        navigate(`/dashboard/learning-path/${resData.path_id}`)
+      }
+    } catch (error) {
+      const status = error?.response?.status ?? null
+      const msg = getApiError(error, 'Could not build a learning path for this job right now.')
+      setLearningPathCreditError(status === 402)
+      setLearningPathError(msg)
+    } finally {
+      buildingPathRef.current = false
+      setBuildingPath(false)
     }
   }
 
@@ -796,6 +841,41 @@ export default function JobDetailsPage() {
                   <Mic className="h-5 w-5 shrink-0" aria-hidden="true" />
                   <span>Practice interview for this role</span>
                 </button>
+              )}
+              {isStudent && skillsReady && totalCount > matchedCount && (
+                <div className="mt-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleBuildLearningPath}
+                    disabled={buildingPath}
+                    aria-busy={buildingPath}
+                    className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 border-primary-500/40 bg-primary-50/70 text-primary-700 hover:bg-primary-100/80 dark:bg-primary-500/10 dark:text-primary-300 dark:hover:bg-primary-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {buildingPath ? (
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <BookOpen className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {buildingPath
+                        ? 'Building Learning Path...'
+                        : 'Build Learning Path for Missing Skills'}
+                    </span>
+                    {!buildingPath && (
+                      <span className="text-caption font-normal opacity-80">(10 credits)</span>
+                    )}
+                  </button>
+                  {learningPathError && (
+                    <ErrorNotice
+                      message={learningPathError}
+                      action={
+                        learningPathCreditError
+                          ? { to: '/dashboard/upgrade', label: 'See plans' }
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
               )}
             </div>
           </div>
