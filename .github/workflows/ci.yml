@@ -52,6 +52,11 @@ jobs:
           ruff check .
           ruff format --check .
 
+      - name: Validate Cloud Run deploy script
+        run: |
+          bash -n deploy/cloudrun/deploy.sh
+          shellcheck deploy/cloudrun/deploy.sh
+
       - name: Run backend test suite
         working-directory: backend
         env:
