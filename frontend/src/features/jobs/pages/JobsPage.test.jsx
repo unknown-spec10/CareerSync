@@ -1352,6 +1352,53 @@ describe('JobsPage — job listing & application contract', () => {
       expect(screen.getByRole('button', { name: /refresh matches/i })).toBeInTheDocument()
     })
 
+    it('renders accessible FormField labels in the Upload Resume modal and links + focuses missing-file errors', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      renderJobs()
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+
+      const locationInput = within(uploadDialog).getByLabelText('Preferred Location')
+      expect(locationInput).toHaveAttribute('name', 'location')
+      const jeeRankInput = within(uploadDialog).getByLabelText('JEE Rank (Optional)')
+      expect(jeeRankInput).toHaveAttribute('name', 'jee_rank')
+
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      expect(fileInput).toHaveAttribute('id', 'jobs-resume-file')
+      expect(fileInput).toHaveAttribute('aria-invalid', 'false')
+      expect(fileInput).not.toHaveAttribute('aria-describedby')
+
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      const alert = within(uploadDialog).getByRole('alert')
+      expect(alert).toHaveAttribute('id', 'jobs-resume-file-error')
+      expect(alert).toHaveTextContent('Please select a resume file')
+      expect(fileInput).toHaveAttribute('aria-invalid', 'true')
+      expect(fileInput).toHaveAttribute('aria-describedby', 'jobs-resume-file-error')
+      expect(fileInput).toHaveFocus()
+    })
+
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
       seedNewStudentWithoutResume()
       api.get.mockImplementation((url, config) => {

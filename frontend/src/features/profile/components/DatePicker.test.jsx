@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { createRef, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import DatePicker from './DatePicker'
 
-function Harness({ initial = '', min, onValue }) {
+function Harness({ initial = '', min, error, onValue }) {
   const [value, setValue] = useState(initial)
   return (
     <DatePicker
@@ -12,6 +12,7 @@ function Harness({ initial = '', min, onValue }) {
       label="Start Date"
       value={value}
       min={min}
+      error={error}
       onChange={(next) => {
         setValue(next)
         onValue?.(next)
@@ -170,5 +171,30 @@ describe('DatePicker', () => {
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(onValue).toHaveBeenLastCalledWith('')
     expect(trigger).toHaveAccessibleName('Start Date Select date')
+  })
+
+  it('forwards ref to the trigger button so callers can focus it', () => {
+    const ref = createRef()
+    render(<DatePicker ref={ref} id="end" label="End Date" value="" onChange={vi.fn()} />)
+
+    const trigger = screen.getByRole('button', { name: /end date/i })
+    expect(ref.current).toBe(trigger)
+    ref.current.focus()
+    expect(trigger).toHaveFocus()
+  })
+
+  it('renders an inline alert and sets aria-invalid and aria-describedby when error is provided', () => {
+    const { rerender } = render(<Harness />)
+    const trigger = screen.getByRole('button', { name: /start date/i })
+    expect(trigger).toHaveAttribute('aria-invalid', 'false')
+    expect(trigger).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    rerender(<Harness error="End date cannot be earlier than start date." />)
+    expect(trigger).toHaveAttribute('aria-invalid', 'true')
+    expect(trigger).toHaveAttribute('aria-describedby', 'start-error')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveAttribute('id', 'start-error')
+    expect(alert).toHaveTextContent('End date cannot be earlier than start date.')
   })
 })

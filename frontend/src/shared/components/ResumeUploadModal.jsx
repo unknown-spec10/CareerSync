@@ -5,6 +5,7 @@ import FormField from './FormField'
 import StatusBanner from './StatusBanner'
 import Spinner from './Spinner'
 import { useResumeUpload } from '../../features/profile/hooks/useResumeUpload'
+import { focusFirstInvalidField } from '../utils/formA11y'
 
 export default function ResumeUploadModal({
   isOpen,
@@ -18,6 +19,7 @@ export default function ResumeUploadModal({
 }) {
   const [selectedResume, setSelectedResume] = useState(null)
   const [error, setError] = useState(null)
+  const resumeFileRef = useRef(null)
 
   const resumeUpload = useResumeUpload({
     refreshResume,
@@ -56,7 +58,9 @@ export default function ResumeUploadModal({
     setError(null)
 
     if (!selectedResume) {
-      setError('Please select a resume file')
+      const errorMessage = 'Please select a resume file'
+      setError(errorMessage)
+      focusFirstInvalidField({ resume: resumeFileRef }, { resume: errorMessage })
       return
     }
 
@@ -88,7 +92,13 @@ export default function ResumeUploadModal({
     >
       <form onSubmit={handleSubmit} noValidate={noValidate} className="space-y-4">
         {error && (
-          <StatusBanner tone="error" message={error} className="p-3 font-semibold" />
+          <div
+            id={`${fileInputId}-error`}
+            role="alert"
+            className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
+          >
+            {error}
+          </div>
         )}
         {statusMessage && (
           <StatusBanner tone={statusType} message={statusMessage} className="p-3 font-semibold" />
@@ -98,13 +108,24 @@ export default function ResumeUploadModal({
             Resume File (PDF/DOCX/TXT)
           </label>
           <input
+            ref={resumeFileRef}
             id={fileInputId}
             type="file"
             name="resume"
             required
             accept=".pdf,.docx,.txt"
-            className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
-            onChange={(e) => setSelectedResume(e.target.files?.[0] ?? null)}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${fileInputId}-error` : undefined}
+            className={`w-full bg-surface-sunken border border-dashed rounded-panel p-6 text-center focus:ring-2 cursor-pointer text-caption font-medium text-ink-muted transition-colors ${
+              error
+                ? 'border-error focus:ring-error/20 focus:border-error'
+                : 'border-hairline focus:ring-primary-500/20 focus:border-primary-500'
+            }`}
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null
+              setSelectedResume(file)
+              if (file && error) setError(null)
+            }}
           />
         </div>
         {selectedResume && (

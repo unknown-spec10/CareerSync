@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import { forwardRef, useEffect, useId, useRef, useState } from 'react'
+import { AlertCircle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   MONTH_OPTIONS,
   addDaysToIso,
@@ -32,20 +32,26 @@ const FOCUSABLE_SELECTOR = 'button, select, input, textarea, [href], [tabindex]'
  * grid with month/year selects, arrow-key day navigation, Today/Clear/Close
  * actions, light dismiss and focus return. Values are ISO `YYYY-MM-DD`.
  */
-export default function DatePicker({
-  id,
-  label,
-  value,
-  onChange,
-  min,
-  disabled = false,
-  placeholder = 'Select date',
-}) {
+const DatePicker = forwardRef(function DatePicker(
+  {
+    id,
+    label,
+    value,
+    onChange,
+    min,
+    disabled = false,
+    placeholder = 'Select date',
+    error,
+  },
+  ref
+) {
   const reactId = useId()
   const fieldId = id || `${reactId}-date`
   const labelId = `${fieldId}-label`
   const valueId = `${fieldId}-value`
   const panelId = `${fieldId}-panel`
+  const hasError = Boolean(error)
+  const errorId = hasError ? `${fieldId}-error` : undefined
 
   const selectedIso = toDateInputValue(value)
   const minIso = toDateInputValue(min)
@@ -65,6 +71,15 @@ export default function DatePicker({
   const panelRef = useRef(null)
   const dayRefs = useRef(new Map())
   const focusDayOnRenderRef = useRef(false)
+
+  const setTriggerNode = (node) => {
+    triggerRef.current = node
+    if (typeof ref === 'function') {
+      ref(node)
+    } else if (ref) {
+      ref.current = node
+    }
+  }
 
   useEffect(() => {
     if (!open) return undefined
@@ -222,7 +237,7 @@ export default function DatePicker({
         {label}
       </label>
       <button
-        ref={triggerRef}
+        ref={setTriggerNode}
         id={fieldId}
         type="button"
         disabled={disabled}
@@ -230,6 +245,8 @@ export default function DatePicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
+        aria-invalid={hasError}
+        aria-describedby={errorId}
         onClick={toggleCalendar}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && open) {
@@ -237,15 +254,29 @@ export default function DatePicker({
             closeCalendar(false)
           }
         }}
-        className={`app-input flex cursor-pointer items-center justify-between gap-2 text-left ${
-          displayValue ? '' : 'text-ink-subtle'
-        }`}
+        className={[
+          'app-input flex cursor-pointer items-center justify-between gap-2 text-left',
+          displayValue ? '' : 'text-ink-subtle',
+          hasError ? 'border-error focus:border-error focus:ring-error/20' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         <span id={valueId} className="min-w-0 truncate">
           {displayValue || placeholder}
         </span>
         <CalendarDays className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
       </button>
+      {hasError && (
+        <p
+          id={errorId}
+          role="alert"
+          className="mt-1.5 flex items-center gap-1.5 text-caption font-medium text-error-ink"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
 
       {open && (
         <div
@@ -397,4 +428,8 @@ export default function DatePicker({
       )}
     </div>
   )
-}
+})
+
+DatePicker.displayName = 'DatePicker'
+
+export default DatePicker
