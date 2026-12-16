@@ -247,6 +247,9 @@ export default function Interview({ iv, onEnded }) {
       <div aria-live="polite" className="sr-only">
         {iv.announcement}
       </div>
+      <span role="status" className="sr-only">
+        {voiceBusy ? micToggleLabel : ''}
+      </span>
 
       <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-lg flex items-center justify-between gap-md">
         <div className="flex items-center gap-md min-w-0">
@@ -274,9 +277,12 @@ export default function Interview({ iv, onEnded }) {
             title={micToggleLabel}
             aria-pressed={!voiceBusy && iv.micOn}
             aria-busy={voiceBusy}
-            disabled={voiceBusy}
-            onClick={iv.toggleMic}
-            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-raised"
+            aria-disabled={voiceBusy}
+            onClick={() => {
+              if (voiceBusy) return
+              iv.toggleMic()
+            }}
+            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-surface-raised"
           >
             {!voiceBusy && iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
           </button>

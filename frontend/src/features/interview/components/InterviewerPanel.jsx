@@ -136,16 +136,16 @@ export default function InterviewerPanel({ iv }) {
             “{iv.interim}”
           </p>
         )}
-        <span role="status" className="sr-only">
-          {voiceBusy ? micButton.label : ''}
-        </span>
         <button
           type="button"
-          onClick={iv.toggleMic}
-          disabled={voiceBusy}
+          onClick={() => {
+            if (voiceBusy) return
+            iv.toggleMic()
+          }}
+          aria-disabled={voiceBusy}
           aria-busy={voiceBusy}
           aria-pressed={!voiceBusy && (voiceStatus === 'recording' || iv.listening)}
-          className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded bg-canvas border border-hairline font-body text-body transition-colors ${micButton.cls}`}
+          className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded bg-canvas border border-hairline font-body text-body transition-colors aria-disabled:cursor-not-allowed ${micButton.cls}`}
         >
           <MicIcon size={18} className={micButton.spin ? 'animate-spin shrink-0' : 'shrink-0'} aria-hidden="true" />
           <span>{micButton.label}</span>
