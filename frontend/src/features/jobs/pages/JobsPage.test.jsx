@@ -4,6 +4,7 @@ import { render, screen, waitFor, within, act, fireEvent } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import JobsPage from './JobsPage'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 // jsdom has no native dialog methods/events; emulate just enough of them to
 // reproduce the browser QA finding: StrictMode's teardown close() queues a
@@ -1631,5 +1632,47 @@ describe('JobsPage — job listing & application contract', () => {
         'Middle Role 01',
       ])
     })
+  })
+
+  it('registers FilterBar height on an enclosing ScrollableRegion --scroll-pad-top and resets to 0px on unmount', async () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <JobsPage />
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+
+    await screen.findByText('React Developer')
+    const main = screen.getByTestId('main-scrollport')
+    const toolbar = screen.getByTestId('jobs-filter-toolbar')
+
+    // Simulate desktop sticky curtain: 120px height with -32px top offset => 88px + 16px = 104px
+    toolbar.style.top = '-32px'
+    toolbar.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 120,
+      width: 1000,
+      height: 120,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('104px')
+
+    // Unmounting JobsPage resets --scroll-pad-top on #main-content to 0px
+    rerender(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <div>Other page</div>
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
   })
 })

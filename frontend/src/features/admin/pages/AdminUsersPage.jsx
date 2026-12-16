@@ -16,11 +16,13 @@ import AdminStatusBadge from '../components/AdminStatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import FormField from '../../../shared/components/FormField'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useDialog } from '../../../shared/hooks/useDialog'
+import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 import { useToast } from '../../../shared/hooks/useToast'
 import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -40,6 +42,38 @@ const TRANSACTION_LIMIT = 100
 
 const errorBannerClass =
   'mb-4 flex items-start gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink'
+
+function UserDrawerHeader({ drawerUser, onClose }) {
+  const headerRef = useRef(null)
+  useStickyScrollPadding(headerRef, { edge: 'top' })
+
+  return (
+    <div
+      ref={headerRef}
+      className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-hairline bg-surface-overlay px-5 py-4"
+    >
+      <div className="min-w-0">
+        <p className="text-overline uppercase text-primary">
+          User account
+        </p>
+        <h2 className="mt-0.5 truncate font-display text-title text-ink">
+          {drawerUser.name || drawerUser.email}
+        </h2>
+        <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+          {drawerUser.email} · {drawerUser.role}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close user drawer"
+        className="rounded-pill p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
+      >
+        <X className="h-5 w-5" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
 
 export default function AdminUsersPage() {
   const { toasts, removeToast, success: showSuccess, error: showError } = useToast()
@@ -422,28 +456,11 @@ export default function AdminUsersPage() {
           aria-label={`Manage ${drawerUser.email}`}
           closedby="any"
         >
-          <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-              <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-hairline bg-surface-overlay px-5 py-4">
-                <div className="min-w-0">
-                  <p className="text-overline uppercase text-primary">
-                    User account
-                  </p>
-                  <h2 className="mt-0.5 truncate font-display text-title text-ink">
-                    {drawerUser.name || drawerUser.email}
-                  </h2>
-                  <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-                    {drawerUser.email} · {drawerUser.role}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeDrawer}
-                  aria-label="Close user drawer"
-                  className="rounded-pill p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
-                >
-                  <X className="h-5 w-5" aria-hidden="true" />
-                </button>
-              </div>
+          <ScrollableRegion
+            label="User account details"
+            className="flex h-full min-h-0 flex-col overflow-y-auto"
+          >
+              <UserDrawerHeader drawerUser={drawerUser} onClose={closeDrawer} />
 
               <div className="space-y-6 px-5 py-5">
                 <section>
@@ -626,7 +643,7 @@ export default function AdminUsersPage() {
                   )}
                 </section>
               </div>
-          </div>
+          </ScrollableRegion>
         </dialog>
       )}
 

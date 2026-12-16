@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AdminUsersPage from './AdminUsersPage'
@@ -501,5 +501,34 @@ describe('AdminUsersPage', () => {
     const alert = await within(drawer).findByRole('alert')
     expect(alert).toHaveTextContent('Credit ledger is locked')
     expect(drawer).toBeInTheDocument()
+  })
+
+  it('wraps the user drawer in a ScrollableRegion and registers its sticky header height on --scroll-pad-top', async () => {
+    renderPage()
+    await screen.findByText('Alice Doe')
+    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const scrollRegion = drawer.querySelector('[data-scrollable-region]')
+    expect(scrollRegion).not.toBeNull()
+
+    const stickyHeader = scrollRegion.firstElementChild
+    stickyHeader.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 400,
+      bottom: 84,
+      width: 400,
+      height: 84,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 84px sticky header + 16px buffer = 100px
+    expect(scrollRegion.style.getPropertyValue('--scroll-pad-top')).toBe('100px')
   })
 })
