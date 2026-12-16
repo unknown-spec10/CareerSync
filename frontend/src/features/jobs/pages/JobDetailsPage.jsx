@@ -13,6 +13,7 @@ import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
+import ApplyReviewModal from '../components/ApplyReviewModal'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -22,6 +23,8 @@ export default function JobDetailsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [candidateSkills, setCandidateSkills] = useState([])
+  const [studentProfile, setStudentProfile] = useState(null)
+  const [showApplyModal, setShowApplyModal] = useState(false)
   // The student profile only feeds the skill-match annotations. It is
   // enrichment: it never gates the job, and its failure is reported in its own
   // inline notice instead of on the job's failure screen.
@@ -54,7 +57,9 @@ export default function JobDetailsPage() {
   })
   const hasApplied =
     optimisticAppliedJobId === Number(jobId) ||
-    (applicationsData ?? []).some((app) => app.job_id === Number(jobId))
+    (applicationsData ?? []).some(
+      (app) => app.job_id === Number(jobId) && String(app.status || '').toLowerCase() !== 'withdrawn'
+    )
   // Hold the page's skeleton until the auxiliary check settles, so an
   // already-applied job never flashes an Apply button. A failed check does not
   // block the page: Apply still works and reports its own errors.
@@ -146,6 +151,7 @@ export default function JobDetailsPage() {
     const user = secureStorage.getItem('user')
     if (user?.role !== 'student') {
       setCandidateSkills([])
+      setStudentProfile(null)
       setSkillsError('')
       setSkillsLoading(false)
       return () => {
@@ -159,6 +165,7 @@ export default function JobDetailsPage() {
     api.get('/api/student/profile', { signal: controller.signal }).then(
       (profileResponse) => {
         if (seq !== skillsReadSeq.current) return
+        setStudentProfile(profileResponse.data ?? null)
         const skillsData = profileResponse.data?.skills || []
         const skillNames = skillsData.map(s => {
           if (typeof s === 'object' && s !== null) {
@@ -172,6 +179,7 @@ export default function JobDetailsPage() {
       (error) => {
         if (seq !== skillsReadSeq.current) return
         setCandidateSkills([])
+        setStudentProfile(null)
         setSkillsError(getApiError(error, 'Skill match is unavailable right now.'))
         setSkillsLoading(false)
       }
@@ -183,7 +191,21 @@ export default function JobDetailsPage() {
     }
   }, [jobId, skillsReload])
 
-  const handleApply = async () => {
+  const handleOpenApplyModal = () => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can apply to jobs.')
+      return
+    }
+    if (hasApplied || applyingRef.current) return
+    setShowApplyModal(true)
+  }
+
+  const handleApply = async (coverLetter = null) => {
     const user = secureStorage.getItem('user')
     if (!user) {
       navigate('/login')
@@ -199,13 +221,17 @@ export default function JobDetailsPage() {
     applyingRef.current = true
     setApplying(true)
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: Number(jobId) })
+      await api.post(`/api/jobs/${jobId}/apply`, {
+        job_id: Number(jobId),
+        cover_letter: coverLetter,
+      })
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toast.success('Application submitted. Track it in My Applications.')
       // The POST proved the application exists: hold the badge on through the
       // shared re-read, and keep holding it if that re-read fails.
       setOptimisticAppliedJobId(numericJobId)
+      setShowApplyModal(false)
     } catch (error) {
       const status = error?.response?.status ?? null
       toast.error(getApiError(error, 'Failed to apply'))
@@ -215,6 +241,7 @@ export default function JobDetailsPage() {
         // re-read below replaces the optimistic id with the server's list when
         // it succeeds.
         setOptimisticAppliedJobId(numericJobId)
+        setShowApplyModal(false)
       }
     } finally {
       applyingRef.current = false
@@ -673,7 +700,7 @@ export default function JobDetailsPage() {
                 </button>
               ) : (
                 <button type="button"
-                  onClick={handleApply}
+                  onClick={handleOpenApplyModal}
                   disabled={applying}
                   aria-busy={applying}
                   className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -741,6 +768,21 @@ export default function JobDetailsPage() {
           </div>
         </div>
       </div>
+      <ApplyReviewModal
+        isOpen={showApplyModal}
+        job={
+          job
+            ? {
+                ...job,
+                company: job.company || employer?.company_name || '',
+              }
+            : null
+        }
+        initialProfile={studentProfile}
+        isSubmitting={applying}
+        onClose={() => setShowApplyModal(false)}
+        onSubmit={(coverLetter) => handleApply(coverLetter)}
+      />
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>
   )

@@ -295,6 +295,8 @@ describe('MyApplicationsPage — board layout contract', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Backend Dev')
     expect(dialog).toHaveTextContent('Acme')
+    expect(dialog).toHaveTextContent(/re-apply while the job remains open/i)
+    expect(dialog).not.toHaveTextContent(/cannot be undone/i)
 
     // Canceling closes without writing.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))

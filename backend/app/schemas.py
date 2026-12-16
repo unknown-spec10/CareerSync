@@ -56,13 +56,22 @@ class UserRegisterResponse(UserResponse):
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int
-    cover_letter: str | None = None
+    cover_letter: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("cover_letter")
+    @classmethod
+    def _normalize_cover_letter(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
     job_id: int
+    cover_letter: str | None = None
     status: str
     applied_at: datetime
 

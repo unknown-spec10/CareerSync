@@ -664,6 +664,7 @@ def get_student_job_applications(
                 "job_id": job.id,
                 "job_title": job.title,
                 "company": employer.company_name,
+                "cover_letter": app.cover_letter,
                 "status": app.status,
                 "applied_at": app.applied_at.isoformat() if app.applied_at else None,
             }

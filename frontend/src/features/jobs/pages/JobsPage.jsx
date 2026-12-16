@@ -39,6 +39,7 @@ import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
+import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
 import EmptyState from '../../../shared/components/EmptyState'
 import Spinner from '../../../shared/components/Spinner'
@@ -68,6 +69,7 @@ export default function JobsPage() {
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
   const [uploadError, setUploadError] = useState(null)
+  const [applyReviewJob, setApplyReviewJob] = useState(null)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -111,7 +113,11 @@ export default function JobsPage() {
   // the list is authoritative.
   const [optimisticAppliedIds, setOptimisticAppliedIds] = useState(() => new Set())
   const appliedJobIds = useMemo(() => {
-    const ids = new Set((applicationsData ?? []).map((app) => app.job_id))
+    const ids = new Set(
+      (applicationsData ?? [])
+        .filter((app) => String(app.status || '').toLowerCase() !== 'withdrawn')
+        .map((app) => app.job_id)
+    )
     for (const id of optimisticAppliedIds) ids.add(id)
     return ids
   }, [applicationsData, optimisticAppliedIds])
@@ -310,7 +316,7 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
-  const handleApply = useCallback(async (jobId) => {
+  const handleOpenApplyReview = useCallback((jobOrId) => {
     const user = secureStorage.getItem('user')
     if (!user) {
       navigate('/login')
@@ -322,6 +328,30 @@ export default function JobsPage() {
     }
     if (needsResume) {
       setSelectedJobDetails(null)
+      openUploadModal()
+      return
+    }
+    const jobObj = typeof jobOrId === 'object' && jobOrId !== null ? jobOrId : { id: jobOrId }
+    if (applyingIdsRef.current.has(jobObj.id) || appliedJobIdsRef.current.has(jobObj.id)) {
+      return
+    }
+    setSelectedJobDetails(null)
+    setApplyReviewJob(jobObj)
+  }, [navigate, toastError, needsResume, openUploadModal])
+
+  const handleApply = useCallback(async (jobId, coverLetter = null) => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toastError('Only students can apply to jobs.')
+      return
+    }
+    if (needsResume) {
+      setSelectedJobDetails(null)
+      setApplyReviewJob(null)
       openUploadModal()
       return
     }
@@ -343,13 +373,17 @@ export default function JobsPage() {
     }
 
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
+      await api.post(`/api/jobs/${jobId}/apply`, {
+        job_id: jobId,
+        cover_letter: coverLetter,
+      })
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toastSuccess('Application submitted. Track it in My Applications.')
       // The POST proved the application exists: hold the badge on through the
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
+      setApplyReviewJob(null)
     } catch (error) {
       const status = error?.response?.status ?? null
       toastError(getApiError(error, 'Failed to apply'))
@@ -359,6 +393,7 @@ export default function JobsPage() {
         // send another POST that can only answer 409; the re-read below
         // replaces the optimistic id with the server's list when it succeeds.
         markApplied()
+        setApplyReviewJob(null)
       }
     } finally {
       applyingIdsRef.current.delete(jobId)
@@ -709,7 +744,7 @@ export default function JobsPage() {
               isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
               isTriageBusy={triageBusyIds.has(job.id)}
               showApplicantFeatures={isPersonalizedMode}
-              onApply={handleApply}
+              onApply={handleOpenApplyReview}
               onOpenDetails={handleOpenDetails}
               onToggleSave={handleToggleSave}
               onDismiss={handleDismissJob}
@@ -800,7 +835,7 @@ export default function JobsPage() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleApply(selectedJob.id)}
+                  onClick={() => handleOpenApplyReview(selectedJob)}
                   disabled={applyingIds.has(selectedJob.id)}
                   aria-busy={applyingIds.has(selectedJob.id)}
                   className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1228,6 +1263,18 @@ export default function JobsPage() {
         onConfirmBypass={() => runRecommendations(true)}
         error={bypassError}
         isCreditError={bypassIsCreditError}
+      />
+
+      <ApplyReviewModal
+        isOpen={Boolean(applyReviewJob)}
+        job={applyReviewJob}
+        isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
+        onClose={() => setApplyReviewJob(null)}
+        onSubmit={(coverLetter) => {
+          if (applyReviewJob) {
+            handleApply(applyReviewJob.id, coverLetter)
+          }
+        }}
       />
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />

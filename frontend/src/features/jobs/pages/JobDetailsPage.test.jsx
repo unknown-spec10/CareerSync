@@ -312,26 +312,42 @@ describe('JobDetailsPage — a missing job is not a load failure', () => {
 })
 
 describe('JobDetailsPage — apply is guarded against double submission', () => {
-  it('sends one POST for two rapid clicks in the same tick', async () => {
+  it('opens the review modal without posting, and sends one POST for two rapid submit clicks in the same tick', async () => {
     seedStudentSession()
     const apply = deferred()
     api.get.mockImplementation((url) => {
       if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
       if (url === '/api/student/applications/jobs') return applicationsEmpty()
-      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            applicant_id: 'app_5',
+            resume_filename: 'Aarav_Resume.pdf',
+            personal_info: { name: 'Aarav', email: 's@x.com' },
+            skills: [{ name: 'Python' }],
+          },
+        })
+      }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockReturnValue(apply.promise)
 
     renderDetails()
     const button = await screen.findByRole('button', { name: /apply for this position/i })
+    await userEvent.click(button)
+
+    // Opening the review modal must NOT send POST /apply yet.
+    expect(api.post).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Aarav_Resume.pdf')
+    const submitBtn = dialog.querySelector('button.app-btn-primary')
 
     // The ref guard has to fire before React re-renders the button disabled:
     // dispatch both clicks in one act so the second one reaches the handler
     // while the first POST is still pending.
     await act(async () => {
-      fireEvent.click(button)
-      fireEvent.click(button)
+      fireEvent.click(submitBtn)
+      fireEvent.click(submitBtn)
     })
 
     expect(
@@ -341,6 +357,62 @@ describe('JobDetailsPage — apply is guarded against double submission', () => 
     await act(async () => {
       apply.resolve({ data: {} })
     })
+  })
+})
+
+describe('JobDetailsPage — apply review modal, cover letter, and withdrawn re-apply', () => {
+  beforeEach(() => {
+    seedStudentSession()
+  })
+
+  it('submits the optional cover letter in POST /api/jobs/:id/apply', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            applicant_id: 'app_5',
+            resume_filename: 'Aarav_Resume.pdf',
+            skills: [{ name: 'Python' }],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({ data: { id: 1, status: 'applied', cover_letter: 'Great fit!' } })
+
+    renderDetails()
+    await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+
+    const textarea = await screen.findByLabelText(/cover letter \(optional\)/i)
+    await userEvent.type(textarea, 'Great fit!')
+    await userEvent.click(screen.getByRole('button', { name: /submit application/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/5/apply', {
+        job_id: 5,
+        cover_letter: 'Great fit!',
+      })
+    })
+  })
+
+  it('re-enables Apply for this Position when the existing application was withdrawn', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: [{ id: 1, job_id: 5, status: 'withdrawn' }] },
+        })
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+    await screen.findByText('Backend Developer')
+    expect(await screen.findByRole('button', { name: /apply for this position/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /applied for this position/i })).not.toBeInTheDocument()
   })
 })
 
@@ -376,6 +448,7 @@ describe('JobDetailsPage — apply failure paths', () => {
 
     await screen.findByText('Backend Developer')
     await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
     expect(
@@ -404,6 +477,7 @@ describe('JobDetailsPage — apply failure paths', () => {
 
     await screen.findByText('Backend Developer')
     await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     expect(
       await screen.findByRole('button', { name: /applied for this position/i })

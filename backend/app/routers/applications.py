@@ -13,6 +13,7 @@ from ..auth import (
 )
 from ..core.time import utcnow
 from ..db import (
+    AuditLog,
     Job,
     JobApplication,
     UserFeedback,
@@ -70,18 +71,40 @@ def apply_to_job(
         .filter(JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id)
         .first()
     )
-    if existing:
+    if existing and existing.status != "withdrawn":
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")
 
-    # Create application
-    application = JobApplication(
-        applicant_id=applicant.id,
-        job_id=job_id,
-        cover_letter=application_data.cover_letter,
-        status="applied",
-    )
-    db.add(application)
+    if existing:
+        now = utcnow()
+        existing.status = "applied"
+        existing.cover_letter = application_data.cover_letter
+        existing.applied_at = now
+        existing.updated_at = now
+        application = existing
+        db.add(
+            AuditLog(
+                action="student_application_reapply",
+                target_type="JobApplication",
+                target_id=existing.id,
+                user_id=current_user.id,
+                details={
+                    "old_status": "withdrawn",
+                    "new_status": "applied",
+                    "applicant_id": applicant.id,
+                    "job_id": job_id,
+                },
+            )
+        )
+    else:
+        # Create application
+        application = JobApplication(
+            applicant_id=applicant.id,
+            job_id=job_id,
+            cover_letter=application_data.cover_letter,
+            status="applied",
+        )
+        db.add(application)
 
     # Personalization implicit feedback logging
     feedback = UserFeedback(applicant_id=applicant.id, job_id=job_id, action_type="apply")
