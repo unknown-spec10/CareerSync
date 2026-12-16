@@ -199,6 +199,13 @@
     outline-offset: -2px;
   }
 
+  /* Dynamic scroll padding for scrollable regions with sticky obstructions
+     (WCAG 2.2 SC 2.4.11 Focus Not Obscured, Technique C43). */
+  [data-scrollable-region] {
+    scroll-padding-top: var(--scroll-pad-top, 0px);
+    scroll-padding-bottom: var(--scroll-pad-bottom, 0px);
+  }
+
   /* Scrollbars: the standard properties are inherited by every scroll
      container and let the UA adapt the thumb to the color scheme and to
      forced-colors mode. ::-webkit-scrollbar survives only as a fallback for

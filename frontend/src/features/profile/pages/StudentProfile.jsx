@@ -4,6 +4,7 @@ import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
+import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import {
@@ -54,6 +55,9 @@ export default function StudentProfile() {
   const scorecardHeadingRef = useRef(null)
   const scrolledForHashRef = useRef(false)
   const focusedHeadingRef = useRef(false)
+  const editBarRef = useRef(null)
+
+  useStickyScrollPadding(editBarRef, { edge: 'bottom', enabled: editing })
 
   // Snapshot of personal fields taken when editing begins so Cancel discards
   // all unsaved personal and section edits cleanly.
@@ -550,6 +554,7 @@ export default function StudentProfile() {
 
       {editing && (
         <div
+          ref={editBarRef}
           role="region"
           aria-label="Unsaved profile changes"
           className="sticky bottom-0 z-30 border-t border-hairline bg-surface-raised/95 backdrop-blur shadow-soft-lg"

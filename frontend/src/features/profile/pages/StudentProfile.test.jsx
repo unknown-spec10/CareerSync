@@ -3,6 +3,7 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
+import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -1241,5 +1242,44 @@ describe('StudentProfile', () => {
     // Upload Resume button remains enabled so the student can upload a replacement file.
     const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
     expect(uploadInput).not.toBeDisabled()
+  })
+
+  it('registers --scroll-pad-bottom on an enclosing ScrollableRegion while editing and resets to 0px when edit mode closes', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+          <StudentProfile />
+        </ScrollableRegion>
+      </MemoryRouter>
+    )
+
+    await screen.findByDisplayValue('Ada Lovelace')
+    const main = screen.getByTestId('main-scrollport')
+    expect(['', '0px']).toContain(main.style.getPropertyValue('--scroll-pad-bottom'))
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+
+    stickyBar.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 64,
+      width: 1000,
+      height: 64,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 64px bar height + 16px buffer = 80px
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('80px')
+
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('0px')
   })
 })
