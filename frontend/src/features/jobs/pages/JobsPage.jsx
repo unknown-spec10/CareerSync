@@ -42,6 +42,7 @@ import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
+import LiveRegion from '../../../shared/components/LiveRegion'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -572,6 +573,33 @@ export default function JobsPage() {
   // useRecommendations stays intact; purpose=browse is preserved there).
   const showSeeMore = isPersonalizedMode && (hasMoreBatched || canLoadMoreMatches)
   const studentExhausted = isPersonalizedMode && !hasMoreBatched && !canLoadMoreMatches
+  const isListExhausted = isPersonalizedMode ? studentExhausted : !hasMore
+
+  const jobsStatusMessage = useMemo(() => {
+    if (fetchError || loading) return ''
+    if (moreLoading) return 'Loading more jobs...'
+    if (displayJobs.length === 0) {
+      if (filters.saved_only) return 'No saved jobs yet.'
+      if (activeFilterCount > 0) {
+        const trimmedQuery = debouncedFilters.q.trim()
+        return trimmedQuery
+          ? `No matching jobs found for "${trimmedQuery}".`
+          : 'No matching jobs found.'
+      }
+      return 'No open jobs available right now.'
+    }
+    const countText = `Showing ${displayJobs.length} ${displayJobs.length === 1 ? 'job' : 'jobs'}`
+    return isListExhausted ? `${countText}. No more jobs to load.` : `${countText}.`
+  }, [
+    fetchError,
+    loading,
+    moreLoading,
+    displayJobs.length,
+    filters.saved_only,
+    activeFilterCount,
+    debouncedFilters.q,
+    isListExhausted,
+  ])
 
   // Retry re-issues whichever fetch owns the banner's error: the shared
   // applications read (students only), the public listings (non-students or
@@ -696,6 +724,8 @@ export default function JobsPage() {
           savedCount={savedCount}
         />
 
+        <LiveRegion message={jobsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
+
         {isStudent && needsResume && (
           <section
             aria-label="Resume upload prompt"
@@ -747,9 +777,10 @@ export default function JobsPage() {
         </div>
 
         {loading && (
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div role="status" className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <span className="sr-only">Loading jobs...</span>
             {Array(3).fill(0).map((_, i) => (
-              <div key={i} className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
+              <div key={i} aria-hidden="true" className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
             ))}
           </div>
         )}

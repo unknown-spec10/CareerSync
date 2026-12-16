@@ -419,7 +419,7 @@ export default function AdminUsersPage() {
           </div>
         )}
 
-        {!loading && users.length > 0 && (
+        {users.length > 0 && (
           <AdminPagination
             page={page}
             pageSize={PAGE_SIZE}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -31,6 +31,7 @@ import Evaluating from '../features/interview/components/Evaluating'
 import AiGuruPage from '../features/interview/pages/AiGuruPage'
 import MyLearningPathsPage from '../features/learning/pages/MyLearningPathsPage'
 import TransactionHistoryPage from '../features/credits/pages/TransactionHistoryPage'
+import JobsPage from '../features/jobs/pages/JobsPage'
 import AdminDashboardPage from '../features/admin/pages/AdminDashboardPage'
 import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
 import AdminJobsPage from '../features/admin/pages/AdminJobsPage'
@@ -471,5 +472,229 @@ describe('Accessible primitives adoption across feature modules', () => {
     expect(mobileBar).not.toBeNull()
     const mobileCoinsSvg = mobileWallet.querySelector('svg')
     expect(mobileCoinsSvg).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('JobsPage announces loading, filtered counts, end-of-list, and empty states without moving focus from FilterBar', async () => {
+    const user = userEvent.setup()
+    let resolveInitialJobs
+    const initialJobsPromise = new Promise((res) => { resolveInitialJobs = res })
+
+    api.get.mockImplementation((url, config) => {
+      if (url === '/api/jobs') {
+        const q = config?.params?.q || ''
+        if (!q) return initialJobsPromise
+        return Promise.resolve({ data: { jobs: [], total: 0 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    render(
+      <MemoryRouter>
+        <JobsPage />
+      </MemoryRouter>
+    )
+
+    // Loading skeletons expose role="status" with screen-reader text.
+    const loadingStatus = screen.getAllByRole('status').find((el) =>
+      el.textContent.includes('Loading jobs...')
+    )
+    expect(loadingStatus).toBeDefined()
+
+    // Resolve initial load with 2 jobs (end-of-list because < pageSize).
+    resolveInitialJobs({
+      data: {
+        jobs: [
+          { id: 1, title: 'Frontend Engineer', company: 'Acme', location_city: 'Remote', work_type: 'remote' },
+          { id: 2, title: 'Backend Engineer', company: 'Beta', location_city: 'Austin', work_type: 'hybrid' },
+        ],
+        total: 2,
+      },
+    })
+
+    expect(await screen.findByText('Frontend Engineer')).toBeInTheDocument()
+
+    // LiveRegion announces loaded result count and end-of-list completion.
+    await waitFor(() => {
+      const liveRegion = screen.getAllByRole('status').find(
+        (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+      )
+      expect(liveRegion).toHaveTextContent('Showing 2 jobs. No more jobs to load.')
+    }, { timeout: 2000 })
+
+    // Filtering to zero results keeps focus on the FilterBar search input and announces empty state.
+    const searchInput = screen.getByLabelText('Keyword search')
+    await user.click(searchInput)
+    await user.type(searchInput, 'zzzz-no-match')
+    expect(searchInput).toHaveFocus()
+
+    await waitFor(() => {
+      const liveRegion = screen.getAllByRole('status').find(
+        (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+      )
+      expect(liveRegion).toHaveTextContent('No matching jobs found for "zzzz-no-match".')
+    }, { timeout: 2500 })
+    expect(searchInput).toHaveFocus()
+  })
+
+  it('MyLearningPathsPage announces initial loading, debounced filter counts, and empty states without moving focus', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('_secure_db_applicant_id', btoa(JSON.stringify(7)))
+
+    let resolvePaths
+    api.get.mockImplementationOnce(() => new Promise((res) => { resolvePaths = res }))
+
+    render(
+      <MemoryRouter>
+        <MyLearningPathsPage />
+      </MemoryRouter>
+    )
+
+    // Initial loading spinner exposes role="status" with sr-only text.
+    expect(screen.getByRole('status')).toHaveTextContent('Loading learning paths...')
+
+    resolvePaths({
+      data: [
+        { id: 1, status: 'active', created_at: '2026-10-01T10:00:00Z', priority_skills: ['React'], progress_percentage: 20 },
+        { id: 2, status: 'completed', created_at: '2026-10-02T10:00:00Z', priority_skills: ['Python'], progress_percentage: 100 },
+      ],
+    })
+
+    const searchInput = await screen.findByLabelText('Search learning paths')
+    const liveRegion = screen.getAllByRole('status').find(
+      (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+    )
+    expect(liveRegion).toBeDefined()
+    expect(liveRegion).toHaveTextContent('')
+
+    // Typing filters paths and announces debounced count while keeping focus on the input.
+    await user.click(searchInput)
+    await user.type(searchInput, 'React')
+    expect(searchInput).toHaveFocus()
+
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Showing 1 learning path.')
+    }, { timeout: 1500 })
+    expect(searchInput).toHaveFocus()
+
+    // Clicking a status pill with no matches keeps focus on the pill and announces empty state.
+    const completedBtn = screen.getByRole('button', { name: 'Completed' })
+    await user.click(completedBtn)
+    expect(completedBtn).toHaveFocus()
+
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('No matching completed learning paths for "React".')
+    }, { timeout: 1500 })
+    expect(completedBtn).toHaveFocus()
+  })
+
+  it('TransactionHistoryPage announces loading, type filter counts, and empty states without moving focus', async () => {
+    const user = userEvent.setup()
+    let resolveTx
+    api.get.mockImplementationOnce(() => new Promise((res) => { resolveTx = res }))
+
+    render(
+      <MemoryRouter>
+        <TransactionHistoryPage />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading credit transactions...')
+
+    resolveTx({
+      data: [
+        { id: 1, transaction_type: 'spend', activity_type: 'interview', amount: -10, balance_after: 90, created_at: '2026-10-01T10:00:00Z' },
+        { id: 2, transaction_type: 'refill', activity_type: 'weekly_refill', amount: 100, balance_after: 100, created_at: '2026-09-25T10:00:00Z' },
+      ],
+    })
+
+    const spendBtn = await screen.findByRole('button', { name: 'Spend' })
+    const refundBtn = screen.getByRole('button', { name: 'Refund' })
+    const liveRegion = screen.getAllByRole('status').find(
+      (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+    )
+    expect(liveRegion).toBeDefined()
+    expect(liveRegion).toHaveTextContent('')
+
+    await user.click(spendBtn)
+    expect(spendBtn).toHaveFocus()
+    expect(liveRegion).toHaveTextContent('Showing 1 spend transaction.')
+
+    await user.click(refundBtn)
+    expect(refundBtn).toHaveFocus()
+    expect(liveRegion).toHaveTextContent('No refund transactions found.')
+  })
+
+  it('AdminJobsPage and AdminUsersPage avoid double-announcing empty states via EmptyState', async () => {
+    api.get.mockResolvedValueOnce({ data: { jobs: [], total: 0 } })
+    const { unmount } = render(
+      <MemoryRouter>
+        <AdminJobsPage />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Moderation queue is clear')).toBeInTheDocument()
+    const jobStatuses = screen.getAllByRole('status')
+    expect(jobStatuses).toHaveLength(1)
+    expect(jobStatuses[0]).toHaveTextContent('0 pending listings')
+    unmount()
+
+    api.get.mockResolvedValueOnce({ data: { users: [], total: 0 } })
+    render(
+      <MemoryRouter>
+        <AdminUsersPage />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('No users found')).toBeInTheDocument()
+    const userStatuses = screen.getAllByRole('status')
+    expect(userStatuses).toHaveLength(1)
+    expect(userStatuses[0]).toHaveTextContent('0 accounts matching the current search')
+  })
+
+  it('AdminDashboardPage announces updated audit pagination range and page via a single status region', async () => {
+    const user = userEvent.setup()
+    api.get.mockImplementation((url, config) => {
+      if (url === '/api/admin/overview') {
+        return Promise.resolve({
+          data: { users_total: 10, applicants_total: 5, uploads_total: 3, jobs_by_status: {}, credit_totals: {} },
+        })
+      }
+      if (url === '/api/admin/audit-logs') {
+        const skip = config?.params?.skip ?? 0
+        if (skip === 0) {
+          return Promise.resolve({
+            data: {
+              logs: [{ id: 1, action: 'job.approve', target_type: 'job', target_id: 1, user_id: 1, created_at: '2026-10-01T10:00:00Z' }],
+              total: 25,
+            },
+          })
+        }
+        return Promise.resolve({
+          data: {
+            logs: [{ id: 21, action: 'job.reject', target_type: 'job', target_id: 21, user_id: 1, created_at: '2026-10-01T10:00:00Z' }],
+            total: 25,
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminDashboardPage />
+      </MemoryRouter>
+    )
+
+    const nextBtn = await screen.findByRole('button', { name: 'Next' })
+    const paginationStatus = screen.getByRole('status')
+    expect(paginationStatus).toHaveAttribute('aria-live', 'polite')
+    expect(paginationStatus).toHaveAttribute('aria-atomic', 'true')
+    expect(paginationStatus).toHaveTextContent('')
+
+    await user.click(nextBtn)
+
+    await waitFor(() => {
+      expect(paginationStatus).toHaveTextContent('Showing 21–25 of 25, page 2 of 2')
+    })
   })
 })
