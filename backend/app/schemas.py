@@ -4,7 +4,7 @@ Pydantic models for API request/response schemas
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -127,6 +127,36 @@ class LearningPathTitleUpdate(BaseModel):
             raise ValueError("Title must not be blank")
         if len(cleaned) > 160:
             raise ValueError("Title must be 160 characters or fewer")
+        return cleaned
+
+
+class LearningPathGenerateRequest(BaseModel):
+    """Request payload for standalone learning path generation (manual or job mode)."""
+
+    job_id: int | None = Field(None, gt=0)
+    target_role: str | None = Field(None, max_length=120)
+    experience_level: Literal["junior", "mid-level", "senior"] | None = None
+    focus_skills: list[str] | None = None
+
+    @field_validator("focus_skills")
+    @classmethod
+    def _normalize_focus_skills(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            skill = " ".join(str(raw or "").split()).strip()
+            if not skill:
+                continue
+            if len(skill) > 80:
+                raise ValueError("Each focus skill must be 80 characters or fewer")
+            key = skill.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(skill)
+        if len(cleaned) > 5:
+            raise ValueError("Select at most 5 focus skills")
         return cleaned
 
 

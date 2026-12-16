@@ -506,4 +506,75 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(await screen.findByRole('button', { name: /restore recommendation/i })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /^undo$/i, hidden: true })).toBeInTheDocument()
   })
+
+  it('shows Build Learning Path for Missing Skills when required skills are missing and navigates on click', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: ['Python'] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({ data: { path_id: 42, already_exists: false } })
+
+    render(
+      <MemoryRouter initialEntries={['/job/5']}>
+        <Routes>
+          <Route path="/job/:jobId" element={<JobDetailsPage />} />
+          <Route path="/dashboard/learning-path/:pathId" element={<div>LEARNING_PATH_42</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const buildBtn = await screen.findByRole('button', {
+      name: /build learning path for missing skills/i,
+    })
+    await userEvent.click(buildBtn)
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/learning-paths/generate', { job_id: 5 })
+    })
+    expect(await screen.findByText('LEARNING_PATH_42')).toBeInTheDocument()
+  })
+
+  it('hides Build Learning Path for Missing Skills when the student already matches all required skills', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: ['React'] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    await screen.findByText('1 / 1 Matched')
+    expect(
+      screen.queryByRole('button', { name: /build learning path for missing skills/i })
+    ).not.toBeInTheDocument()
+  })
+
+  it('surfaces a 402 upgrade recovery link when building a job learning path fails for insufficient credits', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 402, data: { detail: 'Insufficient credits' } },
+    })
+
+    renderDetails()
+
+    const buildBtn = await screen.findByRole('button', {
+      name: /build learning path for missing skills/i,
+    })
+    await userEvent.click(buildBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/insufficient credits/i)
+    expect(screen.getByRole('link', { name: /see plans/i })).toHaveAttribute('href', '/dashboard/upgrade')
+  })
 })

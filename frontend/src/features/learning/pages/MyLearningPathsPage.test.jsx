@@ -395,4 +395,85 @@ describe('MyLearningPathsPage', () => {
     expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
     expect(screen.queryByText('System Design & SQL Interview Prep')).not.toBeInTheDocument()
   })
+
+  it('opens the Create Learning Path drawer from empty state, submits manual goal, and navigates to the new path', async () => {
+    seedApplicant()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/learning-paths/applicant/7') return Promise.resolve({ data: [] })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({
+          data: {
+            current_credits: 60,
+            limits: { max_daily_credits: 20 },
+            usage_today: { credits: 0 },
+            costs: { learning_path: 10 },
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({ data: { path_id: 99, already_exists: false } })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('No Active Learning Paths Yet')).toBeInTheDocument()
+    // Empty state has Create Learning Path as primary and Start Interview Practice as secondary
+    expect(screen.getByRole('button', { name: /start interview practice/i })).toBeInTheDocument()
+    const createButtons = screen.getAllByRole('button', { name: /create learning path/i })
+    expect(createButtons.length).toBeGreaterThanOrEqual(2)
+
+    await user.click(createButtons[0])
+
+    const dialog = await screen.findByRole('dialog', { name: /create learning path/i })
+    expect(within(dialog).getByText(/10 credits/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/60 available/i)).toBeInTheDocument()
+
+    // Select role, level, and add focus skills
+    await user.click(within(dialog).getByRole('button', { name: 'Software Engineer' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Senior' }))
+    const skillInput = within(dialog).getByLabelText(/add a skill/i)
+    await user.type(skillInput, 'Dynamic Programming{Enter}')
+    await user.type(skillInput, 'SQL{Enter}')
+
+    await user.click(within(dialog).getByRole('button', { name: /generate learning path/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/learning-paths/generate', {
+        target_role: 'Software Engineer',
+        experience_level: 'senior',
+        focus_skills: ['Dynamic Programming', 'SQL'],
+      })
+    })
+    expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
+  })
+
+  it('shows a 402 upgrade recovery link when standalone generation fails due to insufficient credits', async () => {
+    seedApplicant()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/learning-paths/applicant/7') return Promise.resolve({ data: [] })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 5, costs: { learning_path: 10 } } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 402, data: { detail: 'Insufficient credits for learning path generation.' } },
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+    const createButtons = await screen.findAllByRole('button', { name: /create learning path/i })
+    await user.click(createButtons[0])
+
+    const dialog = await screen.findByRole('dialog', { name: /create learning path/i })
+    const skillInput = within(dialog).getByLabelText(/add a skill/i)
+    await user.type(skillInput, 'SQL{Enter}')
+    await user.click(within(dialog).getByRole('button', { name: /generate learning path/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent(/insufficient credits/i)
+    const upgradeLink = within(alert).getByRole('link', { name: /see plans/i })
+    expect(upgradeLink).toHaveAttribute('href', '/dashboard/upgrade')
+  })
 })

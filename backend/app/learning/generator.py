@@ -45,17 +45,20 @@ from sqlalchemy.exc import IntegrityError
 # reads (YOUTUBE_DATA_API_KEY); tests patch it as ``gen_mod.settings``.
 from ..config import CREDIT_CONFIG, settings  # noqa: F401
 from ..core.credit_service import CreditService, commit_credits
+from ..core.role_taxonomy import DEFAULT_ROLE, resolve_role
 from ..core.time import utcnow
 from ..db import (
     Applicant,
     CreditAccount,
     CreditTransaction,
+    Job,
     LearningPath,
     LiveDebrief,
     LiveProblem,
     LiveSession,
     SystemConfiguration,
 )
+from ..db.helpers import active_job_criteria
 from ..live_interview.adapters import debrief_objective_digest, debrief_skill_gaps
 from ..schemas import RoadmapStage
 from .discovery import (
@@ -73,6 +76,8 @@ from .discovery import save_youtube_quota_exhausted as _discovery_save_youtube_q
 from .paths import build_default_title, is_deleted, restore
 from .prompts import (
     assemble_curriculum,
+    deterministic_goal_objectives,
+    diagnose_goal_objectives,
     diagnose_objectives,
 )
 
@@ -410,15 +415,248 @@ def _existing_path_for_session(db, applicant_id: int, session_id: str) -> Learni
 
 def _existing_spend_for_session(db, applicant_id: int, session_id: str) -> CreditTransaction | None:
     """The ledger row behind this session's idempotency key, if one was ever charged."""
+    return _existing_spend_for_key(db, applicant_id, f"learning_path:{session_id}")
+
+
+def _existing_spend_for_key(
+    db, applicant_id: int, idempotency_key: str
+) -> CreditTransaction | None:
+    """The ledger row behind an idempotency key, if one was ever charged."""
     return (
         db.query(CreditTransaction)
         .join(CreditAccount, CreditAccount.id == CreditTransaction.account_id)
         .filter(
             CreditAccount.applicant_id == applicant_id,
-            CreditTransaction.idempotency_key == f"learning_path:{session_id}",
+            CreditTransaction.idempotency_key == idempotency_key,
         )
         .first()
     )
+
+
+def _existing_path_for_job(db, applicant_id: int, job_id: int) -> LearningPath | None:
+    """Return the job-linked learning path already generated for this applicant/job, if any."""
+    return (
+        db.query(LearningPath)
+        .filter(
+            LearningPath.applicant_id == applicant_id,
+            LearningPath.generated_from == "job",
+            LearningPath.job_id == job_id,
+        )
+        .order_by(LearningPath.id.desc())
+        .first()
+    )
+
+
+def _skill_matches(candidate_skills: list[str], required_skill: str) -> bool:
+    """Case-insensitive skill matcher mirroring frontend ``checkSkillMatch``."""
+    req_name = required_skill.lower().strip()
+    if not req_name:
+        return False
+    req_pattern = re.compile(rf"\b{re.escape(req_name)}\b", re.IGNORECASE)
+    for cand in candidate_skills:
+        cand_name = str(cand or "").lower().strip()
+        if not cand_name:
+            continue
+        if cand_name == req_name:
+            return True
+        if len(req_name) >= 3 or len(cand_name) >= 3:
+            cand_pattern = re.compile(rf"\b{re.escape(cand_name)}\b", re.IGNORECASE)
+            if req_pattern.search(cand_name) or cand_pattern.search(req_name):
+                return True
+    return False
+
+
+def _compute_missing_job_skills(job: Job, applicant: Applicant) -> list[str]:
+    """Compute up to 5 missing required skills for ``job`` against ``applicant``'s profile."""
+    from ..resume.profile_view import skills as _profile_skills
+
+    candidate_skills = _profile_skills(applicant.parsed_record)
+    missing: list[str] = []
+    seen: set[str] = set()
+    for raw in job.required_skills or []:
+        if isinstance(raw, dict):
+            name = str(raw.get("name") or "").strip()
+        else:
+            name = str(raw or "").strip()
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if not _skill_matches(candidate_skills, name):
+            missing.append(name)
+        if len(missing) >= 5:
+            break
+    return missing
+
+
+def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
+    """Enforce credit eligibility and 24-hour generation cap before external calls."""
+    credit_service = CreditService(db)
+    eligible, msg, _ctx = credit_service.check_eligibility(applicant_id, "learning_path_generation")
+    commit_credits(db, context=f"learning path eligibility for applicant {applicant_id}")
+    if not eligible:
+        raise ValueError(msg)
+
+    limit_cutoff = utcnow() - datetime.timedelta(hours=24)
+    daily_gen_count = (
+        db.query(LearningPath)
+        .filter(LearningPath.applicant_id == applicant_id, LearningPath.created_at >= limit_cutoff)
+        .count()
+    )
+
+    config_limit = db.query(SystemConfiguration).filter_by(key="learning_path_daily_limit").first()
+    daily_limit = int(config_limit.value) if config_limit else 2
+
+    if daily_gen_count >= daily_limit:
+        raise ValueError(
+            f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
+        )
+
+
+def _learning_path_cost(db) -> int:
+    config_cost = (
+        db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first()
+    )
+    return (
+        int(config_cost.value)
+        if config_cost
+        else CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
+    )
+
+
+def _charge_for_standalone_path(
+    db,
+    applicant_id: int,
+    path_row: LearningPath,
+    cost: int,
+    *,
+    idempotency_key: str,
+    description: str,
+) -> None:
+    """Charge credits for a persisted standalone path, removing the row on failure."""
+    try:
+        CreditService(db).charge_for_success(
+            applicant_id,
+            "learning_path_generation",
+            cost,
+            reference_id=path_row.id,
+            description=description,
+            idempotency_key=idempotency_key,
+        )
+    except Exception as e:
+        logger.error(
+            "Credit deduction failed for learning path %s; removing it: %s",
+            path_row.id,
+            e,
+            exc_info=True,
+        )
+        try:
+            db.delete(path_row)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
+        raise CreditChargeFailed(
+            "Could not charge credits for this learning path. Please try again."
+        ) from e
+
+
+def _run_curriculum_pipeline(
+    db,
+    *,
+    objectives: list[dict[str, Any]],
+    target_role: str,
+    experience_level: str,
+    skill_gaps: dict[str, Any],
+    exclude_problems: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run Stage 2–4: YouTube retrieval, LeetCode selection, grounded assembly + repair."""
+    seen_objective_ids: set[str] = set()
+    for position, objective in enumerate(objectives, start=1):
+        objective_id = str(objective.get("id") or "").strip()
+        if not objective_id or objective_id in seen_objective_ids:
+            objective_id = f"O{position}"
+            suffix = 1
+            while objective_id in seen_objective_ids:
+                suffix += 1
+                objective_id = f"O{position}_{suffix}"
+        objective["id"] = objective_id
+        seen_objective_ids.add(objective_id)
+
+    youtube_keys = get_youtube_keys()
+    video_cards: list[dict[str, Any]] = []
+    video_by_ref: dict[str, dict[str, Any]] = {}
+    if youtube_keys:
+        try:
+            video_cards, video_by_ref = _retrieve_video_candidates(
+                objectives,
+                db,
+                youtube_keys,
+            )
+        except Exception as api_err:
+            logger.error(
+                "Error executing YouTube discovery pipeline: %s. Continuing without videos.",
+                api_err,
+            )
+            video_cards, video_by_ref = [], {}
+    else:
+        logger.warning(
+            "YOUTUBE_DATA_API_KEY is not configured. Skipping YouTube statistics fetching."
+        )
+
+    db.commit()
+    problem_candidates = fetch_leetcode_candidates(
+        objectives,
+        experience_level,
+        exclude_problems=exclude_problems or [],
+    )
+    problem_by_ref = {
+        f"P{index + 1}": candidate for index, candidate in enumerate(problem_candidates)
+    }
+    problem_cards = [
+        {
+            "ref": ref,
+            "objective_id": candidate.get("objective_id"),
+            "title": candidate.get("title"),
+            "difficulty": candidate.get("difficulty"),
+            "tags": candidate.get("tags") or [],
+        }
+        for ref, candidate in problem_by_ref.items()
+    ]
+
+    def _assemble_and_hydrate(repair_feedback=None):
+        raw_payload = assemble_curriculum(
+            objectives=objectives,
+            video_candidates=video_cards,
+            problem_candidates=problem_cards,
+            target_role=target_role,
+            experience_level=experience_level,
+            repair_feedback=repair_feedback,
+        )
+        return _hydrate_and_validate(
+            raw_payload,
+            objectives=objectives,
+            video_by_ref=video_by_ref,
+            problem_by_ref=problem_by_ref,
+            skill_gaps=skill_gaps,
+        )
+
+    try:
+        return _assemble_and_hydrate()
+    except _AssemblyValidationError as first_error:
+        logger.warning(
+            "Learning path assembly failed validation (%s); attempting one repair.",
+            first_error,
+        )
+        try:
+            return _assemble_and_hydrate(repair_feedback=str(first_error))
+        except _AssemblyValidationError as second_error:
+            logger.warning(
+                "Learning path repair also failed validation (%s); aborting.", second_error
+            )
+            raise InvalidGeneratedPath(_INVALID_PATH_MESSAGE) from second_error
 
 
 class _AssemblyValidationError(ValueError):
@@ -1178,6 +1416,214 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     _charge_for_path(db, applicant_id, new_lp, cost, session_id)
 
     logger.info("Successfully persisted new LearningPath record (id=%d)", new_lp.id)
+    return _path_payload(
+        new_lp,
+        already_exists=False,
+        source=learning_path_payload.get("source", "llm_generated"),
+        generation_source=generation_source,
+    )
+
+
+def generate_standalone_learning_path(
+    applicant_id: int,
+    db,
+    *,
+    mode: str,
+    target_role: str | None = None,
+    experience_level: str | None = None,
+    focus_skills: list[str] | None = None,
+    job_id: int | None = None,
+) -> dict[str, Any]:
+    """Generate a standalone (manual or job-linked) learning path, serialised per applicant."""
+    with _generation_lock(applicant_id):
+        return _generate_standalone_learning_path_locked(
+            applicant_id,
+            db,
+            mode=mode,
+            target_role=target_role,
+            experience_level=experience_level,
+            focus_skills=focus_skills,
+            job_id=job_id,
+        )
+
+
+def _generate_standalone_learning_path_locked(
+    applicant_id: int,
+    db,
+    *,
+    mode: str,
+    target_role: str | None = None,
+    experience_level: str | None = None,
+    focus_skills: list[str] | None = None,
+    job_id: int | None = None,
+) -> dict[str, Any]:
+    """Standalone learning path controller, called only while holding this applicant's lock."""
+    applicant = db.query(Applicant).filter_by(id=applicant_id).first()
+    if not applicant:
+        raise ValueError("Applicant profile not found.")
+
+    from ..resume.profile_view import experience_level as _profile_experience_level
+    from ..resume.profile_view import target_role as _profile_target_role
+
+    parsed_record = applicant.parsed_record
+    resolved_experience_level = (
+        experience_level
+        if experience_level in ("junior", "mid-level", "senior")
+        else _profile_experience_level(parsed_record)
+    )
+
+    job: Job | None = None
+    if mode == "job":
+        if job_id is None:
+            raise ValueError("Job ID is required.")
+        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+        if not job:
+            raise ValueError("Job not found.")
+
+        # Per-job idempotency comes first: return or restore an existing path for free.
+        existing_path = _existing_path_for_job(db, applicant_id, job.id)
+        if existing_path is not None:
+            if is_deleted(existing_path):
+                restore(existing_path)
+                db.commit()
+                db.refresh(existing_path)
+                logger.info(
+                    "Restored trashed learning path %d for job %d instead of charging twice.",
+                    existing_path.id,
+                    job.id,
+                )
+            return _path_payload(existing_path, already_exists=True)
+
+        job_idempotency_key = f"learning_path:job:{applicant_id}:{job.id}"
+        prior_spend = _existing_spend_for_key(db, applicant_id, job_idempotency_key)
+        if prior_spend is not None:
+            prior_path = (
+                db.get(LearningPath, prior_spend.reference_id)
+                if prior_spend.reference_id is not None
+                else None
+            )
+            if (
+                prior_path is None
+                or prior_path.generated_from != "job"
+                or prior_path.job_id != job.id
+            ):
+                raise PathPurgedError(
+                    "This job's learning path was removed. Please create a custom learning path instead."
+                )
+
+        resolved_skills = _compute_missing_job_skills(job, applicant)
+        if not resolved_skills:
+            raise ValueError("You already match all required skills for this job.")
+
+        classified_job_role = resolve_role(job.title)
+        resolved_role = (
+            classified_job_role
+            if classified_job_role != DEFAULT_ROLE
+            else _profile_target_role(parsed_record)
+        )
+    elif mode == "manual":
+        resolved_skills = [s.strip() for s in (focus_skills or []) if str(s or "").strip()][:5]
+        if not resolved_skills:
+            raise ValueError("Select at least 1 focus skill (up to 5).")
+        resolved_role = (
+            resolve_role(target_role)
+            if (target_role and target_role.strip())
+            else _profile_target_role(parsed_record)
+        )
+    else:
+        raise ValueError("Unsupported learning path generation mode.")
+
+    # Enforce credit eligibility and daily limit before external video/LLM calls.
+    _check_eligibility_and_daily_limit(db, applicant_id)
+
+    skill_gaps = {skill: "weak" for skill in resolved_skills}
+    job_id_value = job.id if job is not None else None
+    job_title_value = str(job.title or "").strip() if job is not None else ""
+
+    # End any read transaction before network/LLM I/O.
+    db.commit()
+
+    # Stage 1: Goal-oriented objective diagnosis (LLM Call #1 with deterministic fallback).
+    objectives = diagnose_goal_objectives(
+        focus_skills=resolved_skills,
+        target_role=resolved_role,
+        experience_level=resolved_experience_level,
+        source=mode,
+    )
+    if not objectives:
+        objectives = deterministic_goal_objectives(
+            resolved_skills,
+            resolved_role,
+            resolved_experience_level,
+        )
+
+    # Stages 2–4: Video retrieval, LeetCode candidates, grounded assembly + validation.
+    learning_path_payload = _run_curriculum_pipeline(
+        db,
+        objectives=objectives,
+        target_role=resolved_role,
+        experience_level=resolved_experience_level,
+        skill_gaps=skill_gaps,
+    )
+
+    generation_source = "llm_generated"
+    courses = learning_path_payload["recommended_courses"]
+    default_title = (
+        f"{job_title_value[:110]} Skill Gap Path"
+        if mode == "job" and job_title_value
+        else build_default_title(
+            resolved_skills,
+            learning_path_payload.get("skill_gaps"),
+        )
+    )
+
+    new_lp = LearningPath(
+        applicant_id=applicant_id,
+        job_id=job_id_value,
+        generated_from=mode,
+        source_session_id=None,
+        generation_source=generation_source,
+        title=default_title,
+        skill_gaps=learning_path_payload.get("skill_gaps"),
+        recommended_courses=courses,
+        recommended_projects=learning_path_payload.get("recommended_projects"),
+        practice_problems=learning_path_payload.get("practice_problems"),
+        topics_outline=learning_path_payload.get("roadmap_stages"),
+        priority_skills=learning_path_payload.get("priority_skills"),
+        status="active",
+        progress_percentage=0.0,
+        completed_items=[],
+    )
+
+    db.add(new_lp)
+    db.commit()
+    db.refresh(new_lp)
+
+    cost = _learning_path_cost(db)
+    idempotency_key = (
+        f"learning_path:job:{applicant_id}:{job_id_value}"
+        if mode == "job"
+        else f"learning_path:manual:{applicant_id}:{new_lp.id}"
+    )
+    description = (
+        f"Learning path for job #{job_id_value}"
+        if mode == "job"
+        else f"Custom learning path ({resolved_role})"
+    )
+    _charge_for_standalone_path(
+        db,
+        applicant_id,
+        new_lp,
+        cost,
+        idempotency_key=idempotency_key,
+        description=description,
+    )
+
+    logger.info(
+        "Successfully persisted standalone LearningPath record (id=%d, mode=%s)",
+        new_lp.id,
+        mode,
+    )
     return _path_payload(
         new_lp,
         already_exists=False,

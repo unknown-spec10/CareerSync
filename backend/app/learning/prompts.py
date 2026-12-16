@@ -300,6 +300,120 @@ def diagnose_objectives(
     return deterministic_objectives(digest, experience_level)
 
 
+LEARNING_PATH_GOAL_DIAGNOSE_PROMPT = """You are diagnosing concrete learning objectives for a student building a targeted study roadmap without a prior mock interview.
+
+Student context:
+- Target role: {target_role}
+- Experience level: {experience_level}
+- Source: {source}
+
+Target focus skills (JSON):
+{focus_skills_json}
+
+Output 3 to 4 concrete learning objectives (or one per focus skill if fewer than 3 skills were provided) that directly cover the student's target focus skills for this role and experience level. Each objective must be a specific, practical capability to build — never a vague label.
+
+For each objective provide:
+- "title": the concrete objective, one short sentence fragment.
+- "evidence": a brief explanation of why this skill matters for a {experience_level} {target_role}.
+- "youtube_queries": exactly two specific search queries, [primary, backup]. Make each specific enough to find a focused tutorial (e.g. "sql query optimization indexing tutorial"), not just the topic name.
+- "leetcode_tags": topic tags for practice problems (e.g. ["dynamic programming", "array"]). Use [] for a non-algorithmic or habit topic with no natural problem tag.
+- "leetcode_difficulty_hint": "Easy", "Medium", "Hard", or null.
+- "kind": "coding" for a technical skill, or "habit_drill" for a pure communication/collaboration habit.
+
+Do NOT emit skill_gaps — that map is computed deterministically by the caller.
+
+Respond ONLY with a valid JSON object, no markdown fences, no explanations:
+{{"objectives": [{{"title": "...", "evidence": "...", "youtube_queries": ["...", "..."], "leetcode_tags": ["..."], "leetcode_difficulty_hint": "Medium", "kind": "coding"}}]}}
+"""
+
+
+def deterministic_goal_objectives(
+    focus_skills: list[str],
+    target_role: str,
+    experience_level: str,
+) -> list[dict[str, Any]]:
+    """Objectives built in Python from target focus skills — Call #1 fallback for standalone paths."""
+    canonical_role = resolve_role(target_role)
+    hint_by_level = {"junior": "Easy", "mid-level": "Medium", "senior": "Hard"}
+    hint = hint_by_level.get(experience_level, "Medium")
+
+    cleaned_skills: list[str] = []
+    seen: set[str] = set()
+    for raw in focus_skills:
+        skill = _clean_str(raw, 80)
+        if skill and skill.lower() not in seen:
+            seen.add(skill.lower())
+            cleaned_skills.append(skill)
+        if len(cleaned_skills) >= _MAX_OBJECTIVES:
+            break
+
+    if not cleaned_skills:
+        cleaned_skills = [f"{canonical_role} Core Fundamentals"]
+
+    objectives: list[dict[str, Any]] = []
+    for index, skill in enumerate(cleaned_skills, start=1):
+        title = f"Build practical fluency in {skill}"
+        objectives.append(
+            {
+                "id": f"O{index}",
+                "title": title,
+                "evidence": f"Selected focus skill for {experience_level} {canonical_role} preparation.",
+                "youtube_queries": [
+                    f"{skill} {canonical_role.lower()} tutorial",
+                    f"{skill} interview preparation explained",
+                ],
+                "leetcode_tags": _title_tags(skill),
+                "leetcode_difficulty_hint": hint,
+                "kind": "coding",
+            }
+        )
+    return objectives
+
+
+def diagnose_goal_objectives(
+    focus_skills: list[str],
+    target_role: str,
+    experience_level: str,
+    *,
+    source: str = "manual",
+) -> list[dict[str, Any]]:
+    """LLM Call #1 for standalone (manual or job-linked) learning paths.
+
+    Classifies ``target_role`` through :func:`resolve_role` before constructing
+    the prompt so arbitrary caller text or PII can never reach the model. Falls
+    back deterministically on any provider/parse failure.
+    """
+    canonical_role = resolve_role(target_role)
+    try:
+        prompt = LEARNING_PATH_GOAL_DIAGNOSE_PROMPT.format(
+            target_role=canonical_role,
+            experience_level=experience_level,
+            source="missing required skills from a target job"
+            if source == "job"
+            else "student-selected focus skills",
+            focus_skills_json=json.dumps(focus_skills[:5], indent=2),
+        )
+        res = llm_router.generate_chat_completion(
+            messages=[{"role": "user", "content": prompt}],
+            provider=None,
+            capability="chat",
+            temperature=0.2,
+            max_tokens=1200,
+            response_format={"type": "json_object"},
+        )
+        objectives = _normalise_objectives(parse_json_payload(res["content"]))
+        if objectives:
+            return objectives
+        logger.warning(
+            "Goal diagnose reply carried no usable objective; using the deterministic fallback."
+        )
+    except Exception as e:
+        logger.warning(
+            "Goal diagnose call failed (%s); using the deterministic fallback.", type(e).__name__
+        )
+    return deterministic_goal_objectives(focus_skills, canonical_role, experience_level)
+
+
 # ---------------------------------------------------------------------------
 # Call #2 — grounded curriculum assembly over retrieved candidates
 # ---------------------------------------------------------------------------
