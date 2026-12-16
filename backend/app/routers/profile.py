@@ -33,14 +33,20 @@ from ..db import (
     User,
 )
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
+from ..recommendation.locking import get_applicant_lock
 from ..resume import profile_view
 from ..schemas import StudentProfileResponse, StudentProfileUpdateRequest
 from .auth.session import clean_profile_text
-from .deps import authorize_applicant_access
+from .deps import authorize_applicant_access, rate_limit
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _recommendation_lock(applicant_id: int):
+    """Return the shared lock serializing recommendation work per applicant."""
+    return get_applicant_lock(applicant_id)
 
 
 def _split_location(location: str) -> tuple[str, str | None]:
@@ -240,6 +246,7 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
 
 @router.patch("/api/student/profile", response_model=StudentProfileResponse)
 def update_student_profile(
+    request: Request,
     payload: StudentProfileUpdateRequest,
     current_user: User = Depends(require_role("student")),
     db: Session = Depends(get_db),
@@ -249,9 +256,12 @@ def update_student_profile(
     Supports manual onboarding without an uploaded resume by upserting the
     ``Applicant``, ``CreditAccount``, and ``LLMParsedRecord`` rows when absent.
     Leaves ``Applicant.candidate_profile`` untouched (owned by AI Guru).
-    Refreshes embeddings and recommendations synchronously inside the request.
+    Refreshes embeddings synchronously and triggers recommendation generation only
+    when the applicant is not in the 24-hour recommendation cooldown.
     """
-    user = db.scalars(select(User).where(User.id == current_user.id)).first()
+    rate_limit(request, max_requests=10, window=60, key=f"user:{current_user.id}")
+
+    user = db.scalars(select(User).where(User.id == current_user.id).limit(1)).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
@@ -390,19 +400,25 @@ def update_student_profile(
     db.refresh(parsed)
 
     # Synchronous embedding and recommendation refresh (never post-response BackgroundTasks).
-    try:
-        from ..recommendation.precompute import ensure_applicant_embeddings
+    # The shared per-applicant lock also coordinates with the async recommendation refresh route.
+    with _recommendation_lock(applicant.id):
+        try:
+            from ..recommendation.precompute import ensure_applicant_embeddings
 
-        ensure_applicant_embeddings(applicant, db)
-    except Exception as exc:
-        logger.warning("Applicant embedding precompute failed after profile edit: %s", exc)
+            ensure_applicant_embeddings(applicant, db)
+        except Exception as exc:
+            logger.warning("Applicant embedding precompute failed after profile edit: %s", exc)
 
-    try:
-        from ..embedding_tasks import generate_recommendations_task
+        try:
+            from ..embedding_tasks import generate_recommendations_task
+            from .recommendations import cooldown_state
 
-        generate_recommendations_task(None, applicant.id)
-    except Exception as exc:
-        logger.warning("Recommendation refresh failed after profile edit: %s", exc)
+            db.commit()
+            _last_computed, in_cooldown, _expires_at = cooldown_state(applicant.id, db)
+            if not in_cooldown:
+                generate_recommendations_task(None, applicant.id)
+        except Exception as exc:
+            logger.warning("Recommendation refresh failed after profile edit: %s", exc)
 
     return _build_student_profile_response(applicant, parsed, user, db)
 

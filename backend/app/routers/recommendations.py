@@ -4,7 +4,6 @@
 import asyncio
 import datetime
 import logging
-import weakref
 from types import SimpleNamespace
 from typing import Literal
 
@@ -31,6 +30,8 @@ from ..db import (
     UserFeedback,
 )
 from ..db.helpers import active_job_criteria
+from ..recommendation.locking import _LOCKS as _GENERATION_LOCKS  # noqa: F401
+from ..recommendation.locking import get_applicant_lock
 from ..recommendation.presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
@@ -49,6 +50,7 @@ from .deps import authorize_applicant_access, resolve_applicant
 
 logger = logging.getLogger(__name__)
 
+
 # ── Per-applicant generation lock ───────────────────────────────────────────
 # The cooldown is advisory, not a lock: two concurrent requests both read the same
 # last_computed, both pass the check, both charge a bypass, and both run the
@@ -59,18 +61,9 @@ logger = logging.getLogger(__name__)
 # This is an in-process lock, which matches the single-instance demo. A deployment that ran
 # more than one instance would need the database-level guard instead (the unique index on
 # (applicant_id, job_id) is the backstop); see docs/architecture/serverless-decisions.md.
-# Weak values keep the map from pinning one lock per applicant forever: a lock stays alive
-# while its holder/waiters reference it and is collected afterwards.
-_GENERATION_LOCKS: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
-
-
-def _generation_lock(applicant_id: int) -> "asyncio.Lock":
+def _generation_lock(applicant_id: int):
     """Return the process-wide lock for one applicant's recommendation generation."""
-    lock = _GENERATION_LOCKS.get(applicant_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _GENERATION_LOCKS[applicant_id] = lock
-    return lock
+    return get_applicant_lock(applicant_id)
 
 
 # The pipeline runs on its own session, never on the request's. A request session is a
