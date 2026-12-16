@@ -238,8 +238,7 @@ collects and passes.
 | File | Why |
 |---|---|
 | `test_api.py` | Live OpenCode key smoke test: one request to the provider. Excluded from the run because it needs network and quota |
-| `probe_semantic_indexing_strategy.py` | Interactive CLI probe; collects zero tests and must be run by hand |
-| `probe_smtp_password_reset.py` | SMTP probe script; same |
+| `probe_smtp_password_reset.py` | Interactive SMTP probe script; collects zero tests and must be run by hand |
 
 ## Backend test configuration
 

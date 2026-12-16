@@ -377,10 +377,9 @@ Eleven settings that used to be documented here were **deleted** because nothing
 They were advertised as tuning knobs — one of them (`SEMANTIC_MATCHING_ENABLED`) was even
 pushed into the deployed Cloud Run environment on every release — but changing any of them
 changed nothing. `SEMANTIC_MATCHING_ENABLED=False` in particular did not disable semantic
-scoring: the matcher enables itself from ONNX runtime availability.
-`SEMANTIC_SIMILARITY_THRESHOLD` was read only as the `--threshold` default of the manual
-probe `backend/tests/probe_semantic_indexing_strategy.py`; that probe now owns the `0.70`
-constant, so the value never travels through the environment either.
+scoring: embeddings enable themselves from ONNX runtime availability.
+`SEMANTIC_SIMILARITY_THRESHOLD` was read only by a retired manual CLI probe that has since
+been deleted, so the value never travels through the environment either.
 
 The live values now live where they are actually read: `CONFIDENCE_WEIGHTS` in
 `backend/app/config.py`, and `RULE_AUTO_ACCEPT_THRESHOLD` / `RULE_REVIEW_THRESHOLD` in

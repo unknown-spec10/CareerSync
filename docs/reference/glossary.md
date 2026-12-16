@@ -42,7 +42,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **Canonical skill** | A row in `canonical_skills`: the normalised form a free-text skill maps to. |
 | **Skill taxonomy** | The JSON vocabulary the parser matches against; built and backfilled by `backend/scripts/build_skill_taxonomy.py`. |
 | **Unrecognised skills queue** | `unrecognized_skills_queue` — durable curation feed for skills the taxonomy does not know, keyed by the normalized skill with a `seen_count`. Written by `backend/app/resume/review_queue.py` from the persistence layer (the offline parser never touches the database). |
-| **Semantic match** | Cosine similarity between MiniLM embeddings. `SemanticMatcher` exists and works, but the parse path does not call it — normalisation is the rapidfuzz pass only. |
+| **Semantic match** | Cosine similarity between MiniLM embeddings used during recommendation scoring (`Embedder`). Resume skill normalisation is the rapidfuzz pass only; `SemanticMatcher` is limited to free-form text embedding (`embed_text`). |
 
 ## Jobs
 
