@@ -27,7 +27,7 @@ preview hardening, signed ledger amounts, profile text round-trip, and the Stric
 guard all have regression suites in the gate. Re-measure before quoting a number.
 
 The interpreter matters. Run the suite in a venv built from `backend/requirements-dev.txt`,
-which pins `bcrypt==3.2.2` and installs `onnxruntime` and `google-cloud-storage` from
+which installs `onnxruntime` and `google-cloud-storage` from
 `backend/requirements.txt`. In an interpreter missing those, the same command reports
 two dozen failures that are environment artefacts, not regressions.
 

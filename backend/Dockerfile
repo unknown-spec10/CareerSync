@@ -11,11 +11,6 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 ENV PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# gcc is needed only to compile pinned wheels (bcrypt, etc.); dropped after build.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
-
 # Isolated venv keeps the runtime layer clean and owned by the app user.
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
