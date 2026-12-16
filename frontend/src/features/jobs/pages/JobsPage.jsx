@@ -40,8 +40,10 @@ import JobDescription from '../components/JobDescription'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import Modal from '../../../shared/components/Modal'
+import FormField from '../../../shared/components/FormField'
 import EmptyState from '../../../shared/components/EmptyState'
 import Spinner from '../../../shared/components/Spinner'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -68,6 +70,7 @@ export default function JobsPage() {
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
   const [uploadError, setUploadError] = useState(null)
+  const resumeFileRef = useRef(null)
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -249,7 +252,9 @@ export default function JobsPage() {
     setUploadError(null)
 
     if (!selectedResume) {
-      setUploadError('Please select a resume file')
+      const errorMessage = 'Please select a resume file'
+      setUploadError(errorMessage)
+      focusFirstInvalidField({ resume: resumeFileRef }, { resume: errorMessage })
       return
     }
 
@@ -1159,6 +1164,7 @@ export default function JobsPage() {
         <form onSubmit={handleResumeUploadSubmit} noValidate className="space-y-4">
           {uploadError && (
             <div
+              id="jobs-resume-file-error"
               role="alert"
               className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
             >
@@ -1182,13 +1188,24 @@ export default function JobsPage() {
           <div>
             <label htmlFor="jobs-resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
             <input
+              ref={resumeFileRef}
               id="jobs-resume-file"
               type="file"
               name="resume"
               required
               accept=".pdf,.docx,.txt"
-              className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
-              onChange={(e) => setSelectedResume(e.target.files[0])}
+              aria-invalid={Boolean(uploadError)}
+              aria-describedby={uploadError ? 'jobs-resume-file-error' : undefined}
+              className={`w-full bg-surface-sunken border border-dashed rounded-panel p-6 text-center focus:ring-2 cursor-pointer text-caption font-medium text-ink-muted transition-colors ${
+                uploadError
+                  ? 'border-error focus:ring-error/20 focus:border-error'
+                  : 'border-hairline focus:ring-primary-500/20 focus:border-primary-500'
+              }`}
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null
+                setSelectedResume(file)
+                if (file && uploadError) setUploadError(null)
+              }}
             />
           </div>
           {selectedResume && (
@@ -1198,8 +1215,21 @@ export default function JobsPage() {
             </div>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <input name="location" placeholder="Preferred Location" className="app-input" />
-            <input name="jee_rank" type="number" placeholder="JEE Rank (Optional)" className="app-input" />
+            <FormField
+              id="jobs-resume-location"
+              label="Preferred Location"
+              name="location"
+              placeholder="Preferred Location"
+              className="app-input"
+            />
+            <FormField
+              id="jobs-resume-jee-rank"
+              label="JEE Rank (Optional)"
+              name="jee_rank"
+              type="number"
+              placeholder="JEE Rank (Optional)"
+              className="app-input"
+            />
           </div>
           <button
             type="submit"

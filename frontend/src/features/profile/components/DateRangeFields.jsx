@@ -15,6 +15,8 @@ export default function DateRangeFields({
   onStartChange,
   onEndChange,
   onEndPresentChange,
+  endError,
+  endRef,
 }) {
   const startId = `${idPrefix}-start-date`
   const endId = `${idPrefix}-end-date`
@@ -30,12 +32,14 @@ export default function DateRangeFields({
       />
       <div>
         <DatePicker
+          ref={endRef}
           id={endId}
           label="End Date"
           value={endPresent ? '' : endDate}
           min={startDate}
           disabled={endPresent}
           onChange={onEndChange}
+          error={endError}
         />
         <label
           htmlFor={presentId}
