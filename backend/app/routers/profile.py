@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -18,7 +19,7 @@ from ..auth import (
     get_current_user_allow_preview,
     require_role,
 )
-from ..config import PARSE_STATUS_ACCEPTED, settings
+from ..config import MAX_RESUMES_PER_APPLICANT, PARSE_STATUS_ACCEPTED, settings
 from ..core.credit_service import CreditService
 from ..core.time import utcnow
 from ..db import (
@@ -33,7 +34,15 @@ from ..db import (
 )
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..resume import profile_view
-from ..schemas import StudentProfileResponse, StudentProfileUpdateRequest
+from ..resume.uploads import default_resume_label
+from ..schemas import (
+    ResumeDeleteResponse,
+    ResumeItemResponse,
+    ResumeListResponse,
+    ResumeUpdateRequest,
+    StudentProfileResponse,
+    StudentProfileUpdateRequest,
+)
 from .auth.session import clean_profile_text
 from .deps import authorize_applicant_access
 
@@ -101,18 +110,67 @@ def _clean_profile_entries(
     return cleaned
 
 
+def _primary_active_resume(db: Session, applicant_id: int) -> Upload | None:
+    """Return the applicant's primary active resume (newest active resume as fallback)."""
+    return (
+        db.query(Upload)
+        .filter(
+            Upload.applicant_id == applicant_id,
+            Upload.file_type == "resume",
+            Upload.archived_at.is_(None),
+        )
+        .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
+        .first()
+    )
+
+
+def _resolve_owned_resume(
+    db: Session,
+    applicant: Applicant,
+    upload_id: int | None,
+    *,
+    allow_archived: bool = False,
+) -> Upload:
+    """Resolve an owned resume by id, or fall back to the applicant's primary active resume."""
+    if upload_id is None:
+        upload = _primary_active_resume(db, applicant.id)
+        if not upload:
+            raise HTTPException(status_code=404, detail="No resume uploaded yet")
+        return upload
+
+    upload = db.query(Upload).filter(Upload.id == upload_id, Upload.file_type == "resume").first()
+    if not upload or (not allow_archived and upload.archived_at is not None):
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if upload.applicant_id != applicant.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. You can only access your own resumes.",
+        )
+    return upload
+
+
+def _serialize_resume_item(upload: Upload, application_count: int = 0) -> ResumeItemResponse:
+    file_name = upload.file_name or (Path(upload.storage_path).name if upload.storage_path else "")
+    label = (upload.label or "").strip() or default_resume_label(file_name)
+    return ResumeItemResponse(
+        id=upload.id,
+        label=label,
+        file_name=file_name,
+        is_primary=bool(upload.is_primary),
+        created_at=upload.created_at.isoformat() if upload.created_at else None,
+        application_count=application_count,
+    )
+
+
 def _build_student_profile_response(
     applicant: Applicant,
     parsed: LLMParsedRecord | None,
     current_user: User,
     db: Session,
 ) -> dict[str, Any]:
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
+    upload = _primary_active_resume(db, applicant.id)
     resume_filename = upload.file_name if upload else None
+    primary_resume_id = upload.id if upload else None
 
     if not parsed:
         return {
@@ -125,6 +183,7 @@ def _build_student_profile_response(
             "certifications": [],
             "jee_rank": None,
             "resume_filename": resume_filename,
+            "primary_resume_id": primary_resume_id,
             "llm_provenance": None,
             "parse_status": None,
             "parse_updated_at": None,
@@ -196,6 +255,7 @@ def _build_student_profile_response(
         "summary": summary,
         "personal_info": personal_info,
         "resume_filename": resume_filename,
+        "primary_resume_id": primary_resume_id,
         "profile_picture_url": profile_pic,
         "llm_provenance": parsed.llm_provenance
         if isinstance(parsed.llm_provenance, dict)
@@ -452,8 +512,179 @@ def get_student_resume_scorecard(
     return result
 
 
+@router.get("/api/student/resumes", response_model=ResumeListResponse)
+def list_student_resumes(
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """List all active resumes in the current student's document library."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
+
+    uploads_list = (
+        db.query(Upload)
+        .filter(
+            Upload.applicant_id == applicant.id,
+            Upload.file_type == "resume",
+            Upload.archived_at.is_(None),
+        )
+        .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
+        .all()
+    )
+    if not uploads_list:
+        return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
+
+    upload_ids = [row.id for row in uploads_list]
+    counts = dict(
+        db.query(JobApplication.upload_id, func.count(JobApplication.id))
+        .filter(JobApplication.upload_id.in_(upload_ids))
+        .group_by(JobApplication.upload_id)
+        .all()
+    )
+    items = [_serialize_resume_item(row, int(counts.get(row.id, 0))) for row in uploads_list]
+    return ResumeListResponse(
+        resumes=items,
+        total=len(items),
+        max_resumes=MAX_RESUMES_PER_APPLICANT,
+    )
+
+
+@router.patch("/api/student/resumes/{upload_id}", response_model=ResumeItemResponse)
+def update_student_resume(
+    upload_id: int,
+    payload: ResumeUpdateRequest,
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Rename a resume label and/or promote it to be the student's primary resume."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    target = (
+        db.query(Upload)
+        .filter(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if not applicant or target.applicant_id != applicant.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. You can only manage your own resumes.",
+        )
+
+    if payload.label is not None:
+        target.label = payload.label
+
+    if payload.is_primary is True:
+        (
+            db.query(Upload)
+            .filter(
+                Upload.applicant_id == applicant.id,
+                Upload.file_type == "resume",
+                Upload.archived_at.is_(None),
+                Upload.id != target.id,
+            )
+            .update({Upload.is_primary: False}, synchronize_session="fetch")
+        )
+        target.is_primary = True
+
+    db.commit()
+    db.refresh(target)
+    app_count = (
+        db.query(func.count(JobApplication.id))
+        .filter(JobApplication.upload_id == target.id)
+        .scalar()
+        or 0
+    )
+    return _serialize_resume_item(target, int(app_count))
+
+
+@router.delete("/api/student/resumes/{upload_id}", response_model=ResumeDeleteResponse)
+def delete_student_resume(
+    upload_id: int,
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Remove a resume from the active library.
+
+    Soft-archives the row (keeping the stored file intact) when any historical
+    ``JobApplication`` references it; hard-deletes the row and best-effort prunes
+    the stored object otherwise. Promotes the newest remaining active resume to
+    primary if the primary resume was removed.
+    """
+    applicant = latest_applicant_for_user(db, current_user.id)
+    target = (
+        db.query(Upload)
+        .filter(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if not applicant or target.applicant_id != applicant.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. You can only manage your own resumes.",
+        )
+
+    was_primary = bool(target.is_primary)
+    storage_path = target.storage_path
+    ref_count = (
+        db.query(func.count(JobApplication.id))
+        .filter(JobApplication.upload_id == target.id)
+        .scalar()
+        or 0
+    )
+
+    if ref_count > 0:
+        target.archived_at = utcnow()
+        target.is_primary = False
+        archived = True
+    else:
+        db.delete(target)
+        archived = False
+
+    new_primary_id: int | None = None
+    if was_primary:
+        replacement = (
+            db.query(Upload)
+            .filter(
+                Upload.applicant_id == applicant.id,
+                Upload.file_type == "resume",
+                Upload.archived_at.is_(None),
+                Upload.id != upload_id,
+            )
+            .order_by(Upload.created_at.desc(), Upload.id.desc())
+            .first()
+        )
+        if replacement is not None:
+            replacement.is_primary = True
+            new_primary_id = replacement.id
+
+    db.commit()
+
+    if not archived and storage_path:
+        still_referenced = (
+            db.query(Upload.id).filter(Upload.storage_path == storage_path).first() is not None
+        )
+        if not still_referenced:
+            try:
+                from ..core.storage import get_storage_client
+
+                get_storage_client().delete_file(storage_path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not delete resume file %s: %s", storage_path, exc)
+
+    return ResumeDeleteResponse(
+        status="ok",
+        deleted_id=upload_id,
+        archived=archived,
+        new_primary_id=new_primary_id,
+    )
+
+
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
+    upload_id: int | None = Query(None),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -466,15 +697,20 @@ def mint_resume_preview_token(
     """
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
+        if upload_id is not None:
+            exists = (
+                db.query(Upload.id)
+                .filter(Upload.id == upload_id, Upload.file_type == "resume")
+                .first()
+            )
+            if exists:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Access denied. You can only access your own resumes.",
+                )
         raise HTTPException(status_code=404, detail="No resume uploaded yet")
 
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
-    if not upload:
-        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+    _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
 
     from ..auth import create_access_token as _create_token
 
@@ -490,6 +726,7 @@ def preview_resume(
     request: Request,
     token: str | None = Query(None),
     download: bool = Query(False),
+    upload_id: int | None = Query(None),
     current_user=Depends(get_current_user_allow_preview),
     db: Session = Depends(get_db),
 ):
@@ -546,15 +783,20 @@ def preview_resume(
 
     applicant = latest_applicant_for_user(db, user.id)
     if not applicant:
+        if upload_id is not None:
+            exists = (
+                db.query(Upload.id)
+                .filter(Upload.id == upload_id, Upload.file_type == "resume")
+                .first()
+            )
+            if exists:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Access denied. You can only access your own resumes.",
+                )
         raise HTTPException(status_code=404, detail="Applicant profile not found")
 
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
-    if not upload:
-        raise HTTPException(status_code=404, detail="No resume uploaded yet")
+    upload = _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
 
     # Check if the storage path is a local file path (from legacy database entries)
     is_local_path = (
@@ -600,7 +842,7 @@ def preview_resume(
             media_type = "text/plain"
 
         disposition = "attachment" if download else "inline"
-        filename = Path(upload.storage_path).name or "resume"
+        filename = upload.file_name or Path(upload.storage_path).name or "resume"
         header = f'{disposition}; filename="{filename}"' if download else disposition
         return FileResponse(
             path=str(local_path), media_type=media_type, headers={"Content-Disposition": header}
@@ -649,15 +891,16 @@ def get_student_job_applications(
         return {"applications": [], "total": 0}
 
     applications = (
-        db.query(JobApplication, Job, Employer)
+        db.query(JobApplication, Job, Employer, Upload)
         .join(Job, JobApplication.job_id == Job.id)
         .join(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
         .filter(JobApplication.applicant_id == applicant.id)
         .all()
     )
 
     result = []
-    for app, job, employer in applications:
+    for app, job, employer, upload in applications:
         result.append(
             {
                 "application_id": app.id,
@@ -666,6 +909,13 @@ def get_student_job_applications(
                 "company": employer.company_name,
                 "status": app.status,
                 "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+                "upload_id": app.upload_id,
+                "resume_label": (
+                    (upload.label or "").strip() or default_resume_label(upload.file_name)
+                    if upload is not None
+                    else None
+                ),
+                "resume_filename": upload.file_name if upload is not None else None,
             }
         )
 

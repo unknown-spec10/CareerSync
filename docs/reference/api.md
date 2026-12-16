@@ -111,6 +111,9 @@ silently drift.
 | `GET` | `/api/student/resume/preview` | `preview_resume` | user |
 | `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
+| `GET` | `/api/student/resumes` | `list_student_resumes` | user |
+| `DELETE` | `/api/student/resumes/{upload_id}` | `delete_student_resume` | user |
+| `PATCH` | `/api/student/resumes/{upload_id}` | `update_student_resume` | user |
 
 ## Recommendations
 
@@ -163,4 +166,4 @@ silently drift.
 
 ---
 
-**83 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**86 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

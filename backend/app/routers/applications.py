@@ -15,6 +15,7 @@ from ..core.time import utcnow
 from ..db import (
     Job,
     JobApplication,
+    Upload,
     UserFeedback,
     active_job_criteria,
 )
@@ -74,10 +75,46 @@ def apply_to_job(
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")
 
+    # Resolve which resume document to attach to this application.
+    chosen_upload_id: int | None = None
+    if application_data.upload_id is not None:
+        selected_upload = (
+            db.query(Upload)
+            .filter(Upload.id == application_data.upload_id, Upload.file_type == "resume")
+            .first()
+        )
+        if not selected_upload:
+            raise HTTPException(status_code=404, detail="Selected resume not found")
+        if selected_upload.applicant_id != applicant.id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied. You can only apply with your own resume.",
+            )
+        if selected_upload.archived_at is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected resume has been archived. Please choose an active resume.",
+            )
+        chosen_upload_id = selected_upload.id
+    else:
+        primary_upload = (
+            db.query(Upload)
+            .filter(
+                Upload.applicant_id == applicant.id,
+                Upload.file_type == "resume",
+                Upload.archived_at.is_(None),
+            )
+            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
+            .first()
+        )
+        if primary_upload is not None:
+            chosen_upload_id = primary_upload.id
+
     # Create application
     application = JobApplication(
         applicant_id=applicant.id,
         job_id=job_id,
+        upload_id=chosen_upload_id,
         cover_letter=application_data.cover_letter,
         status="applied",
     )

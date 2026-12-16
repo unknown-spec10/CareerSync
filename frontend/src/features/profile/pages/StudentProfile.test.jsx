@@ -839,7 +839,7 @@ describe('StudentProfile', () => {
     })
   })
 
-  it('prompts with ConfirmDialog before uploading a resume when manual edits exist', async () => {
+  it('protects manual edits by default and sends sync_profile=false from the Add Resume modal', async () => {
     const user = userEvent.setup()
     resumePayload = {
       ...parsedResume,
@@ -847,10 +847,15 @@ describe('StudentProfile', () => {
     }
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
-      }
-      if (url.startsWith('/parse/')) {
-        return Promise.resolve({ data: { status: 'completed' } })
+        return Promise.resolve({
+          data: {
+            applicant_id: parsedResume.applicant_id,
+            upload_id: 22,
+            label: 'ML CV',
+            is_primary: false,
+            profile_synced: false,
+          },
+        })
       }
       if (url === '/api/student/resume/preview-token') {
         return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
@@ -861,16 +866,21 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
 
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    fireEvent.change(input, {
+    // Protection banner is visible in the Resume section
+    expect(screen.getByText(/master profile protected/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /add resume/i }))
+    const syncCheckbox = await screen.findByLabelText(/also update my master profile/i)
+    expect(syncCheckbox).not.toBeChecked()
+
+    fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })] },
     })
+    fireEvent.change(screen.getByLabelText(/resume label/i), {
+      target: { value: 'ML CV' },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
 
-    // Upload is held until the user confirms the dialog
-    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
-
-    await user.click(screen.getByRole('button', { name: /upload & replace/i }))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
         '/api/upload/resume',
@@ -878,6 +888,14 @@ describe('StudentProfile', () => {
         expect.any(Object)
       )
     })
+    const formData = api.post.mock.calls.find(([u]) => u === '/api/upload/resume')[1]
+    expect(formData.get('label')).toBe('ML CV')
+    expect(formData.get('sync_profile')).toBe('false')
+    expect(api.post).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^\/parse\//),
+      expect.anything(),
+      expect.anything()
+    )
   })
 
   const pickCalendarDate = async (user, trigger, { month, year, dayLabel }) => {
@@ -1033,7 +1051,7 @@ describe('StudentProfile', () => {
     expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
   })
 
-  it('uploads a resume from #resume on a manual profile through ConfirmDialog and switches to file card with Replace Resume', async () => {
+  it('uploads a resume from #resume on a manual profile via Add Resume modal and shows file card with Add Resume', async () => {
     const user = userEvent.setup()
     resumePayload = {
       ...parsedResume,
@@ -1048,7 +1066,15 @@ describe('StudentProfile', () => {
           resume_filename: 'ada_cv.pdf',
           llm_provenance: { manual_edit: false, source: 'resume' },
         }
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+        return Promise.resolve({
+          data: {
+            applicant_id: parsedResume.applicant_id,
+            upload_id: 11,
+            label: 'Ada CV',
+            is_primary: true,
+            profile_synced: true,
+          },
+        })
       }
       if (url.startsWith('/parse/')) {
         return Promise.resolve({ data: { status: 'completed' } })
@@ -1068,24 +1094,19 @@ describe('StudentProfile', () => {
       return el
     })
 
-    const resumeFileInput = resumeSection.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    expect(resumeFileInput).not.toBeNull()
-    fireEvent.change(resumeFileInput, {
+    await user.click(within(resumeSection).getByRole('button', { name: /upload resume/i }))
+    fireEvent.change(document.querySelector('#resume-file'), {
       target: { files: [new File(['resume'], 'ada_cv.pdf', { type: 'application/pdf' })] },
     })
-
-    // ConfirmDialog intercepts manual-edit overwrite
-    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
-
-    await user.click(screen.getByRole('button', { name: /upload & replace/i }))
+    await user.click(screen.getByLabelText(/also update my master profile/i))
+    fireEvent.submit(screen.getByRole('button', { name: /upload & update profile/i }).closest('form'))
 
     await waitFor(() => {
-      expect(within(resumeSection).getByText('ada_cv.pdf')).toBeInTheDocument()
+      expect(within(resumeSection).getByText(/ada_cv\.pdf/i)).toBeInTheDocument()
     })
     expect(within(resumeSection).getByRole('button', { name: /view preview/i })).toBeInTheDocument()
     expect(within(resumeSection).getByRole('link', { name: /download/i })).toBeInTheDocument()
-    expect(within(resumeSection).getByRole('button', { name: /replace resume/i })).toBeInTheDocument()
+    expect(within(resumeSection).getByRole('button', { name: /add resume/i })).toBeInTheDocument()
     expect(within(resumeSection).queryByText('No resume file attached')).not.toBeInTheDocument()
   })
 

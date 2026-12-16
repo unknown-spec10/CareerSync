@@ -118,6 +118,8 @@ export default function JobsPage() {
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
+  const [resumes, setResumes] = useState([])
+  const [selectedUploadId, setSelectedUploadId] = useState('')
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
   const applyingIdsRef = useRef(new Set())
@@ -310,7 +312,35 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
-  const handleApply = useCallback(async (jobId) => {
+  useEffect(() => {
+    if (!isStudent || needsResume) {
+      setResumes([])
+      setSelectedUploadId('')
+      return
+    }
+    let cancelled = false
+    api
+      .get('/api/student/resumes')
+      .then((res) => {
+        if (cancelled) return
+        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
+        setResumes(list)
+        const primary = list.find((r) => r.is_primary) || list[0]
+        setSelectedUploadId(primary ? String(primary.id) : '')
+      })
+      .catch(() => {
+        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        if (!cancelled) {
+          setResumes([])
+          setSelectedUploadId('')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isStudent, needsResume])
+
+  const handleApply = useCallback(async (jobId, uploadIdOverride = null) => {
     const user = secureStorage.getItem('user')
     if (!user) {
       navigate('/login')
@@ -343,7 +373,11 @@ export default function JobsPage() {
     }
 
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: jobId })
+      const payload = { job_id: jobId }
+      if (uploadIdOverride) {
+        payload.upload_id = Number(uploadIdOverride)
+      }
+      await api.post(`/api/jobs/${jobId}/apply`, payload)
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toastSuccess('Application submitted. Track it in My Applications.')
@@ -798,18 +832,36 @@ export default function JobsPage() {
                   <span>Applied</span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => handleApply(selectedJob.id)}
-                  disabled={applyingIds.has(selectedJob.id)}
-                  aria-busy={applyingIds.has(selectedJob.id)}
-                  className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {applyingIds.has(selectedJob.id)
-                    ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
-                    : <Send className="h-5 w-5 shrink-0" aria-hidden="true" />}
-                  <span>Apply Now</span>
-                </button>
+                <>
+                  {isStudent && resumes.length > 0 && (
+                    <select
+                      aria-label="Resume to attach"
+                      value={selectedUploadId}
+                      onChange={(e) => setSelectedUploadId(e.target.value)}
+                      disabled={applyingIds.has(selectedJob.id)}
+                      className="app-input h-11 text-caption max-w-[240px]"
+                    >
+                      {resumes.map((resume) => (
+                        <option key={resume.id} value={String(resume.id)}>
+                          {resume.label || resume.file_name}
+                          {resume.is_primary ? ' (Primary)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleApply(selectedJob.id, selectedUploadId || null)}
+                    disabled={applyingIds.has(selectedJob.id)}
+                    aria-busy={applyingIds.has(selectedJob.id)}
+                    className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {applyingIds.has(selectedJob.id)
+                      ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
+                      : <Send className="h-5 w-5 shrink-0" aria-hidden="true" />}
+                    <span>Apply Now</span>
+                  </button>
+                </>
               )}
               {isPersonalizedMode && (
                 <>

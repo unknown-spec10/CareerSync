@@ -54,14 +54,24 @@ export const oauthRedirectUrl = (provider) => {
 }
 
 /** Purpose-bound resume preview/download URL; empty until a token exists. */
-export const resumePreviewUrl = (token) =>
-  token ? `${endpointUrl('resumePreview')}?token=${encodeURIComponent(token)}` : ''
+export const resumePreviewUrl = (token, uploadId = null) => {
+  if (!token) return ''
+  const base = `${endpointUrl('resumePreview')}?token=${encodeURIComponent(token)}`
+  return uploadId !== null && uploadId !== undefined
+    ? `${base}&upload_id=${encodeURIComponent(uploadId)}`
+    : base
+}
 
 /**
  * Download URL: Bearer-only, no token in the URL. The anchor's click handler
  * supplies the Authorization header via the API client; the server replies with
  * Content-Disposition: attachment so the browser saves the file.
  */
-export const resumeDownloadUrl = () => endpointUrl('resumeDownload')
+export const resumeDownloadUrl = (uploadId = null) => {
+  const base = endpointUrl('resumeDownload')
+  return uploadId !== null && uploadId !== undefined
+    ? `${base}&upload_id=${encodeURIComponent(uploadId)}`
+    : base
+}
 
 export default ENDPOINTS

@@ -64,6 +64,7 @@ export function useResumeUpload({
   refreshResume,
   refreshRecommendations,
   currentParseUpdatedAt = null,
+  onLibraryUpdated = null,
 }) {
   const [uploading, setUploading] = useState(false)
   const [parsing, setParsing] = useState(false)
@@ -213,6 +214,20 @@ export function useResumeUpload({
           return
         }
 
+        // Library-only upload: the file was appended to the student's resume
+        // library without touching LLMParsedRecord, so skip /parse/ and polling.
+        if (uploadData.profile_synced === false) {
+          setParsing(false)
+          setStatusType('success')
+          setStatusMessage(
+            'Resume added to your library. Your master profile was not modified.'
+          )
+          await onLibraryUpdated?.(uploadData)
+          onParsed?.(uploadData)
+          return
+        }
+
+        await onLibraryUpdated?.(uploadData)
         setParsing(true)
 
         // When upload storage already queued a background parse (ASYNC_PARSE_ENABLED),
@@ -287,7 +302,7 @@ export function useResumeUpload({
         setUploading(false)
       }
     },
-    [uploading, parsing, refreshResume, refreshRecommendations, pollForParsedResume]
+    [uploading, parsing, refreshResume, refreshRecommendations, pollForParsedResume, onLibraryUpdated]
   )
 
   // Any other profile action (avatar upload, preview, edit/save) supersedes a
