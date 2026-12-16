@@ -10,6 +10,7 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
+import { clearLiveSessionDraft } from '../hooks/useLiveInterview'
 
 const LANGS = [
   { value: 'python', label: 'Python 3' },
@@ -24,6 +25,7 @@ const SESSION_STATE = {
   ready: { label: 'Debrief ready', tone: 'success' },
   evaluating: { label: 'Grading', tone: 'warning' },
   active: { label: 'In progress', tone: 'info' },
+  paused: { label: 'Paused', tone: 'warning' },
   created: { label: 'Not started', tone: 'neutral' },
   abandoned: { label: 'Abandoned', tone: 'neutral' },
 }
@@ -244,6 +246,8 @@ export default function Lobby({
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyModeFilter, setHistoryModeFilter] = useState('all')
   const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
+  const [abandonModalOpen, setAbandonModalOpen] = useState(false)
+  const [abandoning, setAbandoning] = useState(false)
   const preferredSlugRef = useRef(initialProblemSlug)
 
   const refreshResumable = useCallback(async () => {
@@ -375,12 +379,18 @@ export default function Lobby({
     }
   }
 
-  const onAbandon = async () => {
-    if (!resumable?.session_id) return
+  const onConfirmAbandon = async () => {
+    if (!resumable?.session_id || abandoning) return
+    setAbandoning(true)
+    const sid = resumable.session_id
     try {
-      await api.post(`/api/live-interview/${resumable.session_id}/abandon`)
+      await api.post(`/api/live-interview/${sid}/abandon`)
+      clearLiveSessionDraft(sid)
     } catch {
       /* refresh below surfaces the true state either way */
+    } finally {
+      setAbandoning(false)
+      setAbandonModalOpen(false)
     }
     await refreshResumable()
     void iv.refreshHistory()
@@ -465,7 +475,12 @@ export default function Lobby({
             {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
             {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
             {resumable.mode === 'discussion' ? ' · System design' : ' · Coding'}
-            {resumable.status === 'created' ? ' (not started yet)' : ''}.
+            {resumable.status === 'created'
+              ? ' (not started yet)'
+              : resumable.status === 'paused'
+                ? ' (paused)'
+                : ''}
+            .
           </p>
           <p className="mt-1 text-caption text-ink-muted">
             Abandoning applies to the session you already paid for: the 10 credits are not
@@ -479,7 +494,11 @@ export default function Lobby({
               Resume interview
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Link>
-            <button type="button" onClick={() => void onAbandon()} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={() => setAbandonModalOpen(true)}
+              className="app-btn-secondary app-btn-sm"
+            >
               Abandon &amp; start new
             </button>
           </div>
@@ -704,7 +723,8 @@ export default function Lobby({
               <ul className="flex flex-col divide-y divide-hairline">
                 {iv.history.slice(0, 5).map((row) => {
                   const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-                  const isResumable = row.status === 'active' || row.status === 'created'
+                  const isResumable =
+                    row.status === 'active' || row.status === 'created' || row.status === 'paused'
                   const isAbandoned = row.status === 'abandoned'
 
                   if (isAbandoned) {
@@ -853,6 +873,54 @@ export default function Lobby({
               const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
               const dateLabel = formatSessionDate(row.completed_at || row.created_at)
               const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              const isResumable =
+                row.status === 'active' || row.status === 'created' || row.status === 'paused'
+              const isAbandoned = row.status === 'abandoned'
+
+              if (isAbandoned) {
+                return (
+                  <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 text-body text-ink-subtle">
+                        <span className="font-medium">{row.problem_title}</span>
+                        <span className="mt-0.5 block text-caption text-ink-subtle">
+                          {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                      </span>
+                    </div>
+                  </li>
+                )
+              }
+
+              if (isResumable) {
+                return (
+                  <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                    <Link
+                      to={`/dashboard/interview/${row.session_id}`}
+                      onClick={() => setHistoryModalOpen(false)}
+                      className="group flex items-start justify-between gap-3"
+                    >
+                      <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                        <span className="font-medium">{row.problem_title}</span>
+                        <span className="mt-0.5 block text-caption text-ink-subtle">
+                          {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2.5">
+                        <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                        <span className="inline-flex items-center gap-1 text-caption font-semibold text-primary-600 group-hover:underline dark:text-primary-400">
+                          Resume
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                )
+              }
+
               return (
                 <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
                   <Link
@@ -880,6 +948,46 @@ export default function Lobby({
             })}
           </ul>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={abandonModalOpen}
+        onClose={() => {
+          if (!abandoning) setAbandonModalOpen(false)
+        }}
+        title="Abandon interview?"
+        size="sm"
+        closeOnOverlayClick={!abandoning}
+        closeOnEscape={!abandoning}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={abandoning}
+              onClick={() => setAbandonModalOpen(false)}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Keep session
+            </button>
+            <button
+              type="button"
+              disabled={abandoning}
+              onClick={() => void onConfirmAbandon()}
+              className="inline-flex items-center justify-center rounded-card bg-error px-3 py-1.5 text-caption font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-60"
+            >
+              {abandoning ? 'Abandoning…' : 'Abandon session'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-body text-ink-muted text-pretty">
+          Discarding{' '}
+          <span className="font-semibold text-ink">
+            {resumable?.problem?.title || 'this interview'}
+          </span>{' '}
+          is permanent and cannot be undone. The 10 credits charged when this session was created
+          are non-refundable.
+        </p>
       </Modal>
     </div>
   )

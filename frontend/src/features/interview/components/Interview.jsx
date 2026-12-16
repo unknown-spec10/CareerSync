@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -44,6 +44,7 @@ const InterviewClock = memo(function InterviewClock({
   subscribeClock,
   getRemainingSec,
   fallbackRemainingSec,
+  paused = false,
 }) {
   const subscribe = subscribeClock || noopSubscribe
   const getSnapshot = useCallback(
@@ -52,6 +53,19 @@ const InterviewClock = memo(function InterviewClock({
   )
   const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const warn = remainingSec <= 300
+  if (paused) {
+    return (
+      <div
+        role="status"
+        className="inline-flex items-center gap-xs rounded-md border border-warning/40 bg-warning/10 px-2.5 py-0.5"
+      >
+        <span className="font-mono text-body font-medium tabular-nums text-warning-ink">
+          {mmss(remainingSec)}
+        </span>
+        <span className="font-body text-caption font-medium text-warning-ink">Paused</span>
+      </div>
+    )
+  }
   return (
     <div className="flex items-center gap-xs">
       <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
@@ -59,6 +73,20 @@ const InterviewClock = memo(function InterviewClock({
       </span>
     </div>
   )
+})
+
+const RemainingTimeValue = memo(function RemainingTimeValue({
+  subscribeClock,
+  getRemainingSec,
+  fallbackRemainingSec,
+}) {
+  const subscribe = subscribeClock || noopSubscribe
+  const getSnapshot = useCallback(
+    () => (subscribeClock && getRemainingSec ? getRemainingSec() : fallbackRemainingSec),
+    [subscribeClock, getRemainingSec, fallbackRemainingSec]
+  )
+  const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  return <span className="font-mono text-body font-medium text-ink tabular-nums ml-1">{mmss(remainingSec)}</span>
 })
 
 function PaneDivider({ label, value, min, max, onValue, className = '' }) {
@@ -187,6 +215,16 @@ export default function Interview({ iv, onEnded }) {
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState('')
   const endDialogRef = useRef(null)
+  const wrapUpOpenedRef = useRef(false)
+
+  useEffect(() => {
+    if (iv.wrapUp && !wrapUpOpenedRef.current) {
+      wrapUpOpenedRef.current = true
+      setShowEndModal(true)
+    } else if (!iv.wrapUp) {
+      wrapUpOpenedRef.current = false
+    }
+  }, [iv.wrapUp])
 
   useEffect(() => {
     if (showEndModal) endDialogRef.current?.showModal()
@@ -236,12 +274,33 @@ export default function Interview({ iv, onEnded }) {
   const cases = iv.runResult?.cases ?? []
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
+  const isPaused = Boolean(iv.paused)
+  const isWrapUp = Boolean(iv.wrapUp)
+  const pauseBusy = Boolean(iv.pauseBusy)
+  const micDisabled = voiceBusy || isPaused || isWrapUp
   const micToggleLabel =
-    voiceStatus === 'starting'
-      ? 'Requesting mic…'
-      : voiceStatus === 'transcribing'
-        ? 'Transcribing…'
-        : 'Toggle microphone'
+    isPaused
+      ? 'Microphone paused'
+      : isWrapUp
+        ? 'Interview complete'
+        : voiceStatus === 'starting'
+          ? 'Requesting mic…'
+          : voiceStatus === 'transcribing'
+            ? 'Transcribing…'
+            : 'Toggle microphone'
+  const saveIndicator =
+    iv.saveStatus === 'saving'
+      ? 'Saving…'
+      : iv.saveStatus === 'saved'
+        ? 'Saved just now'
+        : iv.saveStatus === 'error'
+          ? 'Save failed — retrying'
+          : ''
+  const durationMinutes = Math.max(1, Math.round((iv.session.duration_sec || 2700) / 60))
+  const languageLabel = LANGS.find((l) => l.value === iv.language)?.label || iv.language
+  const savedWorkSummary = discussion
+    ? 'scratchpad notes'
+    : `${languageLabel} code`
 
   return (
     // h-full, not h-screen: this renders inside DashboardLayout's padded,
@@ -253,37 +312,45 @@ export default function Interview({ iv, onEnded }) {
         {iv.announcement}
       </div>
 
-      <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-lg flex items-center justify-between gap-md">
-        <div className="flex items-center gap-md min-w-0">
+      <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-md flex items-center justify-between gap-sm">
+        <div className="flex items-center gap-sm min-w-0">
           <span className="font-display text-title text-ink truncate">{iv.session.problem.title}</span>
-          <span className="inline-flex shrink-0 items-center rounded-pill border border-hairline bg-canvas px-sm py-0.5 font-body text-caption text-ink-muted">
+          <span className="hidden lg:inline-flex shrink-0 items-center rounded-pill border border-hairline bg-canvas px-sm py-0.5 font-body text-caption text-ink-muted">
             {discussion ? 'System design' : 'Coding'}
             {roleTitle ? ` · ${roleTitle}` : ''}
           </span>
           <span
             role="status"
-            className="inline-flex items-center px-sm py-0.5 rounded-full bg-canvas border border-hairline text-ink-muted font-body text-caption shrink-0"
+            className="hidden md:inline-flex items-center px-sm py-0.5 rounded-full bg-canvas border border-hairline text-ink-muted font-body text-caption shrink-0"
           >
             Phase: {phaseLabel}
           </span>
         </div>
-        <InterviewClock
-          subscribeClock={iv.subscribeClock}
-          getRemainingSec={iv.getRemainingSec}
-          fallbackRemainingSec={iv.remainingSec}
-        />
         <div className="flex items-center gap-sm shrink-0">
+          <InterviewClock
+            subscribeClock={iv.subscribeClock}
+            getRemainingSec={iv.getRemainingSec}
+            fallbackRemainingSec={iv.remainingSec}
+            paused={isPaused}
+          />
+          {saveIndicator && (
+            <span className="hidden sm:inline font-body text-caption text-ink-muted whitespace-nowrap">
+              {saveIndicator}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-xs shrink-0">
           <button
             type="button"
             aria-label={micToggleLabel}
             title={micToggleLabel}
-            aria-pressed={!voiceBusy && iv.micOn}
+            aria-pressed={!micDisabled && iv.micOn}
             aria-busy={voiceBusy}
-            disabled={voiceBusy}
+            disabled={micDisabled}
             onClick={iv.toggleMic}
             className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-raised"
           >
-            {!voiceBusy && iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
+            {!micDisabled && iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -294,17 +361,39 @@ export default function Interview({ iv, onEnded }) {
           >
             {iv.speakerOn ? <Volume2 size={18} aria-hidden="true" /> : <VolumeX size={18} aria-hidden="true" />}
           </button>
+          {!isWrapUp && (
+            isPaused ? (
+              <button
+                type="button"
+                disabled={pauseBusy}
+                onClick={() => void iv.resumeSession?.()}
+                className="inline-flex items-center justify-center gap-xs px-sm xl:px-md py-xs rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60 whitespace-nowrap"
+              >
+                <span>{pauseBusy ? 'Resuming…' : 'Resume'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={pauseBusy}
+                onClick={() => void iv.pauseSession?.()}
+                className="inline-flex items-center justify-center gap-xs px-sm xl:px-md py-xs rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                <Pause size={14} aria-hidden="true" />
+                <span>{pauseBusy ? 'Pausing…' : 'Pause'}</span>
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={() => setShowEndModal(true)}
-            className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-error/10 border border-error/25 text-error-ink font-body text-body hover:bg-error/20 transition-colors"
+            className="inline-flex items-center justify-center gap-xs px-sm xl:px-md py-xs rounded bg-error/10 border border-error/25 text-error-ink font-body text-body hover:bg-error/20 transition-colors whitespace-nowrap"
           >
             <span>End Interview</span>
           </button>
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 overflow-hidden flex">
+      <div className="flex-1 min-h-0 overflow-hidden flex relative">
         <section
           className="flex flex-col border-r border-hairline min-h-0 overflow-hidden bg-canvas"
           style={{ flexBasis: `${mainPct}%` }}
@@ -607,6 +696,56 @@ export default function Interview({ iv, onEnded }) {
             </TabPanel>
           </Tabs>
         </aside>
+
+        {isPaused && (
+          <div
+            role="region"
+            aria-labelledby="paused-overlay-title"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-canvas/70 backdrop-blur-[2px] p-lg"
+          >
+            <div className="w-full max-w-md rounded-xl border border-hairline bg-surface-raised p-xl shadow-soft-lg">
+              <h2 id="paused-overlay-title" className="font-display text-title-lg text-ink mb-sm">
+                Interview paused
+              </h2>
+              <p className="font-body text-body text-ink-muted mb-lg text-pretty">
+                Your {durationMinutes}-minute clock and microphone are paused. Your latest {savedWorkSummary}{' '}
+                {iv.saveStatus === 'error' ? 'is backed up locally in this browser.' : 'was saved just now.'}
+              </p>
+              <div className="mb-lg flex items-center justify-between rounded-lg border border-hairline bg-canvas px-md py-sm">
+                <div className="font-body text-caption text-ink-muted">
+                  Time remaining:
+                  <RemainingTimeValue
+                    subscribeClock={iv.subscribeClock}
+                    getRemainingSec={iv.getRemainingSec}
+                    fallbackRemainingSec={iv.remainingSec}
+                  />
+                </div>
+                <div className="font-body text-caption text-ink-muted">
+                  Session status: <span className="font-semibold text-warning-ink ml-1">Paused</span>
+                </div>
+              </div>
+              {iv.pauseError && <ErrorNotice className="mb-md" message={iv.pauseError} />}
+              <div className="flex items-center justify-end gap-sm">
+                <button
+                  type="button"
+                  disabled={pauseBusy}
+                  onClick={() => setShowEndModal(true)}
+                  className="px-md py-sm rounded-lg bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60"
+                >
+                  End &amp; Evaluate
+                </button>
+                <button
+                  type="button"
+                  disabled={pauseBusy}
+                  onClick={() => void iv.resumeSession?.()}
+                  className="px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+                >
+                  {pauseBusy ? 'Resuming…' : 'Resume interview'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <dialog
@@ -620,12 +759,14 @@ export default function Interview({ iv, onEnded }) {
         <div className="flex flex-col gap-lg">
           <div className="flex flex-col gap-xs">
             <h2 id="end-modal-title" className="font-display text-title-lg text-ink">
-              End interview early?
+              {isWrapUp ? 'Interview complete' : 'End interview early?'}
             </h2>
             <p className="font-body text-body text-ink-muted text-pretty">
-              Your transcript will be evaluated. {discussion
-                ? 'Your scratchpad notes go with it.'
-                : 'Your current code and transcript will be evaluated.'}
+              {isWrapUp
+                ? iv.wrapUpReason === 'time_expired'
+                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes go with it.' : 'Your current code and transcript will be evaluated.'}`}
             </p>
           </div>
           {endError && <ErrorNotice message={endError} />}
@@ -642,7 +783,9 @@ export default function Interview({ iv, onEnded }) {
               type="button"
               disabled={ending}
               onClick={() => void onConfirmEnd()}
-              className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+              className={`px-md py-sm rounded font-body text-body text-white hover:opacity-90 transition-opacity disabled:opacity-60 ${
+                isWrapUp ? 'bg-primary' : 'bg-error'
+              }`}
             >
               {ending ? 'Ending…' : endError ? 'Retry End & Evaluate' : 'End & Evaluate'}
             </button>
