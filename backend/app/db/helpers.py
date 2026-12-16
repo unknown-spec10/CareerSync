@@ -418,3 +418,12 @@ def active_job_criteria(now):
         Job.status == "approved",
         ((Job.expires_at.is_(None)) | (Job.expires_at > now)),
     ]
+
+
+def escape_like(value: str) -> str:
+    """Make a literal LIKE/ILIKE substring out of user-supplied text.
+
+    ``%`` and ``_`` are wildcards to SQL, so a search for "%" must match only
+    values that actually contain that character — not every row.
+    """
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
