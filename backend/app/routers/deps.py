@@ -13,6 +13,7 @@ from time import time
 from typing import Optional
 
 from fastapi import HTTPException, Request, UploadFile, status
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path, settings
@@ -44,10 +45,14 @@ def _prune_attempts(
     from ..db import SecurityAttempt
 
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
-    db.query(SecurityAttempt).filter(
-        SecurityAttempt.attempt_key == key,
-        SecurityAttempt.created_at < cutoff,
-    ).delete(synchronize_session=False)
+    db.execute(
+        delete(SecurityAttempt)
+        .where(
+            SecurityAttempt.attempt_key == key,
+            SecurityAttempt.created_at < cutoff,
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _count_attempts(
@@ -57,12 +62,15 @@ def _count_attempts(
 
     cutoff = utcnow() - dt.timedelta(seconds=window_seconds)
     return (
-        db.query(SecurityAttempt)
-        .filter(
-            SecurityAttempt.attempt_key == key,
-            SecurityAttempt.created_at >= cutoff,
+        db.scalar(
+            select(func.count())
+            .select_from(SecurityAttempt)
+            .where(
+                SecurityAttempt.attempt_key == key,
+                SecurityAttempt.created_at >= cutoff,
+            )
         )
-        .count()
+        or 0
     )
 
 
@@ -81,8 +89,10 @@ def _record_failed_code_attempt(
 def _clear_code_attempts(db: Session, key: str) -> None:
     from ..db import SecurityAttempt
 
-    db.query(SecurityAttempt).filter(SecurityAttempt.attempt_key == key).delete(
-        synchronize_session=False
+    db.execute(
+        delete(SecurityAttempt)
+        .where(SecurityAttempt.attempt_key == key)
+        .execution_options(synchronize_session=False)
     )
     db.commit()
 
@@ -295,12 +305,12 @@ def resolve_applicant(db: Session, applicant_id) -> Optional["Applicant"]:
     """Resolve an applicant identifier (integer DB id or external ``app_<uuid>`` string)."""
     try:
         if str(applicant_id).isdigit():
-            found = db.query(Applicant).filter(Applicant.id == int(applicant_id)).first()
+            found = db.scalars(select(Applicant).where(Applicant.id == int(applicant_id))).first()
             if found:
                 return found
     except (TypeError, ValueError):
         pass
-    return db.query(Applicant).filter(Applicant.applicant_id == str(applicant_id)).first()
+    return db.scalars(select(Applicant).where(Applicant.applicant_id == str(applicant_id))).first()
 
 
 def authorize_applicant_access(db: Session, current_user, applicant, employer_scoped: bool = True):
@@ -325,17 +335,16 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
     if employer_scoped and role == "employer":
         from ..db import Employer, Job, JobApplication
 
-        employer = db.query(Employer).filter(Employer.user_id == current_user.id).first()
+        employer = db.scalars(select(Employer).where(Employer.user_id == current_user.id)).first()
         if employer:
-            linked = (
-                db.query(JobApplication.id)
+            linked = db.execute(
+                select(JobApplication.id)
                 .join(Job, JobApplication.job_id == Job.id)
-                .filter(
+                .where(
                     JobApplication.applicant_id == applicant.id,
                     Job.employer_id == employer.id,
                 )
-                .first()
-            )
+            ).first()
             if linked:
                 return
     raise HTTPException(
@@ -375,7 +384,7 @@ def get_user_or_404(db: Session, user_id: int):
     """
     from ..db import User
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user

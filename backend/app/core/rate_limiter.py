@@ -16,6 +16,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from sqlalchemy import select
+
 logger = logging.getLogger(__name__)
 
 # Circuit breaker states
@@ -79,7 +81,7 @@ class RateLimiter:
             return True
 
     def _select_for_update(self, db, model):
-        return db.query(model).filter(model.name == self.name).with_for_update().first()
+        return db.scalars(select(model).where(model.name == self.name).with_for_update()).first()
 
     def _run_locked(self, mutate: Callable):
         """Run ``mutate(row, now)`` under a row lock and return its result.

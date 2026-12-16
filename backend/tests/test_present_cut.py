@@ -58,7 +58,7 @@ def make_reranked(n):
 
 def mock_db_empty_employers():
     mock_db = MagicMock()
-    mock_db.query.return_value.options.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
     return mock_db
 
 

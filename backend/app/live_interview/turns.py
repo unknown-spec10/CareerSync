@@ -15,6 +15,7 @@ import re
 from contextlib import aclosing
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
@@ -91,13 +92,12 @@ def _prepare_turn(db: DBSession, session, problem: LiveProblem, body: TurnReques
     directive, phase_ended = machine.select_directive(notepad, body.trigger, remaining <= 0)
     notepad.turns_in_phase += 1
 
-    tail_rows = (
-        db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
+    tail_rows = db.scalars(
+        select(LiveTurn)
+        .where(LiveTurn.session_id == session.id)
         .order_by(LiveTurn.id.desc())
         .limit(TRANSCRIPT_TAIL)
-        .all()
-    )
+    ).all()
     transcript_tail = [
         {"role": "user" if t.role == "candidate" else "assistant", "content": t.text}
         for t in reversed(tail_rows)

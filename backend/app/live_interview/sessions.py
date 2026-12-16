@@ -11,6 +11,7 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
@@ -295,7 +296,9 @@ def list_problems(
     job = None
     role = None
     if job_id is not None:
-        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+        job = db.scalars(
+            select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))
+        ).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -319,16 +322,16 @@ def list_problems(
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}
     order = {row["id"]: index for index, row in enumerate(ranked_all)}
-    rows = (
-        db.query(
-            LiveProblem.id,
-            LiveProblem.title,
-            LiveProblem.difficulty,
-            LiveProblem.duration_sec,
-            LiveProblem.mode,
-        )
-        .order_by(LiveProblem.id)
-        .all()
+    rows = list(
+        db.execute(
+            select(
+                LiveProblem.id,
+                LiveProblem.title,
+                LiveProblem.difficulty,
+                LiveProblem.duration_sec,
+                LiveProblem.mode,
+            ).order_by(LiveProblem.id)
+        ).all()
     )
     rows.sort(key=lambda problem: order.get(problem.id, len(order)))
     ranked = [
@@ -381,7 +384,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # student actually chose, so a role-less create behaves as before.
     role = None
     if data.job_id is not None:
-        job = db.query(Job).filter(Job.id == data.job_id, *active_job_criteria(utcnow())).first()
+        job = db.scalars(
+            select(Job).where(Job.id == data.job_id, *active_job_criteria(utcnow()))
+        ).first()
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
         role = _resolve_job_role(job)
@@ -400,15 +405,14 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # silently dropped into the wrong interview; an ACTIVE session is already
     # running and is returned untouched (the lobby offers Resume, or Abandon
     # and start new with the credit warning).
-    existing = (
-        db.query(LiveSession)
-        .filter(
+    existing = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant.id,
             LiveSession.status.in_(("created", "active")),
         )
         .order_by(LiveSession.created_at.desc())
-        .first()
-    )
+    ).first()
     if existing is not None:
         existing_problem = db.get(LiveProblem, existing.problem_id)
         assert existing_problem is not None
@@ -544,10 +548,9 @@ def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
 
     return [
         {"role": t.role, "text": t.text, "ts": turn_ts(t.ts)}
-        for t in db.query(LiveTurn)
-        .filter(LiveTurn.session_id == session.id)
-        .order_by(LiveTurn.id)
-        .all()
+        for t in db.scalars(
+            select(LiveTurn).where(LiveTurn.session_id == session.id).order_by(LiveTurn.id)
+        ).all()
     ]
 
 
@@ -580,15 +583,14 @@ def get_active_session(
     reload-resume path (a refresh must not orphan a paid session). Scoped
     per applicant: never another user's session."""
     applicant = _get_applicant(current_user, db)
-    session = (
-        db.query(LiveSession)
-        .filter(
+    session = db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant.id,
             LiveSession.status.in_(("created", "active")),
         )
         .order_by(LiveSession.created_at.desc())
-        .first()
-    )
+    ).first()
     if session is None:
         return {"status": "none"}
     problem = db.get(LiveProblem, session.problem_id)
@@ -641,8 +643,8 @@ def get_live_history(
 ):
     """Caller's live sessions, newest first (lobby list)."""
     applicant = _get_applicant(current_user, db)
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             LiveSession.id.label("session_id"),
             LiveSession.status,
             LiveSession.mode.label("session_mode"),
@@ -658,11 +660,10 @@ def get_live_history(
             LiveProblem.mode.label("problem_mode"),
         )
         .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
-        .filter(LiveSession.applicant_id == applicant.id)
+        .where(LiveSession.applicant_id == applicant.id)
         .order_by(LiveSession.created_at.desc())
         .limit(50)
-        .all()
-    )
+    ).all()
     return [
         {
             "session_id": row.session_id,
@@ -964,16 +965,15 @@ def retry_evaluation(
 
 
 def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:
-    return (
-        db.query(LiveSession)
-        .filter(
+    return db.scalars(
+        select(LiveSession)
+        .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.status == "ready",
             LiveSession.overall_score.isnot(None),
         )
         .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
-        .first()
-    )
+    ).first()
 
 
 def _ai_guru_profile(db: DBSession, current_user):

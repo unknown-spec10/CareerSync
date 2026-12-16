@@ -10,6 +10,7 @@ keeps its original interview-prefixed path so the frontend API contract
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm import load_only
 from sqlalchemy.orm.attributes import flag_modified
@@ -132,7 +133,12 @@ def get_learning_path_by_id(
     restored, so the detail page cannot open a row in the trash.
     """
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path or is_deleted(path):
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
@@ -152,15 +158,13 @@ def get_learning_path_by_session(
     """
     applicant = _get_applicant(current_user, db)
     get_owned_live_session(session_id, applicant, db)
-    path = (
-        db.query(LearningPath)
-        .filter_by(
-            applicant_id=applicant.id,
-            generated_from="interview",
-            source_session_id=str(session_id),
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.applicant_id == applicant.id,
+            LearningPath.generated_from == "interview",
+            LearningPath.source_session_id == str(session_id),
         )
-        .first()
-    )
+    ).first()
     if path is None or is_deleted(path):
         return {"path_id": None}
     return {"path_id": path.id}
@@ -189,7 +193,7 @@ def get_learning_paths_by_applicant(
     # Existence first: a 403 for an unknown id would confirm nothing but leaks the
     # distinction between "someone else's profile" and "no such profile". Resolve the
     # row, then check ownership.
-    target = db.query(Applicant).filter_by(id=applicant_id).first()
+    target = db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first()
     if target is None:
         raise HTTPException(status_code=404, detail="Applicant not found.")
     if applicant.id != applicant_id:
@@ -197,8 +201,8 @@ def get_learning_paths_by_applicant(
             status_code=403, detail="Unauthorized access to applicant learning paths."
         )
 
-    return (
-        db.query(LearningPath)
+    return db.scalars(
+        select(LearningPath)
         # Deferred columns are never serialised by LearningPathSummary, so stop
         # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
         # tiebreaker, hence the second sort key.
@@ -215,12 +219,11 @@ def get_learning_paths_by_applicant(
                 LearningPath.deleted_at,
             )
         )
-        .filter_by(applicant_id=applicant_id)
+        .where(LearningPath.applicant_id == applicant_id)
         .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
         .offset(skip)
         .limit(limit)
-        .all()
-    )
+    ).all()
 
 
 @router.patch("/{path_id}/progress", response_model=LearningPathResponse)
@@ -232,7 +235,12 @@ def update_learning_path_progress(
 ):
     """Toggle or set completion for a single item in a learning path."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -276,7 +284,12 @@ def rename_learning_path(
 ):
     """Rename a learning path title."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -297,7 +310,12 @@ def mark_learning_path_completed(
 ):
     """Mark a learning path as completed."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -321,7 +339,12 @@ def soft_delete_learning_path(
 ):
     """Soft delete a learning path (deletes permanently after 30 days)."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if is_deleted(path):
@@ -343,7 +366,12 @@ def restore_learning_path(
 ):
     """Restore a soft-deleted learning path."""
     applicant = _get_applicant(current_user, db)
-    path = db.query(LearningPath).filter_by(id=path_id, applicant_id=applicant.id).first()
+    path = db.scalars(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.applicant_id == applicant.id,
+        )
+    ).first()
     if not path:
         raise HTTPException(status_code=404, detail="Learning path not found.")
     if not is_deleted(path):

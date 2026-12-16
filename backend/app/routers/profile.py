@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -107,11 +108,9 @@ def _build_student_profile_response(
     current_user: User,
     db: Session,
 ) -> dict[str, Any]:
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
+    upload = db.scalars(
+        select(Upload).where(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+    ).first()
     resume_filename = upload.file_name if upload else None
 
     if not parsed:
@@ -252,7 +251,7 @@ def update_student_profile(
     Leaves ``Applicant.candidate_profile`` untouched (owned by AI Guru).
     Refreshes embeddings and recommendations synchronously inside the request.
     """
-    user = db.query(User).filter(User.id == current_user.id).first()
+    user = db.scalars(select(User).where(User.id == current_user.id)).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
@@ -424,7 +423,9 @@ def get_student_resume_scorecard(
             status_code=404, detail="Applicant profile not found. Please upload a resume first."
         )
 
-    parsed = db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
+    parsed = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
     if not parsed:
         raise HTTPException(
             status_code=404, detail="No parsed resume data found. Please parse your resume first."
@@ -439,7 +440,9 @@ def get_student_resume_scorecard(
         # sanctioned visibility predicate (approved **and** unexpired) rather
         # than a bare id lookup: a pending or expired job answers 404 exactly
         # like the job detail and apply routes do.
-        job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+        job = db.scalars(
+            select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))
+        ).first()
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found or not available")
         job_skills = job.required_skills or []
@@ -468,11 +471,9 @@ def mint_resume_preview_token(
     if not applicant:
         raise HTTPException(status_code=404, detail="No resume uploaded yet")
 
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
+    upload = db.scalars(
+        select(Upload).where(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+    ).first()
     if not upload:
         raise HTTPException(status_code=404, detail="No resume uploaded yet")
 
@@ -524,7 +525,7 @@ def preview_resume(
             user_id_raw = payload.get("sub")
             if user_id_raw:
                 user_id = int(user_id_raw)
-                candidate = db.query(User).filter(User.id == user_id).first()
+                candidate = db.scalars(select(User).where(User.id == user_id)).first()
                 if (
                     candidate is not None
                     and getattr(candidate, "is_active", True)
@@ -548,11 +549,9 @@ def preview_resume(
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
 
-    upload = (
-        db.query(Upload)
-        .filter(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
-        .first()
-    )
+    upload = db.scalars(
+        select(Upload).where(Upload.applicant_id == applicant.id, Upload.file_type == "resume")
+    ).first()
     if not upload:
         raise HTTPException(status_code=404, detail="No resume uploaded yet")
 
@@ -648,13 +647,12 @@ def get_student_job_applications(
     if not applicant:
         return {"applications": [], "total": 0}
 
-    applications = (
-        db.query(JobApplication, Job, Employer)
+    applications = db.execute(
+        select(JobApplication, Job, Employer)
         .join(Job, JobApplication.job_id == Job.id)
         .join(Employer, Job.employer_id == Employer.id)
-        .filter(JobApplication.applicant_id == applicant.id)
-        .all()
-    )
+        .where(JobApplication.applicant_id == applicant.id)
+    ).all()
 
     result = []
     for app, job, employer in applications:
@@ -684,11 +682,11 @@ def update_student_job_application_status(
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
 
-    application = (
-        db.query(JobApplication)
-        .filter(JobApplication.id == application_id, JobApplication.applicant_id == applicant.id)
-        .first()
-    )
+    application = db.scalars(
+        select(JobApplication).where(
+            JobApplication.id == application_id, JobApplication.applicant_id == applicant.id
+        )
+    ).first()
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
 

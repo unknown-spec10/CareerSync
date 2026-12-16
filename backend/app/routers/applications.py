@@ -4,6 +4,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -53,7 +54,7 @@ def apply_to_job(
 
     # Public-visibility predicate, shared with the listings: approved *and* unexpired.
     # Filtering on status alone let a student apply to a job nobody could see.
-    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(utcnow())).first()
+    job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found or not available")
 
@@ -65,11 +66,11 @@ def apply_to_job(
         raise HTTPException(status_code=404, detail="Please upload your resume first")
 
     # Check if already applied
-    existing = (
-        db.query(JobApplication)
-        .filter(JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id)
-        .first()
-    )
+    existing = db.scalars(
+        select(JobApplication).where(
+            JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id
+        )
+    ).first()
     if existing:
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")

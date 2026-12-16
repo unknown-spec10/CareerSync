@@ -39,6 +39,7 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
 from pydantic import ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 # ``settings`` is the shared config object discovery's ``get_youtube_keys``
@@ -397,28 +398,25 @@ def _existing_path_for_session(db, applicant_id: int, session_id: str) -> Learni
     soft-deleted row still answers this lookup (the key does not lapse when a student
     trashes the path); the caller owns what to do with that state.
     """
-    return (
-        db.query(LearningPath)
-        .filter(
+    return db.scalars(
+        select(LearningPath).where(
             LearningPath.applicant_id == applicant_id,
             LearningPath.generated_from == "interview",
             LearningPath.source_session_id == str(session_id),
         )
-        .first()
-    )
+    ).first()
 
 
 def _existing_spend_for_session(db, applicant_id: int, session_id: str) -> CreditTransaction | None:
     """The ledger row behind this session's idempotency key, if one was ever charged."""
-    return (
-        db.query(CreditTransaction)
+    return db.scalars(
+        select(CreditTransaction)
         .join(CreditAccount, CreditAccount.id == CreditTransaction.account_id)
-        .filter(
+        .where(
             CreditAccount.applicant_id == applicant_id,
             CreditTransaction.idempotency_key == f"learning_path:{session_id}",
         )
-        .first()
-    )
+    ).first()
 
 
 class _AssemblyValidationError(ValueError):
@@ -858,12 +856,12 @@ def generate_learning_path(session_id: str, db) -> dict[str, Any]:
 
 def _applicant_id_for_generation(session_id: str, db) -> int:
     """Validate the session before taking the lock; return the integer applicant FK."""
-    session = db.query(LiveSession).filter_by(id=session_id).first()
+    session = db.scalars(select(LiveSession).where(LiveSession.id == session_id)).first()
     if not session:
         raise ValueError("Interview session not found.")
     if session.status != "ready":
         raise ValueError("Interview session is not completed yet.")
-    applicant = db.query(Applicant).filter_by(id=session.applicant_id).first()
+    applicant = db.scalars(select(Applicant).where(Applicant.id == session.applicant_id)).first()
     if not applicant:
         raise ValueError("Applicant profile not found.")
     return applicant.id
@@ -875,14 +873,16 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     """
     # 1. Load the live session (ready = debrief complete; the error strings
     # are the router's status contract and intentionally unchanged).
-    session: LiveSession | None = db.query(LiveSession).filter_by(id=session_id).first()
+    session: LiveSession | None = db.scalars(
+        select(LiveSession).where(LiveSession.id == session_id)
+    ).first()
     if not session:
         raise ValueError("Interview session not found.")
 
     if session.status != "ready":
         raise ValueError("Interview session is not completed yet.")
 
-    applicant = db.query(Applicant).filter_by(id=session.applicant_id).first()
+    applicant = db.scalars(select(Applicant).where(Applicant.id == session.applicant_id)).first()
     if not applicant:
         raise ValueError("Applicant profile not found.")
     # Capture the integer FK now: the commit below expires ORM instances, and every
@@ -952,12 +952,20 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     # 4. Enforce 2-generations-per-day daily limit
     limit_cutoff = utcnow() - datetime.timedelta(hours=24)
     daily_gen_count = (
-        db.query(LearningPath)
-        .filter(LearningPath.applicant_id == applicant_id, LearningPath.created_at >= limit_cutoff)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(LearningPath)
+            .where(
+                LearningPath.applicant_id == applicant_id,
+                LearningPath.created_at >= limit_cutoff,
+            )
+        )
+        or 0
     )
 
-    config_limit = db.query(SystemConfiguration).filter_by(key="learning_path_daily_limit").first()
+    config_limit = db.scalars(
+        select(SystemConfiguration).where(SystemConfiguration.key == "learning_path_daily_limit")
+    ).first()
     daily_limit = int(config_limit.value) if config_limit else 2
 
     if daily_gen_count >= daily_limit:
@@ -1164,9 +1172,11 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     db.refresh(new_lp)
 
     # 7. Deduct credits
-    config_cost = (
-        db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first()
-    )
+    config_cost = db.scalars(
+        select(SystemConfiguration).where(
+            SystemConfiguration.key == "learning_path_generation_cost"
+        )
+    ).first()
     cost = (
         int(config_cost.value)
         if config_cost

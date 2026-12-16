@@ -20,6 +20,7 @@ dependency graph one-directional: stages -> persistence.
 
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import Applicant, Job, JobRecommendation
@@ -35,24 +36,23 @@ logger = logging.getLogger(__name__)
 
 def retry_null_explanations(applicant_id: int, db: Session, limit: int = 10) -> None:
     """Fetch and retry explanation generation for cached recommendations that failed both LLM backends."""
-    null_recs = (
-        db.query(JobRecommendation)
+    null_recs = db.scalars(
+        select(JobRecommendation)
         .join(Job)
-        .filter(
+        .where(
             JobRecommendation.applicant_id == applicant_id,
             JobRecommendation.explanation.is_(None),
             JobRecommendation.engine_version == "v2",
         )
         .order_by(JobRecommendation.score.desc())
         .limit(limit)
-        .all()
-    )
+    ).all()
 
     if not null_recs:
         return
 
     logger.info(f"Retrying {len(null_recs)} null explanations for applicant_id={applicant_id}...")
-    applicant = db.query(Applicant).filter(Applicant.id == applicant_id).first()
+    applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first()
     if not applicant:
         return
 

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..db import Applicant, LiveSession
@@ -32,7 +33,7 @@ def get_owned_live_session(
     reveal whether an id exists. ``required=False`` ⇒ missing is None;
     someone else's session still 403s.
     """
-    session = db.query(LiveSession).filter_by(id=session_id).first()
+    session = db.scalars(select(LiveSession).where(LiveSession.id == session_id)).first()
     if not session:
         if not required:
             return None

@@ -19,6 +19,7 @@ from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -130,7 +131,7 @@ def get_avatar(
     db: Session = Depends(get_db),
 ):
     """Stream a user's avatar (public; only this user's avatar key is reachable)."""
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.scalars(select(User).where(User.id == user_id)).first()
     if user is None:
         return Response(
             content=_neutral_placeholder_svg(),

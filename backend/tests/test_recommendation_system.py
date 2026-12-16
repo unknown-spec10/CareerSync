@@ -290,21 +290,14 @@ def test_personalization_scorer():
     job2.meta = MagicMock()
     job2.meta.tags = ["react", "frontend"]
 
-    # Create query mock for UserFeedback
-    mock_query_feedback = MagicMock()
-    mock_query_feedback.filter.return_value.all.return_value = [fb1, fb2]
+    # Create scalar result mocks for UserFeedback and Job
+    mock_result_feedback = MagicMock()
+    mock_result_feedback.all.return_value = [fb1, fb2]
 
-    # Create query mock for Job
-    mock_query_job = MagicMock()
-    mock_query_job.options.return_value.filter.return_value.all.return_value = [job1, job2]
+    mock_result_job = MagicMock()
+    mock_result_job.all.return_value = [job1, job2]
 
-    def query_side_effect(model):
-        if model == UserFeedback:
-            return mock_query_feedback
-        else:
-            return mock_query_job
-
-    mock_db.query.side_effect = query_side_effect
+    mock_db.scalars.side_effect = [mock_result_feedback, mock_result_job]
 
     scorer = PersonalizationScorer(mock_db)
 
