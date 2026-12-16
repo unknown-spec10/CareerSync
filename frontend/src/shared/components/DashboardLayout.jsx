@@ -8,6 +8,7 @@ import {
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
+import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
@@ -564,9 +565,14 @@ export default function DashboardLayout({ children }) {
                       <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
                       <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
                     </div>
-                    <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                      <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                    </div>
+                    <ProgressBar
+                      decorative
+                      value={creditPct}
+                      min={0}
+                      max={100}
+                      className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                      barClassName={`${walletColor} h-1.5 rounded-pill`}
+                    />
                   </>
                 )
               ) : (
@@ -875,15 +881,20 @@ export default function DashboardLayout({ children }) {
                 >
                   <div className="flex justify-between items-center mb-xs">
                     <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins className="h-4 w-4 text-primary-600 dark:text-primary-400" />
+                    <Coins aria-hidden="true" className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                   </div>
                   <div className="flex items-baseline gap-1.5 mb-xs">
                     <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
                     <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
                   </div>
-                  <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                    <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                  </div>
+                  <ProgressBar
+                    decorative
+                    value={creditPct}
+                    min={0}
+                    max={100}
+                    className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                    barClassName={`${walletColor} h-1.5 rounded-pill`}
+                  />
                 </button>
               )}
 
