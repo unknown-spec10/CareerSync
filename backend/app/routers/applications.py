@@ -4,7 +4,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from ..auth import (
 )
 from ..core.time import utcnow
 from ..db import (
+    AuditLog,
     Job,
     JobApplication,
     Upload,
@@ -68,11 +69,11 @@ def apply_to_job(
 
     # Check if already applied
     existing = db.scalars(
-        select(JobApplication).where(
-            JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id
-        )
+        select(JobApplication)
+        .where(JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id)
+        .limit(1)
     ).first()
-    if existing:
+    if existing and existing.status != "withdrawn":
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")
 
@@ -111,15 +112,52 @@ def apply_to_job(
         if primary_upload is not None:
             chosen_upload_id = primary_upload.id
 
-    # Create application
-    application = JobApplication(
-        applicant_id=applicant.id,
-        job_id=job_id,
-        upload_id=chosen_upload_id,
-        cover_letter=application_data.cover_letter,
-        status="applied",
-    )
-    db.add(application)
+    if existing:
+        now = utcnow()
+        new_upload_id = chosen_upload_id if chosen_upload_id is not None else existing.upload_id
+        # Conditional update closes the concurrent-reapply race: only one request
+        # can move the row out of withdrawn and write the reapply audit entry.
+        reactivated = db.execute(
+            update(JobApplication)
+            .where(JobApplication.id == existing.id, JobApplication.status == "withdrawn")
+            .values(
+                status="applied",
+                cover_letter=application_data.cover_letter,
+                applied_at=now,
+                updated_at=now,
+                upload_id=new_upload_id,
+                employer_notes=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if reactivated.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="You have already applied to this job")
+        application = existing
+        db.add(
+            AuditLog(
+                action="student_application_reapply",
+                target_type="JobApplication",
+                target_id=existing.id,
+                user_id=current_user.id,
+                details={
+                    "old_status": "withdrawn",
+                    "new_status": "applied",
+                    "applicant_id": applicant.id,
+                    "job_id": job_id,
+                },
+            )
+        )
+    else:
+        # Create application
+        application = JobApplication(
+            applicant_id=applicant.id,
+            job_id=job_id,
+            upload_id=chosen_upload_id,
+            cover_letter=application_data.cover_letter,
+            status="applied",
+        )
+        db.add(application)
 
     # Personalization implicit feedback logging
     feedback = UserFeedback(applicant_id=applicant.id, job_id=job_id, action_type="apply")

@@ -208,6 +208,8 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // There is no employer portal and no notification: the only true statement
     // is that the application now exists and is trackable.
@@ -281,7 +283,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(pageCall[0]).toContain('purpose=browse')
   })
 
-  it('applies to a job via POST /api/jobs/:id/apply with the correct body and marks it applied', async () => {
+  it('applies to a job via the review modal with cover_letter and marks it applied', async () => {
     // The Applied badge is derived from the shared applications entry, not a
     // local list, so the post-apply re-read must report the server's new state.
     let applied = false
@@ -290,6 +292,16 @@ describe('JobsPage — job listing & application contract', () => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
           data: { applications: applied ? [{ id: 1, job_id: 11, status: 'applied' }] : [] },
+        })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            applicant_id: 'app_7',
+            resume_filename: 'Aarav_Resume.pdf',
+            personal_info: { name: 'Aarav', email: 's@x.com', location: 'Kolkata, India' },
+            skills: [{ name: 'React' }],
+          },
         })
       }
       return baseGet(url)
@@ -304,8 +316,21 @@ describe('JobsPage — job listing & application contract', () => {
     const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
     await userEvent.click(applyBtn)
 
+    // Clicking Easy Apply opens the review modal without sending POST yet.
+    expect(api.post).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Aarav_Resume.pdf')).toBeInTheDocument()
+    await userEvent.type(
+      within(dialog).getByLabelText(/cover letter \(optional\)/i),
+      'Looking forward to joining Acme!'
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+        cover_letter: 'Looking forward to joining Acme!',
+      })
     })
     // Applied state replaces the Easy Apply affordance
     await waitFor(() => {
@@ -317,17 +342,38 @@ describe('JobsPage — job listing & application contract', () => {
     ).toHaveLength(2)
   })
 
-  it('sends one POST for two rapid clicks in the same tick', async () => {
-    // The disabled attribute lands a render late; the ref guard at
-    // JobsPage.jsx:203-207 must swallow a second click that arrives before it.
+  it('re-enables Easy Apply when a previous application was withdrawn', async () => {
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: [{ id: 1, job_id: 11, status: 'withdrawn' }] },
+        })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    expect(await screen.findByRole('button', { name: /easy apply/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /^applied$/i })).not.toBeInTheDocument()
+  })
+
+  it('sends one POST for two rapid submit clicks in the same tick', async () => {
+    // The disabled attribute lands a render late; the ref guard in
+    // JobsPage.jsx must swallow a second click that arrives before it.
     const apply = deferred()
     api.post.mockReturnValue(apply.promise)
     renderJobs()
 
-    const button = await screen.findByRole('button', { name: /easy apply/i })
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    const submitBtn = within(dialog).getByRole('button', { name: /submit application/i })
+
     await act(async () => {
-      fireEvent.click(button)
-      fireEvent.click(button)
+      fireEvent.click(submitBtn)
+      fireEvent.click(submitBtn)
     })
 
     expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
@@ -365,6 +411,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // The rejection is still reported honestly…
     expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
@@ -396,6 +443,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /^applied$/i })).toBeDisabled()
@@ -430,6 +478,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     await screen.findByText('React Developer')
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /submit application/i }))
 
     // 409 + failed re-read: the badge flips optimistically.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
@@ -444,7 +493,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(applicationsReads).toBeGreaterThanOrEqual(3)
   })
 
-  it('tracks application guards per job: a pending job A stays disabled while job B is applied', async () => {
+  it('tracks application guards per job: a pending job A stays disabled while submitting', async () => {
     const jobB = { ...job, id: 12, title: 'Vue Developer' }
     const recA = { ...recommendation, match_score: 0.9 }
     const recB = {
@@ -491,26 +540,35 @@ describe('JobsPage — job listing & application contract', () => {
     expect(applyButtons).toHaveLength(2)
 
     await userEvent.click(applyButtons[0])
+    const dialogA = await screen.findByRole('dialog')
+    await userEvent.click(within(dialogA).getByRole('button', { name: /submit application/i }))
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+        cover_letter: null,
+      })
     })
-    // A's request is pending: A disabled, B still independently usable.
+    // A's request is pending: A's card button and modal submit button are disabled.
     expect(applyButtons[0]).toBeDisabled()
-    expect(applyButtons[1]).toBeEnabled()
-
-    await userEvent.click(applyButtons[1])
-    await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', { job_id: 12 })
-    })
-    expect(applyButtons[0]).toBeDisabled()
-
-    // Applying to B must not re-enable A, and clicking A again is a no-op.
-    await userEvent.click(applyButtons[0])
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+    expect(within(dialogA).getByRole('button', { name: /submitting/i })).toBeDisabled()
 
     await act(async () => {
       resolveA({ data: { status: 'ok' } })
     })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Job B can then be reviewed and submitted independently.
+    const afterApplyButtons = await screen.findAllByRole('button', { name: /easy apply/i })
+    await userEvent.click(afterApplyButtons[afterApplyButtons.length - 1])
+    const dialogB = await screen.findByRole('dialog')
+    await userEvent.click(within(dialogB).getByRole('button', { name: /submit application/i }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', {
+        job_id: 12,
+        cover_letter: null,
+      })
+    })
+    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
   })
 
   it('disables the inline Re-run Recommendations trigger while a run is in flight', async () => {

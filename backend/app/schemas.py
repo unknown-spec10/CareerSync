@@ -59,12 +59,23 @@ class JobApplicationCreate(BaseModel):
     cover_letter: str | None = None
     upload_id: int | None = None
 
+    @field_validator("cover_letter")
+    @classmethod
+    def _normalize_cover_letter(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) > 5000:
+            raise ValueError("Cover letter must be 5000 characters or fewer")
+        return cleaned or None
+
 
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
     job_id: int
     upload_id: int | None = None
+    cover_letter: str | None = None
     status: str
     applied_at: datetime
 

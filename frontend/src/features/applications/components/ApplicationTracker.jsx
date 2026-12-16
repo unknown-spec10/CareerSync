@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import {
-  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight,
+  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -141,6 +142,7 @@ function EmptyLaneCard({ lane }) {
 }
 
 function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onWithdraw, statusPending }) {
+  const [showCoverLetter, setShowCoverLetter] = useState(false)
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -149,6 +151,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
     : null
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
+  const coverLetterText = typeof app.cover_letter === 'string' ? app.cover_letter.trim() : ''
+  const hasCoverLetter = Boolean(coverLetterText)
   const hasJobId = Boolean(app.job_id)
   const statusLabel = STATUS_LABELS[String(app.status || '').toLowerCase()] || app.status || 'Applied'
   const isInterviewing = laneId === 'interviewing'
@@ -225,6 +229,30 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
           <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
             <Clock className="w-3.5 h-3.5" />
             <span>Applied {formattedDate}</span>
+          </div>
+        )}
+
+        {hasCoverLetter && (
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={() => setShowCoverLetter((prev) => !prev)}
+              aria-expanded={showCoverLetter}
+              className="inline-flex items-center gap-1.5 text-caption font-medium text-primary-700 dark:text-primary-300 hover:underline transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{showCoverLetter ? 'Hide cover letter' : 'View cover letter'}</span>
+              {showCoverLetter ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            {showCoverLetter && (
+              <p className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 text-caption text-ink-muted whitespace-pre-wrap break-words">
+                {coverLetterText}
+              </p>
+            )}
           </div>
         )}
 
