@@ -24,7 +24,7 @@ from ..core.llm_router import llm_router
 from ..core.time import utcnow
 from ..db import LiveProblem, LiveSessionEvent, LiveTurn, SessionLocal
 from . import machine, prompts
-from .common import copilot_locks, get_owned_live_session, turn_locks
+from .common import copilot_locks, elapsed_seconds, get_owned_live_session, turn_locks
 from .limiter import check_live_copilot_limits, check_live_turn_limits
 from .schemas import BargeIn, CopilotRequest, TurnRequest
 from .sse import ClosingStreamingResponse, sse_event, wrap_named_sse
@@ -78,9 +78,7 @@ def _prepare_turn(db: DBSession, session, problem: LiveProblem, body: TurnReques
     if body.current_code:
         notepad.code_state.current_code = body.current_code
 
-    elapsed = 0
-    if session.started_at is not None:
-        elapsed = int((utcnow() - session.started_at).total_seconds())
+    elapsed = elapsed_seconds(session)
     remaining = max(0, session.duration_sec - elapsed)
 
     phase = machine.current_phase(elapsed, session.duration_sec, notepad)

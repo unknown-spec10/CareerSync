@@ -37,8 +37,10 @@ from .ai_guru import (
     generate_live_ai_guru_profile,
 )
 from .common import (
+    elapsed_seconds,
     eval_locks,
     execute_locks,
+    finalize_open_pause,
     get_owned_live_session,
     retry_eval_locks,
     session_operation_lock,
@@ -430,7 +432,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
         select(LiveSession)
         .where(
             LiveSession.applicant_id == applicant.id,
-            LiveSession.status.in_(("created", "active")),
+            LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
     ).first()
@@ -560,6 +562,64 @@ def start_session(
     }
 
 
+@router.post("/{session_id}/pause")
+def pause_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Pause an active session so the countdown clock freezes."""
+    applicant = _get_applicant(current_user, db)
+    get_owned_live_session(session_id, applicant, db)
+    with edit_notepad(db, session_id) as (session, _notepad):
+        if session.status == "active":
+            session.status = "paused"
+            session.paused_at = utcnow()
+        elif session.status != "paused":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Live session is {session.status}, cannot pause.",
+            )
+        remaining_sec = max(0, session.duration_sec - elapsed_seconds(session))
+        result = {
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": session.paused_at.isoformat() if session.paused_at else None,
+            "paused_total_sec": int(session.paused_total_sec or 0),
+            "remaining_sec": remaining_sec,
+        }
+    return result
+
+
+@router.post("/{session_id}/resume")
+def resume_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Resume a paused session and fold the paused interval into paused_total_sec."""
+    applicant = _get_applicant(current_user, db)
+    get_owned_live_session(session_id, applicant, db)
+    with edit_notepad(db, session_id) as (session, _notepad):
+        if session.status == "paused":
+            finalize_open_pause(session)
+            session.status = "active"
+        elif session.status != "active":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Live session is {session.status}, cannot resume.",
+            )
+        remaining_sec = max(0, session.duration_sec - elapsed_seconds(session))
+        result = {
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": None,
+            "paused_total_sec": int(session.paused_total_sec or 0),
+            "remaining_sec": remaining_sec,
+        }
+    return result
+
+
 def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
     def turn_ts(ts) -> str:
         e = 0
@@ -621,7 +681,7 @@ def get_active_session(
         select(LiveSession)
         .where(
             LiveSession.applicant_id == applicant.id,
-            LiveSession.status.in_(("created", "active")),
+            LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
     ).first()
@@ -629,9 +689,7 @@ def get_active_session(
         return {"status": "none"}
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
-    elapsed = 0
-    if session.started_at is not None:
-        elapsed = max(0, int((utcnow() - session.started_at).total_seconds()))
+    elapsed = elapsed_seconds(session)
 
     transcript = _session_transcript(db, session)
     role_out = _session_role(session)
@@ -647,6 +705,8 @@ def get_active_session(
         "phase": str(notepad.phase),
         "remaining_sec": max(0, session.duration_sec - elapsed),
         "duration_sec": session.duration_sec,
+        "paused_at": session.paused_at.isoformat() if session.paused_at else None,
+        "paused_total_sec": int(session.paused_total_sec or 0),
         "transcript": transcript,
         "copilot_log": _session_copilot_log(notepad),
         "execution_enabled": execution_enabled(),
@@ -663,9 +723,12 @@ def abandon_session(
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
     assert session is not None
-    if session.status in ("created", "active"):
+    if session.status in ("created", "active", "paused"):
+        now = utcnow()
+        if session.status == "paused":
+            finalize_open_pause(session, now)
         session.status = "abandoned"
-        session.ended_at = utcnow()
+        session.ended_at = now
         db.commit()
         db.refresh(session)
     return {"session_id": session.id, "status": session.status}
@@ -904,9 +967,12 @@ def end_session(
     applicant = _get_applicant(current_user, db)
     get_owned_live_session(session_id, applicant, db)
     with edit_notepad(db, session_id) as (session, notepad):
-        if session.status in ("created", "active"):
+        if session.status in ("created", "active", "paused"):
+            now = utcnow()
+            if session.status == "paused":
+                finalize_open_pause(session, now)
             session.status = "evaluating"
-            session.ended_at = utcnow()
+            session.ended_at = now
             if body.final_code:
                 notepad.code_state.current_code = body.final_code
         result = {"session_id": session.id, "status": session.status}
@@ -956,7 +1022,7 @@ def get_debrief(
             **_debrief_review_data(db, session),
             **(row.payload or {}),
         }
-    if session.status in ("created", "active"):
+    if session.status in ("created", "active", "paused"):
         return {
             "session_id": session.id,
             "status": "NOT_ENDED",

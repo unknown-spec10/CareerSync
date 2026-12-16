@@ -296,4 +296,75 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
     expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
   })
+
+  it('renders the paused workspace overlay and header controls and skips auto-greeting when paused', async () => {
+    const user = userEvent.setup()
+    const resumeSession = vi.fn().mockResolvedValue(true)
+    const state = liveState({
+      paused: true,
+      remainingSec: 1694,
+      saveStatus: 'saved',
+      resumeSession,
+      refreshActive: vi.fn().mockResolvedValue(activeState('paused')),
+    })
+    useLiveInterview.mockReturnValue(state)
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Interview paused' })).toBeInTheDocument()
+    expect(screen.getAllByText('28:14').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Saved just now')).toBeInTheDocument()
+    expect(state.sendGreeting).not.toHaveBeenCalled()
+
+    // Mic toggle is disabled while paused.
+    expect(screen.getByRole('button', { name: /Microphone paused/i })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Resume interview' }))
+    expect(resumeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-opens the Interview complete dialog when wrapUp is true instead of End interview early?', async () => {
+    const user = userEvent.setup()
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+
+    const endInterview = vi.fn().mockResolvedValue('sess-9')
+    useLiveInterview.mockReturnValue(
+      liveState({
+        wrapUp: true,
+        wrapUpReason: 'phase_ended',
+        remainingSec: 0,
+        endInterview,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('open')
+    expect(within(dialog).getByText('Interview complete')).toBeInTheDocument()
+    expect(within(dialog).queryByText('End interview early?')).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+    expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
+    expect(endInterview).toHaveBeenCalledTimes(1)
+  })
 })

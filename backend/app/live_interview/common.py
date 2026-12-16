@@ -7,6 +7,7 @@ the production port.
 """
 
 import asyncio
+import datetime
 import threading
 import weakref
 from collections.abc import Callable
@@ -17,7 +18,33 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
+from ..core.time import utcnow
 from ..db import Applicant, LiveSession
+
+
+def elapsed_seconds(session: LiveSession, now: datetime.datetime | None = None) -> int:
+    """Active elapsed seconds for a live session, excluding paused intervals."""
+    if session.started_at is None:
+        return 0
+    current = now or utcnow()
+    effective_now = (
+        session.paused_at
+        if session.status == "paused" and session.paused_at is not None
+        else current
+    )
+    raw_elapsed = int((effective_now - session.started_at).total_seconds())
+    paused_total = int(session.paused_total_sec or 0)
+    return max(0, raw_elapsed - paused_total)
+
+
+def finalize_open_pause(session: LiveSession, now: datetime.datetime | None = None) -> None:
+    """Fold an open pause interval into ``paused_total_sec`` and clear ``paused_at``."""
+    if session.paused_at is None:
+        return
+    current = now or utcnow()
+    delta = max(0, int((current - session.paused_at).total_seconds()))
+    session.paused_total_sec = int(session.paused_total_sec or 0) + delta
+    session.paused_at = None
 
 
 def get_owned_live_session(

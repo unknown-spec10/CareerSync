@@ -161,10 +161,12 @@ silently drift.
 | `POST` | `/api/live-interview/{session_id}/end` | `end_session` | user |
 | `POST` | `/api/live-interview/{session_id}/events` | `post_events` | user |
 | `POST` | `/api/live-interview/{session_id}/execute` | `execute_code` | user |
+| `POST` | `/api/live-interview/{session_id}/pause` | `pause_session` | user |
+| `POST` | `/api/live-interview/{session_id}/resume` | `resume_session` | user |
 | `POST` | `/api/live-interview/{session_id}/retry-eval` | `retry_evaluation` | user |
 | `POST` | `/api/live-interview/{session_id}/start` | `start_session` | user |
 | `POST` | `/api/live-interview/{session_id}/turn` | `interviewer_turn` | user |
 
 ---
 
-**87 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**89 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

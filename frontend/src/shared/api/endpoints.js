@@ -19,6 +19,7 @@ import { getAuthToken } from '../utils/authToken'
 export const ENDPOINTS = {
   liveTurn: { method: 'POST', path: '/api/live-interview/:sessionId/turn' },
   liveCopilot: { method: 'POST', path: '/api/live-interview/:sessionId/copilot' },
+  liveEvents: { method: 'POST', path: '/api/live-interview/:sessionId/events' },
   googleLogin: { method: 'GET', path: '/api/auth/google/login' },
   resumePreview: { method: 'GET', path: '/api/student/resume/preview' },
   resumeDownload: { method: 'GET', path: '/api/student/resume/preview?download=1' },
