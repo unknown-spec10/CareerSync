@@ -59,6 +59,7 @@ from ..db import Applicant, HumanReview, LLMParsedRecord, Upload
 from ..db.helpers import latest_applicant_for_user
 from ..utils import sanitize_filename
 from . import profile_view
+from .pointer import METADATA_FILE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -372,7 +373,7 @@ async def _store_files(
     """
     file_name = sanitize_filename(resume.filename or "resume_upload")
     storage_path = _storage_path(applicant_id, file_name, data_root)
-    metadata_path = _storage_path(applicant_id, "metadata.json", data_root)
+    metadata_path = _storage_path(applicant_id, METADATA_FILE_NAME, data_root)
     # Capture prior bytes at every path this upload is about to overwrite, so a
     # failure below can restore them instead of deleting the live resume.
     prior_objects = await asyncio.to_thread(
@@ -852,7 +853,7 @@ def _store_metadata(
     try:
         storage_client.upload_fileobj(
             io.BytesIO(json.dumps(meta, indent=2).encode("utf-8")),
-            f"resumes/{applicant_id}/metadata.json",
+            f"resumes/{applicant_id}/{METADATA_FILE_NAME}",
         )
     except Exception as exc:
         logger.error("Failed to save upload metadata: %s", exc)
