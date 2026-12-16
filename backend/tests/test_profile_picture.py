@@ -18,6 +18,7 @@ from sqlalchemy.pool import StaticPool
 from app.config import settings
 from app.db import Base, User
 from app.main import app, get_current_user, get_current_user_optional, get_db
+from app.routers.deps import rate_limiting_storage
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -64,8 +65,12 @@ def fixture_client(db_session):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user
     app.dependency_overrides[get_current_user_optional] = override_get_current_user
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+    rate_limiting_storage.clear()
+    try:
+        yield TestClient(app)
+    finally:
+        rate_limiting_storage.clear()
+        app.dependency_overrides.clear()
 
 
 @patch("app.core.storage.get_storage_client")
@@ -195,3 +200,75 @@ def test_delete_profile_picture_success(mock_get_storage, client, db_session):
 
     # Verify storage client delete was called
     mock_storage.delete_file.assert_called_once_with("avatars/999/test_avatar.png")
+
+
+@patch("app.core.storage.get_storage_client")
+def test_upload_profile_picture_rate_limited(mock_get_storage, client):
+    """Repeated avatar uploads past the per-user threshold return HTTP 429."""
+    mock_get_storage.return_value = MagicMock()
+    tiny_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+    statuses = [
+        client.post(
+            "/api/auth/profile/picture",
+            files={"file": (f"avatar_{i}.png", io.BytesIO(tiny_png), "image/png")},
+        ).status_code
+        for i in range(7)
+    ]
+
+    assert statuses[:5] == [200] * 5
+    assert statuses[5:] == [429, 429]
+
+
+def test_upload_profile_picture_oversized_avoids_unbounded_read(client):
+    """Oversized uploads are rejected via seek/tell without calling UploadFile.read()."""
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+
+    oversized = b"\x89PNG\r\n\x1a\n" + b"\x00" * (3 * 1024 * 1024)
+    original_read = StarletteUploadFile.read
+    read_calls = []
+
+    async def spy_read(self, size=-1):
+        read_calls.append(size)
+        return await original_read(self, size)
+
+    with patch.object(StarletteUploadFile, "read", spy_read):
+        response = client.post(
+            "/api/auth/profile/picture",
+            files={"file": ("oversized.png", io.BytesIO(oversized), "image/png")},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "File size exceeds maximum limit of 2MB"
+    assert read_calls == []
+
+
+@patch("app.core.storage.get_storage_client")
+def test_upload_profile_picture_reads_only_header_and_resets_cursor(mock_get_storage, client):
+    """Valid uploads only read 12 header bytes for sniffing and upload the full file."""
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+
+    uploaded_payloads = []
+    mock_storage = MagicMock()
+    mock_storage.upload_fileobj.side_effect = lambda fobj, key, is_public=True: (
+        uploaded_payloads.append(fobj.read())
+    )
+    mock_get_storage.return_value = mock_storage
+
+    file_content = b"\x89PNG\r\n\x1a\n" + b"payload-body-bytes" * 4
+    original_read = StarletteUploadFile.read
+    read_calls = []
+
+    async def spy_read(self, size=-1):
+        read_calls.append(size)
+        return await original_read(self, size)
+
+    with patch.object(StarletteUploadFile, "read", spy_read):
+        response = client.post(
+            "/api/auth/profile/picture",
+            files={"file": ("valid.png", io.BytesIO(file_content), "image/png")},
+        )
+
+    assert response.status_code == 200
+    assert read_calls == [12]
+    assert uploaded_payloads == [file_content]
