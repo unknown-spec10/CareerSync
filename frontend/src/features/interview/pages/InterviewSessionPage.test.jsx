@@ -208,7 +208,7 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(endInterview).toHaveBeenCalledTimes(2)
   })
 
-  it('disables mic controls with accessible busy labels during starting and transcribing while keeping typing enabled', async () => {
+  it('keeps mic controls focusable with aria-disabled and persistent status during starting and transcribing', async () => {
     const user = userEvent.setup()
     const toggleMic = vi.fn()
     const send = vi.fn()
@@ -234,10 +234,23 @@ describe('InterviewSessionPage (live workspace)', () => {
     const startingButtons = await screen.findAllByRole('button', { name: /Requesting mic…/i })
     expect(startingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of startingButtons) {
-      expect(btn).toBeDisabled()
+      expect(btn).not.toBeDisabled()
+      expect(btn).toHaveAttribute('aria-disabled', 'true')
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
     expect(screen.getAllByRole('status').some((el) => /Requesting mic…/i.test(el.textContent))).toBe(true)
+
+    // Focus the header mic button and confirm focus is retained and clicks are ignored while busy
+    const [headerMicButton, panelMicButton] = startingButtons
+    headerMicButton.focus()
+    expect(headerMicButton).toHaveFocus()
+    await user.click(headerMicButton)
+    await user.click(panelMicButton)
+    expect(toggleMic).not.toHaveBeenCalled()
+
+    // Focus stays on the header mic button across the starting -> transcribing transition
+    headerMicButton.focus()
+    expect(headerMicButton).toHaveFocus()
 
     // Switch to transcribing state
     useLiveInterview.mockReturnValue(
@@ -258,10 +271,12 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
+    expect(headerMicButton).toHaveFocus()
     const transcribingButtons = screen.getAllByRole('button', { name: /Transcribing…/i })
     expect(transcribingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of transcribingButtons) {
-      expect(btn).toBeDisabled()
+      expect(btn).not.toBeDisabled()
+      expect(btn).toHaveAttribute('aria-disabled', 'true')
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
     expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
@@ -275,5 +290,10 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(screen.getByRole('button', { name: 'Send message' }))
     expect(send).toHaveBeenCalledTimes(1)
     expect(toggleMic).not.toHaveBeenCalled()
+
+    // Switching to the AI Assistant tab unmounts InterviewerPanel but keeps the voice status live region
+    await user.click(screen.getByRole('tab', { name: /AI Assistant/i }))
+    expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
+    expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
   })
 })
