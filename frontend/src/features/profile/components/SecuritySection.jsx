@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle, Lock } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -13,15 +13,24 @@ const buttonClass = 'app-btn-primary'
 const fieldClass = 'app-input'
 
 /**
- * Security and account: account status, the change-password form and the
- * deactivate danger zone.
+ * Security and account: account status, connected sign-in methods,
+ * set/change-password form, and the deactivate danger zone.
  *
- * The password and deactivate flows own their own form/dialog state because
- * nothing outside this section reads it; the single toast queue is passed in so
- * every notice lands in the page's one `ToastContainer`.
+ * The password, sign-in method, and deactivate flows own their own form/dialog
+ * state because nothing outside this section reads it; the single toast queue
+ * is passed in so every notice lands in the page's one `ToastContainer`.
  */
-export default function SecuritySection({ accountActive, toast }) {
+export default function SecuritySection({
+  accountActive,
+  toast,
+  hasPassword = true,
+  loginMethod = 'password',
+  googleLinked = false,
+  userEmail = '',
+  refreshProfile,
+}) {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [changingPassword, setChangingPassword] = useState(false)
   // The change-password form owns its failure inline. A wrong current password
   // is a form error, never a session expiry, so it is rendered here and not as
@@ -29,6 +38,11 @@ export default function SecuritySection({ accountActive, toast }) {
   const [passwordError, setPasswordError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [passwords, setPasswords] = useState({ current: '', new: '', confirm: '' })
+  const [linkingGoogle, setLinkingGoogle] = useState(false)
+  const [unlinkingGoogle, setUnlinkingGoogle] = useState(false)
+  // Sign-in method failures render inline in the Sign-in Methods card (one
+  // failure, one channel — never duplicated as a toast).
+  const [googleError, setGoogleError] = useState('')
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
 
@@ -40,6 +54,64 @@ export default function SecuritySection({ accountActive, toast }) {
   // but a ref is what stops a second click that arrives before React has
   // re-rendered with the new disabled attribute.
   const changingPasswordRef = useRef(false)
+  const handledLinkQueryRef = useRef(false)
+
+  useEffect(() => {
+    const linked = searchParams.get('google_linked')
+    const linkErr = searchParams.get('google_link_error')
+    if (!linked && !linkErr) return
+    if (handledLinkQueryRef.current) return
+    handledLinkQueryRef.current = true
+
+    if (linked === '1') {
+      setGoogleError('')
+      toast.success('Google account linked successfully')
+      refreshProfile?.()
+    } else if (linkErr) {
+      setGoogleError(linkErr)
+    }
+
+    const next = new URLSearchParams(searchParams)
+    next.delete('google_linked')
+    next.delete('google_link_error')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, refreshProfile, toast])
+
+  const handleLinkGoogle = async () => {
+    if (linkingGoogle) return
+    setGoogleError('')
+    setLinkingGoogle(true)
+    try {
+      const response = await api.post('/api/auth/google/link/start', {}, { withCredentials: true })
+      const authUrl = response?.data?.auth_url
+      if (!authUrl) {
+        setGoogleError('Unable to start Google account linking.')
+        return
+      }
+      window.location.href = authUrl
+    } catch (err) {
+      logApiFailure('Error starting Google link:', err)
+      setGoogleError(getApiError(err, 'Failed to start Google account linking'))
+    } finally {
+      setLinkingGoogle(false)
+    }
+  }
+
+  const handleUnlinkGoogle = async () => {
+    if (!hasPassword || unlinkingGoogle) return
+    setGoogleError('')
+    setUnlinkingGoogle(true)
+    try {
+      await api.delete('/api/auth/google/link')
+      toast.success('Google account unlinked')
+      await refreshProfile?.()
+    } catch (err) {
+      logApiFailure('Error unlinking Google account:', err)
+      setGoogleError(getApiError(err, 'Failed to unlink Google account'))
+    } finally {
+      setUnlinkingGoogle(false)
+    }
+  }
 
   const handleChangePassword = async (e) => {
     e.preventDefault()
@@ -68,10 +140,10 @@ export default function SecuritySection({ accountActive, toast }) {
     setChangingPassword(true)
     setPasswordError('')
     try {
-      await api.patch('/api/auth/change-password', {
-        current_password: passwords.current,
-        new_password: passwords.new,
-      })
+      const payload = hasPassword
+        ? { current_password: passwords.current, new_password: passwords.new }
+        : { new_password: passwords.new }
+      await api.patch('/api/auth/change-password', payload)
       // A successful change revokes the current JWT server-side. Keeping the
       // in-memory token alive would only buy one request before a 401 bounced
       // the user to /login with no explanation, so end the session here and
@@ -80,11 +152,17 @@ export default function SecuritySection({ accountActive, toast }) {
       setPasswords({ current: '', new: '', confirm: '' })
       logout()
       navigate('/login', {
-        state: { message: 'Password changed. Please sign in again.' },
+        state: {
+          message: hasPassword
+            ? 'Password changed. Please sign in again.'
+            : 'Password set. Please sign in again.',
+        },
       })
     } catch (err) {
       logApiFailure('Error changing password:', err)
-      setPasswordError(getApiError(err, 'Failed to change password'))
+      setPasswordError(
+        getApiError(err, hasPassword ? 'Failed to change password' : 'Failed to set password')
+      )
     } finally {
       changingPasswordRef.current = false
       setChangingPassword(false)
@@ -110,6 +188,8 @@ export default function SecuritySection({ accountActive, toast }) {
     }
   }
 
+  const isGoogleConnected = Boolean(googleLinked || loginMethod === 'google')
+
   return (
     <>
       <section id="security" className="surface-card p-8">
@@ -133,25 +213,142 @@ export default function SecuritySection({ accountActive, toast }) {
             </div>
           </div>
 
-          {/* Change Password */}
+          {/* Sign-in Methods */}
+          <div className="rounded-card border border-hairline overflow-hidden">
+            <div className="px-6 py-4 border-b border-hairline">
+              <h4 className="font-bold text-ink">Sign-in Methods</h4>
+            </div>
+
+            {googleError && (
+              <div className="px-6 pt-4">
+                <p
+                  role="alert"
+                  className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+                >
+                  {googleError}
+                </p>
+              </div>
+            )}
+
+            {/* Google row */}
+            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-hairline">
+              <div className="flex items-start gap-3.5">
+                <div className="w-9 h-9 rounded-card border border-hairline bg-surface flex items-center justify-center shrink-0 mt-0.5">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                </div>
+                <div>
+                  <p className="font-semibold text-ink text-body">Google</p>
+                  {isGoogleConnected ? (
+                    <p className="text-caption font-medium text-success-ink mt-0.5">
+                      {userEmail ? `${userEmail} · Connected` : 'Connected'}
+                    </p>
+                  ) : (
+                    <p className="text-caption text-ink-muted mt-0.5">
+                      Not connected — link Google for one-click sign-in
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                {isGoogleConnected ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleUnlinkGoogle}
+                      disabled={!hasPassword || unlinkingGoogle}
+                      aria-busy={unlinkingGoogle}
+                      className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Unlink Google
+                    </button>
+                    {!hasPassword && (
+                      <p className="text-xs text-ink-muted sm:text-right">
+                        Set a password first to unlink Google
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleLinkGoogle}
+                    disabled={linkingGoogle}
+                    aria-busy={linkingGoogle}
+                    className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Link Google
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Email & Password row */}
+            <div className="p-6 flex items-start gap-3.5">
+              <div className="w-9 h-9 rounded-card border border-hairline bg-surface-sunken flex items-center justify-center shrink-0 text-ink-muted mt-0.5">
+                <Lock className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="font-semibold text-ink text-body">Email &amp; Password</p>
+                {hasPassword ? (
+                  <p className="text-caption font-medium text-success-ink mt-0.5">
+                    Password set — sign in with email and password
+                  </p>
+                ) : (
+                  <p className="text-caption text-ink-muted mt-0.5">
+                    Not set — create a password to sign in with email
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Set / Change Password */}
           <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
-            <h4 className="font-bold text-ink mb-6">Change Password</h4>
+            <div className="mb-6">
+              <h4 className="font-bold text-ink">
+                {hasPassword ? 'Change Password' : 'Set Password'}
+              </h4>
+              {!hasPassword && (
+                <p className="text-caption text-ink-muted mt-1">
+                  Create a password so you can sign in with either email or Google.
+                </p>
+              )}
+            </div>
             <div className="space-y-4">
-              <PasswordInput
-                ref={currentPasswordRef}
-                id="current-password"
-                label="Current Password"
-                autoComplete="current-password"
-                value={passwords.current}
-                onChange={(e) => {
-                  setPasswords({ ...passwords, current: e.target.value })
-                  if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
-                }}
-                error={fieldErrors.current}
-                className={`${fieldClass} pr-10`}
-                showLabel="Show current password"
-                hideLabel="Hide current password"
-              />
+              {hasPassword && (
+                <PasswordInput
+                  ref={currentPasswordRef}
+                  id="current-password"
+                  label="Current Password"
+                  autoComplete="current-password"
+                  value={passwords.current}
+                  onChange={(e) => {
+                    setPasswords({ ...passwords, current: e.target.value })
+                    if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
+                  }}
+                  error={fieldErrors.current}
+                  className={`${fieldClass} pr-10`}
+                  showLabel="Show current password"
+                  hideLabel="Hide current password"
+                />
+              )}
 
               <PasswordInput
                 ref={newPasswordRef}
@@ -200,7 +397,7 @@ export default function SecuritySection({ accountActive, toast }) {
                 aria-busy={changingPassword}
                 className={`${buttonClass} w-full disabled:cursor-not-allowed disabled:opacity-60`}
               >
-                Update Password
+                {hasPassword ? 'Update Password' : 'Set Password'}
               </button>
             </div>
           </form>

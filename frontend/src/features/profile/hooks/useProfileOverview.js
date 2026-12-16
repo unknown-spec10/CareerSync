@@ -234,6 +234,9 @@ export function useProfileOverview({ editing = false }) {
     data: {
       profile,
       accountActive: user ? user.is_active !== false : true,
+      hasPassword: user ? user.has_password !== false : true,
+      loginMethod: user?.login_method || 'password',
+      googleLinked: Boolean(user?.google_linked),
       resumeData,
       recommendations,
       hasParsedResume: hasParsedResumeData(resumeData),

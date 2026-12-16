@@ -44,6 +44,9 @@ class UserResponse(BaseModel):
     role: str
     is_active: bool
     is_verified: bool
+    login_method: str | None = None
+    has_password: bool = True
+    google_linked: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

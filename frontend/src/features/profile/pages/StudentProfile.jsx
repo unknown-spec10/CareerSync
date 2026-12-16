@@ -71,12 +71,15 @@ export default function StudentProfile() {
   const {
     profile,
     accountActive,
+    hasPassword,
+    loginMethod,
+    googleLinked,
     resumeData,
     recommendations,
     hasParsedResume,
     hasResumeFile,
   } = overview.data
-  const { loading, loadingResumeData, error } = overview
+  const { loading, loadingResumeData, error, refreshProfile } = overview
 
   const autoEditRequested =
     searchParams.get('setup') === 'manual' || searchParams.get('edit') === 'true'
@@ -191,6 +194,7 @@ export default function StudentProfile() {
   })
 
   const isResumeHash = location.hash === '#resume'
+  const isSecurityHash = location.hash === '#security'
   const showBackToDashboard = isResumeHash || location.state?.from === '/student/dashboard'
 
   useEffect(() => {
@@ -199,21 +203,22 @@ export default function StudentProfile() {
   }, [location.hash, location.key])
 
   useEffect(() => {
-    if (!isResumeHash || loading || loadingResumeData || scrolledForHashRef.current) return
-    const resumeSection = document.getElementById('resume')
-    if (!resumeSection) return
+    if ((!isResumeHash && !isSecurityHash) || loading || scrolledForHashRef.current) return
+    if (isResumeHash && loadingResumeData) return
+    const targetSection = document.getElementById(isSecurityHash ? 'security' : 'resume')
+    if (!targetSection) return
     scrolledForHashRef.current = true
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (typeof resumeSection.scrollIntoView === 'function') {
-      resumeSection.scrollIntoView({
+    if (typeof targetSection.scrollIntoView === 'function') {
+      targetSection.scrollIntoView({
         behavior: prefersReducedMotion ? 'auto' : 'smooth',
         block: 'start',
       })
     }
-  }, [isResumeHash, loading, loadingResumeData])
+  }, [isResumeHash, isSecurityHash, loading, loadingResumeData])
 
   useEffect(() => {
     if (
@@ -538,7 +543,15 @@ export default function StudentProfile() {
               onRemoveSkill={handleRemoveSkill}
             />
 
-            <SecuritySection accountActive={accountActive} toast={toast} />
+            <SecuritySection
+              accountActive={accountActive}
+              hasPassword={hasPassword}
+              loginMethod={loginMethod}
+              googleLinked={googleLinked}
+              userEmail={profile.email}
+              refreshProfile={refreshProfile}
+              toast={toast}
+            />
           </div>
         </div>
 

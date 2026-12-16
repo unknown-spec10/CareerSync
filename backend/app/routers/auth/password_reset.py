@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
-from ...auth import get_current_user, get_password_hash, verify_password
+from ...auth import get_current_user, get_password_hash, has_password, verify_password
 from ...config import settings
 from ...core.time import utcnow
 from ..deps import (
@@ -34,16 +34,17 @@ router = APIRouter()
 @router.patch("/api/auth/change-password")
 def change_password(
     request: Request,
-    current_password: str = Body(...),
+    current_password: str | None = Body(None),
     new_password: str = Body(...),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change user password.
+    """Change or set user password.
 
-    The current password is checked under the same DB-backed lockout as the
-    code flows: five wrong guesses in 15 minutes answer 429, and a successful
-    change clears the counter.
+    Password accounts verify the current password under the same DB-backed
+    lockout as the code flows (five wrong guesses in 15 minutes answer 429,
+    and a successful change clears the counter). OAuth-only accounts with no
+    password yet can set their first password without a current password.
     """
 
     try:
@@ -54,22 +55,25 @@ def change_password(
     user = get_user_or_404(db, current_user.id)
     attempt_key = f"change-password:{user.id}"
 
-    if _code_attempts_exceeded(db, attempt_key):
-        raise HTTPException(status_code=429, detail="Too many incorrect attempts. Try again later.")
+    if has_password(user):
+        if _code_attempts_exceeded(db, attempt_key):
+            raise HTTPException(
+                status_code=429, detail="Too many incorrect attempts. Try again later."
+            )
 
-    # Verify current password. A wrong current password is a form-level
-    # credential check, not an authentication failure: 400 keeps it out of the
-    # frontend's global 401 handler (which would end the session and redirect).
-    password_hash = getattr(user, "password_hash", "")
-    if not verify_password(current_password, password_hash):
-        _record_failed_code_attempt(db, attempt_key)
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
+        # Verify current password. A wrong current password is a form-level
+        # credential check, not an authentication failure: 400 keeps it out of
+        # the frontend's global 401 handler (which would end the session).
+        password_hash = getattr(user, "password_hash", "")
+        if not current_password or not verify_password(current_password, password_hash):
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     # The reset flow's minimum applies here too.
     if len(new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
-    # Update password
+    # Update password while preserving any linked OAuth login_subject.
     new_hash = get_password_hash(new_password)
     setattr(user, "password_hash", new_hash)
     # Provider-created accounts hold no password; setting one makes the account
