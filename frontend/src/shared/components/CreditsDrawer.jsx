@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
 import ErrorNotice from './ErrorNotice'
 import Modal from './Modal'
+import ProgressBar from './ProgressBar'
 import api from '../api/api'
 import { getApiError } from '../utils/apiError'
 import { creditActivityLabel, creditAmount, isCreditDebit } from '../utils/credits'
@@ -32,6 +33,7 @@ export default function CreditsDrawer({
 }) {
   const [transactions, setTransactions] = useState(null)
   const [historyError, setHistoryError] = useState('')
+  const dailyUsageLabelId = useId()
 
   const isReady = Boolean(credits) && !creditsError
   // `useCachedQuery` stores the thrown Error, not a string.
@@ -146,9 +148,16 @@ export default function CreditsDrawer({
             {hasRefill ? ` · next refill in ${refillDays ?? 0}d ${refillHours ?? 0}h` : ''}
           </p>
           {weeklyLimit > 0 && (
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
-              <div className={`h-full rounded-pill ${barTone}`} style={{ width: `${fillPercent}%` }} />
-            </div>
+            <ProgressBar
+              role="meter"
+              value={balance}
+              min={0}
+              max={weeklyLimit}
+              label="Weekly credit balance"
+              valueText={`${balance} of ${weeklyLimit} weekly credits`}
+              className="mt-3 h-2 w-full overflow-hidden rounded-pill bg-surface-sunken"
+              barClassName={`h-full rounded-pill ${barTone}`}
+            />
           )}
           {costs.length > 0 && (
             <p className="mt-2 text-caption text-ink-subtle">{costs.join(' · ')}</p>
@@ -161,17 +170,21 @@ export default function CreditsDrawer({
           {hasDailyLimit && (
             <div className="mt-4 rounded-card border border-hairline bg-surface-sunken px-3.5 py-3">
               <div className="flex items-center justify-between gap-2 text-caption">
-                <span className="font-semibold text-ink">Daily usage</span>
+                <span id={dailyUsageLabelId} className="font-semibold text-ink">Daily usage</span>
                 <span className="tabular-nums text-ink-muted">
                   {dailyUsedSafe} / {dailyLimit} credits today
                 </span>
               </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-surface-raised">
-                <div
-                  className={`h-full rounded-pill ${dailyBarTone}`}
-                  style={{ width: `${dailyPercent}%` }}
-                />
-              </div>
+              <ProgressBar
+                role="meter"
+                value={dailyUsedSafe}
+                min={0}
+                max={dailyLimit}
+                labelledBy={dailyUsageLabelId}
+                valueText={`${dailyUsedSafe} of ${dailyLimit} credits used today`}
+                className="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-surface-raised"
+                barClassName={`h-full rounded-pill ${dailyBarTone}`}
+              />
             </div>
           )}
         </div>
