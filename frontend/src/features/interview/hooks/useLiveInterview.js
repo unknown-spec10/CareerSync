@@ -450,6 +450,27 @@ export default function useLiveInterview() {
       setTranscript(
         (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
       )
+      const restoredCopilot = []
+      for (const entry of state.copilot_log || []) {
+        if (entry.prompt) {
+          restoredCopilot.push({
+            id: ++idRef.current,
+            role: 'user',
+            text: entry.prompt,
+            ts: entry.ts || '',
+          })
+        }
+        if (entry.response) {
+          restoredCopilot.push({
+            id: ++idRef.current,
+            role: 'assistant',
+            text: entry.response,
+            prompt: entry.prompt || '',
+            ts: entry.ts || '',
+          })
+        }
+      }
+      setCopilot(restoredCopilot)
     },
     [setClockRemaining]
   )

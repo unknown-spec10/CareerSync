@@ -120,9 +120,13 @@ class ExecutionState(BaseModel):
     last_run: LastRun = Field(default_factory=LastRun)
 
 
+COPILOT_RESPONSE_MAX_CHARS = 8_000
+
+
 class CopilotEntry(BaseModel):
     ts: str = ""
     prompt: str = ""
+    response: str = ""
     snippet_copied: bool = False
     audited: bool = False
 

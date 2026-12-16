@@ -8,6 +8,8 @@ request must not spend the applicant's allowance.
 """
 
 import datetime
+import threading
+from collections import defaultdict
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -16,6 +18,77 @@ from sqlalchemy.orm import Session as DBSession
 from ..config import INTERVIEW_LIMITS, LIVE_INTERVIEW_CONFIG
 from ..core.time import utcnow
 from ..db import LiveSession, LiveSessionEvent, LiveTurn
+
+# In-process per-user AI Guru pacing/quotas, matching the demo's single-instance
+# constraint; stale entries are pruned on each check so the map stays bounded.
+_ai_guru_rate_lock = threading.Lock()
+_ai_guru_rate_store: dict[tuple[str, int], list[datetime.datetime]] = defaultdict(list)
+
+
+def reset_ai_guru_limits() -> None:
+    """Clear in-process AI Guru rate-limit windows (used by tests)."""
+    with _ai_guru_rate_lock:
+        _ai_guru_rate_store.clear()
+
+
+def _check_ai_guru_window(
+    *,
+    bucket: str,
+    applicant_id: int,
+    min_interval_seconds: float,
+    max_hourly: int,
+    wait_detail: str,
+    cap_detail: str,
+) -> None:
+    now = utcnow()
+    cutoff = now - datetime.timedelta(hours=1)
+    key = (bucket, applicant_id)
+    with _ai_guru_rate_lock:
+        for stale_key in [
+            k for k, values in _ai_guru_rate_store.items() if not values or values[-1] < cutoff
+        ]:
+            del _ai_guru_rate_store[stale_key]
+        timestamps = [ts for ts in _ai_guru_rate_store[key] if ts >= cutoff]
+        if timestamps:
+            gap = (now - timestamps[-1]).total_seconds()
+            if gap < min_interval_seconds:
+                _ai_guru_rate_store[key] = timestamps
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=wait_detail.format(wait=int(min_interval_seconds - gap) + 1),
+                )
+        if len(timestamps) >= max_hourly:
+            _ai_guru_rate_store[key] = timestamps
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=cap_detail.format(limit=max_hourly),
+            )
+        timestamps.append(now)
+        _ai_guru_rate_store[key] = timestamps
+
+
+def check_ai_guru_refresh_limits(applicant_id: int) -> None:
+    """Per-user pacing and hourly cap for POST /ai-guru/refresh."""
+    _check_ai_guru_window(
+        bucket="ai_guru_refresh",
+        applicant_id=applicant_id,
+        min_interval_seconds=float(LIVE_INTERVIEW_CONFIG["AI_GURU_REFRESH_MIN_INTERVAL_SECONDS"]),
+        max_hourly=int(LIVE_INTERVIEW_CONFIG["AI_GURU_REFRESH_MAX_HOURLY"]),
+        wait_detail="Please wait {wait}s before refreshing AI Guru insights again.",
+        cap_detail="You have reached the hourly limit of {limit} AI Guru refreshes. Please try again later.",
+    )
+
+
+def check_ai_guru_coach_limits(applicant_id: int) -> None:
+    """Per-user pacing and hourly cap for POST /ai-guru/coach."""
+    _check_ai_guru_window(
+        bucket="ai_guru_coach",
+        applicant_id=applicant_id,
+        min_interval_seconds=float(LIVE_INTERVIEW_CONFIG["AI_GURU_COACH_MIN_INTERVAL_SECONDS"]),
+        max_hourly=int(LIVE_INTERVIEW_CONFIG["AI_GURU_COACH_MAX_HOURLY"]),
+        wait_detail="Please wait {wait}s between AI Guru coaching questions.",
+        cap_detail="You have reached the hourly limit of {limit} AI Guru coaching questions. Please try again later.",
+    )
 
 
 def check_live_start_limits(applicant_id: int, db: DBSession) -> None:

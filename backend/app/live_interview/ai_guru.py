@@ -20,7 +20,7 @@ from ..core.time import utcnow
 from ..db import Applicant, LiveDebrief, LiveSession, LiveTurn
 from .adapters import debrief_missing_concepts, debrief_weak_skills
 from .evaluation import parse_json_object
-from .problems import role_skills
+from .problems import CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
 
 logger = logging.getLogger(__name__)
 
@@ -241,4 +241,219 @@ def generate_live_ai_guru_profile(
     except Exception:
         logger.exception("Live AI Guru generation failed for applicant %s", applicant_id)
         db.rollback()
+        return None
+
+
+_DISCUSSION_KEYWORDS = (
+    "system design",
+    "architecture",
+    "distributed",
+    "scalab",
+    "scaling",
+    "partition",
+    "failure mode",
+    "reliability",
+    "webhook",
+    "observability",
+    "latency",
+    "incident",
+    "rag",
+    "dashboard",
+    "trade-off",
+    "tradeoff",
+)
+
+_WEAKNESS_KEYWORD_SLUGS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("edge case", "boundary", "validation", "input", "parser", "bracket"), "bracket-validation"),
+    (("interval", "schedul", "overlap", "sort"), "merge-intervals"),
+    (("cache", "evict", "ttl", "expir", "redis", "lru"), "lru-cache"),
+    (("rate limit", "throttl", "quota", "concurren", "window"), "rate-limiter"),
+    (("stream", "heap", "median", "top-k", "top k", "rank"), "top-k-stream"),
+    (("event", "pubsub", "pub/sub", "frontend", "react", "dom"), "event-bus"),
+    (("dependenc", "graph", "topological", "build", "pipeline"), "build-order"),
+    (("sql", "query", "join", "database", "revenue"), "top-customers"),
+    (("buffer", "ring", "memory", "capacity", "embedded"), "ring-buffer"),
+    (("string", "text", "token", "frequency", "time pressure", "pacing"), "word-frequency"),
+)
+
+_FALLBACK_PRACTICE_SLUGS: tuple[str, ...] = (
+    "rate-limiter",
+    "lru-cache",
+    "merge-intervals",
+    "bracket-validation",
+    "notification-webhook-system",
+)
+
+
+def _prefer_unused_slug(ranked: list[dict], used_slugs: set[str]) -> str | None:
+    """Pick the best-ranked problem slug that has not already been suggested."""
+    for row in ranked:
+        if row["id"] in PROBLEMS and row["id"] not in used_slugs:
+            return row["id"]
+    return None
+
+
+def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: int) -> str:
+    """Deterministically map a weakness description to a problem slug in PROBLEMS."""
+    lower = weakness.lower()
+
+    if any(kw in lower for kw in _DISCUSSION_KEYWORDS):
+        ranked_discussion = rank_problems(
+            {"title": weakness, "skills": [weakness]}, mode=DISCUSSION
+        )
+        if ranked_discussion and ranked_discussion[0]["score"] > 0:
+            chosen = _prefer_unused_slug(ranked_discussion, used_slugs)
+            if chosen:
+                return chosen
+        for row in ranked_discussion:
+            if row["id"] in PROBLEMS and row["id"] not in used_slugs:
+                return row["id"]
+        if ranked_discussion:
+            return ranked_discussion[0]["id"]
+
+    ranked = rank_problems({"title": weakness, "skills": [weakness]})
+    if ranked and ranked[0]["score"] > 0:
+        chosen = _prefer_unused_slug(ranked, used_slugs)
+        if chosen:
+            return chosen
+
+    for keywords, slug in _WEAKNESS_KEYWORD_SLUGS:
+        if slug in PROBLEMS and slug not in used_slugs and any(kw in lower for kw in keywords):
+            return slug
+
+    for offset in range(len(_FALLBACK_PRACTICE_SLUGS)):
+        candidate = _FALLBACK_PRACTICE_SLUGS[
+            (fallback_index + offset) % len(_FALLBACK_PRACTICE_SLUGS)
+        ]
+        if candidate in PROBLEMS and candidate not in used_slugs:
+            return candidate
+    return next(iter(PROBLEMS))
+
+
+def build_practice_links(weaknesses: list[str]) -> list[dict]:
+    """Build deterministic practice links for each weakness string."""
+    links: list[dict] = []
+    used: set[str] = set()
+    for idx, raw in enumerate(weaknesses or []):
+        weakness = str(raw or "").strip()
+        if not weakness:
+            continue
+        slug = _match_practice_slug(weakness, used, idx)
+        used.add(slug)
+        problem = PROBLEMS[slug]
+        mode = problem.get("mode") or CODING
+        links.append(
+            {
+                "weakness": weakness,
+                "problem_slug": slug,
+                "problem_title": problem["title"],
+                "mode": mode,
+                "url": f"/dashboard/interview?problem={slug}&mode={mode}",
+            }
+        )
+    return links
+
+
+def build_session_links(scored_sessions: list[LiveSession]) -> list[dict]:
+    """Build chronological debrief links from scored READY LiveSession rows."""
+    links: list[dict] = []
+    for s in scored_sessions:
+        completed = s.completed_at or s.created_at
+        links.append(
+            {
+                "session_id": s.id,
+                "problem_id": s.problem_id,
+                "mode": s.mode or CODING,
+                "overall_score": s.overall_score,
+                "completed_at": completed.isoformat() if completed else None,
+                "url": f"/dashboard/interview/results/{s.id}",
+            }
+        )
+    return links
+
+
+AI_GURU_COACH_SYSTEM = """You are AI Guru, a concise, practical technical interview coach inside CareerSync.
+Ground every answer in the candidate's cumulative AI Guru profile and their latest mock interview debrief below.
+Give concrete, actionable habits, checklists, or drill ideas tailored to their actual strengths, weaknesses, and rubric scores.
+Keep answers focused (2-5 short bullet points or 1-2 tight paragraphs). Never invent session scores or facts not present in the context.
+
+CANDIDATE AI GURU PROFILE:
+{profile_json}
+
+LATEST MOCK INTERVIEW DEBRIEF:
+{latest_debrief_json}
+"""
+
+AI_GURU_COACH_MAX_HISTORY = 6
+
+
+def answer_ai_guru_question(
+    applicant_id: int,
+    db: DBSession,
+    question: str,
+    history: list[dict[str, str]] | None = None,
+) -> str | None:
+    """Answer a follow-up coaching question grounded in the candidate's AI Guru
+    profile and latest scored debrief. Releases the DB transaction before the
+    LLM call."""
+    applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id).limit(1)).first()
+    if not applicant:
+        return None
+
+    profile = dict(applicant.candidate_profile or {})
+    latest = db.scalars(
+        select(LiveSession)
+        .where(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.status == "ready",
+            LiveSession.overall_score.isnot(None),
+        )
+        .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
+        .limit(1)
+    ).first()
+    latest_debrief_data: dict = {}
+    if latest is not None:
+        debrief_row = db.get(LiveDebrief, latest.id)
+        payload = (debrief_row.payload or {}) if debrief_row else {}
+        latest_debrief_data = {
+            "session_id": latest.id,
+            "problem": latest.problem.title if latest.problem else latest.problem_id,
+            "mode": latest.mode or CODING,
+            "overall_score": latest.overall_score,
+            "executive_summary": payload.get("executive_summary"),
+            "rubric": payload.get("rubric"),
+            "study_plan": payload.get("study_plan"),
+        }
+
+    # End the read transaction before calling the LLM provider.
+    db.commit()
+
+    if not llm_router.is_chat_available():
+        logger.info("AI Guru coach: LLM unavailable.")
+        return None
+
+    system_prompt = AI_GURU_COACH_SYSTEM.format(
+        profile_json=json.dumps(profile)[:6000],
+        latest_debrief_json=json.dumps(latest_debrief_data)[:4000],
+    )
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for turn in (history or [])[-AI_GURU_COACH_MAX_HISTORY:]:
+        role = turn.get("role")
+        text = (turn.get("text") or "").strip()
+        if role in ("user", "assistant") and text:
+            messages.append({"role": role, "content": text})
+    messages.append({"role": "user", "content": question.strip()})
+
+    try:
+        res = llm_router.generate_chat_completion(
+            messages=messages,
+            provider=None,
+            capability="chat",
+            temperature=0.5,
+            max_tokens=800,
+        )
+        content = (res.get("content") or "").strip()
+        return content or None
+    except Exception as err:
+        logger.error("AI Guru coach: Failed to generate reply via LLMRouter: %s", err)
         return None

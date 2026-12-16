@@ -159,6 +159,37 @@ describe('useLiveInterview resume/join', () => {
     expect(result.current.session.role.company).toBe('Acme')
     expect(result.current.mode).toBe('coding')
   })
+
+  it('resumeFrom rehydrates copilot thread from copilot_log', async () => {
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('active'),
+        copilot_log: [
+          {
+            ts: '02:15',
+            prompt: 'How do I use heapq in Python?',
+            response: 'Use `heapq.heappush` and `heapq.heappop` on a list.',
+            snippet_copied: true,
+          },
+        ],
+      })
+    })
+
+    expect(result.current.copilot).toHaveLength(2)
+    expect(result.current.copilot[0]).toMatchObject({
+      role: 'user',
+      text: 'How do I use heapq in Python?',
+      ts: '02:15',
+    })
+    expect(result.current.copilot[1]).toMatchObject({
+      role: 'assistant',
+      text: 'Use `heapq.heappush` and `heapq.heappop` on a list.',
+      prompt: 'How do I use heapq in Python?',
+      ts: '02:15',
+    })
+  })
 })
 
 describe('useLiveInterview lobby state and turn pacing', () => {
