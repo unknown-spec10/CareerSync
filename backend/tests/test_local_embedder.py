@@ -888,3 +888,129 @@ def test_rank_candidates_preload_model_failure_falls_back_per_job(ranking_sqlite
 
     assert len(ranked) == 2
     assert all(breakdown["embedding_fallback"] is True for _, breakdown, _ in ranked)
+
+
+# ---------------------------------------------------------------------------
+# SemanticMatcher free-form text embedding contract
+# ---------------------------------------------------------------------------
+
+
+def test_semantic_matcher_init_does_not_read_taxonomy_files(monkeypatch):
+    """Initializing SemanticMatcher must not touch skill taxonomy files on disk."""
+    import builtins
+
+    from app.core.semantic_matching import SemanticMatcher
+
+    monkeypatch.setattr(SemanticMatcher, "_instance", None)
+    monkeypatch.setattr(
+        builtins,
+        "open",
+        MagicMock(side_effect=AssertionError("SemanticMatcher.__init__ must not open files")),
+    )
+
+    matcher = SemanticMatcher()
+
+    assert matcher.enabled is True
+    assert matcher.model is None
+    assert matcher.text_embedding_cache == {}
+    assert matcher.last_embedding_provider == "unknown"
+    assert not hasattr(matcher, "taxonomy")
+    assert not hasattr(matcher, "metadata")
+    assert not hasattr(matcher, "canonical_embeddings")
+    assert not hasattr(matcher, "embedding_cache")
+
+
+def test_semantic_matcher_embed_text_empty_skips_model(monkeypatch):
+    """Empty or whitespace text returns (None, 'empty') without loading the ONNX model."""
+    from app.core import semantic_matching
+
+    monkeypatch.setattr(semantic_matching.SemanticMatcher, "_instance", None)
+    get_encoder_spy = MagicMock(side_effect=AssertionError("encoder must not load for empty text"))
+    monkeypatch.setattr(semantic_matching, "get_encoder", get_encoder_spy)
+
+    matcher = semantic_matching.SemanticMatcher()
+
+    assert matcher.embed_text("") == (None, "empty")
+    assert matcher.embed_text("   \t\n  ") == (None, "empty")
+    assert matcher.model is None
+    get_encoder_spy.assert_not_called()
+
+
+def test_semantic_matcher_embed_text_caches_vectors(monkeypatch):
+    """Repeated embed_text calls reuse the cached vector without re-encoding."""
+    import numpy as np
+
+    from app.core import semantic_matching
+
+    monkeypatch.setattr(semantic_matching.SemanticMatcher, "_instance", None)
+    fake_encoder = MagicMock()
+    fake_encoder.encode.return_value = np.array([0.25, 0.75], dtype=float)
+    monkeypatch.setattr(semantic_matching, "get_encoder", lambda: fake_encoder)
+
+    matcher = semantic_matching.SemanticMatcher()
+
+    vec1, provider1 = matcher.embed_text("  Python backend engineer  ")
+    vec2, provider2 = matcher.embed_text("Python backend engineer")
+
+    assert provider1 == "minilm"
+    assert provider2 == "minilm"
+    assert vec1 is vec2
+    assert np.allclose(vec1, [0.25, 0.75])
+    assert fake_encoder.encode.call_count == 1
+
+
+def test_semantic_matcher_embed_text_evicts_fifo_at_max_items(monkeypatch):
+    """text_embedding_cache evicts the oldest entry (FIFO) at EMBEDDING_CACHE_MAX_ITEMS."""
+    import numpy as np
+
+    from app.core import semantic_matching
+
+    monkeypatch.setattr(semantic_matching.SemanticMatcher, "_instance", None)
+    monkeypatch.setattr(settings, "EMBEDDING_CACHE_MAX_ITEMS", 100)
+
+    fake_encoder = MagicMock()
+    fake_encoder.encode.side_effect = lambda text: np.array([float(len(text)), 1.0], dtype=float)
+    monkeypatch.setattr(semantic_matching, "get_encoder", lambda: fake_encoder)
+
+    matcher = semantic_matching.SemanticMatcher()
+
+    for i in range(100):
+        vec, provider = matcher.embed_text(f"job-{i}")
+        assert vec is not None
+        assert provider == "minilm"
+
+    assert len(matcher.text_embedding_cache) == 100
+    assert "job-0" in matcher.text_embedding_cache
+
+    # Inserting a 101st distinct entry evicts the oldest ("job-0").
+    matcher.embed_text("job-100")
+    assert len(matcher.text_embedding_cache) == 100
+    assert "job-0" not in matcher.text_embedding_cache
+    assert "job-1" in matcher.text_embedding_cache
+    assert "job-100" in matcher.text_embedding_cache
+
+
+def test_semantic_matcher_embed_text_unavailable_and_encoder_error(monkeypatch):
+    """EMBEDDING_AVAILABLE=False or get_encoder() failure yields (None, 'unavailable')."""
+    from app.core import semantic_matching
+
+    # Case 1: EMBEDDING_AVAILABLE is False
+    monkeypatch.setattr(semantic_matching.SemanticMatcher, "_instance", None)
+    monkeypatch.setattr(semantic_matching, "EMBEDDING_AVAILABLE", False)
+
+    disabled_matcher = semantic_matching.SemanticMatcher()
+    assert disabled_matcher.embed_text("Python engineer") == (None, "unavailable")
+    assert disabled_matcher.last_embedding_provider == "unavailable"
+
+    # Case 2: get_encoder() raises an error
+    monkeypatch.setattr(semantic_matching.SemanticMatcher, "_instance", None)
+    monkeypatch.setattr(semantic_matching, "EMBEDDING_AVAILABLE", True)
+    monkeypatch.setattr(
+        semantic_matching,
+        "get_encoder",
+        MagicMock(side_effect=RuntimeError("onnx load failure")),
+    )
+
+    failing_matcher = semantic_matching.SemanticMatcher()
+    assert failing_matcher.embed_text("Python engineer") == (None, "unavailable")
+    assert failing_matcher.last_embedding_provider == "unavailable"

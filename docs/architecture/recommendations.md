@@ -42,7 +42,7 @@
 | `backend/app/recommendation/persistence.py` | The cross-domain interview-score read (the only helper left at that boundary) |
 | `backend/app/routers/recommendations.py` | `GET /api/recommendations/{applicant_id}`, `POST /api/applicant/{applicant_id}/generate-recommendations` |
 | `backend/app/core/minilm_onnx.py` | The only embedding implementation: ONNX MiniLM, 384-dim, L2-normalized |
-| `backend/app/core/semantic_matching.py` | Skill-taxonomy matching (parse-side); shares the same encoder |
+| `backend/app/core/semantic_matching.py` | Free-form text embedding (`embed_text`, used by job embedding tasks); shares the same encoder |
 | `backend/app/core/llm_router.py` | Capability routing for explanations (`explanation` slot) and daily call budget |
 | `backend/app/db/base.py` | `_vector_column()`: pgvector column, or JSON on the SQLite demo |
 | `backend/app/embedding_tasks.py` | Background worker that calls the facade and the precompute helpers |

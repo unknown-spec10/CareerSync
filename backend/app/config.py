@@ -174,19 +174,15 @@ class Settings(BaseSettings):
     # SKILL NORMALIZATION THRESHOLD
     # Configurable via .env so it can be tuned without code changes.
     # ============================================================================
-    # Pass 1: rapidfuzz WRatio threshold (0-100 scale). There is no env knob for
-    # pass 2: SemanticMatcher's methods carry the 0.70 cosine default inline.
+    # rapidfuzz WRatio threshold (0-100 scale) for resume skill normalization.
     SKILL_FUZZY_THRESHOLD: float = 82.0
 
     # ============================================================================
-    # SEMANTIC SKILL MATCHING
-    # Uses embeddings + taxonomy for intelligent skill normalization & matching.
-    # P1-17 deleted SEMANTIC_MATCHING_ENABLED (the matcher enables itself from
-    # ONNX runtime + model availability in core/semantic_matching.py, so the
-    # toggle never changed a run) and SKILL_SEMANTIC_THRESHOLD (no reader).
-    # SEMANTIC_SIMILARITY_THRESHOLD was the last of them: its only reader was the
-    # --threshold default of the manual probe tests/probe_semantic_indexing_strategy.py,
-    # which now carries its own module constant. Nothing here is a semantic knob.
+    # EMBEDDING CACHE
+    # Offline MiniLM embeddings are enabled automatically from ONNX runtime +
+    # model availability in core/minilm_onnx.py. Legacy semantic skill-matching
+    # env toggles (SEMANTIC_MATCHING_ENABLED, SKILL_SEMANTIC_THRESHOLD,
+    # SEMANTIC_SIMILARITY_THRESHOLD) have been removed.
     # ============================================================================
     EMBEDDING_CACHE_MAX_ITEMS: int = 2000  # In-memory embedding cache cap
 
