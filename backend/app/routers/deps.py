@@ -5,10 +5,12 @@
 
 import asyncio
 import datetime as dt
+import ipaddress
 import logging
 import os
 import threading
-from collections import defaultdict
+from collections import OrderedDict
+from functools import lru_cache
 from time import time
 from typing import Optional
 
@@ -25,8 +27,12 @@ logger = logging.getLogger(__name__)
 # Background tasks are run natively using FastAPI BackgroundTasks.
 
 
-rate_limiting_storage = defaultdict(list)
+rate_limiting_storage: OrderedDict[str, tuple[list[float], float]] = OrderedDict()
 _rate_limit_lock = threading.Lock()
+_earliest_expiry: float = float("inf")
+
+_MAX_XFF_HEADER_LEN = 4096
+_MAX_IP_STR_LEN = 45  # max length of an IPv4-mapped IPv6 address
 
 # Failed verification/reset-code attempt tracking.
 # BACKED BY THE security_attempts TABLE (migration 0007) so lockouts hold
@@ -226,36 +232,87 @@ def validate_env():
     logger.info("✓ Environment validation passed")
 
 
+@lru_cache(maxsize=32)
+def _parse_trusted_proxy_networks(
+    raw: str,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse comma-separated IP/CIDR strings into network objects."""
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in (raw or "").split(","):
+        entry = item.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid TRUSTED_PROXY_CIDRS entry: %r", entry)
+    return tuple(networks)
+
+
+def _is_trusted_proxy(peer_host: str | None) -> bool:
+    """Return True only when X-Forwarded-For from ``peer_host`` should be trusted."""
+    if os.environ.get("K_SERVICE"):
+        return True
+    if not peer_host:
+        return False
+    networks = _parse_trusted_proxy_networks(settings.TRUSTED_PROXY_CIDRS)
+    if not networks:
+        return False
+    try:
+        peer_ip = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    return any(peer_ip in net for net in networks)
+
+
 def _client_ip(request: Request) -> str:
     """The rightmost untrusted X-Forwarded-For address, or the socket peer.
 
-    ``request.client.host`` behind Cloud Run's front end is not reliably the
-    visitor; keying limits on it can bucket every user together (or rate-limit
-    the proxy). A client can append entries on the left, so only entries added
-    by our own proxies may be stripped from the right: with the default
-    ``TRUSTED_PROXY_HOPS=0`` (Cloud Run's front end appends the client IP
-    itself as the rightmost entry) the rightmost entry wins and a spoofed
-    prefix is never selected.
+    ``X-Forwarded-For`` is only consulted when the immediate socket peer is
+    trusted — either running on Cloud Run (``K_SERVICE`` set) or matching
+    ``TRUSTED_PROXY_CIDRS``. Direct peers cannot spoof forwarding headers.
+
+    When trusted, only entries added by our own proxies are stripped from the
+    right: with the default ``TRUSTED_PROXY_HOPS=0`` (Cloud Run's front end
+    appends the client IP itself as the rightmost entry) the rightmost entry
+    wins and a spoofed prefix is never selected. Candidate values are validated
+    with :func:`ipaddress.ip_address` before acceptance.
     """
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not _is_trusted_proxy(peer):
+        return peer
+
     forwarded = request.headers.get("x-forwarded-for") or ""
+    if not forwarded or len(forwarded) > _MAX_XFF_HEADER_LEN:
+        return peer
+
     parts = [part.strip() for part in forwarded.split(",") if part.strip()]
     if not parts:
-        return request.client.host if request.client else "unknown"
+        return peer
 
     try:
         hops = max(0, int(settings.TRUSTED_PROXY_HOPS))
     except (TypeError, ValueError):
-        hops = 1
+        hops = 0
+
     if hops == 0:
-        return parts[-1]
-    index = len(parts) - hops - 1
-    return parts[index] if index >= 0 else parts[0]
+        candidate = parts[-1]
+    else:
+        index = len(parts) - hops - 1
+        candidate = parts[index] if index >= 0 else parts[0]
+
+    if len(candidate) > _MAX_IP_STR_LEN:
+        return peer
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer
 
 
 def rate_limit(
     request: Request,
     max_requests: int = 5,
-    window: int = 60,
+    window: int | float = 60,
     *,
     key: str | None = None,
 ) -> bool:
@@ -265,22 +322,47 @@ def rate_limit(
     routes fall back to the client IP. It is in-process by design: one Cloud Run
     instance is a correctness constraint for this SQLite profile.
     """
+    global _earliest_expiry
+
     identity = key or _client_ip(request)
     endpoint = request.url.path
     storage_key = f"{identity}:{endpoint}"
 
+    try:
+        max_keys = max(1, int(settings.RATE_LIMIT_MAX_KEYS))
+    except (TypeError, ValueError):
+        max_keys = 10_000
+
     current_time = time()
     with _rate_limit_lock:
+        if not rate_limiting_storage:
+            _earliest_expiry = float("inf")
+        elif current_time >= _earliest_expiry:
+            expired_keys = [
+                k for k, (_, exp) in rate_limiting_storage.items() if exp <= current_time
+            ]
+            for k in expired_keys:
+                del rate_limiting_storage[k]
+            _earliest_expiry = min(
+                (exp for _, exp in rate_limiting_storage.values()),
+                default=float("inf"),
+            )
+
         # Clean old requests outside the window
-        recent = [
-            req_time
-            for req_time in rate_limiting_storage[storage_key]
-            if current_time - req_time < window
-        ]
-        rate_limiting_storage[storage_key] = recent
+        entry = rate_limiting_storage.get(storage_key)
+        recent = (
+            [req_time for req_time in entry[0] if current_time - req_time < window] if entry else []
+        )
 
         # Check if limit exceeded
         if len(recent) >= max_requests:
+            if recent:
+                expires_at = recent[-1] + window
+                rate_limiting_storage[storage_key] = (recent, expires_at)
+                rate_limiting_storage.move_to_end(storage_key)
+                _earliest_expiry = min(_earliest_expiry, expires_at)
+            elif storage_key in rate_limiting_storage:
+                del rate_limiting_storage[storage_key]
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded. Max {max_requests} requests per {window} seconds.",
@@ -288,6 +370,13 @@ def rate_limit(
 
         # Add current request
         recent.append(current_time)
+        expires_at = current_time + window
+        rate_limiting_storage[storage_key] = (recent, expires_at)
+        rate_limiting_storage.move_to_end(storage_key)
+        _earliest_expiry = min(_earliest_expiry, expires_at)
+
+        while len(rate_limiting_storage) > max_keys:
+            rate_limiting_storage.popitem(last=False)
     return True
 
 

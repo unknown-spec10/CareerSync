@@ -210,13 +210,15 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `RATE_LIMIT_DB_BACKED` | `True` | Keeps AI pacing and the circuit breaker in the `rate_limit_state` table (one row per limiter name) so restarts and, in a multi-instance setup, other instances share them. `False` → per-process state. If the DB is unreachable the class logs once and degrades to in-process state instead of failing the AI call. |
-| `TRUSTED_PROXY_HOPS` | `0` | How many rightmost `X-Forwarded-For` entries our own proxies appended (to strip before reading the client). Cloud Run's front end appends the client IP itself as the rightmost entry, so on this profile the count stays `0` and the rightmost entry wins — a client-supplied spoofed prefix is never selected. The HTTP throttle keys on that address rather than `request.client.host`; authenticated uploads are keyed by user id instead. Raise it only behind an additional append-proxy of your own (e.g. nginx adding an entry after the client entry), and confirm the chain against the deployed service before relying on it. |
+| `TRUSTED_PROXY_CIDRS` | `""` | Comma-separated IP addresses or CIDRs of trusted reverse proxies whose `X-Forwarded-For` header may be read. Empty by default so direct clients cannot spoof `X-Forwarded-For`. Automatically enabled on Cloud Run when `K_SERVICE` is set. |
+| `TRUSTED_PROXY_HOPS` | `0` | How many rightmost `X-Forwarded-For` entries our own proxies appended (to strip before reading the client) when the peer is trusted (`K_SERVICE` set or `request.client.host` matches `TRUSTED_PROXY_CIDRS`). Cloud Run's front end appends the client IP itself as the rightmost entry, so on this profile the count stays `0` and the rightmost entry wins — a client-supplied spoofed prefix is never selected. The HTTP throttle keys on that address rather than `request.client.host`; authenticated uploads are keyed by user id instead. Raise it only behind an additional append-proxy of your own (e.g. nginx adding an entry after the client entry), and confirm the chain against the deployed service before relying on it. |
+| `RATE_LIMIT_MAX_KEYS` | `10000` | Maximum number of keys retained in the in-process HTTP throttle cache (`rate_limiting_storage`) before oldest entries are evicted. |
 
 Not tunable from the environment: pacing is 20 calls/minute per limiter (`RateLimiter(...)`
 singletons in `backend/app/core/rate_limiter.py`), the breaker stays open for 60 s before a
 half-open trial, and a trial call with no verdict is abandoned after 15 s. The HTTP throttle in
-`backend/app/routers/deps.py` is an in-process `defaultdict` soft guard, per worker, reset on
-restart.
+`backend/app/routers/deps.py` is an in-process bounded `OrderedDict` soft guard with expired-key
+eviction, per worker, reset on restart.
 
 ---
 
