@@ -35,7 +35,7 @@ from app.api_deps import get_db
 from app.core.time import utcnow
 from app.db import Base, Employer, Job
 from app.db.helpers import active_job_criteria, ensure_schema_shims
-from app.routers.jobs import get_job_details, get_jobs, router
+from app.routers.jobs import MAX_SKILL_FILTERS, get_job_details, get_jobs, router
 
 
 def _seed(session, count: int) -> None:
@@ -455,3 +455,187 @@ def test_twenty_job_benchmark_payload_stays_within_raw_and_gzip_budgets():
 
     session.close()
     engine.dispose()
+
+
+# ------------------------------------------------------------------ filter bounds & LIKE escaping
+
+
+def _build_filter_test_client():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+
+    emp_normal = Employer(company_name="Acme Corp")
+    emp_special = Employer(company_name="100% Real_Tech")
+    session.add_all([emp_normal, emp_special])
+    session.flush()
+
+    now = utcnow()
+    session.add_all(
+        [
+            Job(
+                employer_id=emp_normal.id,
+                title="Backend Python Engineer",
+                description="Build APIs with FastAPI and SQL.",
+                location_city="Austin",
+                location_state="TX",
+                work_type="remote",
+                required_skills=["Python", "FastAPI", "SQL"],
+                status="approved",
+                created_at=now,
+            ),
+            Job(
+                employer_id=emp_normal.id,
+                title="Frontend React Engineer",
+                description="Build dashboards with React.",
+                location_city="Boston",
+                location_state="MA",
+                work_type="hybrid",
+                required_skills=["React", "JavaScript"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=1),
+            ),
+            Job(
+                employer_id=emp_special.id,
+                title="100% Remote C_Sharp Engineer",
+                description="Work on 50% discount_engine pipelines.",
+                location_city="New_York",
+                location_state="100%",
+                work_type="on-site",
+                required_skills=["C_Sharp", "50%ML"],
+                status="approved",
+                created_at=now - datetime.timedelta(minutes=2),
+            ),
+        ]
+    )
+    session.commit()
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def _override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    return engine, session, TestClient(app)
+
+
+def test_skills_filtering_deduplicates_ignores_empty_segments_and_caps_tokens():
+    engine, session, test_client = _build_filter_test_client()
+    try:
+        # Normal multi-skill filtering succeeds.
+        ok = test_client.get("/api/jobs", params={"skills": "python,SQL"})
+        assert ok.status_code == 200
+        assert ok.json()["total"] == 1
+        assert ok.json()["jobs"][0]["title"] == "Backend Python Engineer"
+
+        # Empty segments from repeated commas are ignored and do not reject.
+        empty_commas = test_client.get("/api/jobs", params={"skills": ",,,, , ,"})
+        assert empty_commas.status_code == 200
+        assert empty_commas.json()["total"] == 3
+
+        padded = test_client.get("/api/jobs", params={"skills": ",python,,,sql,"})
+        assert padded.status_code == 200
+        assert padded.json()["total"] == 1
+
+        # Case-insensitive duplicates deduplicate before building SQL predicates.
+        statements: list[str] = []
+
+        def _capture(_conn, _cursor, statement, _params, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _capture)
+        try:
+            dedup = test_client.get(
+                "/api/jobs",
+                params={"skills": ",".join(["python", "Python", " PYTHON "] * 5)},
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture)
+
+        assert dedup.status_code == 200
+        assert dedup.json()["total"] == 1
+        count_sql = next(stmt for stmt in statements if "count(*)" in stmt.lower())
+        assert count_sql.lower().count("like") == 1, count_sql
+
+        # Exactly MAX_SKILL_FILTERS distinct tokens is allowed.
+        at_cap = test_client.get(
+            "/api/jobs",
+            params={"skills": ",".join(f"s{i}" for i in range(MAX_SKILL_FILTERS))},
+        )
+        assert at_cap.status_code == 200
+
+        # More than MAX_SKILL_FILTERS distinct tokens returns HTTP 400.
+        over_cap = test_client.get(
+            "/api/jobs",
+            params={"skills": ",".join(f"s{i}" for i in range(MAX_SKILL_FILTERS + 1))},
+        )
+        assert over_cap.status_code == 400
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("param", "value"),
+    [
+        ("skills", ",".join(["a"] * 1200)),
+        ("skills", "x" * 501),
+        ("q", "x" * 201),
+        ("location", "x" * 121),
+        ("work_type", "x" * 51),
+    ],
+)
+def test_oversized_filter_query_params_return_422(client, param, value):
+    response = client.get("/api/jobs", params={param: value})
+    assert response.status_code == 422, response.text
+
+
+def test_like_wildcards_in_filters_match_literally():
+    engine, session, test_client = _build_filter_test_client()
+    try:
+        # `%` and `_` in q must not match every row.
+        q_pct = test_client.get("/api/jobs", params={"q": "%"})
+        assert q_pct.status_code == 200
+        assert [j["title"] for j in q_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        q_underscore = test_client.get("/api/jobs", params={"q": "_"})
+        assert q_underscore.status_code == 200
+        assert [j["title"] for j in q_underscore.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        # `%` and `_` in location match literally.
+        loc_pct = test_client.get("/api/jobs", params={"location": "%"})
+        assert loc_pct.status_code == 200
+        assert [j["title"] for j in loc_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        loc_underscore = test_client.get("/api/jobs", params={"location": "New_York"})
+        assert loc_underscore.status_code == 200
+        assert [j["title"] for j in loc_underscore.json()["jobs"]] == [
+            "100% Remote C_Sharp Engineer"
+        ]
+
+        loc_non_matching_wildcard = test_client.get("/api/jobs", params={"location": "Aust_n"})
+        assert loc_non_matching_wildcard.status_code == 200
+        assert loc_non_matching_wildcard.json()["total"] == 0
+
+        # `%` and `_` in skills match literally.
+        skill_pct = test_client.get("/api/jobs", params={"skills": "%"})
+        assert skill_pct.status_code == 200
+        assert [j["title"] for j in skill_pct.json()["jobs"]] == ["100% Remote C_Sharp Engineer"]
+
+        skill_underscore = test_client.get("/api/jobs", params={"skills": "c_sharp"})
+        assert skill_underscore.status_code == 200
+        assert [j["title"] for j in skill_underscore.json()["jobs"]] == [
+            "100% Remote C_Sharp Engineer"
+        ]
+
+        skill_non_matching_wildcard = test_client.get("/api/jobs", params={"skills": "pyth_n"})
+        assert skill_non_matching_wildcard.status_code == 200
+        assert skill_non_matching_wildcard.json()["total"] == 0
+    finally:
+        session.close()
+        engine.dispose()

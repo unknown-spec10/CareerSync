@@ -38,7 +38,13 @@ from ..db import (
     User,
     UserFeedback,
 )
-from ..db.helpers import latest_applicant_for_user, latest_applicant_ids_for_users
+from ..db.helpers import (
+    escape_like as _escape_like,
+)
+from ..db.helpers import (
+    latest_applicant_for_user,
+    latest_applicant_ids_for_users,
+)
 from ..schemas import AdminCreditAdjustment
 
 logger = logging.getLogger(__name__)
@@ -234,15 +240,6 @@ def _user_dict(
         "applicant_id": resolved_applicant_id,
         "created_at": created.isoformat() if created else None,
     }
-
-
-def _escape_like(value: str) -> str:
-    """Make a literal LIKE/ILIKE substring out of user-supplied text.
-
-    ``%`` and ``_`` are wildcards to SQL, so a search for "%" must match only
-    addresses that actually contain that character — not every account.
-    """
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 # ============================================================
