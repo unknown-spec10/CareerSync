@@ -6,6 +6,7 @@ import datetime
 import logging
 import weakref
 from types import SimpleNamespace
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -243,6 +244,78 @@ def _resolve_triage_target(
     return applicant, job
 
 
+def _apply_triage_update(
+    db: Session,
+    current_user,
+    applicant_id: str,
+    job_id: int,
+    action: Literal["save", "dismiss"],
+    active: bool,
+) -> RecommendationTriageResponse:
+    """Apply a save or dismiss triage update and sync PersonalizationScorer feedback."""
+    now = utcnow()
+    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
+    resolved_id = applicant.id
+    opposite_action = "dismiss" if action == "save" else "save"
+
+    def _apply() -> JobRecommendation | None:
+        rec = (
+            db.query(JobRecommendation)
+            .filter(
+                JobRecommendation.applicant_id == resolved_id,
+                JobRecommendation.job_id == job.id,
+            )
+            .first()
+        )
+        if active:
+            if rec is None:
+                rec = JobRecommendation(
+                    applicant_id=resolved_id,
+                    job_id=job.id,
+                    score=0.0,
+                    status="dismissed" if action == "dismiss" else "recommended",
+                    computed_at=null(),
+                    engine_version="v2",
+                    is_saved=(action == "save"),
+                    is_fallback=False,
+                )
+                db.add(rec)
+            elif action == "save":
+                rec.is_saved = True
+                if rec.status == "dismissed":
+                    rec.status = "recommended"
+            else:
+                rec.status = "dismissed"
+                rec.is_saved = False
+            _sync_feedback(db, resolved_id, job.id, action, active=True)
+            _sync_feedback(db, resolved_id, job.id, opposite_action, active=False)
+        else:
+            if rec is not None:
+                if action == "save":
+                    rec.is_saved = False
+                elif rec.status == "dismissed":
+                    rec.status = "recommended"
+            _sync_feedback(db, resolved_id, job.id, action, active=False)
+        return rec
+
+    rec = _apply()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        rec = _apply()
+        db.commit()
+
+    saved_count = _active_saved_count(db, resolved_id, now)
+    return RecommendationTriageResponse(
+        job_id=job.id,
+        is_saved=bool(rec.is_saved) if rec else False,
+        status=rec.status if rec else None,
+        is_dismissed=(rec.status == "dismissed") if rec else False,
+        saved_count=saved_count,
+    )
+
+
 @router.get("/api/recommendations/{applicant_id}")
 def get_applicant_recommendations(
     applicant_id: str,
@@ -439,59 +512,13 @@ def toggle_saved_recommendation(
     current_user=Depends(get_current_user),
 ):
     """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
-    now = utcnow()
-    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
-    resolved_id = applicant.id
-
-    def _apply() -> JobRecommendation | None:
-        rec = (
-            db.query(JobRecommendation)
-            .filter(
-                JobRecommendation.applicant_id == resolved_id,
-                JobRecommendation.job_id == job.id,
-            )
-            .first()
-        )
-        if payload.is_saved:
-            if rec is None:
-                rec = JobRecommendation(
-                    applicant_id=resolved_id,
-                    job_id=job.id,
-                    score=0.0,
-                    status="recommended",
-                    computed_at=null(),
-                    engine_version="v2",
-                    is_saved=True,
-                    is_fallback=False,
-                )
-                db.add(rec)
-            else:
-                rec.is_saved = True
-                if rec.status == "dismissed":
-                    rec.status = "recommended"
-            _sync_feedback(db, resolved_id, job.id, "save", active=True)
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
-        else:
-            if rec is not None:
-                rec.is_saved = False
-            _sync_feedback(db, resolved_id, job.id, "save", active=False)
-        return rec
-
-    rec = _apply()
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        rec = _apply()
-        db.commit()
-
-    saved_count = _active_saved_count(db, resolved_id, now)
-    return RecommendationTriageResponse(
-        job_id=job.id,
-        is_saved=bool(rec.is_saved) if rec else False,
-        status=rec.status if rec else None,
-        is_dismissed=(rec.status == "dismissed") if rec else False,
-        saved_count=saved_count,
+    return _apply_triage_update(
+        db,
+        current_user,
+        applicant_id,
+        job_id,
+        action="save",
+        active=payload.is_saved,
     )
 
 
@@ -507,58 +534,13 @@ def toggle_dismissed_recommendation(
     current_user=Depends(get_current_user),
 ):
     """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
-    now = utcnow()
-    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
-    resolved_id = applicant.id
-
-    def _apply() -> JobRecommendation | None:
-        rec = (
-            db.query(JobRecommendation)
-            .filter(
-                JobRecommendation.applicant_id == resolved_id,
-                JobRecommendation.job_id == job.id,
-            )
-            .first()
-        )
-        if payload.dismissed:
-            if rec is None:
-                rec = JobRecommendation(
-                    applicant_id=resolved_id,
-                    job_id=job.id,
-                    score=0.0,
-                    status="dismissed",
-                    computed_at=null(),
-                    engine_version="v2",
-                    is_saved=False,
-                    is_fallback=False,
-                )
-                db.add(rec)
-            else:
-                rec.status = "dismissed"
-                rec.is_saved = False
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=True)
-            _sync_feedback(db, resolved_id, job.id, "save", active=False)
-        else:
-            if rec is not None and rec.status == "dismissed":
-                rec.status = "recommended"
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
-        return rec
-
-    rec = _apply()
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        rec = _apply()
-        db.commit()
-
-    saved_count = _active_saved_count(db, resolved_id, now)
-    return RecommendationTriageResponse(
-        job_id=job.id,
-        is_saved=bool(rec.is_saved) if rec else False,
-        status=rec.status if rec else None,
-        is_dismissed=(rec.status == "dismissed") if rec else False,
-        saved_count=saved_count,
+    return _apply_triage_update(
+        db,
+        current_user,
+        applicant_id,
+        job_id,
+        action="dismiss",
+        active=payload.dismissed,
     )
 
 
