@@ -1,3 +1,5 @@
+import { FENCE_LANG, LANG_LABEL, MODE_LABEL } from './interviewConfig'
+
 const RUBRIC_ORDER = {
   coding: ['problem_solving', 'code_quality', 'communication', 'ai_collaboration'],
   discussion: ['problem_framing', 'architecture_depth', 'tradeoffs_edge_cases', 'communication'],
@@ -11,24 +13,6 @@ const RUBRIC_LABEL = {
   problem_framing: 'Problem Framing',
   architecture_depth: 'Architecture & Domain Depth',
   tradeoffs_edge_cases: 'Trade-offs & Edge Cases',
-}
-
-const MODE_LABEL = {
-  coding: 'Coding interview',
-  discussion: 'System design & discussion',
-}
-
-const LANG_LABEL = {
-  python: 'Python 3',
-  javascript: 'JavaScript',
-  cpp: 'C++',
-  notes: 'Design notes',
-}
-
-const FENCE_LANG = {
-  python: 'python',
-  javascript: 'javascript',
-  cpp: 'cpp',
 }
 
 export function rubricLabelFor(key) {

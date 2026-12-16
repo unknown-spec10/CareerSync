@@ -8,15 +8,13 @@ import {
   getScoredRubric,
   rubricLabelFor,
 } from '../utils/debriefExport'
-
-const DebriefCodeViewer = lazy(() => import('./DebriefCodeViewer'))
+import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
 // in a single header row. No page-local typefaces or button shapes — the
 // report reads as part of the product, not a standalone artifact.
-const MODE_LABEL = { coding: 'Coding interview', discussion: 'System design & discussion' }
-const LANG_LABEL = { python: 'Python 3', javascript: 'JavaScript', cpp: 'C++' }
+const DebriefCodeViewer = lazy(() => import('./DebriefCodeViewer'))
 
 function ScoreBar({ percent, weakest, label }) {
   return (

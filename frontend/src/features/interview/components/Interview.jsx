@@ -8,6 +8,7 @@ import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import ScratchpadPane from './ScratchpadPane'
 import Statement from './Statement'
+import { LANGS } from '../utils/interviewConfig'
 
 // Monaco is ~4.5 MB. The workspace page chunk is already lazy, but a static
 // import here would drag the editor into it for every session, including the
@@ -27,12 +28,6 @@ const DISCUSSION_PHASE_LABEL = {
   ...PHASE_LABEL,
   CORE_TASK: 'Design',
 }
-
-const LANGS = [
-  { value: 'python', label: 'Python 3' },
-  { value: 'javascript', label: 'JavaScript' },
-  { value: 'cpp', label: 'C++' },
-]
 
 function mmss(sec) {
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
