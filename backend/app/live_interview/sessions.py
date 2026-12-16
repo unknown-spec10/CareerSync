@@ -10,13 +10,13 @@ Grading runs inline inside GET /debrief polls — no post-response tasks.
 import logging
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..config import CREDIT_CONFIG
+from ..config import CREDIT_CONFIG, LIVE_INTERVIEW_CONFIG
 from ..core.credit_service import CreditService, commit_credits
 from ..core.time import utcnow
 from ..db import (
@@ -28,12 +28,25 @@ from ..db import (
     LiveTurn,
     active_job_criteria,
 )
+from ..routers.deps import rate_limit
 from . import runner_client
 from .ai_guru import generate_live_ai_guru_profile
-from .common import eval_locks, get_owned_live_session, start_lock
+from .common import (
+    eval_locks,
+    execute_locks,
+    get_owned_live_session,
+    retry_eval_locks,
+    session_operation_lock,
+    start_lock,
+)
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
-from .limiter import check_live_start_limits
+from .limiter import (
+    check_live_events_limits,
+    check_live_execute_limits,
+    check_live_retry_eval_limits,
+    check_live_start_limits,
+)
 from .problems import (
     DISCUSSION,
     ROLE_CATALOG,
@@ -699,21 +712,39 @@ def _record_ai_usage(notepad: Notepad, event: AiAssistUsedEvent) -> None:
     else:
         notepad.copilot_log.append(entry)
 
+    max_entries = int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_LOG_ENTRIES"])
+    if max_entries > 0 and len(notepad.copilot_log) > max_entries:
+        del notepad.copilot_log[:-max_entries]
+
 
 @router.post("/{session_id}/events")
 def post_events(
     session_id: str,
     body: EventBatch,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
     applicant = _get_applicant(current_user, db)
-    get_owned_live_session(session_id, applicant, db)
+    session = get_owned_live_session(session_id, applicant, db)
+    assert session is not None
+    if session.status != "active":
+        raise HTTPException(
+            status_code=409, detail=f"Live session is {session.status}, not active."
+        )
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EVENTS_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/events",
+    )
     with edit_notepad(db, session_id) as (session, notepad):
         if session.status != "active":
             raise HTTPException(
                 status_code=409, detail=f"Live session is {session.status}, not active."
             )
+        check_live_events_limits(db, session_id, len(body.events))
         for event in body.events:
             db.add(
                 LiveSessionEvent(
@@ -741,66 +772,96 @@ def _run_error(result: dict) -> str:
 def execute_code(
     session_id: str,
     body: ExecuteRequest,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
     """Run code via the runner. Phase 1: no runner configured -> 503 before
     any work (the frontend hides Run off the same flag)."""
-    # Phase 1: validate and copy required fields into plain Python values.
-    applicant = _get_applicant(current_user, db)
-    session = get_owned_live_session(session_id, applicant, db)
-    assert session is not None
-    if session.mode and session.mode != "coding":
-        raise HTTPException(
-            status_code=400,
-            detail="Code execution is not available in discussion mode.",
-        )
-    if session.status != "active":
-        raise HTTPException(
-            status_code=409, detail=f"Live session is {session.status}, not active."
-        )
-    if not execution_enabled():
-        raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
-    problem = db.get(LiveProblem, session.problem_id)
-    assert problem is not None
-    language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
-    test_harness = problem.test_harness or {}
-    harness = test_harness.get(language)
-    if not harness:
-        raise HTTPException(status_code=400, detail=f"no test harness for language '{language}'")
-    harness = str(harness)
-    expected_case_ids = list(test_harness.get("case_ids", []))
+    def _load_execute_context() -> tuple[str, str, list[str]]:
+        applicant = _get_applicant(current_user, db)
+        session = get_owned_live_session(session_id, applicant, db)
+        assert session is not None
+        if session.mode and session.mode != "coding":
+            raise HTTPException(
+                status_code=400,
+                detail="Code execution is not available in discussion mode.",
+            )
+        if session.status != "active":
+            raise HTTPException(
+                status_code=409, detail=f"Live session is {session.status}, not active."
+            )
+        if not execution_enabled():
+            raise HTTPException(status_code=503, detail="Code execution is not configured.")
 
-    # End the read transaction and return the DB connection to the pool before
-    # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+        problem = db.get(LiveProblem, session.problem_id)
+        assert problem is not None
+        language = str(body.language or Notepad(**(session.notepad or {})).code_state.language)
+        test_harness = problem.test_harness or {}
+        harness = test_harness.get(language)
+        if not harness:
+            raise HTTPException(
+                status_code=400, detail=f"no test harness for language '{language}'"
+            )
+        return language, str(harness), list(test_harness.get("case_ids", []))
+
+    # Ownership/state checks run before the rate-limit allowance is spent. Release the
+    # read connection before waiting on the per-session lock so queued requests do not
+    # exhaust the DB pool.
+    _load_execute_context()
     db.rollback()
     db.close()
 
-    # Phase 2: execute code on the runner with no DB connection checked out.
-    try:
-        result = runner_client.run_code(
-            language,
-            body.code,
-            harness,
-            expected_case_ids=expected_case_ids,
-        )
-    except runner_client.RunnerError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["EXECUTE_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/execute",
+    )
 
-    # Phase 3: check out a short-lived connection to persist the run result.
-    with edit_notepad(db, session_id) as (_session, fresh):
-        fresh.record_run(
-            result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
-        )
-        db.add(
-            LiveSessionEvent(
-                session_id=session_id,
-                type="CODE_RUN",
-                payload={k: result.get(k) for k in ("passed", "failed", "exec_time_ms", "cases")},
+    # Serialize context re-check + limit check + runner + CODE_RUN persistence per session
+    # so concurrent requests cannot both pass the count/pacing guard.
+    with session_operation_lock(execute_locks, session_id):
+        language, harness, expected_case_ids = _load_execute_context()
+        check_live_execute_limits(db, session_id)
+
+        # End the read transaction and return the DB connection to the pool before
+        # blocking on the runner HTTP call. Detached ORM objects must not be used below.
+        db.rollback()
+        db.close()
+
+        # Phase 2: execute code on the runner with no DB connection checked out.
+        try:
+            result = runner_client.run_code(
+                language,
+                body.code,
+                harness,
+                expected_case_ids=expected_case_ids,
             )
-        )
-        consecutive_failures = fresh.execution_state.consecutive_failures
+        except runner_client.RunnerError as exc:
+            logger.warning("Code execution runner failed for session %s: %s", session_id, exc)
+            raise HTTPException(
+                status_code=502,
+                detail="Code execution service is temporarily unavailable.",
+            )
+
+        # Phase 3: check out a short-lived connection to persist the run result.
+        with edit_notepad(db, session_id) as (_session, fresh):
+            fresh.record_run(
+                result["passed"], result["failed"], result["exec_time_ms"], _run_error(result)
+            )
+            db.add(
+                LiveSessionEvent(
+                    session_id=session_id,
+                    type="CODE_RUN",
+                    payload={
+                        k: result.get(k) for k in ("passed", "failed", "exec_time_ms", "cases")
+                    },
+                )
+            )
+            consecutive_failures = fresh.execution_state.consecutive_failures
 
     return {
         **result,
@@ -946,6 +1007,7 @@ def get_debrief(
 @router.post("/{session_id}/retry-eval")
 def retry_evaluation(
     session_id: str,
+    request: Request,
     db: DBSession = Depends(get_db),
     current_user=Depends(require_role("student")),
 ):
@@ -959,9 +1021,36 @@ def retry_evaluation(
             status_code=409,
             detail=f"no failed evaluation to retry (session is {session.status})",
         )
-    db.delete(row)
-    db.commit()
-    return {"session_id": session.id, "status": session.status}
+    db.rollback()
+    db.close()
+    rate_limit(
+        request,
+        max_requests=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_MAX_REQUESTS"]),
+        window=int(LIVE_INTERVIEW_CONFIG["RETRY_EVAL_RATE_LIMIT_WINDOW_SECONDS"]),
+        key=f"user:{current_user.id}",
+        bucket="live-interview/retry-eval",
+    )
+    with session_operation_lock(retry_eval_locks, session_id):
+        applicant = _get_applicant(current_user, db)
+        session = get_owned_live_session(session_id, applicant, db)
+        assert session is not None
+        row = db.get(LiveDebrief, session.id)
+        if row is None or "error" not in (row.payload or {}):
+            raise HTTPException(
+                status_code=409,
+                detail=f"no failed evaluation to retry (session is {session.status})",
+            )
+        check_live_retry_eval_limits(db, session.id)
+        db.add(
+            LiveSessionEvent(
+                session_id=session.id,
+                type="EVAL_RETRY",
+                payload={"previous_error": str((row.payload or {}).get("error", ""))[:200]},
+            )
+        )
+        db.delete(row)
+        db.commit()
+        return {"session_id": session.id, "status": session.status}
 
 
 def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:

@@ -380,6 +380,17 @@ LIVE_INTERVIEW_CONFIG = {
     "COPILOT_MIN_INTERVAL_SECONDS": 2,  # min gap between copilot calls
     "MAX_TURNS_PER_SESSION": 200,  # hard cap on transcript turns per session
     "MAX_COPILOT_CALLS_PER_SESSION": 50,  # hard cap on copilot calls per session
+    "MAX_COPILOT_LOG_ENTRIES": 50,  # hard cap on notepad.copilot_log entries per session
+    "MAX_EVENTS_PER_SESSION": 500,  # hard cap on telemetry/event rows per session
+    "EVENTS_RATE_LIMIT_MAX_REQUESTS": 20,  # max /events batches per user per window
+    "EVENTS_RATE_LIMIT_WINDOW_SECONDS": 60,
+    "MAX_EXECUTES_PER_SESSION": 60,  # hard cap on /execute runs per session
+    "EXECUTE_MIN_INTERVAL_SECONDS": 2,  # min gap between /execute runs
+    "EXECUTE_RATE_LIMIT_MAX_REQUESTS": 15,  # max /execute calls per user per window
+    "EXECUTE_RATE_LIMIT_WINDOW_SECONDS": 60,
+    "MAX_DEBRIEF_RETRIES_PER_SESSION": 3,  # cumulative cap on /retry-eval per session
+    "RETRY_EVAL_RATE_LIMIT_MAX_REQUESTS": 5,  # max /retry-eval calls per user per window
+    "RETRY_EVAL_RATE_LIMIT_WINDOW_SECONDS": 60,
     "DEBRIEF_MAX_TOKENS": 4000,  # reasoning headroom + full rubric JSON
     "DEBRIEF_TIMEOUT_SECONDS": 120,  # one grading call inside a GET /debrief poll
     "SSE_STREAM_TIMEOUT_SECONDS": 120,  # max lifetime of one turn/copilot stream

@@ -338,17 +338,20 @@ def rate_limit(
     window: int | float = 60,
     *,
     key: str | None = None,
+    bucket: str | None = None,
 ) -> bool:
-    """Per-identity, per-path soft throttle.
+    """Per-identity, per-bucket soft throttle.
 
     Authenticated callers pass ``key=f"user:{id}"``; the unauthenticated auth
-    routes fall back to the client IP. It is in-process by design: one Cloud Run
-    instance is a correctness constraint for this SQLite profile.
+    routes fall back to the client IP. ``bucket`` overrides the default endpoint
+    path for parameterized routes (so e.g. per-session paths share one per-user
+    quota). It is in-process by design: one Cloud Run instance is a correctness
+    constraint for this SQLite profile.
     """
     global _earliest_expiry
 
     identity = key or _client_ip(request)
-    endpoint = request.url.path
+    endpoint = bucket or request.url.path
     storage_key = f"{identity}:{endpoint}"
 
     try:

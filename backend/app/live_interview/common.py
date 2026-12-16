@@ -10,6 +10,7 @@ import asyncio
 import threading
 import weakref
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import HTTPException
@@ -119,7 +120,18 @@ class _LockRegistry:
 # One turn per session at a time (async lock held across the whole SSE stream);
 # one copilot stream per session at a time (async non-blocking acquire, separate
 # from turn_locks so copilot can run mid-turn); one debrief grading attempt per
-# session at a time (sync non-blocking acquire).
+# session at a time (sync non-blocking acquire); code execution and evaluation
+# retries serialize their limit-check-plus-record sequence across concurrent requests.
 turn_locks = _LockRegistry(asyncio.Lock)
 copilot_locks = _LockRegistry(asyncio.Lock)
 eval_locks = _LockRegistry(threading.Lock)
+execute_locks = _LockRegistry(threading.Lock)
+retry_eval_locks = _LockRegistry(threading.Lock)
+
+
+@contextmanager
+def session_operation_lock(registry: _LockRegistry, session_id: str):
+    """Hold a registry lock while keeping its weak-registry handle alive."""
+    handle, lock = registry.acquire_handle(session_id)
+    with lock:
+        yield handle
