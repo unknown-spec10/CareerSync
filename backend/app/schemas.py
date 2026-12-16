@@ -55,18 +55,68 @@ class UserRegisterResponse(UserResponse):
 
 # Job application schemas
 class JobApplicationCreate(BaseModel):
-    job_id: int
+    job_id: int | None = None
     cover_letter: str | None = None
+    upload_id: int | None = None
 
 
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
     job_id: int
+    upload_id: int | None = None
     status: str
     applied_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# Resume library schemas
+class ResumeItemResponse(BaseModel):
+    """Single active resume entry in the student's multi-resume library."""
+
+    id: int
+    label: str
+    file_name: str
+    is_primary: bool
+    created_at: str | None = None
+    application_count: int = 0
+
+
+class ResumeListResponse(BaseModel):
+    """List of active resumes for the current student."""
+
+    resumes: list[ResumeItemResponse] = Field(default_factory=list)
+    total: int = 0
+    max_resumes: int = 10
+
+
+class ResumeUpdateRequest(BaseModel):
+    """Rename a resume label and/or mark it as the primary resume."""
+
+    label: str | None = Field(None, min_length=1, max_length=120)
+    is_primary: bool | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Resume label must not be blank")
+        if len(cleaned) > 120:
+            raise ValueError("Resume label must be 120 characters or fewer")
+        return cleaned
+
+
+class ResumeDeleteResponse(BaseModel):
+    """Outcome of deleting or soft-archiving a resume."""
+
+    status: str = "ok"
+    deleted_id: int
+    archived: bool = False
+    new_primary_id: int | None = None
 
 
 # ============================================================
@@ -328,6 +378,7 @@ class StudentProfileResponse(BaseModel):
     summary: str | None = None
     personal_info: dict[str, Any] = Field(default_factory=dict)
     resume_filename: str | None = None
+    primary_resume_id: int | None = None
     profile_picture_url: str | None = None
     llm_provenance: dict[str, Any] | None = None
     parse_status: str | None = None

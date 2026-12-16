@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { CheckCircle, Upload } from 'lucide-react'
+import { CheckCircle, ShieldCheck, Upload } from 'lucide-react'
 import Modal from './Modal'
 import FormField from './FormField'
 import StatusBanner from './StatusBanner'
@@ -7,9 +7,17 @@ import Spinner from './Spinner'
 import { useResumeUpload } from '../../features/profile/hooks/useResumeUpload'
 import { focusFirstInvalidField } from '../utils/formA11y'
 
+const stemFilename = (filename) => {
+  if (!filename) return ''
+  const dot = filename.lastIndexOf('.')
+  const stem = dot > 0 ? filename.slice(0, dot) : filename
+  return stem.replace(/[_-]+/g, ' ').trim().slice(0, 120)
+}
+
 export default function ResumeUploadModal({
   isOpen,
   onClose,
+  hasProfile = false,
   refreshResume,
   refreshRecommendations,
   currentParseUpdatedAt = null,
@@ -19,6 +27,9 @@ export default function ResumeUploadModal({
 }) {
   const [selectedResume, setSelectedResume] = useState(null)
   const [error, setError] = useState(null)
+  const [label, setLabel] = useState('')
+  const [labelTouched, setLabelTouched] = useState(false)
+  const [syncProfile, setSyncProfile] = useState(false)
   const resumeFileRef = useRef(null)
 
   const resumeUpload = useResumeUpload({
@@ -35,6 +46,9 @@ export default function ResumeUploadModal({
   const resetState = useCallback(() => {
     setSelectedResume(null)
     setError(null)
+    setLabel('')
+    setLabelTouched(false)
+    setSyncProfile(false)
     resumeUploadRef.current.reset()
   }, [])
 
@@ -68,11 +82,16 @@ export default function ResumeUploadModal({
     // `currentTarget` once the submit handler yields.
     const form = e.currentTarget
     const fields = {}
+    const trimmedLabel = label.trim()
+    if (trimmedLabel) fields.label = trimmedLabel
     const location = form.querySelector('input[name="location"]')?.value
     if (location) fields.location = location
     if (includeJeeRank) {
       const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
       if (jeeRank) fields.jee_rank = jeeRank
+    }
+    if (hasProfile) {
+      fields.sync_profile = syncProfile ? 'true' : 'false'
     }
 
     // The hook closes the modal through `onParsed` only after the parse has
@@ -82,6 +101,16 @@ export default function ResumeUploadModal({
       onParsed: handleClose,
     })
   }
+
+  const submitLabel = uploadBusy
+    ? resumeUpload.parsing
+      ? 'Parsing.'
+      : 'Uploading.'
+    : !hasProfile
+      ? 'Upload & Process'
+      : syncProfile
+        ? 'Upload & Update Profile'
+        : 'Add to Library'
 
   return (
     <Modal
@@ -125,6 +154,7 @@ export default function ResumeUploadModal({
               const file = e.target.files?.[0] ?? null
               setSelectedResume(file)
               if (file && error) setError(null)
+              if (file && !labelTouched) setLabel(stemFilename(file.name))
             }}
           />
         </div>
@@ -134,6 +164,19 @@ export default function ResumeUploadModal({
             <span>Selected: {selectedResume.name}</span>
           </div>
         )}
+        <FormField
+          label="Resume Label"
+          name="label"
+          value={label}
+          onChange={(e) => {
+            setLabel(e.target.value)
+            setLabelTouched(true)
+          }}
+          maxLength={120}
+          placeholder="e.g., Backend Engineer Intern"
+          disabled={uploadBusy}
+          className="app-input"
+        />
         {includeJeeRank ? (
           <div className="grid grid-cols-2 gap-4">
             <FormField
@@ -158,6 +201,29 @@ export default function ResumeUploadModal({
             className="app-input"
           />
         )}
+        {hasProfile && (
+          <div className="rounded-card border border-success/25 bg-success/10 p-3.5">
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                name="sync_profile"
+                checked={syncProfile}
+                onChange={(e) => setSyncProfile(e.target.checked)}
+                disabled={uploadBusy}
+                className="mt-0.5 h-4 w-4 rounded border-hairline text-primary-600 focus:ring-primary-500"
+              />
+              <span className="space-y-1">
+                <span className="block text-caption font-semibold text-ink">
+                  Also update my master profile from this resume
+                </span>
+                <span className="flex items-center gap-1.5 text-caption text-ink-muted">
+                  <ShieldCheck className="w-3.5 h-3.5 text-success-ink shrink-0" aria-hidden="true" />
+                  Leave unchecked to add to your library without overwriting manual edits.
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
         <button
           type="submit"
           className="app-btn-primary w-full"
@@ -169,7 +235,7 @@ export default function ResumeUploadModal({
           ) : (
             <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
-          <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
+          <span>{submitLabel}</span>
         </button>
       </form>
     </Modal>

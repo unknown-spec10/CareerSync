@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, FileText
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -29,6 +29,8 @@ export default function JobDetailsPage() {
   const [skillsError, setSkillsError] = useState('')
   const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
+  const [resumes, setResumes] = useState([])
+  const [selectedUploadId, setSelectedUploadId] = useState('')
   const [isSaved, setIsSaved] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
   const [triageBusy, setTriageBusy] = useState(false)
@@ -183,6 +185,36 @@ export default function JobDetailsPage() {
     }
   }, [jobId, skillsReload])
 
+  // Load active resumes for the resume picker on apply (optional enrichment —
+  // failure falls back cleanly to the backend's primary-resume default).
+  useEffect(() => {
+    if (!isStudentSession) {
+      setResumes([])
+      setSelectedUploadId('')
+      return
+    }
+    let cancelled = false
+    api
+      .get('/api/student/resumes')
+      .then((res) => {
+        if (cancelled) return
+        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
+        setResumes(list)
+        const primary = list.find((r) => r.is_primary) || list[0]
+        setSelectedUploadId(primary ? String(primary.id) : '')
+      })
+      .catch(() => {
+        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        if (!cancelled) {
+          setResumes([])
+          setSelectedUploadId('')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isStudentSession])
+
   const handleApply = async () => {
     const user = secureStorage.getItem('user')
     if (!user) {
@@ -199,7 +231,11 @@ export default function JobDetailsPage() {
     applyingRef.current = true
     setApplying(true)
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: Number(jobId) })
+      const applyPayload = { job_id: Number(jobId) }
+      if (selectedUploadId) {
+        applyPayload.upload_id = Number(selectedUploadId)
+      }
+      await api.post(`/api/jobs/${jobId}/apply`, applyPayload)
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toast.success('Application submitted. Track it in My Applications.')
@@ -672,15 +708,42 @@ export default function JobDetailsPage() {
                   Applied for this Position
                 </button>
               ) : (
-                <button type="button"
-                  onClick={handleApply}
-                  disabled={applying}
-                  aria-busy={applying}
-                  className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
-                  <span>Apply for this Position</span>
-                </button>
+                <div className="space-y-3">
+                  {isStudent && resumes.length > 0 && (
+                    <div className="surface-card p-4">
+                      <label
+                        htmlFor="apply-resume-select"
+                        className="app-label mb-1.5 flex items-center gap-1.5"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                        <span>Resume to attach</span>
+                      </label>
+                      <select
+                        id="apply-resume-select"
+                        value={selectedUploadId}
+                        onChange={(e) => setSelectedUploadId(e.target.value)}
+                        disabled={applying}
+                        className="app-input w-full text-caption"
+                      >
+                        {resumes.map((resume) => (
+                          <option key={resume.id} value={String(resume.id)}>
+                            {resume.label || resume.file_name}
+                            {resume.is_primary ? ' (Primary)' : ''} — {resume.file_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <button type="button"
+                    onClick={handleApply}
+                    disabled={applying}
+                    aria-busy={applying}
+                    className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
+                    <span>Apply for this Position</span>
+                  </button>
+                </div>
               )}
               {/* Student triage actions: Save Job + Not Interested */}
               {isStudent && (

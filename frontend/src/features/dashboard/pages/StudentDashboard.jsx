@@ -704,6 +704,7 @@ export default function StudentDashboard() {
       <ResumeUploadModal
         isOpen={showUploadForm}
         onClose={closeUploadForm}
+        hasProfile={hasProfile}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
         currentParseUpdatedAt={studentProfile?.parse_updated_at ?? null}

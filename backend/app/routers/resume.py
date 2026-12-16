@@ -128,6 +128,9 @@ async def upload_resume(
     twelfth_percentage: float | None = Form(None),
     twelfth_board: str | None = Form(None),
     twelfth_subjects: str | None = Form(None),  # JSON string
+    label: str | None = Form(None),
+    sync_profile: bool | None = Form(None),
+    set_as_primary: bool | None = Form(None),
     current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
     db: Session = Depends(get_db),
 ):
@@ -191,6 +194,10 @@ async def upload_resume(
                 )
             await marksheet.seek(0)
 
+    resolved_label = label if isinstance(label, str) else None
+    resolved_sync_profile = sync_profile if isinstance(sync_profile, bool) else None
+    resolved_set_as_primary = set_as_primary if isinstance(set_as_primary, bool) else None
+
     try:
         stored = await store_upload(
             db=db,
@@ -201,6 +208,9 @@ async def upload_resume(
             jee_rank=jee_rank,
             location=location,
             preferences=preferences,
+            label=resolved_label,
+            sync_profile=resolved_sync_profile,
+            set_as_primary=resolved_set_as_primary,
             background_tasks=background_tasks,
         )
     except UploadError as exc:
@@ -214,8 +224,10 @@ async def upload_resume(
                 "message": "This resume has already been uploaded",
                 "applicant_id": stored.applicant.applicant_id,
                 "db_id": stored.applicant.id,
+                "upload_id": stored.upload.id if stored.upload is not None else None,
                 "resume_hash": stored.resume_hash,
                 "existing_created_at": created_at.isoformat() if created_at is not None else None,
+                "profile_synced": False,
             }
         )
 
@@ -224,8 +236,12 @@ async def upload_resume(
             "status": "ok",
             "applicant_id": stored.applicant.applicant_id,
             "db_id": stored.applicant.id,
+            "upload_id": stored.upload.id if stored.upload is not None else None,
+            "label": stored.upload.label if stored.upload is not None else None,
+            "is_primary": bool(stored.upload.is_primary) if stored.upload is not None else False,
             "resume_hash": stored.resume_hash,
             "parse_task_id": stored.parse_task_id,
+            "profile_synced": stored.profile_synced,
         }
     )
 

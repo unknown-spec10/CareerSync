@@ -6,13 +6,13 @@ import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 import { ToastContainer } from '../../../shared/components/Toast'
-import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import {
   extractEducationCgpa,
   getProfileCompletionBreakdown,
 } from '../utils/profileCompletion'
 import { hasParsedResumeData, useProfileOverview } from '../hooks/useProfileOverview'
 import { useResumeUpload } from '../hooks/useResumeUpload'
+import { useResumeLibrary } from '../hooks/useResumeLibrary'
 import { useScorecard } from '../hooks/useScorecard'
 import { usePreviewToken } from '../hooks/usePreviewToken'
 import ProfileHeader from '../components/ProfileHeader'
@@ -21,6 +21,7 @@ import PersonalSection from '../components/PersonalSection'
 import EducationSection from '../components/EducationSection'
 import ExperienceSection from '../components/ExperienceSection'
 import ResumeSection from '../components/ResumeSection'
+import ResumeUploadModal from '../components/ResumeUploadModal'
 import SkillsSection from '../components/SkillsSection'
 import SecuritySection from '../components/SecuritySection'
 
@@ -49,7 +50,7 @@ export default function StudentProfile() {
   const [savingProfile, setSavingProfile] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState('')
   const [draftSections, setDraftSections] = useState(null)
-  const [pendingUpload, setPendingUpload] = useState(null)
+  const [showUploadModal, setShowUploadModal] = useState(false)
   const [resumeRevision, setResumeRevision] = useState(0)
 
   const scorecardHeadingRef = useRef(null)
@@ -139,19 +140,28 @@ export default function StudentProfile() {
     startEditing()
   }, [autoEditRequested, loading, loadingResumeData, startEditing])
 
+  const resumeLibrary = useResumeLibrary({
+    enabled: !loading,
+    onPrimaryChanged: useCallback(async () => {
+      await refreshResume({ reportError: false })
+      setResumeRevision((rev) => rev + 1)
+    }, [refreshResume]),
+  })
+
+  const refreshLibraryAfterUpload = useCallback(
+    () => resumeLibrary.refresh({ silent: true }),
+    [resumeLibrary]
+  )
+
   const resumeUpload = useResumeUpload({
     refreshResume: refreshResumeAfterUpload,
     refreshRecommendations,
     currentParseUpdatedAt: resumeData?.parse_updated_at ?? null,
+    onLibraryUpdated: refreshLibraryAfterUpload,
   })
   const { clearStatus } = resumeUpload
   const parseStatus = resumeData?.parse_status ?? null
   const hasActiveUploadStatus = Boolean(resumeUpload.data.statusMessage)
-
-  const hasManualEdits = Boolean(
-    resumeData?.llm_provenance?.manual_edit ||
-    resumeData?.llm_provenance?.source === 'manual'
-  )
 
   // One hook backs two upload surfaces. Only the surface that started the
   // attempt renders its status, so a failure appears exactly once rather than
@@ -163,12 +173,6 @@ export default function StudentProfile() {
     const file = fileInput ? fileInput.files[0] : input
     if (!file) return
 
-    if (hasManualEdits) {
-      if (fileInput) fileInput.value = ''
-      setPendingUpload({ surface, file, options })
-      return
-    }
-
     setUploadSurface(surface)
     return resumeUpload.upload(input, options)
   }
@@ -176,12 +180,64 @@ export default function StudentProfile() {
   const uploadFromHeader = (input) => startResumeUpload('header', input)
   const uploadFromResume = (input, options) => startResumeUpload('resume', input, options)
 
-  const confirmReplaceWithUpload = () => {
-    if (!pendingUpload) return
-    const { surface, file, options } = pendingUpload
-    setPendingUpload(null)
-    setUploadSurface(surface)
-    resumeUpload.upload(file, options)
+  const openUploadModal = () => {
+    resumeUpload.reset()
+    setUploadSurface('resume')
+    setShowUploadModal(true)
+  }
+
+  const closeUploadModal = () => {
+    setShowUploadModal(false)
+  }
+
+  const handleModalUploadSubmit = async ({ file, label, syncProfile }) => {
+    setUploadSurface('resume')
+    const fields = {}
+    if (label) fields.label = label
+    if (hasParsedResume) {
+      fields.sync_profile = syncProfile ? 'true' : 'false'
+    }
+    await resumeUpload.upload(file, {
+      fields,
+      onParsed: () => {
+        setShowUploadModal(false)
+      },
+    })
+  }
+
+  const handleRenameResume = async (uploadId, newLabel) => {
+    clearStatus()
+    const result = await resumeLibrary.renameResume(uploadId, newLabel)
+    if (result.ok) {
+      toast.success('Resume renamed')
+      return true
+    }
+    toast.error(result.error)
+    return false
+  }
+
+  const handleSetPrimaryResume = async (uploadId) => {
+    clearStatus()
+    const result = await resumeLibrary.setPrimaryResume(uploadId)
+    if (result.ok) {
+      toast.success('Primary resume updated')
+    } else {
+      toast.error(result.error)
+    }
+  }
+
+  const handleDeleteResume = async (item) => {
+    clearStatus()
+    const result = await resumeLibrary.deleteResume(item.id)
+    if (result.ok) {
+      toast.success(
+        result.data?.archived
+          ? 'Resume archived from your library'
+          : 'Resume deleted from your library'
+      )
+    } else {
+      toast.error(result.error)
+    }
   }
 
   // Start the general scorecard read on mount in parallel with the profile read
@@ -237,7 +293,7 @@ export default function StudentProfile() {
   }, [isResumeHash, loading, loadingResumeData, scorecard.loading, scorecard.data])
 
   const preview = usePreviewToken({
-    enabled: hasParsedResume && hasResumeFile,
+    enabled: (hasParsedResume && hasResumeFile) || resumeLibrary.resumes.length > 0,
     resumeToken: resumeRevision,
     filename: resumeData?.resume_filename,
   })
@@ -516,7 +572,7 @@ export default function StudentProfile() {
             <ResumeSection
               resumeData={resumeData}
               hasParsedResume={hasParsedResume}
-              hasResumeFile={hasResumeFile}
+              hasResumeFile={hasResumeFile || resumeLibrary.resumes.length > 0}
               loadingResumeData={loadingResumeData}
               uploading={resumeUpload.uploading}
               parsing={resumeUpload.parsing}
@@ -525,6 +581,11 @@ export default function StudentProfile() {
               statusType={resumeUpload.data.statusType}
               hasActiveUploadStatus={hasActiveUploadStatus}
               onUpload={uploadFromResume}
+              onOpenUploadModal={openUploadModal}
+              resumeLibrary={resumeLibrary}
+              onRenameResume={handleRenameResume}
+              onSetPrimaryResume={handleSetPrimaryResume}
+              onDeleteResume={handleDeleteResume}
               scorecard={scorecard}
               selectedJobId={selectedJobId}
               onSelectJob={setSelectedJobId}
@@ -592,14 +653,16 @@ export default function StudentProfile() {
         </div>
       )}
 
-      <ConfirmDialog
-        isOpen={Boolean(pendingUpload)}
-        title="Replace manually edited profile?"
-        message="Uploading and re-parsing a new resume will replace your current skills, education, and experience sections. Do you want to continue?"
-        confirmLabel="Upload & Replace"
-        destructive
-        onConfirm={confirmReplaceWithUpload}
-        onClose={() => setPendingUpload(null)}
+      <ResumeUploadModal
+        isOpen={showUploadModal}
+        onClose={closeUploadModal}
+        hasProfile={hasParsedResume}
+        uploading={resumeUpload.uploading}
+        parsing={resumeUpload.parsing}
+        statusMessage={showUploadModal ? resumeUpload.data.statusMessage : ''}
+        statusType={resumeUpload.data.statusType}
+        onSubmit={handleModalUploadSubmit}
+        title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
       />
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
