@@ -2,17 +2,19 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, BookOpen
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
+import ApplyReviewModal from '../components/ApplyReviewModal'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -25,6 +27,8 @@ export default function JobDetailsPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [candidateSkills, setCandidateSkills] = useState([])
+  const [studentProfile, setStudentProfile] = useState(null)
+  const [showApplyModal, setShowApplyModal] = useState(false)
   // The student profile only feeds the skill-match annotations. It is
   // enrichment: it never gates the job, and its failure is reported in its own
   // inline notice instead of on the job's failure screen.
@@ -32,9 +36,14 @@ export default function JobDetailsPage() {
   const [skillsError, setSkillsError] = useState('')
   const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
+  const [resumes, setResumes] = useState([])
+  const [selectedUploadId, setSelectedUploadId] = useState('')
   const [isSaved, setIsSaved] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
   const [triageBusy, setTriageBusy] = useState(false)
+  const [buildingPath, setBuildingPath] = useState(false)
+  const [learningPathError, setLearningPathError] = useState('')
+  const [learningPathCreditError, setLearningPathCreditError] = useState(false)
   // The job the server has confirmed as applied (a 2xx apply, or a 409) while
   // the shared list read is failing. It lives in state so the button flips even
   // when the re-read fails; a successful read clears it. Keying it by job id
@@ -57,7 +66,9 @@ export default function JobDetailsPage() {
   })
   const hasApplied =
     optimisticAppliedJobId === Number(jobId) ||
-    (applicationsData ?? []).some((app) => app.job_id === Number(jobId))
+    (applicationsData ?? []).some(
+      (app) => app.job_id === Number(jobId) && String(app.status || '').toLowerCase() !== 'withdrawn'
+    )
   // Hold the page's skeleton until the auxiliary check settles, so an
   // already-applied job never flashes an Apply button. A failed check does not
   // block the page: Apply still works and reports its own errors.
@@ -86,10 +97,13 @@ export default function JobDetailsPage() {
   // still reach the handler. The refs close that gap (same pattern as JobsPage).
   const applyingRef = useRef(false)
   const triageInFlightRef = useRef(false)
+  const buildingPathRef = useRef(false)
 
   useEffect(() => {
     setIsSaved(Boolean(data?.recommendation_state?.is_saved))
     setIsDismissed(Boolean(data?.recommendation_state?.is_dismissed))
+    setLearningPathError('')
+    setLearningPathCreditError(false)
   }, [data, jobId])
 
   // One loader per job: the mount read and the failure card's Retry.
@@ -149,6 +163,7 @@ export default function JobDetailsPage() {
     const user = secureStorage.getItem('user')
     if (user?.role !== 'student') {
       setCandidateSkills([])
+      setStudentProfile(null)
       setSkillsError('')
       setSkillsLoading(false)
       return () => {
@@ -162,6 +177,7 @@ export default function JobDetailsPage() {
     api.get('/api/student/profile', { signal: controller.signal }).then(
       (profileResponse) => {
         if (seq !== skillsReadSeq.current) return
+        setStudentProfile(profileResponse.data ?? null)
         const skillsData = profileResponse.data?.skills || []
         const skillNames = skillsData.map(s => {
           if (typeof s === 'object' && s !== null) {
@@ -175,6 +191,7 @@ export default function JobDetailsPage() {
       (error) => {
         if (seq !== skillsReadSeq.current) return
         setCandidateSkills([])
+        setStudentProfile(null)
         setSkillsError(getApiError(error, 'Skill match is unavailable right now.'))
         setSkillsLoading(false)
       }
@@ -186,7 +203,51 @@ export default function JobDetailsPage() {
     }
   }, [jobId, skillsReload])
 
-  const handleApply = async () => {
+  // Load active resumes for the resume picker on apply (optional enrichment —
+  // failure falls back cleanly to the backend's primary-resume default).
+  useEffect(() => {
+    if (!isStudentSession) {
+      setResumes([])
+      setSelectedUploadId('')
+      return
+    }
+    let cancelled = false
+    api
+      .get('/api/student/resumes')
+      .then((res) => {
+        if (cancelled) return
+        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
+        setResumes(list)
+        const primary = list.find((r) => r.is_primary) || list[0]
+        setSelectedUploadId(primary ? String(primary.id) : '')
+      })
+      .catch(() => {
+        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        if (!cancelled) {
+          setResumes([])
+          setSelectedUploadId('')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isStudentSession])
+
+  const handleOpenApplyModal = () => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can apply to jobs.')
+      return
+    }
+    if (hasApplied || applyingRef.current) return
+    setShowApplyModal(true)
+  }
+
+  const handleApply = async (coverLetter = null) => {
     const user = secureStorage.getItem('user')
     if (!user) {
       navigate('/login')
@@ -202,13 +263,18 @@ export default function JobDetailsPage() {
     applyingRef.current = true
     setApplying(true)
     try {
-      await api.post(`/api/jobs/${jobId}/apply`, { job_id: Number(jobId) })
+      const applyPayload = { job_id: Number(jobId), cover_letter: coverLetter }
+      if (selectedUploadId) {
+        applyPayload.upload_id = Number(selectedUploadId)
+      }
+      await api.post(`/api/jobs/${jobId}/apply`, applyPayload)
       // Honest confirmation: the application record exists and is trackable.
       // No email is sent and there is no employer portal to share the profile.
       toast.success('Application submitted. Track it in My Applications.')
       // The POST proved the application exists: hold the badge on through the
       // shared re-read, and keep holding it if that re-read fails.
       setOptimisticAppliedJobId(numericJobId)
+      setShowApplyModal(false)
     } catch (error) {
       const status = error?.response?.status ?? null
       toast.error(getApiError(error, 'Failed to apply'))
@@ -218,6 +284,7 @@ export default function JobDetailsPage() {
         // re-read below replaces the optimistic id with the server's list when
         // it succeeds.
         setOptimisticAppliedJobId(numericJobId)
+        setShowApplyModal(false)
       }
     } finally {
       applyingRef.current = false
@@ -289,6 +356,44 @@ export default function JobDetailsPage() {
     } finally {
       triageInFlightRef.current = false
       setTriageBusy(false)
+    }
+  }
+
+  const handleBuildLearningPath = async () => {
+    const user = secureStorage.getItem('user')
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    if (user.role !== 'student') {
+      toast.error('Only students can build learning paths.')
+      return
+    }
+    if (buildingPathRef.current) return
+
+    buildingPathRef.current = true
+    setBuildingPath(true)
+    setLearningPathError('')
+    setLearningPathCreditError(false)
+    try {
+      const { data: resData } = await api.post('/api/learning-paths/generate', {
+        job_id: Number(jobId),
+      })
+      invalidate(CACHE_KEYS.credits)
+      if (resData?.already_exists) {
+        toast.info('Opening your existing learning path for this job.')
+      }
+      if (resData?.path_id) {
+        navigate(`/dashboard/learning-path/${resData.path_id}`)
+      }
+    } catch (error) {
+      const status = error?.response?.status ?? null
+      const msg = getApiError(error, 'Could not build a learning path for this job right now.')
+      setLearningPathCreditError(status === 402)
+      setLearningPathError(msg)
+    } finally {
+      buildingPathRef.current = false
+      setBuildingPath(false)
     }
   }
 
@@ -676,7 +781,7 @@ export default function JobDetailsPage() {
                 </button>
               ) : (
                 <button type="button"
-                  onClick={handleApply}
+                  onClick={handleOpenApplyModal}
                   disabled={applying}
                   aria-busy={applying}
                   className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -740,10 +845,63 @@ export default function JobDetailsPage() {
                   <span>Practice interview for this role</span>
                 </button>
               )}
+              {isStudent && skillsReady && totalCount > matchedCount && (
+                <div className="mt-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleBuildLearningPath}
+                    disabled={buildingPath}
+                    aria-busy={buildingPath}
+                    className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 border-primary-500/40 bg-primary-50/70 text-primary-700 hover:bg-primary-100/80 dark:bg-primary-500/10 dark:text-primary-300 dark:hover:bg-primary-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {buildingPath ? (
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <BookOpen className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {buildingPath
+                        ? 'Building Learning Path...'
+                        : 'Build Learning Path for Missing Skills'}
+                    </span>
+                    {!buildingPath && (
+                      <span className="text-caption font-normal opacity-80">(10 credits)</span>
+                    )}
+                  </button>
+                  {learningPathError && (
+                    <ErrorNotice
+                      message={learningPathError}
+                      action={
+                        learningPathCreditError
+                          ? { to: '/dashboard/upgrade', label: 'See plans' }
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
+      <ApplyReviewModal
+        isOpen={showApplyModal}
+        job={
+          job
+            ? {
+                ...job,
+                company: job.company || employer?.company_name || '',
+              }
+            : null
+        }
+        initialProfile={studentProfile}
+        resumes={resumes}
+        selectedUploadId={selectedUploadId}
+        onUploadIdChange={setSelectedUploadId}
+        isSubmitting={applying}
+        onClose={() => setShowApplyModal(false)}
+        onSubmit={(coverLetter) => handleApply(coverLetter)}
+      />
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>
   )

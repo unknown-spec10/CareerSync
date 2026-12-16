@@ -116,7 +116,7 @@ def test_benchmark_attach_explanations_batches_5_uncached_jobs_with_zero_pacing_
     monkeypatch.setattr(router_module.llm_router, "generate_chat_completion", _spy_generate)
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
 
@@ -148,7 +148,7 @@ def test_attach_explanations_uses_single_helper_when_only_one_entry_uncached(mon
         cached_rows.append(row)
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = cached_rows
+    mock_db.scalars.return_value.all.return_value = cached_rows
 
     single_calls: list[int] = []
     batch_calls: list[int] = []
@@ -199,12 +199,9 @@ def test_benchmark_ensure_recommendation_combines_apply_call_with_zero_pacing_wa
     monkeypatch.setattr(router_module.llm_router, "generate_chat_completion", _spy_generate)
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.first.side_effect = [None]
-    mock_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
-        applicant,
-        job,
-    ]
-    mock_db.query.return_value.filter.return_value.all.return_value = [job]
+    mock_db.scalars.return_value.first.side_effect = [None, applicant, job]
+    mock_db.scalars.return_value.all.return_value = [job]
+    mock_db.execute.return_value.all.return_value = []
 
     with (
         patch("app.recommendation.ranking.Embedder"),
@@ -243,7 +240,7 @@ def test_batched_partial_response_falls_back_only_for_omitted_job(monkeypatch):
     monkeypatch.setattr(adapter, "chat", lambda **kwargs: json.dumps(partial_payload))
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
 
@@ -271,7 +268,7 @@ def test_batched_malformed_json_falls_back_cleanly_for_all_jobs(monkeypatch):
     monkeypatch.setattr(adapter, "chat", lambda **kwargs: "not valid json at all")
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
 
@@ -298,12 +295,9 @@ def test_combined_apply_missing_employer_fields_preserves_candidate_explanation(
     monkeypatch.setattr(adapter, "chat", lambda **kwargs: json.dumps(partial_reply))
 
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.first.side_effect = [None]
-    mock_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
-        applicant,
-        job,
-    ]
-    mock_db.query.return_value.filter.return_value.all.return_value = [job]
+    mock_db.scalars.return_value.first.side_effect = [None, applicant, job]
+    mock_db.scalars.return_value.all.return_value = [job]
+    mock_db.execute.return_value.all.return_value = []
 
     with (
         patch("app.recommendation.ranking.Embedder"),
@@ -381,7 +375,7 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
 
     # 1. Recommendation refresh path (5 uncached jobs)
     mock_db = MagicMock()
-    mock_db.query.return_value.filter.return_value.all.return_value = []
+    mock_db.scalars.return_value.all.return_value = []
     reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
     assert len(captured_bodies) == 1
     assert captured_bodies[0]["response_format"] == {"type": "json_object"}
@@ -391,12 +385,9 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
     # 2. Apply path (1 uncached job)
     job = entries[0]["job"]
     apply_db = MagicMock()
-    apply_db.query.return_value.filter.return_value.first.side_effect = [None]
-    apply_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
-        applicant,
-        job,
-    ]
-    apply_db.query.return_value.filter.return_value.all.return_value = [job]
+    apply_db.scalars.return_value.first.side_effect = [None, applicant, job]
+    apply_db.scalars.return_value.all.return_value = [job]
+    apply_db.execute.return_value.all.return_value = []
 
     with (
         patch("app.recommendation.ranking.Embedder"),

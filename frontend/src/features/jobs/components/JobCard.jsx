@@ -214,7 +214,7 @@ const JobCard = React.memo(({
             </button>
           ) : (
             <button type="button"
-              onClick={() => onApply(job.id)}
+              onClick={() => onApply(job)}
               disabled={isApplying}
               aria-busy={isApplying}
               className="app-btn-primary app-btn-sm inline-flex flex-1 items-center justify-center gap-1.5 active:scale-95 duration-200 disabled:cursor-not-allowed disabled:opacity-50"

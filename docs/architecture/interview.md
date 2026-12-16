@@ -16,8 +16,8 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 
 ## Responsibilities
 
-- Run one live, voice-first coding session per applicant: `created → active →
-  evaluating → ready`, or `active → abandoned` (discard, no evaluation burned).
+- Run one live, voice-first coding session per applicant: `created → active ↔ paused →
+  evaluating → ready`, or `active → paused → abandoned` (discard, no evaluation burned).
 - Drive the interview with a **deterministic** phase machine
   (INTRO → CALIBRATION → CORE_TASK → STRESS_TEST → WRAP_UP); the LLM only
   phrases the machine's per-turn directive. No scores or praise mid-interview.
@@ -47,7 +47,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/problems.py` + `bank/` | The ordered registry over the file-backed bank: per item `mode`, `role_families` and `skills` tags, the `CASE_IDS` contract for coding, the role catalog/aliases and the tag ranking (`rank_problems`, `recommended_mode`), plus the seniority bands. One directory per slug — statement plus three starters/harnesses for coding, statement only for a discussion scenario — loaded at import so a missing file fails the boot |
 | `backend/app/live_interview/seed.py` | Idempotent bank upsert into `live_problems`; the container entrypoint runs it on every boot so a replica restored from before the bank shipped still serves a full picker |
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
-| `backend/app/live_interview/limiter.py` | Start caps + turn/copilot pacing (429), counted from live rows |
+| `backend/app/live_interview/limiter.py` | Start caps, turn/copilot/events/execute/retry-eval pacing and caps, and AI Guru refresh/coach limits (in-process, 429), counted from live rows where durable |
 | `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
 | `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs (inline at finalize and lazily by GET when stale); provenance fields are server-derived |
 | `backend/app/live_interview/adapters.py` | Downstream reads: live interview score; debrief weak skills/concepts, the objective digest and the deterministic rubric→level `skill_gaps` map for learning paths |
@@ -178,13 +178,20 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    unless an error row exists). Poll sequentially client-side: the frontend
    schedules each 1.5s tick after the prior response settles, with a 130s
    timeout override so inline grading is never aborted mid-flight.
-10. **Abandon/resume** — `POST /{id}/abandon` discards CREATED/ACTIVE without
-    evaluation. `GET /active` returns the caller's latest CREATED/ACTIVE
-    session with full UI state (transcript, phase, remaining clock, mode,
-    role, active-language code or scratchpad); the workspace auto-starts a
-    CREATED session on resume so a refresh never 409s the first turn. Only
-    the active language's last snapshot survives a resume, and a discussion
-    session always resumes on `notes`.
+10. **Pause/resume/abandon** - `POST /{id}/pause` freezes an ACTIVE session
+    (storing `paused_at`; POST /resume folds the interval into `paused_total_sec`
+    and the clock excludes it) and `POST /{id}/abandon` discards
+    CREATED/ACTIVE/PAUSED without evaluation; paused sessions reject turns,
+    copilot, execute and event writes with **409**. `GET /active` returns the
+    caller's latest CREATED/ACTIVE/PAUSED session with full UI state
+    (transcript, phase, remaining clock, mode, role, active-language code or
+    scratchpad, copilot log); `/sessions` reuses paused sessions and the lobby
+    only calls `/start` for a newly CREATED one so Start never 409s on a paused
+    session. The workspace auto-starts a CREATED session on resume; only the
+    active language's last snapshot survives, discussion resumes on `notes`,
+    and a fast debounced snapshot plus localStorage draft/unload keepalive
+    recovers unsaved code after a reload or connection drop.
+
 11. **Voice** — STT is browser `SpeechRecognition` (click-to-talk; final
     transcript auto-sends on stop) with the Groq `POST /api/interview/transcribe`
     route as fallback. TTS speaks backend `sentence` frames through a
@@ -234,19 +241,25 @@ the debrief via the adapters) is unchanged in shape.
   counter, which is how a profile stayed "last analyzed June" across graded
   interviews. The prompt now forbids emitting provenance, and the writer
   overwrites it from the live rows. Each session's evidence also carries its
-  `mode` and `role`, so a discussion round is not read as failed coding.
+  `mode` and `role`, so a discussion round is not read as failed coding. `POST /api/live-interview/ai-guru/refresh` (and the `/api/interview` alias) regenerates on demand with 30s/6-per-hour limits and returns `generation_failed` + `sessions_count` on failure; `POST /ai-guru/coach` answers grounded follow-up questions. The Notepad `copilot_log` stores prompt/response pairs and is returned on `/active` and in the debrief payload so multi-turn copilot history survives reloads.
 
 ## Configuration
 
 Tunables live in `backend/app/config.py` (code constants) and the Settings
 class (env). `LIVE_INTERVIEW_CONFIG`: duration 2700s, turn/copilot pacing
-2s, max 200 turns/session, max 50 copilot calls/session, debrief 4000 tokens / 120s, SSE 120s with 15s
-heartbeat. Start caps reuse `INTERVIEW_LIMITS` (`SESSION_START_*`) counted
-over live sessions. `CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10` (flat,
-activity `full_interview`, so the weekly cap applies). Env: `RUNNER_URL`
-(empty = execution disabled), `RUNNER_TOKEN`, `RUNNER_TIMEOUT_SECONDS=30`,
-`LLM_MAX_CALLS_PER_DAY` (demo deploy sets 800; one live session uses
-~30–35 calls). See [configuration.md](../operations/configuration.md).
+2s, max 200 turns/session, max 50 copilot calls/session and 50 copilot-log
+entries, debrief 4000 tokens / 120s, SSE 120s with 15s heartbeat, per-session
+event cap 500 (20 batched requests/min per user), code-execute cap 60 with 2s
+pacing (15 requests/min per user), debrief-retry cap 3 (5 requests/min per
+user), and AI Guru refresh/coach pacing and hourly caps. Runner failures are
+logged server-side and returned as a sanitized **502**. Start caps reuse
+`INTERVIEW_LIMITS` (`SESSION_START_*`) counted over live sessions.
+`CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10` (flat, activity `full_interview`,
+so the weekly cap applies). Env: `RUNNER_URL` (empty = execution disabled),
+`RUNNER_TOKEN`, `RUNNER_TIMEOUT_SECONDS=30`, `LLM_MAX_CALLS_PER_DAY` (demo
+deploy sets 800; one live session uses ~30-35 calls), and the two AI Guru
+refresh/coach limiter pairs live in the same in-process limiter. See
+[configuration.md](../operations/configuration.md).
 
 ## Contracts & invariants
 

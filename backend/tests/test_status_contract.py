@@ -408,7 +408,12 @@ def _status_cases(env):
     ]
 
 
-def test_status_vocabulary(env):
+def test_status_vocabulary(env, monkeypatch):
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     for method, path, user_id, body, expected, detail in _status_cases(env):
         response = _call(env, method, path, user_id, body)
         assert response.status_code == expected, (

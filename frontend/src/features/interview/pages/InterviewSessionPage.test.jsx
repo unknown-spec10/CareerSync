@@ -208,7 +208,7 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(endInterview).toHaveBeenCalledTimes(2)
   })
 
-  it('disables mic controls with accessible busy labels during starting and transcribing while keeping typing enabled', async () => {
+  it('keeps mic controls focusable with aria-disabled and persistent status during starting and transcribing', async () => {
     const user = userEvent.setup()
     const toggleMic = vi.fn()
     const send = vi.fn()
@@ -234,10 +234,23 @@ describe('InterviewSessionPage (live workspace)', () => {
     const startingButtons = await screen.findAllByRole('button', { name: /Requesting mic…/i })
     expect(startingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of startingButtons) {
-      expect(btn).toBeDisabled()
+      expect(btn).not.toBeDisabled()
+      expect(btn).toHaveAttribute('aria-disabled', 'true')
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
     expect(screen.getAllByRole('status').some((el) => /Requesting mic…/i.test(el.textContent))).toBe(true)
+
+    // Focus the header mic button and confirm focus is retained and clicks are ignored while busy
+    const [headerMicButton, panelMicButton] = startingButtons
+    headerMicButton.focus()
+    expect(headerMicButton).toHaveFocus()
+    await user.click(headerMicButton)
+    await user.click(panelMicButton)
+    expect(toggleMic).not.toHaveBeenCalled()
+
+    // Focus stays on the header mic button across the starting -> transcribing transition
+    headerMicButton.focus()
+    expect(headerMicButton).toHaveFocus()
 
     // Switch to transcribing state
     useLiveInterview.mockReturnValue(
@@ -258,10 +271,12 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
+    expect(headerMicButton).toHaveFocus()
     const transcribingButtons = screen.getAllByRole('button', { name: /Transcribing…/i })
     expect(transcribingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of transcribingButtons) {
-      expect(btn).toBeDisabled()
+      expect(btn).not.toBeDisabled()
+      expect(btn).toHaveAttribute('aria-disabled', 'true')
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
     expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
@@ -275,5 +290,81 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(screen.getByRole('button', { name: 'Send message' }))
     expect(send).toHaveBeenCalledTimes(1)
     expect(toggleMic).not.toHaveBeenCalled()
+
+    // Switching to the AI Assistant tab unmounts InterviewerPanel but keeps the voice status live region
+    await user.click(screen.getByRole('tab', { name: /AI Assistant/i }))
+    expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
+    expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
+  })
+
+  it('renders the paused workspace overlay and header controls and skips auto-greeting when paused', async () => {
+    const user = userEvent.setup()
+    const resumeSession = vi.fn().mockResolvedValue(true)
+    const state = liveState({
+      paused: true,
+      remainingSec: 1694,
+      saveStatus: 'saved',
+      resumeSession,
+      refreshActive: vi.fn().mockResolvedValue(activeState('paused')),
+    })
+    useLiveInterview.mockReturnValue(state)
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Interview paused' })).toBeInTheDocument()
+    expect(screen.getAllByText('28:14').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Saved just now')).toBeInTheDocument()
+    expect(state.sendGreeting).not.toHaveBeenCalled()
+
+    // Mic toggle is disabled while paused.
+    expect(screen.getByRole('button', { name: /Microphone paused/i })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Resume interview' }))
+    expect(resumeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-opens the Interview complete dialog when wrapUp is true instead of End interview early?', async () => {
+    const user = userEvent.setup()
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+
+    const endInterview = vi.fn().mockResolvedValue('sess-9')
+    useLiveInterview.mockReturnValue(
+      liveState({
+        wrapUp: true,
+        wrapUpReason: 'phase_ended',
+        remainingSec: 0,
+        endInterview,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('open')
+    expect(within(dialog).getByText('Interview complete')).toBeInTheDocument()
+    expect(within(dialog).queryByText('End interview early?')).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+    expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
+    expect(endInterview).toHaveBeenCalledTimes(1)
   })
 })

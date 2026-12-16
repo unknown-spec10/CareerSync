@@ -1,20 +1,20 @@
 # Learning paths
 
-> Scope: the interview-skill-gap → roadmap pipeline — trigger, generation, YouTube discovery,
+> Scope: the interview-skill-gap and standalone (manual/saved-job) roadmap pipeline - triggers, generation, YouTube discovery,
 > credit gating and the `/api/learning-paths` CRUD surface in the demo profile.
 > Source of truth: `backend/app/learning/generator.py`, `backend/app/learning/discovery.py`,
 > `backend/app/learning/router.py`, `backend/app/learning/paths.py`.
 
 ## Responsibilities
 
-- Turn a completed mock-interview session into a persisted roadmap row in `learning_paths`:
+- Turn a completed mock-interview session, a manual goal or a saved job's missing skills into a persisted roadmap row in `learning_paths`: priority skills, weekly stages, video links, practice problems and projects.
   priority skills, weekly stages, video links, practice problems and projects.
 - Diagnose 3–4 concrete objectives from the full debrief, retrieve scored YouTube/LeetCode
   candidate pools, and let the assembly call pick resources by ref so stages, videos and
   problems are grounded in what was actually retrieved.
 - Select practice problems from a **local catalog refreshed from LeetCode's public GraphQL
   endpoint** by an offline script; the request path never calls leetcode.com.
-- Price the action at 10 credits, enforce a session-scoped idempotency key and a rolling
+- Price the action at 10 credits, enforce an idempotency key (session UUID, job, or request key with a canonical fallback) and a rolling 24-hour per-applicant cap.
   24-hour per-applicant cap.
 - Serve the student CRUD surface: read one path, list a student's paths, complete, soft-delete
   and restore.
@@ -30,7 +30,7 @@
 | `backend/app/learning/generator.py` | Orchestration: idempotency, eligibility, daily cap, YouTube, LeetCode, LLM structuring, persistence, credit spend |
 | `backend/app/learning/discovery.py` | The refreshed local LeetCode catalog and its relevance/selection rules; the YouTube client, its cache (positive and negative) and the quality gates |
 | `backend/app/learning/leetcode_catalog.json` | The problem catalog (`title`, `slug`, `difficulty`, `paid_only`, `tags`) fetched from GraphQL by the offline refresh script |
-| `backend/app/learning/router.py` | `/api/learning-paths` CRUD plus `POST /api/interview/generate-learning-path/{session_id}` |
+| `backend/app/learning/router.py` | `/api/learning-paths` CRUD, `POST /api/learning-paths/generate` (manual/saved-job) plus `POST /api/interview/generate-learning-path/{session_id}` |
 | `backend/app/learning/paths.py` | Soft-delete lifecycle on the row: `is_deleted()`, `soft_delete()`, `restore()`, `normalize_legacy_bookkeeping()`, `SOFT_DELETE_RETENTION_DAYS` (30) and `purge_expired()` |
 | `backend/app/live_interview/debrief.py` | Poll-driven debrief grading; the READY payload is the generator's input |
 | `backend/app/live_interview/adapters.py` | `debrief_skill_gaps()` (deterministic rubric→level map), `debrief_objective_digest()` (the diagnose input), plus `debrief_weak_skills()`/`debrief_missing_concepts()` still used by AI Guru |
@@ -181,6 +181,8 @@ applicant-scoped list, splits on the top-level `is_deleted`, shows `status`,
 `progress_percentage`, `created_at` and `priority_skills`, and computes the remaining trash days
 from the top-level `deleted_at` client-side; it does not read the generated documents, which is
 why the list is summarised.
+
+**Standalone generation.** `POST /api/learning-paths/generate` (`LearningPathGenerateRequest`) accepts either a manual goal (`target_role`, `experience_level`, 1-5 `focus_skills`) or an active/approved `job_id` whose required skills are diffed against the parsed profile; mixing `job_id` with manual fields is rejected **422**, focus skills reject contact/markup text, and job visibility uses `active_job_criteria`. Both modes share the same pipeline, credit cap and per-applicant lock; job mode is idempotent per `(applicant, job)` and manual mode uses the caller `idempotency_key` plus a canonical request digest fallback, returning or restoring the existing path instead of charging twice. The frontend exposes a Create Learning Path drawer on `/dashboard/learning-paths` and a one-click Skill Gap Building Path bridge on the job detail page.
 
 **CRUD surface.** `GET /api/learning-paths/by-session/{session_id}` resolves the active path for a session (`{path_id}` or `{path_id: null}`; ownership via `get_owned_live_session`, trashed resolves to `null`) so the debrief CTA can render "Open" without generating. `GET /api/learning-paths/{path_id}` returns `LearningPathResponse` after
 matching `applicant_id`, and answers 404 once `learning_paths.is_deleted` is set — a trashed path

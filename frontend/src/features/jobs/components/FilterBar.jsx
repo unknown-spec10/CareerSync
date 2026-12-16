@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   Search,
   FilterX,
@@ -7,6 +7,7 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
 // Sticky two-row filter toolbar for the jobs listing.
 // Top row: optional All Matches / Saved tabs (Recommended mode), keyword search
@@ -34,6 +35,9 @@ export default function FilterBar({
   const showEligibility = eligibilityExpanded || hasEligibilityFilter
   const showRelevanceSort = showApplicantFeatures && viewMode === 'recommended'
   const showSavedTabs = showApplicantFeatures && viewMode === 'recommended'
+  const toolbarRef = useRef(null)
+
+  useStickyScrollPadding(toolbarRef, { edge: 'top' })
 
   return (
     // Sticky "curtain" wrapper: this outer div is the ONLY sticky element. It
@@ -50,6 +54,7 @@ export default function FilterBar({
     // scrolling cards slide UNDER this opaque band and vanish before ever
     // reaching the inner toolbar's rounded edge.
     <div
+      ref={toolbarRef}
       data-testid="jobs-filter-toolbar"
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >

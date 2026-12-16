@@ -17,19 +17,15 @@ anyio==4.16.0
     #   httpx2
     #   starlette
     #   watchfiles
-bcrypt==3.2.2
-    # via
-    #   -r requirements.txt
-    #   passlib
+bcrypt==5.1.0
+    # via -r requirements.txt
 certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
     #   requests
 cffi==2.1.1
-    # via
-    #   bcrypt
-    #   cryptography
+    # via cryptography
 charset-normalizer==3.5.3
     # via
     #   pdfminer-six
@@ -131,8 +127,6 @@ packaging==26.4
     #   huggingface-hub
     #   onnxruntime
     #   pytesseract
-passlib==1.7.4
-    # via -r requirements.txt
 pdf2image==1.17.1
     # via -r requirements.txt
 pdfminer-six==20260107

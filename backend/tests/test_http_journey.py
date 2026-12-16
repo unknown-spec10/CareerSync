@@ -460,7 +460,10 @@ def test_credit_balance_reports_the_account(env):
     assert "T" in body["next_refill_at"]
 
 
-def test_credit_balance_reports_daily_cap_across_upgrade_and_downgrade(env):
+def test_credit_balance_reports_daily_cap_across_upgrade_and_downgrade(env, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
     client = env["client"]
 
     free_before = client.get("/api/credits/balance")

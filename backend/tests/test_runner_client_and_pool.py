@@ -17,7 +17,7 @@ from sqlalchemy.pool import QueuePool
 
 from app.api_deps import get_db as live_get_db
 from app.auth import get_current_user
-from app.config import settings
+from app.config import LIVE_INTERVIEW_CONFIG, settings
 from app.db import Applicant, Base, LiveProblem, LiveSession, LiveSessionEvent, User
 from app.live_interview import runner_client
 from app.live_interview import sessions as live_sessions_module
@@ -185,7 +185,8 @@ def test_execute_runner_error_returns_502_without_holding_db_or_mutating_notepad
         json={"code": "while True: pass", "language": "python"},
     )
     assert resp.status_code == 502
-    assert "cadence-runner timed out" in resp.json()["detail"]
+    assert resp.json()["detail"] == "Code execution service is temporarily unavailable."
+    assert "cadence-runner timed out" not in resp.json()["detail"]
     assert observed["in_transaction"] is False
     assert observed["checkedout"] == 0
     assert pool_engine.pool.checkedout() == 0
@@ -223,6 +224,10 @@ def test_concurrent_slow_execute_does_not_exhaust_7_connection_pool(pooled_env, 
         }
 
     monkeypatch.setattr(live_sessions_module.runner_client, "run_code", slow_run_code)
+    # Executes now serialize per session; disable pacing/cap so all 8 calls still run
+    # and this test keeps measuring that waiting/active requests do not hold DB connections.
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "EXECUTE_MIN_INTERVAL_SECONDS", 0)
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_EXECUTES_PER_SESSION", 100)
 
     barrier = threading.Barrier(concurrent_runs)
     exec_statuses: list[int] = []

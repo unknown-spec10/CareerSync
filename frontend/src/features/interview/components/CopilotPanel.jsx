@@ -30,6 +30,8 @@ const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
 
 export default function CopilotPanel({ iv }) {
   const prompt = iv.copilotDraft ?? ''
+  const panelRef = useRef(null)
+  const promptInputRef = useRef(null)
   const threadRef = useRef(null)
   // While a reply is pending, the last message is the candidate's prompt —
   // show a typing bubble until the first streamed token creates the reply.
@@ -41,8 +43,21 @@ export default function CopilotPanel({ iv }) {
     if (el) el.scrollTop = el.scrollHeight
   }, [iv.copilot, typing])
 
+  const handleDismissNotice = () => {
+    iv.setCopilotNotice?.('')
+    if (!iv.copilotBusy && promptInputRef.current) {
+      promptInputRef.current.focus()
+    } else {
+      panelRef.current?.focus()
+    }
+  }
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden border-t-2 border-interactive-purple/40 bg-canvas">
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      className="flex-1 flex flex-col min-h-0 overflow-hidden border-t-2 border-interactive-purple/40 bg-canvas"
+    >
       <div className="shrink-0 px-lg py-sm border-b border-interactive-purple/25 bg-interactive-purple/10 flex items-center justify-between gap-sm">
         <span className="font-display text-title text-ink">AI Coding Assistant</span>
         <span
@@ -94,7 +109,7 @@ export default function CopilotPanel({ iv }) {
           <button
             type="button"
             aria-label="Dismiss warning"
-            onClick={() => iv.setCopilotNotice?.('')}
+            onClick={handleDismissNotice}
             className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded text-ink-muted hover:text-ink hover:bg-warning/20 transition-colors"
           >
             <X size={16} aria-hidden="true" />
@@ -112,6 +127,7 @@ export default function CopilotPanel({ iv }) {
           }}
         >
           <FormField
+            ref={promptInputRef}
             label="Prompt for AI Assistant"
             srOnlyLabel
             wrapperClassName="flex-1"

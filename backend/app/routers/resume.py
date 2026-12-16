@@ -19,6 +19,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -127,6 +128,9 @@ async def upload_resume(
     twelfth_percentage: float | None = Form(None),
     twelfth_board: str | None = Form(None),
     twelfth_subjects: str | None = Form(None),  # JSON string
+    label: str | None = Form(None),
+    sync_profile: bool | None = Form(None),
+    set_as_primary: bool | None = Form(None),
     current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
     db: Session = Depends(get_db),
 ):
@@ -190,6 +194,10 @@ async def upload_resume(
                 )
             await marksheet.seek(0)
 
+    resolved_label = label if isinstance(label, str) else None
+    resolved_sync_profile = sync_profile if isinstance(sync_profile, bool) else None
+    resolved_set_as_primary = set_as_primary if isinstance(set_as_primary, bool) else None
+
     try:
         stored = await store_upload(
             db=db,
@@ -200,6 +208,9 @@ async def upload_resume(
             jee_rank=jee_rank,
             location=location,
             preferences=preferences,
+            label=resolved_label,
+            sync_profile=resolved_sync_profile,
+            set_as_primary=resolved_set_as_primary,
             background_tasks=background_tasks,
         )
     except UploadError as exc:
@@ -213,8 +224,10 @@ async def upload_resume(
                 "message": "This resume has already been uploaded",
                 "applicant_id": stored.applicant.applicant_id,
                 "db_id": stored.applicant.id,
+                "upload_id": stored.upload.id if stored.upload is not None else None,
                 "resume_hash": stored.resume_hash,
                 "existing_created_at": created_at.isoformat() if created_at is not None else None,
+                "profile_synced": False,
             }
         )
 
@@ -223,8 +236,12 @@ async def upload_resume(
             "status": "ok",
             "applicant_id": stored.applicant.applicant_id,
             "db_id": stored.applicant.id,
+            "upload_id": stored.upload.id if stored.upload is not None else None,
+            "label": stored.upload.label if stored.upload is not None else None,
+            "is_primary": bool(stored.upload.is_primary) if stored.upload is not None else False,
             "resume_hash": stored.resume_hash,
             "parse_task_id": stored.parse_task_id,
+            "profile_synced": stored.profile_synced,
         }
     )
 
@@ -248,7 +265,7 @@ async def parse_applicant(
     # The lookup is by the external applicant id only — `resolve_applicant` would
     # also accept the numeric db_id, which this route has always rejected.
     def _load_and_authorize():
-        owner = db.query(Applicant).filter(Applicant.applicant_id == applicant_id).first()
+        owner = db.scalars(select(Applicant).where(Applicant.applicant_id == applicant_id)).first()
         if owner is None:
             # A row that does not exist is a 404, not an ownership denial. The
             # authorizer sees ``None`` as "no owner" and answers 403, which told a
@@ -349,11 +366,9 @@ async def parse_applicant(
     # the response is built from what was actually written.
     def _load_parsed_result() -> dict:
         db.expire_all()
-        llm_record = (
-            db.query(LLMParsedRecord)
-            .filter(LLMParsedRecord.applicant_id == db_applicant_id)
-            .first()
-        )
+        llm_record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == db_applicant_id)
+        ).first()
         return dict(llm_record.raw_llm_output or {}) if llm_record is not None else {}
 
     result = await asyncio.to_thread(_load_parsed_result)
@@ -400,9 +415,9 @@ def get_applicant_details(
     authorize_applicant_access(db, current_user, applicant)
 
     # Fetch parsed record using the resolved DB id
-    llm_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
-    )
+    llm_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
 
     return {
         "applicant": {

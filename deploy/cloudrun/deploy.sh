@@ -161,6 +161,53 @@ extract_digest() { # $1=buildx metadata json file
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$1"
 }
 
+write_release_manifest() {
+  local manifest_file="${OUT_DIR}/release-${TAG}.json"
+  local checksum_file="${manifest_file}.sha256"
+  local git_commit deployed_at
+  git_commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  deployed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  cat > "$manifest_file" <<EOF
+{
+  "release_tag": "${TAG}",
+  "deployed_at_utc": "${deployed_at}",
+  "git_commit": "${git_commit}",
+  "project": "${PROJECT}",
+  "region": "${REGION}",
+  "services": {
+    "api": {
+      "service": "${API_SERVICE}",
+      "image_tag": "${API_IMAGE_REF%%@*}:${TAG}",
+      "image_digest": "${API_DIGEST}",
+      "image_ref": "${API_IMAGE_REF}",
+      "revision": "${API_REVISION}",
+      "url": "${API_URL}"
+    },
+    "web": {
+      "service": "${WEB_SERVICE}",
+      "image_tag": "${WEB_IMAGE_REF%%@*}:${TAG}",
+      "image_digest": "${WEB_DIGEST}",
+      "image_ref": "${WEB_IMAGE_REF}",
+      "revision": "${WEB_REVISION}",
+      "url": "${WEB_URL}"
+    }
+  }
+}
+EOF
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$OUT_DIR" && sha256sum "$(basename "$manifest_file")" > "$(basename "$checksum_file")")
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "$OUT_DIR" && shasum -a 256 "$(basename "$manifest_file")" > "$(basename "$checksum_file")")
+  else
+    log "FAILED: neither sha256sum nor shasum is available to checksum ${manifest_file}"
+    return 1
+  fi
+  RELEASE_MANIFEST_FILE="$manifest_file"
+  RELEASE_CHECKSUM_FILE="$checksum_file"
+}
+
 # Deploy a revision without traffic, prove it healthy, then shift traffic.
 #
 # Why: Cloud Run keeps the old revision alive while the new one boots. With a
@@ -232,6 +279,7 @@ deploy_traffic_gated() {
     fi
   done
 
+  # shellcheck disable=SC2016
   prev="$(gcloud run services describe "$service" --project "$PROJECT" --region "$REGION" \
     --format='value(status.traffic[?percent==`100`].revisionName)' 2>/dev/null | head -1)"
   log "shifting 100% traffic to ${revision}"
@@ -268,6 +316,7 @@ deploy_traffic_gated() {
   log "${revision} live"
   gcloud run services update-traffic "$service" --project "$PROJECT" --region "$REGION" \
     --remove-tags "$tag" --quiet >/dev/null 2>&1 || true
+  LAST_DEPLOYED_REVISION="$revision"
 }
 
 log "project ${PROJECT} / region ${REGION} / repo ${AR_BASE}"
@@ -277,6 +326,8 @@ if [ "$DEPLOY_ONLY" = "true" ]; then
     echo "ERROR: --deploy-only requires API_IMAGE_REF and WEB_IMAGE_REF with immutable @sha256: digests" >&2
     exit 1
   fi
+  API_DIGEST="${API_IMAGE_REF##*@}"
+  WEB_DIGEST="${WEB_IMAGE_REF##*@}"
 else
   gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
@@ -311,6 +362,7 @@ deploy_traffic_gated "$API_SERVICE" "$API_IMAGE_REF" "api${TAG_SUFFIX}" \
   --min-instances 0 --max-instances 1 \
   --env-vars-file "$OUT_DIR/env.api.yaml" \
   --set-secrets "$SECRETS"
+API_REVISION="$LAST_DEPLOYED_REVISION"
 API_URL="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
 log "api url ${API_URL}"
 
@@ -347,7 +399,7 @@ if [ -z "$EXISTING_API_URL" ] || [ -z "$EXISTING_WEB_URL" ] ||
   write_env_file "$API_URL" "$WEB_URL"
   gcloud run services update "$API_SERVICE" --project "$PROJECT" --region "$REGION" \
     --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
-  API_REVISION="$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.latestCreatedRevisionName)')"
+  API_REVISION="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.latestCreatedRevisionName)')"
 else
   log "service URLs unchanged - no extra API revision needed"
 fi

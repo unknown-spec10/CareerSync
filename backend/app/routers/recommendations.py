@@ -4,12 +4,12 @@
 import asyncio
 import datetime
 import logging
-import weakref
 from types import SimpleNamespace
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import desc, func, null, or_
+from sqlalchemy import delete, desc, func, null, or_, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,6 +30,8 @@ from ..db import (
     UserFeedback,
 )
 from ..db.helpers import active_job_criteria
+from ..recommendation.locking import _LOCKS as _GENERATION_LOCKS  # noqa: F401
+from ..recommendation.locking import get_applicant_lock
 from ..recommendation.presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
     MORE_MATCHES_DEFAULT_LIMIT,
@@ -48,6 +50,7 @@ from .deps import authorize_applicant_access, resolve_applicant
 
 logger = logging.getLogger(__name__)
 
+
 # ── Per-applicant generation lock ───────────────────────────────────────────
 # The cooldown is advisory, not a lock: two concurrent requests both read the same
 # last_computed, both pass the check, both charge a bypass, and both run the
@@ -58,18 +61,9 @@ logger = logging.getLogger(__name__)
 # This is an in-process lock, which matches the single-instance demo. A deployment that ran
 # more than one instance would need the database-level guard instead (the unique index on
 # (applicant_id, job_id) is the backstop); see docs/architecture/serverless-decisions.md.
-# Weak values keep the map from pinning one lock per applicant forever: a lock stays alive
-# while its holder/waiters reference it and is collected afterwards.
-_GENERATION_LOCKS: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
-
-
-def _generation_lock(applicant_id: int) -> "asyncio.Lock":
+def _generation_lock(applicant_id: int):
     """Return the process-wide lock for one applicant's recommendation generation."""
-    lock = _GENERATION_LOCKS.get(applicant_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _GENERATION_LOCKS[applicant_id] = lock
-    return lock
+    return get_applicant_lock(applicant_id)
 
 
 # The pipeline runs on its own session, never on the request's. A request session is a
@@ -125,10 +119,10 @@ def cooldown_state(
     expiry by hand. One owner keeps the two answers — and the refresh bypass they
     gate — in step; both callers may still read the cost from ``CREDIT_CONFIG``.
     """
-    last_computed = (
-        db.query(func.max(JobRecommendation.computed_at))
-        .filter(JobRecommendation.applicant_id == applicant_id)
-        .scalar()
+    last_computed = db.scalar(
+        select(func.max(JobRecommendation.computed_at)).where(
+            JobRecommendation.applicant_id == applicant_id
+        )
     )
     if not last_computed:
         return None, False, None
@@ -189,15 +183,16 @@ def _not_dismissed_criterion():
 def _active_saved_count(db: Session, applicant_id: int, now: datetime.datetime) -> int:
     """Count saved, non-dismissed, publicly active jobs for an applicant."""
     return (
-        db.query(func.count(JobRecommendation.id))
-        .join(Job, JobRecommendation.job_id == Job.id)
-        .filter(
-            JobRecommendation.applicant_id == applicant_id,
-            JobRecommendation.is_saved.is_(True),
-            _not_dismissed_criterion(),
-            *active_job_criteria(now),
+        db.scalar(
+            select(func.count(JobRecommendation.id))
+            .join(Job, JobRecommendation.job_id == Job.id)
+            .where(
+                JobRecommendation.applicant_id == applicant_id,
+                JobRecommendation.is_saved.is_(True),
+                _not_dismissed_criterion(),
+                *active_job_criteria(now),
+            )
         )
-        .scalar()
         or 0
     )
 
@@ -206,13 +201,13 @@ def _sync_feedback(
     db: Session, applicant_id: int, job_id: int, action_type: str, active: bool
 ) -> None:
     """Ensure at most one UserFeedback row exists when active, or none when inactive."""
-    existing_query = db.query(UserFeedback).filter(
+    criteria = (
         UserFeedback.applicant_id == applicant_id,
         UserFeedback.job_id == job_id,
         UserFeedback.action_type == action_type,
     )
     if active:
-        if existing_query.first() is None:
+        if db.scalars(select(UserFeedback).where(*criteria)).first() is None:
             db.add(
                 UserFeedback(
                     applicant_id=applicant_id,
@@ -221,7 +216,9 @@ def _sync_feedback(
                 )
             )
     else:
-        existing_query.delete(synchronize_session=False)
+        db.execute(
+            delete(UserFeedback).where(*criteria).execution_options(synchronize_session=False)
+        )
 
 
 def _resolve_triage_target(
@@ -237,10 +234,82 @@ def _resolve_triage_target(
         raise HTTPException(status_code=404, detail="Applicant not found")
     authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
 
-    job = db.query(Job).filter(Job.id == job_id, *active_job_criteria(now)).first()
+    job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(now))).first()
     if not job:
         raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
     return applicant, job
+
+
+def _apply_triage_update(
+    db: Session,
+    current_user,
+    applicant_id: str,
+    job_id: int,
+    action: Literal["save", "dismiss"],
+    active: bool,
+) -> RecommendationTriageResponse:
+    """Apply a save or dismiss triage update and sync PersonalizationScorer feedback."""
+    now = utcnow()
+    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
+    resolved_id = applicant.id
+    opposite_action = "dismiss" if action == "save" else "save"
+
+    def _apply() -> JobRecommendation | None:
+        rec = db.scalars(
+            select(JobRecommendation)
+            .where(
+                JobRecommendation.applicant_id == resolved_id,
+                JobRecommendation.job_id == job.id,
+            )
+            .limit(1)
+        ).first()
+        if active:
+            if rec is None:
+                rec = JobRecommendation(
+                    applicant_id=resolved_id,
+                    job_id=job.id,
+                    score=0.0,
+                    status="dismissed" if action == "dismiss" else "recommended",
+                    computed_at=null(),
+                    engine_version="v2",
+                    is_saved=(action == "save"),
+                    is_fallback=False,
+                )
+                db.add(rec)
+            elif action == "save":
+                rec.is_saved = True
+                if rec.status == "dismissed":
+                    rec.status = "recommended"
+            else:
+                rec.status = "dismissed"
+                rec.is_saved = False
+            _sync_feedback(db, resolved_id, job.id, action, active=True)
+            _sync_feedback(db, resolved_id, job.id, opposite_action, active=False)
+        else:
+            if rec is not None:
+                if action == "save":
+                    rec.is_saved = False
+                elif rec.status == "dismissed":
+                    rec.status = "recommended"
+            _sync_feedback(db, resolved_id, job.id, action, active=False)
+        return rec
+
+    rec = _apply()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        rec = _apply()
+        db.commit()
+
+    saved_count = _active_saved_count(db, resolved_id, now)
+    return RecommendationTriageResponse(
+        job_id=job.id,
+        is_saved=bool(rec.is_saved) if rec else False,
+        status=rec.status if rec else None,
+        is_dismissed=(rec.status == "dismissed") if rec else False,
+        saved_count=saved_count,
+    )
 
 
 @router.get("/api/recommendations/{applicant_id}")
@@ -293,11 +362,12 @@ def get_applicant_recommendations(
     # Bounded total of active recommendations, capped at MAX_PERSISTED_RECOMMENDATIONS
     # so a row set written by an older build cannot inflate the payload.
     raw_total = (
-        db.query(func.count(JobRecommendation.id))
-        .join(Job, JobRecommendation.job_id == Job.id)
-        .join(Employer, Job.employer_id == Employer.id)
-        .filter(*active_filters)
-        .scalar()
+        db.scalar(
+            select(func.count(JobRecommendation.id))
+            .join(Job, JobRecommendation.job_id == Job.id)
+            .join(Employer, Job.employer_id == Employer.id)
+            .where(*active_filters)
+        )
         or 0
     )
     bounded_total = min(raw_total, MAX_PERSISTED_RECOMMENDATIONS)
@@ -318,11 +388,11 @@ def get_applicant_recommendations(
     rec_limit = min(top_n, bounded_total) if include_recommended else 0
     effective_more_limit = min(limit, max(0, more_total - offset))
 
-    base_row_query = (
-        db.query(JobRecommendation, Job, Employer)
+    base_row_stmt = (
+        select(JobRecommendation, Job, Employer)
         .join(Job, JobRecommendation.job_id == Job.id)
         .join(Employer, Job.employer_id == Employer.id)
-        .filter(*active_filters)
+        .where(*active_filters)
         .order_by(
             desc(JobRecommendation.score),
             JobRecommendation.id.asc(),
@@ -333,14 +403,16 @@ def get_applicant_recommendations(
     more_rows = []
     if rec_limit > 0 and effective_more_limit > 0 and offset == 0:
         combined_limit = min(top_n + effective_more_limit, MAX_PERSISTED_RECOMMENDATIONS)
-        combined_rows = base_row_query.limit(combined_limit).all()
+        combined_rows = db.execute(base_row_stmt.limit(combined_limit)).all()
         rec_rows = combined_rows[:top_n]
         more_rows = combined_rows[top_n:]
     else:
         if rec_limit > 0:
-            rec_rows = base_row_query.limit(rec_limit).all()
+            rec_rows = db.execute(base_row_stmt.limit(rec_limit)).all()
         if effective_more_limit > 0:
-            more_rows = base_row_query.offset(top_n + offset).limit(effective_more_limit).all()
+            more_rows = db.execute(
+                base_row_stmt.offset(top_n + offset).limit(effective_more_limit)
+            ).all()
 
     # Cooldown Check
     last_computed, in_cooldown, cooldown_expires_at = cooldown_state(resolved_id, db)
@@ -357,31 +429,28 @@ def get_applicant_recommendations(
     if fetched_job_ids:
         target_job_ids = fetched_job_ids
         if getattr(current_user, "role", None) == "employer":
-            employer_id = db.query(Employer.id).filter(Employer.user_id == current_user.id).scalar()
+            employer_id = db.scalar(select(Employer.id).where(Employer.user_id == current_user.id))
             if employer_id is not None:
-                target_job_ids = {
-                    row[0]
-                    for row in db.query(Job.id)
-                    .filter(
-                        Job.employer_id == employer_id,
-                        Job.id.in_(fetched_job_ids),
-                    )
-                    .all()
-                }
+                target_job_ids = set(
+                    db.scalars(
+                        select(Job.id).where(
+                            Job.employer_id == employer_id,
+                            Job.id.in_(fetched_job_ids),
+                        )
+                    ).all()
+                )
         if target_job_ids:
-            app_rows = (
-                db.query(JobApplication.job_id, JobApplication.status)
-                .filter(
+            app_rows = db.execute(
+                select(JobApplication.job_id, JobApplication.status).where(
                     JobApplication.applicant_id == resolved_id,
                     JobApplication.job_id.in_(target_job_ids),
                 )
-                .all()
-            )
+            ).all()
             app_status_map = {job_id: status for job_id, status in app_rows}
 
-    parsed_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == resolved_id).first()
-    )
+    parsed_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == resolved_id)
+    ).first()
     candidate_skills = (
         profile_view.skill_names(profile_view.skill_entries(parsed_record))
         if parsed_record is not None
@@ -439,59 +508,13 @@ def toggle_saved_recommendation(
     current_user=Depends(get_current_user),
 ):
     """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
-    now = utcnow()
-    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
-    resolved_id = applicant.id
-
-    def _apply() -> JobRecommendation | None:
-        rec = (
-            db.query(JobRecommendation)
-            .filter(
-                JobRecommendation.applicant_id == resolved_id,
-                JobRecommendation.job_id == job.id,
-            )
-            .first()
-        )
-        if payload.is_saved:
-            if rec is None:
-                rec = JobRecommendation(
-                    applicant_id=resolved_id,
-                    job_id=job.id,
-                    score=0.0,
-                    status="recommended",
-                    computed_at=null(),
-                    engine_version="v2",
-                    is_saved=True,
-                    is_fallback=False,
-                )
-                db.add(rec)
-            else:
-                rec.is_saved = True
-                if rec.status == "dismissed":
-                    rec.status = "recommended"
-            _sync_feedback(db, resolved_id, job.id, "save", active=True)
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
-        else:
-            if rec is not None:
-                rec.is_saved = False
-            _sync_feedback(db, resolved_id, job.id, "save", active=False)
-        return rec
-
-    rec = _apply()
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        rec = _apply()
-        db.commit()
-
-    saved_count = _active_saved_count(db, resolved_id, now)
-    return RecommendationTriageResponse(
-        job_id=job.id,
-        is_saved=bool(rec.is_saved) if rec else False,
-        status=rec.status if rec else None,
-        is_dismissed=(rec.status == "dismissed") if rec else False,
-        saved_count=saved_count,
+    return _apply_triage_update(
+        db,
+        current_user,
+        applicant_id,
+        job_id,
+        action="save",
+        active=payload.is_saved,
     )
 
 
@@ -507,58 +530,13 @@ def toggle_dismissed_recommendation(
     current_user=Depends(get_current_user),
 ):
     """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
-    now = utcnow()
-    applicant, job = _resolve_triage_target(db, current_user, applicant_id, job_id, now)
-    resolved_id = applicant.id
-
-    def _apply() -> JobRecommendation | None:
-        rec = (
-            db.query(JobRecommendation)
-            .filter(
-                JobRecommendation.applicant_id == resolved_id,
-                JobRecommendation.job_id == job.id,
-            )
-            .first()
-        )
-        if payload.dismissed:
-            if rec is None:
-                rec = JobRecommendation(
-                    applicant_id=resolved_id,
-                    job_id=job.id,
-                    score=0.0,
-                    status="dismissed",
-                    computed_at=null(),
-                    engine_version="v2",
-                    is_saved=False,
-                    is_fallback=False,
-                )
-                db.add(rec)
-            else:
-                rec.status = "dismissed"
-                rec.is_saved = False
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=True)
-            _sync_feedback(db, resolved_id, job.id, "save", active=False)
-        else:
-            if rec is not None and rec.status == "dismissed":
-                rec.status = "recommended"
-            _sync_feedback(db, resolved_id, job.id, "dismiss", active=False)
-        return rec
-
-    rec = _apply()
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        rec = _apply()
-        db.commit()
-
-    saved_count = _active_saved_count(db, resolved_id, now)
-    return RecommendationTriageResponse(
-        job_id=job.id,
-        is_saved=bool(rec.is_saved) if rec else False,
-        status=rec.status if rec else None,
-        is_dismissed=(rec.status == "dismissed") if rec else False,
-        saved_count=saved_count,
+    return _apply_triage_update(
+        db,
+        current_user,
+        applicant_id,
+        job_id,
+        action="dismiss",
+        active=payload.dismissed,
     )
 
 
@@ -599,7 +577,9 @@ async def generate_recommendations_for_applicant(
                 else SimpleNamespace(id=actor_user_id, role=actor_role)
             )
             # Validate applicant and parsed data
-            applicant = worker_db.query(Applicant).filter(Applicant.id == applicant_id).first()
+            applicant = worker_db.scalars(
+                select(Applicant).where(Applicant.id == applicant_id)
+            ).first()
             if not applicant:
                 raise HTTPException(status_code=404, detail=API_MESSAGES["APPLICANT_NOT_FOUND"])
 
@@ -609,11 +589,9 @@ async def generate_recommendations_for_applicant(
             # runs before any charge or write.
             authorize_applicant_access(worker_db, actor, applicant, employer_scoped=False)
 
-            llm_record = (
-                worker_db.query(LLMParsedRecord)
-                .filter(LLMParsedRecord.applicant_id == applicant_id)
-                .first()
-            )
+            llm_record = worker_db.scalars(
+                select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant_id)
+            ).first()
             if not llm_record:
                 raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
 
@@ -655,9 +633,11 @@ async def generate_recommendations_for_applicant(
                         context=f"concurrent recommendation summary for applicant {applicant_id}",
                     )
                     count = (
-                        worker_db.query(func.count(JobRecommendation.id))
-                        .filter(JobRecommendation.applicant_id == applicant_id)
-                        .scalar()
+                        worker_db.scalar(
+                            select(func.count(JobRecommendation.id)).where(
+                                JobRecommendation.applicant_id == applicant_id
+                            )
+                        )
                         or 0
                     )
                     logger.info(

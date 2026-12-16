@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (62 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (68 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -107,7 +107,8 @@ in-memory SQLite stub). Test-only.
 | `SECRET_KEY` | `(empty)` | `[required]` HMAC key for JWTs. Shorter than 32 characters: in production (`APP_ENV=production` or `RENDER` set) startup fails and token signing raises; anywhere else the process generates one ephemeral key per boot — every restart logs everyone out, with a warning in the log. |
 | `JWT_ALGORITHM` | `HS256` | Algorithm read into `auth.ALGORITHM` at import and used for both signing and decoding. Changing it invalidates every token already issued. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Access-token lifetime (24 h). Raise for longer sessions, lower to shrink the stolen-token window; revocation also applies (see [troubleshooting.md](troubleshooting.md)). |
-| `APP_ENV` | `development` | Gates the `SECRET_KEY` hard-fail (both `validate_env()` and `auth._is_production()`); the string `production` is the only value that switches the behaviour on. Nothing else reads it. Compose sets `local`, which is treated as non-production. |
+| `APP_ENV` | `development` | Gates the `SECRET_KEY` hard-fail (both `validate_env()` and `auth._is_production()`). Compose sets `local`, which is treated as non-production. |
+| `ALLOW_DEMO_PLAN_SWITCHING` | `False` | Opt-in flag for self-service demo plan switching (`POST /api/credits/upgrade` and `POST /api/credits/downgrade`). Disabled by default; the committed Cloud Run demo config sets it to `true`, while production deployments must opt in deliberately. Upgrade top-ups are still capped to one per weekly refill window. |
 | `ADMIN_EMAIL` | `(empty)` | With `ADMIN_PASSWORD`, seeds one verified, active `admin` user at startup (`backend/app/admin_seed.py`). Both empty → no seeding. An existing user with that email is left untouched, so changing the password here does not rotate it. |
 | `ADMIN_PASSWORD` | `(empty)` | Plaintext in the environment, hashed with bcrypt at seeding, never logged. Seeding failures are logged as a warning and do not block startup. |
 
@@ -181,8 +182,8 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Labels `job_embeddings` rows as `embedding_model` in `backend/app/embedding_tasks.py` (`generate_job_embedding_task`). It is **not** written to `applicant_embeddings`: that column is the cache variant (`document` / `_skills`), never a model name. It does **not** select the graph either — the ONNX model is pinned by `MODEL_NAME` in `backend/app/core/minilm_onnx.py` and baked into the image — nor the recommendation cache key, which hashes `MODEL_NAME` + dimension. Changing this value relabels job rows without changing vectors or invalidating caches. |
 | `EMBEDDING_CACHE_MAX_ITEMS` | `2000` | In-memory embedding cache cap, applied as `max(100, value)`. |
 | `SKILL_FUZZY_THRESHOLD` | `82.0` | Pass-1 rapidfuzz `WRatio` cutoff (0-100) in `backend/app/resume/extractors.py`, read with a `getattr` fallback of `82.0`. Lower it to accept looser spellings. |
-| `SKILL_TAXONOMY_PATH` | `app/resume/skill_taxonomy.json` (absolute at runtime) | Read by both the fuzzy extractor and the semantic matcher. Point it at a rebuilt taxonomy to change the canonical skill list. |
-| `SKILL_TAXONOMY_METADATA_PATH` | `app/resume/skill_taxonomy_metadata.json` | Companion metadata file read by the semantic matcher. |
+| `SKILL_TAXONOMY_PATH` | `app/resume/skill_taxonomy.json` (absolute at runtime) | Read by the fuzzy extractor and the taxonomy curator (`backend/app/tasks/skill_taxonomy.py` / `backend/scripts/build_skill_taxonomy.py`). Point it at a rebuilt taxonomy to change the canonical skill list. |
+| `SKILL_TAXONOMY_METADATA_PATH` | `app/resume/skill_taxonomy_metadata.json` | Companion metadata file read by the taxonomy curator. |
 
 ---
 
@@ -210,13 +211,15 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `RATE_LIMIT_DB_BACKED` | `True` | Keeps AI pacing and the circuit breaker in the `rate_limit_state` table (one row per limiter name) so restarts and, in a multi-instance setup, other instances share them. `False` → per-process state. If the DB is unreachable the class logs once and degrades to in-process state instead of failing the AI call. |
-| `TRUSTED_PROXY_HOPS` | `0` | How many rightmost `X-Forwarded-For` entries our own proxies appended (to strip before reading the client). Cloud Run's front end appends the client IP itself as the rightmost entry, so on this profile the count stays `0` and the rightmost entry wins — a client-supplied spoofed prefix is never selected. The HTTP throttle keys on that address rather than `request.client.host`; authenticated uploads are keyed by user id instead. Raise it only behind an additional append-proxy of your own (e.g. nginx adding an entry after the client entry), and confirm the chain against the deployed service before relying on it. |
+| `TRUSTED_PROXY_CIDRS` | `""` | Comma-separated IP addresses or CIDRs of trusted reverse proxies whose `X-Forwarded-For` header may be read. Empty by default so direct clients cannot spoof `X-Forwarded-For`. Automatically enabled on Cloud Run when `K_SERVICE` is set. |
+| `TRUSTED_PROXY_HOPS` | `0` | How many rightmost `X-Forwarded-For` entries our own proxies appended (to strip before reading the client) when the peer is trusted (`K_SERVICE` set or `request.client.host` matches `TRUSTED_PROXY_CIDRS`). Cloud Run's front end appends the client IP itself as the rightmost entry, so on this profile the count stays `0` and the rightmost entry wins — a client-supplied spoofed prefix is never selected. The HTTP throttle keys on that address rather than `request.client.host`; authenticated uploads are keyed by user id instead. Raise it only behind an additional append-proxy of your own (e.g. nginx adding an entry after the client entry), and confirm the chain against the deployed service before relying on it. |
+| `RATE_LIMIT_MAX_KEYS` | `10000` | Maximum number of keys retained in the in-process HTTP throttle cache (`rate_limiting_storage`) before oldest entries are evicted. |
 
 Not tunable from the environment: pacing is 20 calls/minute per limiter (`RateLimiter(...)`
 singletons in `backend/app/core/rate_limiter.py`), the breaker stays open for 60 s before a
 half-open trial, and a trial call with no verdict is abandoned after 15 s. The HTTP throttle in
-`backend/app/routers/deps.py` is an in-process `defaultdict` soft guard, per worker, reset on
-restart.
+`backend/app/routers/deps.py` is an in-process bounded `OrderedDict` soft guard with expired-key
+eviction, per worker, reset on restart.
 
 ---
 
@@ -246,9 +249,12 @@ The remaining `ANSWER_SUBMIT_*` keys are retired written-flow leftovers with no 
 `YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES`, read by `app/learning/discovery.py`) in active use;
 its reserve-pool/adaptive/eval-backoff keys likewise have no readers.
 `LIVE_INTERVIEW_CONFIG` carries the live engine's tuning: 2700 s default duration, 2 s
-turn/copilot pacing, 200 turns per session, 50 copilot calls per session, debrief 4000 tokens / 120 s, SSE 120 s with a
-15 s heartbeat (see [interview.md](../architecture/interview.md)). None of these blocks are
-environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
+turn/copilot pacing, 200 turns per session, 50 copilot calls and 50 log entries per session,
+500 events per session (20 batched requests/min), 60 code executes per session (2 s minimum
+spacing, 15 requests/min), 3 debrief retries per session (5 requests/min), sanitized runner
+errors, debrief 4000 tokens / 120 s, SSE 120 s with a 15 s heartbeat, and AI Guru refresh
+limits (30 s / 6 per hour) and coach limits (2 s / 30 per hour) (see
+[interview.md](../architecture/interview.md)). None of these blocks are environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
 micro-session length) was deleted along with the other configuration for flows this build
 does not have.
 
@@ -260,6 +266,7 @@ does not have.
 |---|---|---|
 | `MAX_RECOMMENDATIONS` | `10` | Top-slice size returned by the recommendation service (`settings.MAX_RECOMMENDATIONS or 10`). Scoring weights are code literals in `backend/app/recommendation/`, not settings. |
 | `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `MAX_RESUMES_PER_APPLICANT` | `10` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum active resumes in the multi-resume library; additional library-only uploads answer **400** until an older resume is deleted. |
 | `MAX_MARKSHEETS_PER_UPLOAD` | `5` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum number of marksheet files accepted in a single upload request. Requests exceeding the cap are rejected with **400** before any file is read or stored. |
 | `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → discovery is skipped; the roadmap still generates from the chat provider but carries no video links. |
 | `LEETCODE_GRAPHQL_URL` | `https://leetcode.com/graphql` | Public GraphQL endpoint used **only** by the offline `python -m scripts.refresh_leetcode_catalog` job. No key or sign-in; `searchKeyword` is deliberately not used because it requires a session. |
@@ -377,10 +384,9 @@ Eleven settings that used to be documented here were **deleted** because nothing
 They were advertised as tuning knobs — one of them (`SEMANTIC_MATCHING_ENABLED`) was even
 pushed into the deployed Cloud Run environment on every release — but changing any of them
 changed nothing. `SEMANTIC_MATCHING_ENABLED=False` in particular did not disable semantic
-scoring: the matcher enables itself from ONNX runtime availability.
-`SEMANTIC_SIMILARITY_THRESHOLD` was read only as the `--threshold` default of the manual
-probe `backend/tests/probe_semantic_indexing_strategy.py`; that probe now owns the `0.70`
-constant, so the value never travels through the environment either.
+scoring: embeddings enable themselves from ONNX runtime availability.
+`SEMANTIC_SIMILARITY_THRESHOLD` was read only by a retired manual CLI probe that has since
+been deleted, so the value never travels through the environment either.
 
 The live values now live where they are actually read: `CONFIDENCE_WEIGHTS` in
 `backend/app/config.py`, and `RULE_AUTO_ACCEPT_THRESHOLD` / `RULE_REVIEW_THRESHOLD` in

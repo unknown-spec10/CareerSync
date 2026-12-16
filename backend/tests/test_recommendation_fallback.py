@@ -140,12 +140,9 @@ def test_ensure_recommendation_saves_fallback_flags(
 
     # Query chains: no existing row, then the applicant and job via .options(),
     # then the active jobs used to build the TF-IDF corpus.
-    mock_db.query.return_value.filter.return_value.first.side_effect = [None]
-    mock_db.query.return_value.options.return_value.filter.return_value.first.side_effect = [
-        applicant,
-        job,
-    ]
-    mock_db.query.return_value.filter.return_value.all.return_value = [job]
+    mock_db.scalars.return_value.first.side_effect = [None, applicant, job]
+    mock_db.scalars.return_value.all.return_value = [job]
+    mock_db.execute.return_value.all.return_value = []
     mock_score_pair.return_value = {"final_score": 0.8}
 
     # Force both provider attempts to miss; the real explainer/employer-analysis
@@ -188,10 +185,8 @@ def test_embedding_failure_falls_back_to_tfidf():
 
     mock_db = MagicMock()
     # Configure mock_db for cache misses (no stored vectors anywhere).
-    mock_query = mock_db.query.return_value
-    mock_query.filter.return_value = mock_query
-    mock_query.order_by.return_value = mock_query
-    mock_query.first.return_value = None
+    mock_db.scalars.return_value.first.return_value = None
+    mock_db.scalars.return_value.all.return_value = []
 
     embedder = Embedder(mock_db)
     assert embedder.db is mock_db

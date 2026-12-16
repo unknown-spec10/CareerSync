@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -179,6 +180,11 @@ class Upload(Base):
     # here made a second account's upload resolve to the first owner's applicant when
     # that parse had been accepted.
     file_hash: Mapped[str | None] = mapped_column(String(64))
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    archived_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     ocr_used: Mapped[bool | None] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
@@ -189,7 +195,14 @@ class Upload(Base):
         # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
         # The composite starts with applicant_id, so it also serves applicant-only
         # lookups; the retired single-column index added write amplification only.
-        Index("uq_uploads_applicant_file_hash", "applicant_id", "file_hash", unique=True),
+        Index(
+            "uq_uploads_applicant_file_hash",
+            "applicant_id",
+            "file_hash",
+            unique=True,
+            sqlite_where=text("archived_at IS NULL"),
+            postgresql_where=text("archived_at IS NULL"),
+        ),
     )
 
 

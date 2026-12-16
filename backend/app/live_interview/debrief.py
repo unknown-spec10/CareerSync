@@ -14,6 +14,7 @@ import logging
 import time
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..config import LIVE_INTERVIEW_CONFIG, settings
@@ -40,14 +41,12 @@ def execution_enabled() -> bool:
 
 def build_grading_context(db: DBSession, session: LiveSession, notepad: Notepad) -> dict[str, Any]:
     """Ground-truth counters the facts check compares claims against."""
-    run_events = (
-        db.query(LiveSessionEvent)
-        .filter(
+    run_events = db.scalars(
+        select(LiveSessionEvent).where(
             LiveSessionEvent.session_id == session.id,
             LiveSessionEvent.type == "CODE_RUN",
         )
-        .all()
-    )
+    ).all()
     return {
         "total_runs": notepad.execution_state.total_runs,
         "best_passed": max(
@@ -77,9 +76,9 @@ def grade_debrief(db: DBSession, session: LiveSession) -> DebriefPayload:
     if problem is None:
         raise DebriefGradeError(f"problem '{session.problem_id}' not found")
     notepad = Notepad(**(session.notepad or {}))
-    transcript = (
-        db.query(LiveTurn).filter(LiveTurn.session_id == session.id).order_by(LiveTurn.id).all()
-    )
+    transcript = db.scalars(
+        select(LiveTurn).where(LiveTurn.session_id == session.id).order_by(LiveTurn.id)
+    ).all()
     enabled = execution_enabled()
     mode = session.mode or problem.mode or "coding"
     ctx = build_grading_context(db, session, notepad)

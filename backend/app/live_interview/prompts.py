@@ -236,11 +236,28 @@ def notepad_summary(notepad: Notepad, remaining_sec: int, mode: str = "coding") 
     )
 
 
-def copilot_messages(problem: LiveProblem, current_code: str, prompt: str) -> list[dict[str, str]]:
+COPILOT_HISTORY_MAX_EXCHANGES = 6
+
+
+def copilot_messages(
+    problem: LiveProblem,
+    current_code: str,
+    prompt: str,
+    history: list | None = None,
+) -> list[dict[str, str]]:
     system = COPILOT_SYSTEM.format(problem_statement=problem.statement[:4000])
+    history_messages: list[dict[str, str]] = []
+    if history:
+        recent = [e for e in history if getattr(e, "prompt", "")][-COPILOT_HISTORY_MAX_EXCHANGES:]
+        for entry in recent:
+            history_messages.append({"role": "user", "content": entry.prompt})
+            response = getattr(entry, "response", "")
+            if response:
+                history_messages.append({"role": "assistant", "content": response})
     return [
         {"role": "system", "content": system},
         {"role": "system", "content": f"Candidate's current code:\n{_code_block(current_code)}"},
+        *history_messages,
         {"role": "user", "content": prompt},
     ]
 

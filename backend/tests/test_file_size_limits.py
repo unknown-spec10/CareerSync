@@ -32,11 +32,6 @@ from app.db import Applicant, Base, Upload, User  # noqa: E402
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
 from app.routers.deps import rate_limiting_storage  # noqa: E402
 
-# The app still raises the deprecated Starlette HTTP_413 constant; fixing that
-# lives in production code, outside this test-only change. Keep the gate's
-# "0 warnings" property without hiding any other warning.
-pytestmark = pytest.mark.filterwarnings("ignore:'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated")
-
 STUDENT_ID = 41
 VALID_PDF = b"%PDF-1.4\n% small fixture\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 OVERSIZED = b"%PDF-1.4\n" + (b"x" * (11 * 1024 * 1024))
