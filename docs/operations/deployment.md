@@ -316,8 +316,8 @@ non-200, so a deep failure that appears after the shift is rolled back automatic
 ## Known gaps
 
 - Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with
-  `workflow_dispatch`. It runs the release gates, builds the API on Docker Hub and the web
-  image in Artifact Registry, then executes `deploy/cloudrun/deploy.sh --deploy-only`.
+  `workflow_dispatch`. It runs the release gates, builds and attests both the API and web
+  images in Artifact Registry, then executes `deploy/cloudrun/deploy.sh --deploy-only`.
 - The legacy Docker Hub helper scripts were removed; `deploy/cloudrun/deploy.sh` is the single
   deploy path for both local and workflow runs.
 - The production system (GCE VM + Supabase at `D:/Projects/CareerSync`) is a separate

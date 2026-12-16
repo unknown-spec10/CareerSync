@@ -154,11 +154,45 @@ def test_web_service_pool_is_not_taken_for_the_apis():
     # A copy/paste that deployed the web image as the API would lose the flag entirely.
     assert 'deploy_traffic_gated "$API_SERVICE" "$API_IMAGE_REF"' in api
     assert 'deploy_traffic_gated "$WEB_SERVICE" "$WEB_IMAGE_REF"' in web
-    # API stays on Docker Hub; the web image is the only Artifact Registry image.
-    assert '-t "${DH_USER}/${API_IMAGE}:${TAG}"' in script
-    assert 'API_IMAGE_REF="${DH_USER}/${API_IMAGE}@${API_DIGEST}"' in script
+    # Both API and web images are built and pushed to Artifact Registry with provenance and SBOM.
+    assert '-t "${AR_BASE}/api:${TAG}"' in script
+    assert 'API_IMAGE_REF="${AR_BASE}/api@${API_DIGEST}"' in script
     assert '-t "${AR_BASE}/web:${TAG}"' in script
     assert 'WEB_IMAGE_REF="${AR_BASE}/web@${WEB_DIGEST}"' in script
+    assert "DH_USER" not in script
+    assert "DOCKERHUB_" not in script
+
+
+def test_release_workflow_pins_all_actions_and_attests_api_in_artifact_registry():
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "release-cloudrun.yml"
+    ).read_text(encoding="utf-8")
+
+    uses_refs = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", workflow, re.M)
+    assert uses_refs, "expected at least one uses: action in release-cloudrun.yml"
+    for ref in uses_refs:
+        assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), (
+            f"action reference must pin a 40-character commit SHA, got {ref!r}"
+        )
+
+    assert "docker/login-action" not in workflow
+    assert "DOCKERHUB_TOKEN" not in workflow
+    assert "DOCKERHUB_USERNAME" not in workflow
+    assert "docker.io" not in workflow
+
+    match = re.search(r"^  build-api:\n(.*?)(?=^  build-web:)", workflow, re.M | re.S)
+    assert match, "build-api job not found in release-cloudrun.yml"
+    build_api = match.group(1)
+
+    assert "google-github-actions/auth@" in build_api
+    assert "google-github-actions/setup-gcloud@" in build_api
+    assert "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/api" in build_api
+    assert 'gcloud auth configure-docker "$REGISTRY" --quiet' in build_api
+    assert "docker/build-push-action@" in build_api
+    assert "provenance: true" in build_api
+    assert "sbom: true" in build_api
+    assert "actions/attest-build-provenance@" in build_api
+    assert "push-to-registry: true" in build_api
 
 
 def test_sqlite_database_path_is_under_tmp():
