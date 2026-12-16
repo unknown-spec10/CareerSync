@@ -153,7 +153,7 @@ function PaneResizeControls({
       </button>
       <button
         type="button"
-        aria-label={resetLabel}
+        aria-label={`${ratioText}, ${resetLabel}`}
         title={`${resetLabel} (${defaultRatioText})`}
         disabled={atDefault}
         onClick={() => onValue(defaultValue)}
