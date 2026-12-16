@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session, joinedload
 
-from ..db import Employer, Job, SessionLocal
+from ..db import Employer, Job
 from .persistence import fetch_interview_score
 from .presentation import (
     MAX_PERSISTED_RECOMMENDATIONS,
@@ -161,22 +161,6 @@ def _present(
 
     shaped = [_shape_entry(entry, employers, purpose) for entry in reranked]
     return _response(split_present(shaped, purpose, more_offset, more_limit), purpose)
-
-
-def request_recommendations_async(
-    applicant_id: int,
-    purpose: str = "jobs",
-    more_offset: int = 0,
-    more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
-) -> dict[str, Any]:
-    """Background-task entry point: opens its own session (never a request db)."""
-    db = SessionLocal()
-    try:
-        return get_recommendations(
-            applicant_id, db, purpose=purpose, more_offset=more_offset, more_limit=more_limit
-        )
-    finally:
-        db.close()
 
 
 class RecommendationFacade:
