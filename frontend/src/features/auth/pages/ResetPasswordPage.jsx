@@ -41,7 +41,7 @@ export default function ResetPasswordPage() {
     () => () => {
       if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
     },
-    []
+    [],
   )
 
   // Keep exactly what the user typed. Silently stripping letters used to make
@@ -98,7 +98,7 @@ export default function ResetPasswordPage() {
           newPassword: newPasswordRef,
           confirmPassword: confirmPasswordRef,
         },
-        nextErrors
+        nextErrors,
       )
       return
     }
@@ -111,7 +111,7 @@ export default function ResetPasswordPage() {
         code: code.trim(),
         new_password: newPassword,
         // The backend requires the address: it binds the guess to one account.
-        email: sanitizedEmail
+        email: sanitizedEmail,
       })
 
       setSuccess(true)
@@ -119,7 +119,12 @@ export default function ResetPasswordPage() {
 
       // Redirect to login after 2 seconds
       redirectTimerRef.current = setTimeout(() => {
-        navigate('/login', { state: { message: 'Password reset successful! Please login with your new password.' } })
+        navigate('/login', {
+          state: {
+            message:
+              'Password reset successful! Please login with your new password.',
+          },
+        })
       }, 2000)
     } catch (err) {
       toast.error(getApiError(err, 'Failed to reset password'))
@@ -133,7 +138,10 @@ export default function ResetPasswordPage() {
 
     const sanitizedEmail = sanitizeEmail(email)
     if (!sanitizedEmail) {
-      const nextErrors = { ...fieldErrors, email: 'Please enter your email address' }
+      const nextErrors = {
+        ...fieldErrors,
+        email: 'Please enter your email address',
+      }
       setFieldErrors(nextErrors)
       focusFirstInvalidField({ email: emailRef }, nextErrors)
       return
@@ -162,14 +170,14 @@ export default function ResetPasswordPage() {
               <div className="w-16 h-16 rounded-card border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4">
                 <KeyRound className="w-8 h-8 text-primary-600 dark:text-primary-400" />
               </div>
-              <h1 className="app-page-title mb-2">
-                Reset Password
-              </h1>
+              <h1 className="app-page-title mb-2">Reset Password</h1>
               <p className="text-body text-ink-muted">
                 {emailFromState ? (
                   <>
                     Enter the code sent to{' '}
-                    <span className="text-primary-600 dark:text-primary-400 font-semibold">{emailFromState}</span>{' '}
+                    <span className="text-primary-600 dark:text-primary-400 font-semibold">
+                      {emailFromState}
+                    </span>{' '}
                     and choose a new password
                   </>
                 ) : (
@@ -276,7 +284,11 @@ export default function ResetPasswordPage() {
                   aria-busy={loading}
                   className="app-btn-primary w-full"
                 >
-                  {loading ? <Spinner className="h-5 w-5" /> : <KeyRound className="h-5 w-5 shrink-0" />}
+                  {loading ? (
+                    <Spinner className="h-5 w-5" />
+                  ) : (
+                    <KeyRound className="h-5 w-5 shrink-0" />
+                  )}
                   <span>Reset Password</span>
                 </button>
 
@@ -294,7 +306,10 @@ export default function ResetPasswordPage() {
             ) : (
               <div role="status" className="text-center py-8">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="w-8 h-8 text-success" aria-hidden="true" />
+                  <CheckCircle
+                    className="w-8 h-8 text-success"
+                    aria-hidden="true"
+                  />
                 </div>
                 <h3 className="font-display text-title font-bold text-ink mb-2">
                   Password Reset Successful!

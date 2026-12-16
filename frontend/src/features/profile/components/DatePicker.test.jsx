@@ -34,7 +34,9 @@ describe('DatePicker', () => {
     expect(within(calendar).getByLabelText('Month')).toHaveValue('5')
     expect(within(calendar).getByLabelText('Year')).toHaveValue('2024')
 
-    await user.click(within(calendar).getByRole('button', { name: 'May 20, 2024' }))
+    await user.click(
+      within(calendar).getByRole('button', { name: 'May 20, 2024' }),
+    )
     expect(onValue).toHaveBeenLastCalledWith('2024-05-20')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
@@ -47,12 +49,18 @@ describe('DatePicker', () => {
 
     await user.click(screen.getByRole('button', { name: /start date/i }))
     let calendar = screen.getByRole('dialog')
-    await user.click(within(calendar).getByRole('button', { name: 'Next month' }))
+    await user.click(
+      within(calendar).getByRole('button', { name: 'Next month' }),
+    )
     expect(within(calendar).getByLabelText('Month')).toHaveValue('1')
     expect(within(calendar).getByLabelText('Year')).toHaveValue('2025')
-    expect(within(calendar).getByRole('button', { name: 'Jan 31, 2025' })).toBeInTheDocument()
+    expect(
+      within(calendar).getByRole('button', { name: 'Jan 31, 2025' }),
+    ).toBeInTheDocument()
 
-    await user.click(within(calendar).getByRole('button', { name: 'Previous month' }))
+    await user.click(
+      within(calendar).getByRole('button', { name: 'Previous month' }),
+    )
     calendar = screen.getByRole('dialog')
     await user.selectOptions(within(calendar).getByLabelText('Year'), '2023')
     expect(within(calendar).getByLabelText('Year')).toHaveValue('2023')
@@ -96,12 +104,20 @@ describe('DatePicker', () => {
     const trigger = screen.getByRole('button', { name: /start date/i })
     await user.click(trigger)
     const calendar = screen.getByRole('dialog')
-    expect(within(calendar).getByRole('button', { name: 'May 9, 2024' })).toBeDisabled()
-    expect(within(calendar).getByRole('button', { name: 'May 10, 2024' })).toBeEnabled()
-    expect(within(calendar).getByRole('button', { name: 'Previous month' })).toBeDisabled()
+    expect(
+      within(calendar).getByRole('button', { name: 'May 9, 2024' }),
+    ).toBeDisabled()
+    expect(
+      within(calendar).getByRole('button', { name: 'May 10, 2024' }),
+    ).toBeEnabled()
+    expect(
+      within(calendar).getByRole('button', { name: 'Previous month' }),
+    ).toBeDisabled()
 
     await user.click(within(calendar).getByRole('button', { name: 'Today' }))
-    expect(onValue).toHaveBeenLastCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/))
+    expect(onValue).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    )
 
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Clear' }))

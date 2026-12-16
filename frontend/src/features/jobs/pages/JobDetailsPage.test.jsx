@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  MemoryRouter,
+  Routes,
+  Route,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -34,7 +40,10 @@ const skillsJobPayload = {
 const enc = (v) => btoa(JSON.stringify(v))
 
 function seedStudentSession() {
-  sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+  sessionStorage.setItem(
+    '_secure_user',
+    enc({ id: 5, email: 's@x.com', role: 'student' }),
+  )
   sessionStorage.setItem('_secure_token', enc('tok'))
   sessionStorage.setItem('_secure_db_applicant_id', enc(7))
   sessionStorage.setItem('_secure_login_time', enc(Date.now()))
@@ -58,7 +67,7 @@ const renderDetails = () =>
       <Routes>
         <Route path="/job/:jobId" element={<JobDetailsPage />} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 function JobNav({ to, label }) {
@@ -77,7 +86,7 @@ const renderNavigable = () =>
       <Routes>
         <Route path="/job/:jobId" element={<JobDetailsPage />} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 beforeEach(() => {
@@ -110,7 +119,9 @@ describe('JobDetailsPage — sticky rail contract', () => {
     // The rail is the lg:col-span-1 grid item; locate it via a
     // class-substring selector (no layout engine needed — asserts the
     // Tailwind sticky contract, not computed position).
-    const rail = screen.getByText('Requirements').closest('[class*="lg:col-span-1"]')
+    const rail = screen
+      .getByText('Requirements')
+      .closest('[class*="lg:col-span-1"]')
     expect(rail).not.toBeNull()
     expect(rail.className).toMatch(/lg:sticky/)
     expect(rail.className).toMatch(/lg:top-6/)
@@ -125,11 +136,15 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
   it('renders the job when the skills profile read fails, and never reports it as a job failure', async () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {
-      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/job/5')
+        return Promise.resolve({ data: skillsJobPayload })
       if (url === '/api/student/applications/jobs') return applicationsEmpty()
       if (url === '/api/student/profile') {
         return Promise.reject({
-          response: { status: 500, data: { detail: 'Profile service is down' } },
+          response: {
+            status: 500,
+            data: { detail: 'Profile service is down' },
+          },
         })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
@@ -139,13 +154,17 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
 
     // The job loaded: its title is on screen and the job-level failure card is not.
     expect(await screen.findByText('Backend Developer')).toBeInTheDocument()
-    expect(screen.queryByText('This job could not be loaded')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('This job could not be loaded'),
+    ).not.toBeInTheDocument()
 
     // The enrichment failure is reported, in its own channel, with a Retry.
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Profile service is down')
     expect(alert).toHaveTextContent(/skill match unavailable/i)
-    expect(screen.getByRole('button', { name: /retry skills/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /retry skills/i }),
+    ).toBeInTheDocument()
 
     // No skill judgement is inferred from a read that failed.
     expect(screen.queryByText(/Matched/)).not.toBeInTheDocument()
@@ -155,7 +174,8 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     seedStudentSession()
     const profile = deferred()
     api.get.mockImplementation((url) => {
-      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/job/5')
+        return Promise.resolve({ data: skillsJobPayload })
       if (url === '/api/student/applications/jobs') return applicationsEmpty()
       if (url === '/api/student/profile') return profile.promise
       return Promise.reject(new Error(`unexpected GET ${url}`))
@@ -195,7 +215,9 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
       jobOne.resolve({ data: jobPayload })
     })
 
-    await waitFor(() => expect(screen.getByText('Data Analyst')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('Data Analyst')).toBeInTheDocument(),
+    )
     expect(screen.queryByText('Backend Developer')).not.toBeInTheDocument()
   })
 
@@ -204,7 +226,8 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     const profiles = [deferred(), deferred()]
     let profileCalls = 0
     api.get.mockImplementation((url) => {
-      if (url === '/api/job/1') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/job/1')
+        return Promise.resolve({ data: skillsJobPayload })
       if (url === '/api/job/2') {
         return Promise.resolve({
           data: {
@@ -247,7 +270,10 @@ describe('JobDetailsPage — a missing job is not a load failure', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/job/5') {
         return Promise.reject({
-          response: { status: 404, data: { detail: 'Job not found or no longer visible' } },
+          response: {
+            status: 404,
+            data: { detail: 'Job not found or no longer visible' },
+          },
         })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
@@ -259,9 +285,15 @@ describe('JobDetailsPage — a missing job is not a load failure', () => {
     // only answer 404 again, so the screen offers no Retry.
     expect(await screen.findByText('Job not found')).toBeInTheDocument()
     expect(screen.getByText(/no longer available/i)).toBeInTheDocument()
-    expect(screen.queryByText('This job could not be loaded')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /browse open jobs/i })).toBeInTheDocument()
+    expect(
+      screen.queryByText('This job could not be loaded'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^retry$/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /browse open jobs/i }),
+    ).toBeInTheDocument()
     // The not-found screen is the server's answer, not an incident; the page
     // must not add an error-level log on top of it.
     expect(console.error).not.toHaveBeenCalled()
@@ -284,7 +316,9 @@ describe('JobDetailsPage — a missing job is not a load failure', () => {
     expect(await screen.findByText('Data Analyst')).toBeInTheDocument()
 
     await act(async () => {
-      jobOne.reject(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+      jobOne.reject(
+        Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }),
+      )
     })
 
     expect(screen.getByText('Data Analyst')).toBeInTheDocument()
@@ -304,7 +338,9 @@ describe('JobDetailsPage — a missing job is not a load failure', () => {
 
     renderDetails()
 
-    expect(await screen.findByText('This job could not be loaded')).toBeInTheDocument()
+    expect(
+      await screen.findByText('This job could not be loaded'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Job service is down')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
     expect(screen.queryByText('Job not found')).not.toBeInTheDocument()
@@ -318,13 +354,16 @@ describe('JobDetailsPage — apply is guarded against double submission', () => 
     api.get.mockImplementation((url) => {
       if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
       if (url === '/api/student/applications/jobs') return applicationsEmpty()
-      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/profile')
+        return Promise.resolve({ data: { skills: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockReturnValue(apply.promise)
 
     renderDetails()
-    const button = await screen.findByRole('button', { name: /apply for this position/i })
+    const button = await screen.findByRole('button', {
+      name: /apply for this position/i,
+    })
 
     // The ref guard has to fire before React re-renders the button disabled:
     // dispatch both clicks in one act so the second one reaches the handler
@@ -335,7 +374,7 @@ describe('JobDetailsPage — apply is guarded against double submission', () => 
     })
 
     expect(
-      api.post.mock.calls.filter(([url]) => url === '/api/jobs/5/apply')
+      api.post.mock.calls.filter(([url]) => url === '/api/jobs/5/apply'),
     ).toHaveLength(1)
 
     await act(async () => {
@@ -361,28 +400,40 @@ describe('JobDetailsPage — apply failure paths', () => {
         return Promise.resolve({
           data: {
             applications:
-              applicationsReads === 1 ? [] : [{ id: 1, job_id: 5, status: 'applied' }],
+              applicationsReads === 1
+                ? []
+                : [{ id: 1, job_id: 5, status: 'applied' }],
           },
         })
       }
-      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/profile')
+        return Promise.resolve({ data: { skills: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockRejectedValueOnce({
-      response: { status: 409, data: { detail: 'You have already applied to this job' } },
+      response: {
+        status: 409,
+        data: { detail: 'You have already applied to this job' },
+      },
     })
 
     renderDetails()
 
     await screen.findByText('Backend Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /apply for this position/i }),
+    )
 
-    expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
     expect(
-      await screen.findByRole('button', { name: /applied for this position/i })
+      await screen.findByText('You have already applied to this job'),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /applied for this position/i }),
     ).toBeDisabled()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/5/apply')).toHaveLength(1)
+    expect(
+      api.post.mock.calls.filter(([url]) => url === '/api/jobs/5/apply'),
+    ).toHaveLength(1)
   })
 
   it('keeps the job applied when a successful apply is followed by a failed re-read', async () => {
@@ -391,25 +442,32 @@ describe('JobDetailsPage — apply failure paths', () => {
       if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
       if (url === '/api/student/applications/jobs') {
         applicationsReads += 1
-        if (applicationsReads === 1) return Promise.resolve({ data: { applications: [] } })
+        if (applicationsReads === 1)
+          return Promise.resolve({ data: { applications: [] } })
         return Promise.reject({
-          response: { status: 500, data: { detail: 'Applications service is down' } },
+          response: {
+            status: 500,
+            data: { detail: 'Applications service is down' },
+          },
         })
       }
-      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/profile')
+        return Promise.resolve({ data: { skills: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderDetails()
 
     await screen.findByText('Backend Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /apply for this position/i }),
+    )
 
     expect(
-      await screen.findByRole('button', { name: /applied for this position/i })
+      await screen.findByRole('button', { name: /applied for this position/i }),
     ).toBeDisabled()
     expect(
-      screen.queryByRole('button', { name: /apply for this position/i })
+      screen.queryByRole('button', { name: /apply for this position/i }),
     ).not.toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
   })
@@ -425,8 +483,10 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {
       if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
-      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return applicationsEmpty()
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: { skills: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -436,11 +496,13 @@ describe('JobDetailsPage — practice-interview bridge', () => {
           <Route path="/job/:jobId" element={<JobDetailsPage />} />
           <Route path="/dashboard/interview" element={<ShowJobParam />} />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: /practice interview for this role/i })
+      await screen.findByRole('button', {
+        name: /practice interview for this role/i,
+      }),
     )
 
     // The bridge carries the job id so the lobby's problem hint is role-aware.
@@ -457,7 +519,9 @@ describe('JobDetailsPage — practice-interview bridge', () => {
 
     await screen.findByText('Backend Developer')
     expect(
-      screen.queryByRole('button', { name: /practice interview for this role/i })
+      screen.queryByRole('button', {
+        name: /practice interview for this role/i,
+      }),
     ).not.toBeInTheDocument()
   })
 
@@ -468,20 +532,38 @@ describe('JobDetailsPage — practice-interview bridge', () => {
         return Promise.resolve({
           data: {
             ...jobPayload,
-            recommendation_state: { is_saved: false, is_dismissed: false, status: null },
+            recommendation_state: {
+              is_saved: false,
+              is_dismissed: false,
+              status: null,
+            },
           },
         })
       }
-      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return applicationsEmpty()
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: { skills: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.patch
       .mockResolvedValueOnce({
-        data: { job_id: 5, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+        data: {
+          job_id: 5,
+          is_saved: true,
+          status: 'recommended',
+          is_dismissed: false,
+          saved_count: 1,
+        },
       })
       .mockResolvedValueOnce({
-        data: { job_id: 5, is_saved: false, status: 'dismissed', is_dismissed: true, saved_count: 0 },
+        data: {
+          job_id: 5,
+          is_saved: false,
+          status: 'dismissed',
+          is_dismissed: true,
+          saved_count: 0,
+        },
       })
 
     renderDetails()
@@ -491,19 +573,27 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/recommendations/7/jobs/5/save',
-        { is_saved: true }
+        { is_saved: true },
       )
     })
-    expect(await screen.findByRole('button', { name: /^saved$/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      await screen.findByRole('button', { name: /^saved$/i }),
+    ).toHaveAttribute('aria-pressed', 'true')
 
-    await userEvent.click(screen.getByRole('button', { name: /not interested/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /not interested/i }),
+    )
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/recommendations/7/jobs/5/dismiss',
-        { dismissed: true }
+        { dismissed: true },
       )
     })
-    expect(await screen.findByRole('button', { name: /restore recommendation/i })).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: /^undo$/i, hidden: true })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /restore recommendation/i }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /^undo$/i, hidden: true }),
+    ).toBeInTheDocument()
   })
 })

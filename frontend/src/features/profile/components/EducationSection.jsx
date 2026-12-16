@@ -19,10 +19,18 @@ const EMPTY_EDUCATION = {
 }
 
 const formatCgpaValue = (item) => {
-  if (item?.cgpa !== undefined && item?.cgpa !== null && String(item.cgpa).trim() !== '') {
+  if (
+    item?.cgpa !== undefined &&
+    item?.cgpa !== null &&
+    String(item.cgpa).trim() !== ''
+  ) {
     return String(item.cgpa).trim()
   }
-  if (item?.grade !== undefined && item?.grade !== null && String(item.grade).trim() !== '') {
+  if (
+    item?.grade !== undefined &&
+    item?.grade !== null &&
+    String(item.grade).trim() !== ''
+  ) {
     return String(item.grade).trim()
   }
   return ''
@@ -147,7 +155,9 @@ export default function EducationSection({
               .map(formatDateForDisplay)
               .filter(Boolean)
               .join(' - ')
-            const degreeLine = [edu.degree, edu.field].filter(Boolean).join(' - ')
+            const degreeLine = [edu.degree, edu.field]
+              .filter(Boolean)
+              .join(' - ')
             const cgpaDisplay = formatCgpaValue(edu)
             return (
               <div
@@ -156,9 +166,17 @@ export default function EducationSection({
               >
                 <div className="min-w-0">
                   <h4 className="font-bold text-ink">{edu.institution}</h4>
-                  {dates && <p className="text-caption text-ink-muted">{dates}</p>}
-                  {degreeLine && <p className="text-caption text-ink-muted">{degreeLine}</p>}
-                  {cgpaDisplay && <p className="text-caption text-ink-muted">CGPA: {cgpaDisplay}</p>}
+                  {dates && (
+                    <p className="text-caption text-ink-muted">{dates}</p>
+                  )}
+                  {degreeLine && (
+                    <p className="text-caption text-ink-muted">{degreeLine}</p>
+                  )}
+                  {cgpaDisplay && (
+                    <p className="text-caption text-ink-muted">
+                      CGPA: {cgpaDisplay}
+                    </p>
+                  )}
                 </div>
                 {editing && (
                   <div className="flex items-center gap-1 shrink-0">
@@ -189,7 +207,9 @@ export default function EducationSection({
         </div>
       ) : (
         !formOpen && (
-          <p className="text-body text-ink-muted text-center py-8">No education records yet</p>
+          <p className="text-body text-ink-muted text-center py-8">
+            No education records yet
+          </p>
         )
       )}
 
@@ -201,7 +221,10 @@ export default function EducationSection({
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="edu-institution" className="app-label block mb-1.5">
+              <label
+                htmlFor="edu-institution"
+                className="app-label block mb-1.5"
+              >
                 Institution
               </label>
               <input
@@ -224,7 +247,9 @@ export default function EducationSection({
                 id="edu-degree"
                 type="text"
                 value={draft.degree}
-                onChange={(e) => setDraft((prev) => ({ ...prev, degree: e.target.value }))}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, degree: e.target.value }))
+                }
                 placeholder="e.g. Bachelor of Science"
                 className="app-input"
               />
@@ -237,7 +262,9 @@ export default function EducationSection({
                 id="edu-field"
                 type="text"
                 value={draft.field}
-                onChange={(e) => setDraft((prev) => ({ ...prev, field: e.target.value }))}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, field: e.target.value }))
+                }
                 placeholder="e.g. Computer Science"
                 className="app-input"
               />
@@ -250,7 +277,9 @@ export default function EducationSection({
                 id="edu-cgpa"
                 type="text"
                 value={draft.cgpa}
-                onChange={(e) => setDraft((prev) => ({ ...prev, cgpa: e.target.value }))}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, cgpa: e.target.value }))
+                }
                 placeholder="e.g. 8.9 / 10 or 3.8 / 4.0"
                 className="app-input"
               />
@@ -264,7 +293,9 @@ export default function EducationSection({
               onStartChange={(value) =>
                 setDraft((prev) => ({ ...prev, start_date: value }))
               }
-              onEndChange={(value) => setDraft((prev) => ({ ...prev, end_date: value }))}
+              onEndChange={(value) =>
+                setDraft((prev) => ({ ...prev, end_date: value }))
+              }
               onEndPresentChange={(checked) =>
                 setDraft((prev) => ({ ...prev, end_present: checked }))
               }
@@ -276,7 +307,11 @@ export default function EducationSection({
             </p>
           )}
           <div className="flex items-center justify-end gap-3">
-            <button type="button" onClick={closeForm} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={closeForm}
+              className="app-btn-secondary app-btn-sm"
+            >
               Cancel
             </button>
             <button type="submit" className="app-btn-primary app-btn-sm">

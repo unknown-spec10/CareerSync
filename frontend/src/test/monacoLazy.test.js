@@ -21,7 +21,9 @@ function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) return walk(full)
-    return /\.(js|jsx)$/.test(entry.name) && !/\.test\./.test(entry.name) ? [full] : []
+    return /\.(js|jsx)$/.test(entry.name) && !/\.test\./.test(entry.name)
+      ? [full]
+      : []
   })
 }
 

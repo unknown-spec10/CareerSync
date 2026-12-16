@@ -82,7 +82,8 @@ export const CACHE_KEYS = Object.freeze({
 let sessionEpoch = 0
 let tokenSeq = 0
 
-const scopedKey = (key, identity = sessionIdentity()) => `${sessionEpoch}:${identity}:${key}`
+const scopedKey = (key, identity = sessionIdentity()) =>
+  `${sessionEpoch}:${identity}:${key}`
 
 // The public API takes a key string; the registry entries above are accepted
 // too and carry their own TTL.
@@ -135,7 +136,13 @@ function read(key, fetcher) {
         // longer ours, so the response must not be written.
         const latest = entryFor(key)
         if (latest.promise !== promise) return data
-        setEntry(key, { ...latest, data, error: null, updatedAt: Date.now(), promise: null })
+        setEntry(key, {
+          ...latest,
+          data,
+          error: null,
+          updatedAt: Date.now(),
+          promise: null,
+        })
         return data
       },
       (error) => {
@@ -144,7 +151,7 @@ function read(key, fetcher) {
           setEntry(key, { ...latest, error, promise: null })
         }
         return undefined
-      }
+      },
     )
 
   // Publish the pending read so every consumer shares it and renders the
@@ -214,11 +221,18 @@ export function useCachedQuery(key, fetcher, { ttlMs, enabled = true } = {}) {
 
   const subscribeToKey = useCallback(
     (listener) => (name ? subscribe(name, listener) : () => {}),
-    [name]
+    [name],
   )
-  const getSnapshot = useCallback(() => (name ? entryFor(name) : EMPTY_ENTRY), [name])
+  const getSnapshot = useCallback(
+    () => (name ? entryFor(name) : EMPTY_ENTRY),
+    [name],
+  )
 
-  const { data, error, token } = useSyncExternalStore(subscribeToKey, getSnapshot, getSnapshot)
+  const { data, error, token } = useSyncExternalStore(
+    subscribeToKey,
+    getSnapshot,
+    getSnapshot,
+  )
 
   useEffect(() => {
     if (!name || !enabled) return
@@ -226,7 +240,8 @@ export function useCachedQuery(key, fetcher, { ttlMs, enabled = true } = {}) {
     // A failed read waits for an explicit refetch()/invalidate() rather than
     // retrying on every render.
     if (entry.promise || entry.error) return
-    if (entry.updatedAt !== 0 && Date.now() - entry.updatedAt < freshnessMs) return
+    if (entry.updatedAt !== 0 && Date.now() - entry.updatedAt < freshnessMs)
+      return
     read(name, () => fetcherRef.current())
   }, [name, enabled, freshnessMs, token, identity])
 

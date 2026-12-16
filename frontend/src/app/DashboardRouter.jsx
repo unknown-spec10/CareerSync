@@ -8,7 +8,7 @@ export default function DashboardRouter() {
 
   useEffect(() => {
     const user = secureStorage.getItem('user')
-    
+
     if (!user) {
       // Not logged in, redirect to login
       navigate('/login')
@@ -16,7 +16,6 @@ export default function DashboardRouter() {
     }
 
     try {
-      
       // Redirect to role-specific dashboard
       navigate(getDashboardPath(user.role))
     } catch (err) {

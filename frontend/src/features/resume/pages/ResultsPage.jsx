@@ -1,8 +1,16 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Link, useParams, useLocation, useNavigate } from 'react-router-dom'
-import { 
-  ArrowLeft, User, Mail, Phone, GraduationCap, Briefcase, 
-  Award, TrendingUp, AlertTriangle, CheckCircle
+import {
+  ArrowLeft,
+  User,
+  Mail,
+  Phone,
+  GraduationCap,
+  Briefcase,
+  Award,
+  TrendingUp,
+  AlertTriangle,
+  CheckCircle,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -56,7 +64,9 @@ export default function ResultsPage() {
         <div role="alert" className="surface-card p-6 max-w-md w-full">
           <div className="flex items-center space-x-3 text-error-ink mb-4">
             <AlertTriangle className="w-8 h-8 shrink-0" aria-hidden="true" />
-            <h2 className="font-display text-title font-semibold text-error-ink">Error Loading Results</h2>
+            <h2 className="font-display text-title font-semibold text-error-ink">
+              Error Loading Results
+            </h2>
           </div>
           <p className="text-ink-muted mb-5">{error}</p>
           <div className="flex flex-wrap gap-3">
@@ -103,7 +113,10 @@ export default function ResultsPage() {
     data?.llm_confidence ??
     null
   const confidence =
-    typeof rawConfidence === 'number' && Number.isFinite(rawConfidence) && rawConfidence >= 0 && rawConfidence <= 1
+    typeof rawConfidence === 'number' &&
+    Number.isFinite(rawConfidence) &&
+    rawConfidence >= 0 &&
+    rawConfidence <= 1
       ? `${(rawConfidence * 100).toFixed(0)}%`
       : null
 
@@ -111,10 +124,9 @@ export default function ResultsPage() {
     <div className="relative pb-8">
       <div className="mx-auto w-full max-w-container-max">
         {/* Header */}
-        <div
-          className="mb-8"
-        >
-          <button type="button"
+        <div className="mb-8">
+          <button
+            type="button"
             onClick={() => navigate('/student/dashboard')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
@@ -135,17 +147,23 @@ export default function ResultsPage() {
 
         {/* Parse Notices Display */}
         {(parseNotices.length > 0 || needsReview) && (
-          <div
-            className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
-          >
+          <div className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8">
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" aria-hidden="true" />
+              <AlertTriangle
+                className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1"
+                aria-hidden="true"
+              />
               <div className="flex-1">
-                <h3 className="font-semibold text-warning-ink mb-2">Resume Parse Notices</h3>
+                <h3 className="font-semibold text-warning-ink mb-2">
+                  Resume Parse Notices
+                </h3>
                 {parseNotices.length > 0 && (
                   <ul className="space-y-1.5">
                     {parseNotices.map((notice, idx) => (
-                      <li key={idx} className="text-caption text-ink-muted flex items-start space-x-2">
+                      <li
+                        key={idx}
+                        className="text-caption text-ink-muted flex items-start space-x-2"
+                      >
                         <span className="text-warning-ink mt-0.5">•</span>
                         <span>{notice}</span>
                       </li>
@@ -153,7 +171,9 @@ export default function ResultsPage() {
                   </ul>
                 )}
                 {needsReview && (
-                  <p className={`text-caption text-ink-muted italic ${parseNotices.length > 0 ? 'mt-3' : ''}`}>
+                  <p
+                    className={`text-caption text-ink-muted italic ${parseNotices.length > 0 ? 'mt-3' : ''}`}
+                  >
                     Manual review recommended for accuracy
                   </p>
                 )}
@@ -174,9 +194,7 @@ export default function ResultsPage() {
           {/* Left Column - Personal & Education — sticky rail on lg+ (static below lg where the layout stacks) */}
           <div className="lg:col-span-1 space-y-6 lg:sticky lg:top-6 self-start">
             {/* Personal Information */}
-            <div
-              className="surface-card p-6"
-            >
+            <div className="surface-card p-6">
               <div className="flex items-center space-x-2 mb-4">
                 <User className="w-5 h-5 text-primary-600" />
                 <h2 className="app-section-title">Personal Information</h2>
@@ -184,7 +202,9 @@ export default function ResultsPage() {
               <div className="space-y-3">
                 <div>
                   <p className="text-caption text-ink-muted">Name</p>
-                  <p className="font-medium text-ink">{personal.name || 'N/A'}</p>
+                  <p className="font-medium text-ink">
+                    {personal.name || 'N/A'}
+                  </p>
                 </div>
                 {personal.email && (
                   <div className="flex items-center space-x-2">
@@ -203,22 +223,27 @@ export default function ResultsPage() {
 
             {/* Education */}
             {education.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center space-x-2 mb-4">
                   <GraduationCap className="w-5 h-5 text-primary-600" />
                   <h2 className="app-section-title">Education</h2>
                 </div>
                 <div className="space-y-4">
                   {education.map((edu, idx) => (
-                    <div key={idx} className="pb-4 border-b border-hairline last:border-0 last:pb-0">
+                    <div
+                      key={idx}
+                      className="pb-4 border-b border-hairline last:border-0 last:pb-0"
+                    >
                       <p className="font-medium text-ink">{edu.institution}</p>
-                      <p className="text-caption text-ink-muted">{edu.degree}</p>
+                      <p className="text-caption text-ink-muted">
+                        {edu.degree}
+                      </p>
                       {edu.cgpa && (
                         <div className="flex items-center space-x-2 mt-2">
                           <Award className="w-4 h-4 text-primary-400" />
-                          <p className="text-caption text-ink">CGPA: {edu.cgpa}</p>
+                          <p className="text-caption text-ink">
+                            CGPA: {edu.cgpa}
+                          </p>
                         </div>
                       )}
                       {edu.year_start && (
@@ -233,9 +258,7 @@ export default function ResultsPage() {
             )}
 
             {/* Confidence Score */}
-            <div
-              className="surface-card p-6"
-            >
+            <div className="surface-card p-6">
               <div className="flex items-center space-x-2 mb-4">
                 <TrendingUp className="w-5 h-5 text-primary-600" />
                 <h2 className="app-section-title">Analysis Confidence</h2>
@@ -255,9 +278,7 @@ export default function ResultsPage() {
           <div className="lg:col-span-2 space-y-6">
             {/* Skills */}
             {skills.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center space-x-2 mb-4">
                   <CheckCircle className="w-5 h-5 text-primary-600" />
                   <h2 className="app-section-title">Skills</h2>
@@ -277,19 +298,24 @@ export default function ResultsPage() {
 
             {/* Experience */}
             {experience.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center space-x-2 mb-4">
                   <Briefcase className="w-5 h-5 text-primary-600" />
                   <h2 className="app-section-title">Experience</h2>
                 </div>
                 <div className="space-y-4">
                   {experience.map((exp, idx) => (
-                    <div key={idx} className="pb-4 border-b border-hairline last:border-0 last:pb-0">
+                    <div
+                      key={idx}
+                      className="pb-4 border-b border-hairline last:border-0 last:pb-0"
+                    >
                       <p className="font-medium text-ink">{exp.title}</p>
-                      <p className="text-caption text-ink-muted">{exp.company}</p>
-                      <p className="text-caption text-ink-subtle mt-1">{exp.duration}</p>
+                      <p className="text-caption text-ink-muted">
+                        {exp.company}
+                      </p>
+                      <p className="text-caption text-ink-subtle mt-1">
+                        {exp.duration}
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -298,18 +324,21 @@ export default function ResultsPage() {
 
             {/* Projects */}
             {projects.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center space-x-2 mb-4">
                   <Award className="w-5 h-5 text-primary-600" />
                   <h2 className="app-section-title">Projects</h2>
                 </div>
                 <div className="space-y-4">
                   {projects.map((project, idx) => (
-                    <div key={idx} className="pb-4 border-b border-hairline last:border-0 last:pb-0">
+                    <div
+                      key={idx}
+                      className="pb-4 border-b border-hairline last:border-0 last:pb-0"
+                    >
                       <p className="font-medium text-ink">{project.name}</p>
-                      <p className="text-caption text-ink-muted mt-1">{project.description}</p>
+                      <p className="text-caption text-ink-muted mt-1">
+                        {project.description}
+                      </p>
                     </div>
                   ))}
                 </div>

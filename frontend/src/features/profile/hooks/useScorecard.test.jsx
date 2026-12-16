@@ -42,8 +42,9 @@ describe('useScorecard', () => {
 
   it('ignores a slow response for the previous job after a rapid switch', async () => {
     const { result, rerender } = renderHook(
-      ({ jobId }) => useScorecard({ enabled: true, jobId, resumeToken: 'resume-v1' }),
-      { initialProps: { jobId: '101' } }
+      ({ jobId }) =>
+        useScorecard({ enabled: true, jobId, resumeToken: 'resume-v1' }),
+      { initialProps: { jobId: '101' } },
     )
 
     expect(result.current.loading).toBe(true)
@@ -74,8 +75,9 @@ describe('useScorecard', () => {
 
   it('ignores a late failure from a retired job instead of showing its error', async () => {
     const { result, rerender } = renderHook(
-      ({ jobId }) => useScorecard({ enabled: true, jobId, resumeToken: 'resume-v1' }),
-      { initialProps: { jobId: '11' } }
+      ({ jobId }) =>
+        useScorecard({ enabled: true, jobId, resumeToken: 'resume-v1' }),
+      { initialProps: { jobId: '11' } },
     )
     rerender({ jobId: '22' })
     await waitFor(() => expect(calls).toHaveLength(2))
@@ -84,7 +86,9 @@ describe('useScorecard', () => {
       calls[1].resolve({ data: { total: 55, target_job_title: 'Current' } })
     })
     await act(async () => {
-      calls[0].reject({ response: { status: 500, data: { detail: 'Old grader offline' } } })
+      calls[0].reject({
+        response: { status: 500, data: { detail: 'Old grader offline' } },
+      })
     })
 
     expect(result.current.data.target_job_title).toBe('Current')
@@ -93,7 +97,7 @@ describe('useScorecard', () => {
 
   it('lets an explicit refresh supersede the in-flight request too', async () => {
     const { result } = renderHook(() =>
-      useScorecard({ enabled: true, jobId: '', resumeToken: 'resume-v1' })
+      useScorecard({ enabled: true, jobId: '', resumeToken: 'resume-v1' }),
     )
     await waitFor(() => expect(calls).toHaveLength(1))
 
@@ -114,8 +118,9 @@ describe('useScorecard', () => {
 
   it('retires an in-flight grade when grading is disabled', async () => {
     const { result, rerender } = renderHook(
-      ({ enabled }) => useScorecard({ enabled, jobId: '7', resumeToken: 'resume-v1' }),
-      { initialProps: { enabled: true } }
+      ({ enabled }) =>
+        useScorecard({ enabled, jobId: '7', resumeToken: 'resume-v1' }),
+      { initialProps: { enabled: true } },
     )
     await waitFor(() => expect(calls).toHaveLength(1))
 
@@ -131,8 +136,9 @@ describe('useScorecard', () => {
 
   it('does not refetch while resumeToken stays stable and refetches once when it increments', async () => {
     const { rerender } = renderHook(
-      ({ resumeToken }) => useScorecard({ enabled: true, jobId: '', resumeToken }),
-      { initialProps: { resumeToken: 0 } }
+      ({ resumeToken }) =>
+        useScorecard({ enabled: true, jobId: '', resumeToken }),
+      { initialProps: { resumeToken: 0 } },
     )
     await waitFor(() => expect(calls).toHaveLength(1))
 

@@ -25,7 +25,12 @@ const PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
 const STATUS_OPTIONS = ['pending', 'approved', 'rejected', 'expired']
 
 export default function AdminJobsPage() {
-  const { toasts, removeToast, success: showSuccess, error: showError } = useToast()
+  const {
+    toasts,
+    removeToast,
+    success: showSuccess,
+    error: showError,
+  } = useToast()
 
   const [statusFilter, setStatusFilter] = useState('pending')
   const [page, setPage] = useState(0)
@@ -69,7 +74,7 @@ export default function AdminJobsPage() {
         if (requestId === requestRef.current && !silent) setLoading(false)
       }
     },
-    [statusFilter, page]
+    [statusFilter, page],
   )
 
   useEffect(() => {
@@ -122,7 +127,13 @@ export default function AdminJobsPage() {
     setConfirmAction({ job, action })
   }
 
-  const executeModeration = async ({ job, action, reason = '', source = 'dialog', onFailure }) => {
+  const executeModeration = async ({
+    job,
+    action,
+    reason = '',
+    source = 'dialog',
+    onFailure,
+  }) => {
     const previousJobs = jobs
     const previousTotal = total
 
@@ -218,13 +229,20 @@ export default function AdminJobsPage() {
           disabled={loading}
           className="app-btn-secondary app-btn-sm inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <RefreshCw className={`h-4 w-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`h-4 w-4 shrink-0 ${loading ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           Refresh
         </button>
       </AdminPageHeader>
 
       <div className="surface-card mb-4 flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div role="group" aria-label="Job status filter" className="flex flex-wrap gap-1.5">
+        <div
+          role="group"
+          aria-label="Job status filter"
+          className="flex flex-wrap gap-1.5"
+        >
           {STATUS_OPTIONS.map((status) => {
             const active = statusFilter === status
             return (
@@ -245,9 +263,7 @@ export default function AdminJobsPage() {
         </p>
       </div>
 
-      {loadError && (
-        <ErrorNotice className="mb-4" message={loadError} />
-      )}
+      {loadError && <ErrorNotice className="mb-4" message={loadError} />}
 
       <div className="overflow-hidden rounded-panel border border-hairline bg-surface-raised shadow-soft-sm">
         {loading ? (
@@ -257,7 +273,11 @@ export default function AdminJobsPage() {
         ) : jobs.length === 0 ? (
           <EmptyState
             icon={isPendingFilter ? ShieldCheck : Briefcase}
-            title={isPendingFilter ? 'Moderation queue is clear' : `No ${statusFilter} jobs`}
+            title={
+              isPendingFilter
+                ? 'Moderation queue is clear'
+                : `No ${statusFilter} jobs`
+            }
             description={
               isPendingFilter
                 ? 'New employer submissions will appear here for review.'
@@ -275,17 +295,47 @@ export default function AdminJobsPage() {
                 screen readers can find the region. */}
             <table className="min-w-full text-left text-caption">
               <caption id="admin-jobs-caption" className="sr-only">
-                Job listings in the selected moderation status, with employer, dates and decisions
+                Job listings in the selected moderation status, with employer,
+                dates and decisions
               </caption>
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">Role</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Company</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Location</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Posted</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold lg:table-cell">Expires</th>
-                  <th scope="col" className="px-4 py-3 text-right font-semibold">Decision</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Role
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold md:table-cell"
+                  >
+                    Company
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold md:table-cell"
+                  >
+                    Location
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold md:table-cell"
+                  >
+                    Posted
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold lg:table-cell"
+                  >
+                    Expires
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-right font-semibold"
+                  >
+                    Decision
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -342,7 +392,10 @@ export default function AdminJobsPage() {
                               aria-label={`Approve ${job.title}`}
                               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-success/25 bg-success/10 px-3 text-xs font-semibold text-success-ink transition-colors hover:bg-success/15"
                             >
-                              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
                               Approve
                             </button>
                             <button
@@ -351,7 +404,10 @@ export default function AdminJobsPage() {
                               aria-label={`Reject ${job.title}`}
                               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-pill border border-error/25 bg-error/10 px-3 text-xs font-semibold text-error-ink transition-colors hover:bg-error/15"
                             >
-                              <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <X
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
                               Reject
                             </button>
                           </div>
@@ -392,7 +448,11 @@ export default function AdminJobsPage() {
 
       <ConfirmDialog
         isOpen={Boolean(confirmAction)}
-        title={confirmAction?.action === 'approve' ? 'Approve this job?' : 'Reject this job?'}
+        title={
+          confirmAction?.action === 'approve'
+            ? 'Approve this job?'
+            : 'Reject this job?'
+        }
         message={
           confirmAction
             ? confirmAction.action === 'approve'
@@ -400,7 +460,9 @@ export default function AdminJobsPage() {
               : `Reject “${confirmAction.job.title}” from ${confirmAction.job.company_name || 'this employer'}? The listing leaves the moderation queue and cannot be approved later.`
             : ''
         }
-        confirmLabel={confirmAction?.action === 'approve' ? 'Approve job' : 'Reject job'}
+        confirmLabel={
+          confirmAction?.action === 'approve' ? 'Approve job' : 'Reject job'
+        }
         destructive={confirmAction?.action === 'reject'}
         loading={actionLoading}
         onConfirm={confirmModeration}

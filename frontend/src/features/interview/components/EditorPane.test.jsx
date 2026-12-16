@@ -67,7 +67,9 @@ function createMockEditor() {
   return {
     focus: vi.fn(),
     getDomNode: vi.fn(() => domNode),
-    getOption: vi.fn((id) => (id === TAB_FOCUS_OPTION_ID ? mockState.tabFocusMode : undefined)),
+    getOption: vi.fn((id) =>
+      id === TAB_FOCUS_OPTION_ID ? mockState.tabFocusMode : undefined,
+    ),
     updateOptions: vi.fn((next) => {
       if (typeof next.tabFocusMode === 'boolean') {
         mockState.tabFocusMode = next.tabFocusMode
@@ -91,11 +93,13 @@ describe('EditorPane keyboard accessibility', () => {
   })
 
   it('does not auto-focus the editor on mount and sets exit guidance in ariaLabel', () => {
-    render(<EditorPane language="python" code="print('hi')" onChange={vi.fn()} />)
+    render(
+      <EditorPane language="python" code="print('hi')" onChange={vi.fn()} />,
+    )
 
     expect(mockState.editor.focus).not.toHaveBeenCalled()
     expect(mockState.lastOptions.ariaLabel).toBe(
-      'Code editor. Press Escape to exit editor, or toggle Tab moves focus with Ctrl+M.'
+      'Code editor. Press Escape to exit editor, or toggle Tab moves focus with Ctrl+M.',
     )
     expect(screen.getByText('Esc').tagName).toBe('KBD')
     expect(screen.getByText('to exit editor')).toBeInTheDocument()
@@ -209,7 +213,7 @@ describe('EditorPane keyboard accessibility', () => {
         code=""
         onChange={vi.fn()}
         onStatusChange={onStatusChange}
-      />
+      />,
     )
 
     const toggle = screen.getByRole('button', { name: 'Tab moves focus' })
@@ -217,15 +221,23 @@ describe('EditorPane keyboard accessibility', () => {
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({ tabFocusMode: true })
+    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({
+      tabFocusMode: true,
+    })
     expect(status).toHaveTextContent(/Tab moves focus enabled/i)
-    expect(onStatusChange).toHaveBeenLastCalledWith(expect.stringMatching(/Tab moves focus enabled/i))
+    expect(onStatusChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(/Tab moves focus enabled/i),
+    )
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({ tabFocusMode: false })
+    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({
+      tabFocusMode: false,
+    })
     expect(status).toHaveTextContent(/Tab moves focus disabled/i)
-    expect(onStatusChange).toHaveBeenLastCalledWith(expect.stringMatching(/Tab moves focus disabled/i))
+    expect(onStatusChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(/Tab moves focus disabled/i),
+    )
   })
 
   it('syncs button state and live announcement when Monaco toggles tabFocusMode via shortcut', () => {
@@ -261,13 +273,15 @@ describe('EditorPane keyboard accessibility', () => {
     expect(mockState.editor.trigger).toHaveBeenCalledWith(
       'EditorPane',
       'editor.action.toggleTabFocusMode',
-      null
+      null,
     )
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('disposes Monaco event listeners on unmount', () => {
-    const { unmount } = render(<EditorPane language="python" code="" onChange={vi.fn()} />)
+    const { unmount } = render(
+      <EditorPane language="python" code="" onChange={vi.fn()} />,
+    )
     unmount()
     expect(mockState.keyDownDispose).toHaveBeenCalledTimes(1)
     expect(mockState.configDispose).toHaveBeenCalledTimes(1)

@@ -42,6 +42,8 @@ export default function StatusBadge({
   const resolvedTone = NO_BORDER.has(family)
     ? toneClass.replace(/border-\S+\s?/, '')
     : toneClass
-  const classes = [SIZES[family], resolvedTone, className].filter(Boolean).join(' ')
+  const classes = [SIZES[family], resolvedTone, className]
+    .filter(Boolean)
+    .join(' ')
   return <span className={classes}>{label ?? children}</span>
 }

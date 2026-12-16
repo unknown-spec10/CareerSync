@@ -70,12 +70,15 @@ export const daysInMonth = (year, month) => {
 const isValidDateParts = (year, month, day) => {
   if (!Number.isInteger(year) || year < 1000 || year > 9999) return false
   if (!Number.isInteger(month) || month < 1 || month > 12) return false
-  if (!Number.isInteger(day) || day < 1 || day > daysInMonth(year, month)) return false
+  if (!Number.isInteger(day) || day < 1 || day > daysInMonth(year, month))
+    return false
   return true
 }
 
 export const toIsoDate = (year, month, day) =>
-  isValidDateParts(year, month, day) ? `${year}-${pad2(month)}-${pad2(day)}` : ''
+  isValidDateParts(year, month, day)
+    ? `${year}-${pad2(month)}-${pad2(day)}`
+    : ''
 
 /**
  * Parse the date shapes found in profile records without constructing a
@@ -133,7 +136,12 @@ export const toDateInputValue = (value) => parseDateValue(value)?.iso || ''
 export const parseIsoDate = (value) => {
   const parsed = parseDateValue(value)
   return parsed
-    ? { iso: parsed.iso, year: parsed.year, month: parsed.month, day: parsed.day }
+    ? {
+        iso: parsed.iso,
+        year: parsed.year,
+        month: parsed.month,
+        day: parsed.day,
+      }
     : null
 }
 
@@ -147,15 +155,21 @@ export const todayIso = () => {
 export const addDaysToIso = (iso, delta) => {
   const parts = parseIsoDate(iso)
   if (!parts) return ''
-  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + delta))
-  return toIsoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate())
+  const date = new Date(
+    Date.UTC(parts.year, parts.month - 1, parts.day + delta),
+  )
+  return toIsoDate(
+    date.getUTCFullYear(),
+    date.getUTCMonth() + 1,
+    date.getUTCDate(),
+  )
 }
 
 export const moveMonth = (year, month, delta) => {
   const total = year * 12 + (month - 1) + delta
   return {
     year: Math.floor(total / 12),
-    month: ((total % 12) + 12) % 12 + 1,
+    month: (((total % 12) + 12) % 12) + 1,
   }
 }
 
@@ -197,7 +211,8 @@ export const formatDateForDisplay = (value) => {
   const parsed = parseDateValue(value)
   if (!parsed) return typeof value === 'string' ? value.trim() : ''
   if (parsed.precision === 'year') return String(parsed.year)
-  if (parsed.precision === 'month') return `${MONTH_NAMES[parsed.month - 1]} ${parsed.year}`
+  if (parsed.precision === 'month')
+    return `${MONTH_NAMES[parsed.month - 1]} ${parsed.year}`
   return `${MONTH_NAMES[parsed.month - 1]} ${parsed.day}, ${parsed.year}`
 }
 

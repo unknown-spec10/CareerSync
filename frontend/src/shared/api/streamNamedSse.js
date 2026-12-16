@@ -43,12 +43,20 @@ function handleUnauthorized() {
   const path = `${window.location.pathname || ''}${window.location.search || ''}${window.location.hash || ''}`
   savePostLoginRedirect(path)
   endSession()
-  if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+  if (
+    window.location.pathname !== '/login' &&
+    window.location.pathname !== '/register'
+  ) {
     window.location.href = '/login?reason=session_expired'
   }
 }
 
-export async function streamNamedSse(endpointName, params, body, { signal, onEvent } = {}) {
+export async function streamNamedSse(
+  endpointName,
+  params,
+  body,
+  { signal, onEvent } = {},
+) {
   const doFetch = () =>
     fetch(endpointUrl(endpointName, params), {
       method: 'POST',
@@ -99,7 +107,9 @@ export async function streamNamedSse(endpointName, params, body, { signal, onEve
       for (const line of raw.split('\n')) {
         if (line.startsWith('event: ')) event = line.slice(7).trim()
         else if (line.startsWith('data: ')) data += line.slice(6)
-        else if (line.startsWith(':')) { /* heartbeat comment */ }
+        else if (line.startsWith(':')) {
+          /* heartbeat comment */
+        }
       }
       if (data) {
         try {

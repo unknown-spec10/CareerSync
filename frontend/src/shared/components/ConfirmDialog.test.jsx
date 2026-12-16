@@ -16,7 +16,7 @@ const setup = (overrides = {}) => {
       onConfirm={onConfirm}
       onClose={onClose}
       {...overrides}
-    />
+    />,
   )
   return { onConfirm, onClose }
 }
@@ -26,7 +26,9 @@ describe('ConfirmDialog — shared confirmation pattern (replaces window.confirm
     setup()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText('Delete this learning path?')).toBeInTheDocument()
-    expect(screen.getByText(/permanently deleted in 30 days/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/permanently deleted in 30 days/i),
+    ).toBeInTheDocument()
   })
 
   it('fires onConfirm when the destructive action is clicked', async () => {

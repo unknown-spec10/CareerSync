@@ -22,7 +22,10 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import { useDialog } from '../../../shared/hooks/useDialog'
 import { useToast } from '../../../shared/hooks/useToast'
-import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
+import {
+  DEBOUNCE_DELAYS,
+  PAGINATION,
+} from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
 import { creditActivityLabel } from '../../../shared/utils/credits'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
@@ -42,7 +45,12 @@ const errorBannerClass =
   'mb-4 flex items-start gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink'
 
 export default function AdminUsersPage() {
-  const { toasts, removeToast, success: showSuccess, error: showError } = useToast()
+  const {
+    toasts,
+    removeToast,
+    success: showSuccess,
+    error: showError,
+  } = useToast()
   const currentUser = secureStorage.getItem('user')
 
   const [search, setSearch] = useState('')
@@ -79,7 +87,11 @@ export default function AdminUsersPage() {
     let active = true
     setLoading(true)
 
-    getAdminUsers({ skip: page * PAGE_SIZE, limit: PAGE_SIZE, search: debouncedSearch })
+    getAdminUsers({
+      skip: page * PAGE_SIZE,
+      limit: PAGE_SIZE,
+      search: debouncedSearch,
+    })
       .then((data) => {
         if (!active) return
         setUsers(data?.users || [])
@@ -115,12 +127,23 @@ export default function AdminUsersPage() {
     setToggleLoading(true)
     try {
       const updated = await updateAdminUser(user.id, { is_active: nextActive })
-      setUsers((prev) => prev.map((row) => (row.id === user.id ? { ...row, ...updated } : row)))
-      setDrawerUser((prev) => (prev && prev.id === user.id ? { ...prev, ...updated } : prev))
-      showSuccess(`${user.email} ${nextActive ? 'reactivated' : 'deactivated'}.`)
+      setUsers((prev) =>
+        prev.map((row) => (row.id === user.id ? { ...row, ...updated } : row)),
+      )
+      setDrawerUser((prev) =>
+        prev && prev.id === user.id ? { ...prev, ...updated } : prev,
+      )
+      showSuccess(
+        `${user.email} ${nextActive ? 'reactivated' : 'deactivated'}.`,
+      )
     } catch (err) {
       // Includes the backend's self-deactivation rejection.
-      showError(getApiError(err, `Unable to ${nextActive ? 'reactivate' : 'deactivate'} this user`))
+      showError(
+        getApiError(
+          err,
+          `Unable to ${nextActive ? 'reactivate' : 'deactivate'} this user`,
+        ),
+      )
     } finally {
       setToggleLoading(false)
       setPendingToggle(null)
@@ -140,7 +163,10 @@ export default function AdminUsersPage() {
 
   // Native modal drawer: the browser handles the inert background, focus
   // containment, Esc/back-gesture dismissal and scroll containment.
-  const drawerRef = useDialog({ open: Boolean(drawerUser), onClose: closeDrawer })
+  const drawerRef = useDialog({
+    open: Boolean(drawerUser),
+    onClose: closeDrawer,
+  })
 
   const openDrawer = async (user) => {
     const requestId = ++drawerRequestRef.current
@@ -161,16 +187,20 @@ export default function AdminUsersPage() {
       const data = await getAdminCreditTransactions(
         applicantId != null
           ? { applicantId, limit: TRANSACTION_LIMIT }
-          : { userId: user.id, limit: TRANSACTION_LIMIT }
+          : { userId: user.id, limit: TRANSACTION_LIMIT },
       )
       if (requestId !== drawerRequestRef.current) return
       const transactions = data?.transactions || []
       setDrawerTransactions(transactions)
-      setDrawerBalance(data?.current_credits ?? transactions[0]?.balance_after ?? null)
+      setDrawerBalance(
+        data?.current_credits ?? transactions[0]?.balance_after ?? null,
+      )
     } catch (err) {
       if (requestId !== drawerRequestRef.current) return
       // The drawer renders this inline: do not also toast it.
-      setDrawerError(getApiError(err, 'Unable to load this user’s credit history'))
+      setDrawerError(
+        getApiError(err, 'Unable to load this user’s credit history'),
+      )
     } finally {
       if (requestId === drawerRequestRef.current) setDrawerLoading(false)
     }
@@ -190,14 +220,15 @@ export default function AdminUsersPage() {
       nextErrors.amount = 'Enter a non-zero whole number of credits.'
     }
     if (reason.length < 10) {
-      nextErrors.reason = 'Add a reason of at least 10 characters for the audit trail.'
+      nextErrors.reason =
+        'Add a reason of at least 10 characters for the audit trail.'
     }
     if (Object.keys(nextErrors).length > 0) {
       setAdjustFieldErrors(nextErrors)
       setAdjustError('')
       focusFirstInvalidField(
         { amount: adjustAmountRef, reason: adjustReasonRef },
-        nextErrors
+        nextErrors,
       )
       return
     }
@@ -226,7 +257,7 @@ export default function AdminUsersPage() {
         ])
       }
       showSuccess(
-        `${amount > 0 ? 'Added' : 'Deducted'} ${Math.abs(amount)} credits for ${drawerUser.email}.`
+        `${amount > 0 ? 'Added' : 'Deducted'} ${Math.abs(amount)} credits for ${drawerUser.email}.`,
       )
       setAdjustAmount('')
       setAdjustReason('')
@@ -269,7 +300,10 @@ export default function AdminUsersPage() {
 
       {loadError && (
         <div className={errorBannerClass} role="alert">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
           <span>{loadError}</span>
         </div>
       )}
@@ -296,15 +330,35 @@ export default function AdminUsersPage() {
                 screen readers can find the region. */}
             <table className="min-w-full text-left text-caption">
               <caption id="admin-users-caption" className="sr-only">
-                User accounts matching the current search, with role, status, join date and actions
+                User accounts matching the current search, with role, status,
+                join date and actions
               </caption>
               <thead className="bg-surface-sunken text-ink-subtle uppercase tracking-[0.12em] text-overline">
                 <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">User</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Role</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-                  <th scope="col" className="hidden px-4 py-3 font-semibold md:table-cell">Joined</th>
-                  <th scope="col" className="px-4 py-3 text-right font-semibold">Actions</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    User
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold md:table-cell"
+                  >
+                    Role
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="hidden px-4 py-3 font-semibold md:table-cell"
+                  >
+                    Joined
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-right font-semibold"
+                  >
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -335,7 +389,9 @@ export default function AdminUsersPage() {
                         {user.role}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
-                        <AdminStatusBadge status={user.is_active ? 'active' : 'inactive'} />
+                        <AdminStatusBadge
+                          status={user.is_active ? 'active' : 'inactive'}
+                        />
                       </td>
                       <td className="hidden whitespace-nowrap px-4 py-3 text-[11px] text-ink-muted md:table-cell">
                         {formatDate(user.created_at)}
@@ -348,7 +404,10 @@ export default function AdminUsersPage() {
                             aria-label={`Manage ${user.email}`}
                             className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
                           >
-                            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Wallet
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
                             Manage
                           </button>
                           <button
@@ -372,7 +431,10 @@ export default function AdminUsersPage() {
                             {user.is_active ? (
                               <UserX className="h-4 w-4" aria-hidden="true" />
                             ) : (
-                              <UserCheck className="h-4 w-4" aria-hidden="true" />
+                              <UserCheck
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
                             )}
                           </button>
                         </div>
@@ -398,7 +460,9 @@ export default function AdminUsersPage() {
 
       <ConfirmDialog
         isOpen={Boolean(pendingToggle)}
-        title={pendingToggle?.nextActive ? 'Reactivate user?' : 'Deactivate user?'}
+        title={
+          pendingToggle?.nextActive ? 'Reactivate user?' : 'Deactivate user?'
+        }
         message={
           pendingToggle
             ? pendingToggle.nextActive
@@ -423,209 +487,243 @@ export default function AdminUsersPage() {
           closedby="any"
         >
           <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-              <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-hairline bg-surface-overlay px-5 py-4">
-                <div className="min-w-0">
-                  <p className="text-overline uppercase text-primary">
-                    User account
-                  </p>
-                  <h2 className="mt-0.5 truncate font-display text-title text-ink">
-                    {drawerUser.name || drawerUser.email}
-                  </h2>
-                  <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-                    {drawerUser.email} · {drawerUser.role}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeDrawer}
-                  aria-label="Close user drawer"
-                  className="rounded-pill p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
-                >
-                  <X className="h-5 w-5" aria-hidden="true" />
-                </button>
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-hairline bg-surface-overlay px-5 py-4">
+              <div className="min-w-0">
+                <p className="text-overline uppercase text-primary">
+                  User account
+                </p>
+                <h2 className="mt-0.5 truncate font-display text-title text-ink">
+                  {drawerUser.name || drawerUser.email}
+                </h2>
+                <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                  {drawerUser.email} · {drawerUser.role}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={closeDrawer}
+                aria-label="Close user drawer"
+                className="rounded-pill p-2 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
 
-              <div className="space-y-6 px-5 py-5">
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-body font-bold text-ink">
-                      Credit adjustments
-                    </h3>
-                    <AdminStatusBadge status={drawerUser.is_active ? 'active' : 'inactive'} />
-                  </div>
+            <div className="space-y-6 px-5 py-5">
+              <section>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-body font-bold text-ink">
+                    Credit adjustments
+                  </h3>
+                  <AdminStatusBadge
+                    status={drawerUser.is_active ? 'active' : 'inactive'}
+                  />
+                </div>
 
-                  <div
-                    data-testid="credit-balance-summary"
-                    className="flex items-center justify-between gap-3 rounded-card border border-hairline bg-surface-sunken p-4"
-                  >
-                    <div>
-                      <p className="text-overline uppercase text-ink-subtle">
-                        Before
-                      </p>
-                      <p
-                        data-testid="balance-before"
-                        className="mt-1 font-display text-title text-ink"
-                      >
-                        {lastAdjustment?.before ?? drawerBalance ?? '—'}
-                      </p>
-                    </div>
-                    <ArrowRight className="h-5 w-5 text-ink-subtle" aria-hidden="true" />
-                    <div className="text-right">
-                      <p className="text-overline uppercase text-ink-subtle">
-                        After
-                      </p>
-                      <p
-                        data-testid="balance-after"
-                        className="mt-1 font-display text-title text-ink"
-                      >
-                        {lastAdjustment?.after ?? drawerBalance ?? '—'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {drawerLoading ? (
-                    <p className="mt-2 text-[11px] text-ink-muted">
-                      Loading credit account…
+                <div
+                  data-testid="credit-balance-summary"
+                  className="flex items-center justify-between gap-3 rounded-card border border-hairline bg-surface-sunken p-4"
+                >
+                  <div>
+                    <p className="text-overline uppercase text-ink-subtle">
+                      Before
                     </p>
-                  ) : (
-                    <>
-                      {!drawerApplicantId && (
-                        <div className="mt-4 rounded-card border border-warning/25 bg-warning/10 p-3 text-[11px] text-warning-ink">
-                          No applicant profile was found for this user, so an applicant id cannot be resolved.
-                          Credit adjustments require a linked applicant profile.
-                        </div>
-                      )}
-                      {adjustError && (
-                        <div className={`mt-4 ${errorBannerClass}`} role="alert">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{adjustError}</span>
-                        </div>
-                      )}
-                      <form onSubmit={handleAdjustCredits} noValidate className="mt-4 space-y-3">
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <FormField
-                            ref={adjustAmountRef}
-                            id="adjust-amount"
-                            label="Amount"
-                            labelClassName="mb-1 block text-caption font-semibold text-ink"
-                            type="number"
-                            value={adjustAmount}
-                            onChange={(event) => {
-                              setAdjustAmount(event.target.value)
-                              if (adjustFieldErrors.amount) {
-                                setAdjustFieldErrors((prev) => ({ ...prev, amount: '' }))
-                              }
-                            }}
-                            min={-1000}
-                            max={1000}
-                            step={1}
-                            required
-                            disabled={!drawerApplicantId}
-                            placeholder="e.g. 25 or -10"
-                            error={adjustFieldErrors.amount}
-                            className="app-input w-full disabled:cursor-not-allowed disabled:opacity-60"
-                          />
-                          <FormField
-                            id="adjust-applicant"
-                            label="Applicant"
-                            labelClassName="mb-1 block text-caption font-semibold text-ink"
-                            type="text"
-                            value={drawerApplicantId ? `#${drawerApplicantId}` : 'Not resolved'}
-                            readOnly
-                            aria-label="Applicant id"
-                            className="app-input w-full opacity-70"
-                          />
-                        </div>
+                    <p
+                      data-testid="balance-before"
+                      className="mt-1 font-display text-title text-ink"
+                    >
+                      {lastAdjustment?.before ?? drawerBalance ?? '—'}
+                    </p>
+                  </div>
+                  <ArrowRight
+                    className="h-5 w-5 text-ink-subtle"
+                    aria-hidden="true"
+                  />
+                  <div className="text-right">
+                    <p className="text-overline uppercase text-ink-subtle">
+                      After
+                    </p>
+                    <p
+                      data-testid="balance-after"
+                      className="mt-1 font-display text-title text-ink"
+                    >
+                      {lastAdjustment?.after ?? drawerBalance ?? '—'}
+                    </p>
+                  </div>
+                </div>
+
+                {drawerLoading ? (
+                  <p className="mt-2 text-[11px] text-ink-muted">
+                    Loading credit account…
+                  </p>
+                ) : (
+                  <>
+                    {!drawerApplicantId && (
+                      <div className="mt-4 rounded-card border border-warning/25 bg-warning/10 p-3 text-[11px] text-warning-ink">
+                        No applicant profile was found for this user, so an
+                        applicant id cannot be resolved. Credit adjustments
+                        require a linked applicant profile.
+                      </div>
+                    )}
+                    {adjustError && (
+                      <div className={`mt-4 ${errorBannerClass}`} role="alert">
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{adjustError}</span>
+                      </div>
+                    )}
+                    <form
+                      onSubmit={handleAdjustCredits}
+                      noValidate
+                      className="mt-4 space-y-3"
+                    >
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <FormField
-                          ref={adjustReasonRef}
-                          id="adjust-reason"
-                          as="textarea"
-                          label="Reason (audit trail)"
+                          ref={adjustAmountRef}
+                          id="adjust-amount"
+                          label="Amount"
                           labelClassName="mb-1 block text-caption font-semibold text-ink"
-                          value={adjustReason}
+                          type="number"
+                          value={adjustAmount}
                           onChange={(event) => {
-                            setAdjustReason(event.target.value)
-                            if (adjustFieldErrors.reason) {
-                              setAdjustFieldErrors((prev) => ({ ...prev, reason: '' }))
+                            setAdjustAmount(event.target.value)
+                            if (adjustFieldErrors.amount) {
+                              setAdjustFieldErrors((prev) => ({
+                                ...prev,
+                                amount: '',
+                              }))
                             }
                           }}
-                          minLength={10}
-                          maxLength={255}
-                          rows={2}
+                          min={-1000}
+                          max={1000}
+                          step={1}
                           required
                           disabled={!drawerApplicantId}
-                          placeholder="At least 10 characters explaining this adjustment"
-                          hint="Positive values add credits; negative values deduct. Every change is written to the audit log."
-                          hintClassName="mt-1 text-[11px] text-ink-muted"
-                          error={adjustFieldErrors.reason}
-                          className="app-textarea w-full resize-y disabled:cursor-not-allowed disabled:opacity-60"
+                          placeholder="e.g. 25 or -10"
+                          error={adjustFieldErrors.amount}
+                          className="app-input w-full disabled:cursor-not-allowed disabled:opacity-60"
                         />
-                        <button
-                          type="submit"
-                          disabled={adjustDisabled}
-                          aria-busy={adjusting}
-                          className="app-btn-primary app-btn-sm inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {adjusting ? <Spinner className="h-4 w-4" /> : <Check className="h-4 w-4 shrink-0" />}
-                          <span>Apply adjustment</span>
-                        </button>
-                      </form>
-                    </>
-                  )}
-                </section>
+                        <FormField
+                          id="adjust-applicant"
+                          label="Applicant"
+                          labelClassName="mb-1 block text-caption font-semibold text-ink"
+                          type="text"
+                          value={
+                            drawerApplicantId
+                              ? `#${drawerApplicantId}`
+                              : 'Not resolved'
+                          }
+                          readOnly
+                          aria-label="Applicant id"
+                          className="app-input w-full opacity-70"
+                        />
+                      </div>
+                      <FormField
+                        ref={adjustReasonRef}
+                        id="adjust-reason"
+                        as="textarea"
+                        label="Reason (audit trail)"
+                        labelClassName="mb-1 block text-caption font-semibold text-ink"
+                        value={adjustReason}
+                        onChange={(event) => {
+                          setAdjustReason(event.target.value)
+                          if (adjustFieldErrors.reason) {
+                            setAdjustFieldErrors((prev) => ({
+                              ...prev,
+                              reason: '',
+                            }))
+                          }
+                        }}
+                        minLength={10}
+                        maxLength={255}
+                        rows={2}
+                        required
+                        disabled={!drawerApplicantId}
+                        placeholder="At least 10 characters explaining this adjustment"
+                        hint="Positive values add credits; negative values deduct. Every change is written to the audit log."
+                        hintClassName="mt-1 text-[11px] text-ink-muted"
+                        error={adjustFieldErrors.reason}
+                        className="app-textarea w-full resize-y disabled:cursor-not-allowed disabled:opacity-60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={adjustDisabled}
+                        aria-busy={adjusting}
+                        className="app-btn-primary app-btn-sm inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {adjusting ? (
+                          <Spinner className="h-4 w-4" />
+                        ) : (
+                          <Check className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>Apply adjustment</span>
+                      </button>
+                    </form>
+                  </>
+                )}
+              </section>
 
-                <section>
-                  <h3 className="mb-2 text-body font-bold text-ink">
-                    Recent transactions
-                  </h3>
-                  {drawerError && (
-                    <div className={errorBannerClass} role="alert">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{drawerError}</span>
-                    </div>
-                  )}
-                  {drawerTransactions.length === 0 && !drawerLoading ? (
-                    <p className="rounded-card border border-hairline bg-surface-sunken p-3 text-[11px] text-ink-muted">
-                      No credit transactions recorded for this user yet.
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-hairline overflow-hidden rounded-card border border-hairline">
-                      {drawerTransactions.slice(0, 20).map((tx) => (
-                        <li key={tx.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <AdminStatusBadge status={tx.transaction_type} />
-                              <span className="text-[11px] text-ink-muted">
-                                {tx.activity_type && tx.activity_type.trim()
-                                  ? creditActivityLabel(tx.activity_type)
-                                  : 'Adjustment'}
-                              </span>
-                            </div>
-                            <p className="mt-1 truncate text-[11px] text-ink-muted">
-                              {tx.description || 'No description'}
-                            </p>
+              <section>
+                <h3 className="mb-2 text-body font-bold text-ink">
+                  Recent transactions
+                </h3>
+                {drawerError && (
+                  <div className={errorBannerClass} role="alert">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{drawerError}</span>
+                  </div>
+                )}
+                {drawerTransactions.length === 0 && !drawerLoading ? (
+                  <p className="rounded-card border border-hairline bg-surface-sunken p-3 text-[11px] text-ink-muted">
+                    No credit transactions recorded for this user yet.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-hairline overflow-hidden rounded-card border border-hairline">
+                    {drawerTransactions.slice(0, 20).map((tx) => (
+                      <li
+                        key={tx.id}
+                        className="flex items-start justify-between gap-3 px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <AdminStatusBadge status={tx.transaction_type} />
+                            <span className="text-[11px] text-ink-muted">
+                              {tx.activity_type && tx.activity_type.trim()
+                                ? creditActivityLabel(tx.activity_type)
+                                : 'Adjustment'}
+                            </span>
                           </div>
-                          <div className="shrink-0 text-right">
-                            <p
-                              className={`text-caption font-bold ${
-                                Number(tx.amount) >= 0
-                                  ? 'text-success-ink'
-                                  : 'text-error-ink'
-                              }`}
-                            >
-                              {Number(tx.amount) > 0 ? '+' : ''}
-                              {tx.amount}
-                            </p>
-                            <p className="text-[10px] text-ink-subtle">
-                              bal {tx.balance_after ?? '—'} · {formatDateTime(tx.created_at)}
-                            </p>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              </div>
+                          <p className="mt-1 truncate text-[11px] text-ink-muted">
+                            {tx.description || 'No description'}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p
+                            className={`text-caption font-bold ${
+                              Number(tx.amount) >= 0
+                                ? 'text-success-ink'
+                                : 'text-error-ink'
+                            }`}
+                          >
+                            {Number(tx.amount) > 0 ? '+' : ''}
+                            {tx.amount}
+                          </p>
+                          <p className="text-[10px] text-ink-subtle">
+                            bal {tx.balance_after ?? '—'} ·{' '}
+                            {formatDateTime(tx.created_at)}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
           </div>
         </dialog>
       )}

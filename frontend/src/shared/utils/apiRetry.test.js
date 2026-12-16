@@ -25,7 +25,9 @@ describe('mayRetryRequest — a retry must never duplicate a write', () => {
   it('refuses to retry writes on a server error or a timeout', () => {
     // A timed-out POST /api/interview/start may already have committed.
     expect(mayRetryRequest({ method: 'post' }, httpError(500))).toBe(false)
-    expect(mayRetryRequest({ method: 'patch' }, { code: 'ECONNABORTED' })).toBe(false)
+    expect(mayRetryRequest({ method: 'patch' }, { code: 'ECONNABORTED' })).toBe(
+      false,
+    )
     expect(mayRetryRequest({ method: 'put' }, httpError(503))).toBe(false)
     expect(mayRetryRequest({ method: 'delete' }, httpError(502))).toBe(false)
   })
@@ -36,12 +38,18 @@ describe('mayRetryRequest — a retry must never duplicate a write', () => {
 
   it('honours an explicit noRetry opt-out even for a 429', () => {
     // POST /interview/start is paid: a rate-limit retry only changes the toast.
-    expect(mayRetryRequest({ method: 'post', noRetry: true }, httpError(429))).toBe(false)
-    expect(mayRetryRequest({ method: 'get', noRetry: true }, httpError(500))).toBe(false)
+    expect(
+      mayRetryRequest({ method: 'post', noRetry: true }, httpError(429)),
+    ).toBe(false)
+    expect(
+      mayRetryRequest({ method: 'get', noRetry: true }, httpError(500)),
+    ).toBe(false)
   })
 
   it('honours an explicit opt-in for a server-idempotent write', () => {
-    expect(mayRetryRequest({ method: 'post', retryable: true }, httpError(500))).toBe(true)
+    expect(
+      mayRetryRequest({ method: 'post', retryable: true }, httpError(500)),
+    ).toBe(true)
   })
 })
 
@@ -68,7 +76,13 @@ describe('makeRetryable — integration with an axios instance', () => {
           error.response = { status, data: {} }
           throw error
         }
-        return { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
+        return {
+          data: { ok: true },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
       },
     })
     makeRetryable(instance, { initialDelay: 1, maxDelay: 2, maxRetries: 2 })
@@ -114,7 +128,8 @@ describe('retryRequest', () => {
   })
 
   it('retries retryable server errors and succeeds', async () => {
-    const fn = vi.fn()
+    const fn = vi
+      .fn()
       .mockRejectedValueOnce({ response: { status: 503 } })
       .mockResolvedValueOnce({ data: { ok: true } })
     const promise = retryRequest(fn, { initialDelay: 10 })
@@ -153,7 +168,9 @@ describe('retryRequest', () => {
     const err = Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
     const fn = vi.fn().mockRejectedValue(err)
 
-    await expect(retryRequest(fn, { retryable: true, initialDelay: 1 })).rejects.toBe(err)
+    await expect(
+      retryRequest(fn, { retryable: true, initialDelay: 1 }),
+    ).rejects.toBe(err)
     expect(fn).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -172,7 +189,9 @@ describe('handled client errors — error level and retry classification', () =>
   it('recognises every axios cancellation shape', () => {
     expect(isRequestAborted({ code: 'ERR_CANCELED' })).toBe(true)
     expect(isRequestAborted({ name: 'CanceledError' })).toBe(true)
-    expect(isRequestAborted({ config: { signal: { aborted: true } } })).toBe(true)
+    expect(isRequestAborted({ config: { signal: { aborted: true } } })).toBe(
+      true,
+    )
     expect(isRequestAborted(httpError(500))).toBe(false)
   })
 
@@ -213,14 +232,18 @@ describe('makeRetryable — cancellations', () => {
     const instance = axios.create({
       adapter: async (config) => {
         calls += 1
-        const error = Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+        const error = Object.assign(new Error('canceled'), {
+          code: 'ERR_CANCELED',
+        })
         error.config = config
         throw error
       },
     })
     makeRetryable(instance, { initialDelay: 1, maxRetries: 2 })
 
-    await expect(instance.get('/api/things')).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+    await expect(instance.get('/api/things')).rejects.toMatchObject({
+      code: 'ERR_CANCELED',
+    })
     expect(calls).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
   })

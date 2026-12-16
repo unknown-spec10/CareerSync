@@ -38,11 +38,21 @@ export const SkeletonCard = ({ count = 1, label = 'Loading content...' }) => (
   </div>
 )
 
-export const SkeletonTable = ({ rows = 5, columns = 4, label = 'Loading table...' }) => (
-  <div role="status" className="rounded-panel border border-hairline bg-surface-raised shadow-soft-sm overflow-hidden">
+export const SkeletonTable = ({
+  rows = 5,
+  columns = 4,
+  label = 'Loading table...',
+}) => (
+  <div
+    role="status"
+    className="rounded-panel border border-hairline bg-surface-raised shadow-soft-sm overflow-hidden"
+  >
     <span className="sr-only">{label}</span>
     {/* Table Header */}
-    <div aria-hidden="true" className="border-b border-hairline bg-surface-sunken px-6 py-4">
+    <div
+      aria-hidden="true"
+      className="border-b border-hairline bg-surface-sunken px-6 py-4"
+    >
       <div className="flex gap-4">
         {Array.from({ length: columns }).map((_, idx) => (
           <div
@@ -56,7 +66,11 @@ export const SkeletonTable = ({ rows = 5, columns = 4, label = 'Loading table...
 
     {/* Table Rows */}
     {Array.from({ length: rows }).map((_, rowIdx) => (
-      <div key={rowIdx} aria-hidden="true" className="border-b border-hairline px-6 py-4">
+      <div
+        key={rowIdx}
+        aria-hidden="true"
+        className="border-b border-hairline px-6 py-4"
+      >
         <div className="flex gap-4">
           {Array.from({ length: columns }).map((_, colIdx) => (
             <div
@@ -72,7 +86,10 @@ export const SkeletonTable = ({ rows = 5, columns = 4, label = 'Loading table...
 )
 
 export const SkeletonStats = ({ label = 'Loading statistics...' }) => (
-  <div role="status" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+  <div
+    role="status"
+    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6"
+  >
     <span className="sr-only">{label}</span>
     {Array.from({ length: 4 }).map((_, idx) => (
       <div

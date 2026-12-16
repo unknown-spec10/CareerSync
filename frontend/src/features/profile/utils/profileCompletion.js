@@ -29,15 +29,22 @@ export const extractEducationCgpa = (education) => {
 
 const getPersonalInfo = (profileData) => {
   const data = profileData || {}
-  const personalInfo = data.personal_info && typeof data.personal_info === 'object'
-    ? data.personal_info
-    : {}
+  const personalInfo =
+    data.personal_info && typeof data.personal_info === 'object'
+      ? data.personal_info
+      : {}
 
   return {
-    name: personalInfo.name || data.full_name || data.name || data.display_name || '',
+    name:
+      personalInfo.name ||
+      data.full_name ||
+      data.name ||
+      data.display_name ||
+      '',
     email: personalInfo.email || data.email || '',
     phone: personalInfo.phone || data.phone || '',
-    location: personalInfo.location || data.location || data.location_city || '',
+    location:
+      personalInfo.location || data.location || data.location_city || '',
   }
 }
 
@@ -66,27 +73,35 @@ export const getProfileCompletionBreakdown = (profileData) => {
   const education = normalizeList(data.education)
   const experience = normalizeList(data.experience)
 
-  const personalScore = scoreFromPresence([
-    personalInfo.name,
-    personalInfo.email,
-    personalInfo.phone,
-    personalInfo.location,
-  ], PERSONAL_INFO_WEIGHT)
+  const personalScore = scoreFromPresence(
+    [
+      personalInfo.name,
+      personalInfo.email,
+      personalInfo.phone,
+      personalInfo.location,
+    ],
+    PERSONAL_INFO_WEIGHT,
+  )
 
-  const resolvedCgpa = isFilled(data.cgpa) ? data.cgpa : extractEducationCgpa(education)
+  const resolvedCgpa = isFilled(data.cgpa)
+    ? data.cgpa
+    : extractEducationCgpa(education)
   const hasEducation = education.length > 0
   const hasCgpa = isFilled(resolvedCgpa)
-  const educationScore = scoreFromPresence([hasEducation, hasCgpa], EDUCATION_WEIGHT)
+  const educationScore = scoreFromPresence(
+    [hasEducation, hasCgpa],
+    EDUCATION_WEIGHT,
+  )
 
   const skillsScore = scoreFromCount(
     Math.min(skills.length, MAX_SKILLS_FOR_FULL_SCORE),
     SKILLS_WEIGHT,
-    MAX_SKILLS_FOR_FULL_SCORE
+    MAX_SKILLS_FOR_FULL_SCORE,
   )
   const experienceScore = scoreFromCount(
     Math.min(experience.length, MAX_EXPERIENCE_FOR_FULL_SCORE),
     EXPERIENCE_WEIGHT,
-    MAX_EXPERIENCE_FOR_FULL_SCORE
+    MAX_EXPERIENCE_FOR_FULL_SCORE,
   )
 
   const total = personalScore + educationScore + skillsScore + experienceScore
@@ -94,7 +109,9 @@ export const getProfileCompletionBreakdown = (profileData) => {
 
   const missingItems = []
 
-  const missingPersonal = PERSONAL_FIELD_LABELS.filter(([key]) => !isFilled(personalInfo[key]))
+  const missingPersonal = PERSONAL_FIELD_LABELS.filter(
+    ([key]) => !isFilled(personalInfo[key]),
+  )
   if (missingPersonal.length === 1) {
     missingItems.push({
       id: `personal-${missingPersonal[0][0]}`,
@@ -133,21 +150,26 @@ export const getProfileCompletionBreakdown = (profileData) => {
   if (remainingSkills > 0) {
     missingItems.push({
       id: 'skills',
-      label: skills.length === 0
-        ? 'Add skills'
-        : `Add ${remainingSkills} more ${remainingSkills === 1 ? 'skill' : 'skills'}`,
+      label:
+        skills.length === 0
+          ? 'Add skills'
+          : `Add ${remainingSkills} more ${remainingSkills === 1 ? 'skill' : 'skills'}`,
       section: 'Skills',
       anchor: '#skills',
     })
   }
 
-  const remainingExperience = Math.max(0, MAX_EXPERIENCE_FOR_FULL_SCORE - experience.length)
+  const remainingExperience = Math.max(
+    0,
+    MAX_EXPERIENCE_FOR_FULL_SCORE - experience.length,
+  )
   if (remainingExperience > 0) {
     missingItems.push({
       id: 'experience',
-      label: experience.length === 0
-        ? 'Add experience'
-        : `Add ${remainingExperience} more experience`,
+      label:
+        experience.length === 0
+          ? 'Add experience'
+          : `Add ${remainingExperience} more experience`,
       section: 'Experience',
       anchor: '#experience',
     })

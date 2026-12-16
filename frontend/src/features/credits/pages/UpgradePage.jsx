@@ -1,10 +1,21 @@
 import { useState } from 'react'
-import { Check, Sparkles, ArrowRight, Zap, Loader2, AlertTriangle } from 'lucide-react'
+import {
+  Check,
+  Sparkles,
+  ArrowRight,
+  Zap,
+  Loader2,
+  AlertTriangle,
+} from 'lucide-react'
 
 import api from '../../../shared/api/api'
 import { loadCredits } from '../../../shared/api/queries'
 import { useToast } from '../../../shared/hooks/useToast'
-import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  invalidate,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -34,19 +45,28 @@ export default function UpgradePage() {
   const currentCredits = balance?.current_credits ?? 0
   const forfeitedCredits = Math.max(0, currentCredits - FREE_WEEKLY_CREDITS)
   const serverDailyCap = balance?.limits?.max_daily_credits
-  const freeDailyCap = !balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_FREE_DAILY_CAP
-  const proDailyCap = balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_PRO_DAILY_CAP
-  const dailyCapCopy = proDailyCap === freeDailyCap
-    ? `your daily usage limit stays at ${freeDailyCap} credits per day.`
-    : `your daily usage limit will drop from ${proDailyCap} to ${freeDailyCap} credits per day.`
-  const downgradeMessage = forfeitedCredits > 0
-    ? `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will immediately lose ${forfeitedCredits} ${forfeitedCredits === 1 ? 'credit' : 'credits'} (from ${currentCredits} to ${FREE_WEEKLY_CREDITS}) and ${dailyCapCopy}`
-    : `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will lose 0 credits (your current balance of ${currentCredits} credits will stay the same) and ${dailyCapCopy}`
+  const freeDailyCap =
+    !balance?.is_premium && serverDailyCap
+      ? serverDailyCap
+      : DEFAULT_FREE_DAILY_CAP
+  const proDailyCap =
+    balance?.is_premium && serverDailyCap
+      ? serverDailyCap
+      : DEFAULT_PRO_DAILY_CAP
+  const dailyCapCopy =
+    proDailyCap === freeDailyCap
+      ? `your daily usage limit stays at ${freeDailyCap} credits per day.`
+      : `your daily usage limit will drop from ${proDailyCap} to ${freeDailyCap} credits per day.`
+  const downgradeMessage =
+    forfeitedCredits > 0
+      ? `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will immediately lose ${forfeitedCredits} ${forfeitedCredits === 1 ? 'credit' : 'credits'} (from ${currentCredits} to ${FREE_WEEKLY_CREDITS}) and ${dailyCapCopy}`
+      : `Switching to Free Student caps your balance at ${FREE_WEEKLY_CREDITS} credits. You will lose 0 credits (your current balance of ${currentCredits} credits will stay the same) and ${dailyCapCopy}`
   // A failed revalidation of an already-rendered balance keeps the cards; only
   // a failed first read hides the plan comparison.
-  const loadError = balance === null && queryError
-    ? getApiError(queryError, 'Unable to load your credit account details')
-    : ''
+  const loadError =
+    balance === null && queryError
+      ? getApiError(queryError, 'Unable to load your credit account details')
+      : ''
 
   const handleUpgrade = async () => {
     try {
@@ -55,11 +75,12 @@ export default function UpgradePage() {
       // The header wallet and every other credits consumer share this entry.
       invalidate(CACHE_KEYS.credits)
       // Never state a number the server did not return.
-      const weeklyLimit = res.data?.weekly_limit ?? res.data?.weekly_credit_limit
+      const weeklyLimit =
+        res.data?.weekly_limit ?? res.data?.weekly_credit_limit
       toast.success(
         weeklyLimit
           ? `Pro plan activated (demo). Weekly credits refilled to ${weeklyLimit}.`
-          : 'Pro plan activated (demo).'
+          : 'Pro plan activated (demo).',
       )
     } catch (err) {
       toast.error(getApiError(err, 'Upgrade activation failed'))
@@ -84,197 +105,234 @@ export default function UpgradePage() {
   }
 
   return (
-      <div className="relative text-ink font-body max-w-container-max mx-auto px-4 py-8">
-        <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
+    <div className="relative text-ink font-body max-w-container-max mx-auto px-4 py-8">
+      <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
 
-        {/* Hero Section */}
-        <div className="mb-8">
-          <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-overline uppercase text-primary mb-4 shadow-soft-xs">
-            <Zap className="w-3.5 h-3.5" />
-            Pricing & Quotas
-          </div>
-          <h1 className="app-page-title mb-3">
-            Elevate Your Career Practice
-          </h1>
-          <p className="app-page-subtitle">
-            Credits pay for full mock interviews and generated learning paths. Both plans use the same
-            per-action costs — the plan only changes how many credits you get each week.
-          </p>
-          <p className="mt-4 inline-flex items-center gap-2 rounded-pill border border-warning/25 bg-warning/10 px-3 py-1 text-caption font-semibold text-warning-ink">
-            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-            Demo build — switching plans is instant and takes no payment. No card details are collected.
-          </p>
+      {/* Hero Section */}
+      <div className="mb-8">
+        <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-overline uppercase text-primary mb-4 shadow-soft-xs">
+          <Zap className="w-3.5 h-3.5" />
+          Pricing & Quotas
         </div>
+        <h1 className="app-page-title mb-3">Elevate Your Career Practice</h1>
+        <p className="app-page-subtitle">
+          Credits pay for full mock interviews and generated learning paths.
+          Both plans use the same per-action costs — the plan only changes how
+          many credits you get each week.
+        </p>
+        <p className="mt-4 inline-flex items-center gap-2 rounded-pill border border-warning/25 bg-warning/10 px-3 py-1 text-caption font-semibold text-warning-ink">
+          <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+          Demo build — switching plans is instant and takes no payment. No card
+          details are collected.
+        </p>
+      </div>
 
-        {/* Loading Skeleton */}
-        {loading ? (
-          <div
-            data-testid="upgrade-loading-skeleton"
-            className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto animate-pulse"
-          >
-            {[1, 2].map((i) => (
-              <div key={i} className="h-96 rounded-panel border border-hairline bg-surface-sunken" />
-            ))}
-          </div>
-        ) : loadError ? (
-          <div
-            role="alert"
-            className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink sm:flex-row sm:items-start sm:justify-between"
-          >
-            <span className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                <span className="block font-semibold">Could not load your credit account</span>
-                <span className="mt-1 block">{loadError}</span>
-                <span className="mt-1 block">Your current plan and credits are unknown, so the plan comparison is hidden.</span>
+      {/* Loading Skeleton */}
+      {loading ? (
+        <div
+          data-testid="upgrade-loading-skeleton"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto animate-pulse"
+        >
+          {[1, 2].map((i) => (
+            <div
+              key={i}
+              className="h-96 rounded-panel border border-hairline bg-surface-sunken"
+            />
+          ))}
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink sm:flex-row sm:items-start sm:justify-between"
+        >
+          <span className="flex items-start gap-2">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              <span className="block font-semibold">
+                Could not load your credit account
+              </span>
+              <span className="mt-1 block">{loadError}</span>
+              <span className="mt-1 block">
+                Your current plan and credits are unknown, so the plan
+                comparison is hidden.
               </span>
             </span>
-            <button
-              type="button"
-              onClick={() => refetch()}
-              className="app-btn-secondary app-btn-sm shrink-0"
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
-            
-            {/* FREE TIER CARD */}
-            <div className={`relative flex flex-col surface-card p-6 ${!balance?.is_premium ? '' : 'opacity-75'}`}>
-              {!balance?.is_premium && (
-                <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-surface-sunken text-ink-muted rounded-pill">
-                  Current Plan
-                </div>
-              )}
-              <div className="mb-5">
-                <span className="eyebrow">Basic Tier</span>
-                <h3 className="text-title-lg text-ink mt-1">Free Student</h3>
-                <div className="flex items-baseline gap-1.5 mt-3">
-                  <span className="text-display-lg text-ink">60</span>
-                  <span className="text-caption text-ink-subtle font-semibold">credits / week</span>
-                </div>
+          </span>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="app-btn-secondary app-btn-sm shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
+          {/* FREE TIER CARD */}
+          <div
+            className={`relative flex flex-col surface-card p-6 ${!balance?.is_premium ? '' : 'opacity-75'}`}
+          >
+            {!balance?.is_premium && (
+              <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-surface-sunken text-ink-muted rounded-pill">
+                Current Plan
               </div>
-
-              <div className="space-y-4 flex-1 mb-8">
-                <div className="eyebrow border-b border-hairline pb-2">
-                  Plan Quota Details
-                </div>
-                {[
-                  { text: '60 weekly practice credits' },
-                  { text: '10 credits per live mock interview' },
-                  { text: '10 credits per generated learning path' },
-                  { text: '5 credits to refresh recommendations inside the cooldown' },
-                  { text: 'Resume parsing and ATS scorecard at no credit cost' },
-                  { text: `${freeDailyCap}-credit daily usage cap` },
-                ].map((f, idx) => (
-                  <div key={idx} className="flex items-start gap-2.5 text-caption text-ink-muted font-medium">
-                    <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
-                    <span>{f.text}</span>
-                  </div>
-                ))}
+            )}
+            <div className="mb-5">
+              <span className="eyebrow">Basic Tier</span>
+              <h3 className="text-title-lg text-ink mt-1">Free Student</h3>
+              <div className="flex items-baseline gap-1.5 mt-3">
+                <span className="text-display-lg text-ink">60</span>
+                <span className="text-caption text-ink-subtle font-semibold">
+                  credits / week
+                </span>
               </div>
-
-              {balance?.is_premium ? (
-                <button type="button"
-                  onClick={() => setConfirmDowngradeOpen(true)}
-                  disabled={processing}
-                  aria-busy={processing}
-                  className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 active:scale-95 duration-200"
-                >
-                  {processing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <ArrowRight className="h-4 w-4 shrink-0" />}
-                  <span>Switch to Free Tier</span>
-                </button>
-              ) : (
-                <button type="button"
-                  disabled
-                  className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
-                >
-                  <span>Current Active Plan</span>
-                </button>
-              )}
             </div>
 
-            {/* PRO TIER CARD — premium dark price card (intentional white text) */}
-            <div
-              className={`relative flex flex-col rounded-panel p-6 border bg-primary-800 text-white shadow-soft-lg overflow-hidden ${
-                balance?.is_premium ? 'border-primary-400' : 'border-primary-700'
-              }`}
-            >
-              {balance?.is_premium && (
-                <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-primary-700 text-white rounded-pill">
-                  Current Plan
-                </div>
-              )}
-              
-              <div className="mb-5">
-                <div className="flex items-center gap-1">
-                  <span className="text-overline uppercase text-primary-200">Professional Tier</span>
-                  <Sparkles className="w-3.5 h-3.5 text-warning" />
-                </div>
-                <h3 className="text-title-lg mt-1">Practice Pro</h3>
-                <div className="flex items-baseline gap-1.5 mt-3">
-                  <span className="text-display-lg">300</span>
-                  <span className="text-caption text-white/60 font-semibold">credits / week</span>
-                </div>
+            <div className="space-y-4 flex-1 mb-8">
+              <div className="eyebrow border-b border-hairline pb-2">
+                Plan Quota Details
               </div>
-
-              <div className="space-y-4 flex-1 mb-8">
-                <div className="text-overline uppercase text-white/60 border-b border-white/15 pb-2">
-                  Plan Quota Details
+              {[
+                { text: '60 weekly practice credits' },
+                { text: '10 credits per live mock interview' },
+                { text: '10 credits per generated learning path' },
+                {
+                  text: '5 credits to refresh recommendations inside the cooldown',
+                },
+                { text: 'Resume parsing and ATS scorecard at no credit cost' },
+                { text: `${freeDailyCap}-credit daily usage cap` },
+              ].map((f, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2.5 text-caption text-ink-muted font-medium"
+                >
+                  <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                  <span>{f.text}</span>
                 </div>
-                {[
-                  { text: '300 weekly practice credits (5x the free allowance)' },
-                  { text: `${proDailyCap}-credit daily usage cap` },
-                  { text: 'Same per-action costs as the Free tier' },
-                  { text: 'Refills every 7 days' },
-                  { text: 'Everything in the Free tier' },
-                ].map((f, idx) => (
-                  <div key={idx} className="flex items-start gap-2.5 text-caption text-white/80 font-medium">
-                    <Check className="w-4 h-4 text-primary-300 shrink-0 mt-0.5" />
-                    <span>{f.text}</span>
-                  </div>
-                ))}
-              </div>
-
-              {balance?.is_premium ? (
-                <button type="button"
-                  disabled
-                  className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
-                >
-                  <span>Pro Plan Activated</span>
-                </button>
-              ) : (
-                <button type="button"
-                  onClick={handleUpgrade}
-                  disabled={processing}
-                  aria-busy={processing}
-                  className="app-btn-primary app-btn-sm inline-flex w-full items-center justify-center gap-2 shadow-soft-sm active:scale-95 duration-200"
-                >
-                  {processing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <ArrowRight className="h-4 w-4 shrink-0" />}
-                  <span>Activate Pro (demo)</span>
-                </button>
-              )}
+              ))}
             </div>
 
+            {balance?.is_premium ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDowngradeOpen(true)}
+                disabled={processing}
+                aria-busy={processing}
+                className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 active:scale-95 duration-200"
+              >
+                {processing ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                )}
+                <span>Switch to Free Tier</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
+              >
+                <span>Current Active Plan</span>
+              </button>
+            )}
           </div>
-        )}
 
-        <ConfirmDialog
-          isOpen={confirmDowngradeOpen}
-          title="Switch to Free Student?"
-          message={downgradeMessage}
-          confirmLabel="Confirm downgrade"
-          cancelLabel="Keep Practice Pro"
-          destructive
-          loading={processing}
-          onConfirm={handleDowngrade}
-          onClose={() => {
-            if (!processing) {
-              setConfirmDowngradeOpen(false)
-            }
-          }}
-        />
-      </div>
+          {/* PRO TIER CARD — premium dark price card (intentional white text) */}
+          <div
+            className={`relative flex flex-col rounded-panel p-6 border bg-primary-800 text-white shadow-soft-lg overflow-hidden ${
+              balance?.is_premium ? 'border-primary-400' : 'border-primary-700'
+            }`}
+          >
+            {balance?.is_premium && (
+              <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-primary-700 text-white rounded-pill">
+                Current Plan
+              </div>
+            )}
+
+            <div className="mb-5">
+              <div className="flex items-center gap-1">
+                <span className="text-overline uppercase text-primary-200">
+                  Professional Tier
+                </span>
+                <Sparkles className="w-3.5 h-3.5 text-warning" />
+              </div>
+              <h3 className="text-title-lg mt-1">Practice Pro</h3>
+              <div className="flex items-baseline gap-1.5 mt-3">
+                <span className="text-display-lg">300</span>
+                <span className="text-caption text-white/60 font-semibold">
+                  credits / week
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-4 flex-1 mb-8">
+              <div className="text-overline uppercase text-white/60 border-b border-white/15 pb-2">
+                Plan Quota Details
+              </div>
+              {[
+                { text: '300 weekly practice credits (5x the free allowance)' },
+                { text: `${proDailyCap}-credit daily usage cap` },
+                { text: 'Same per-action costs as the Free tier' },
+                { text: 'Refills every 7 days' },
+                { text: 'Everything in the Free tier' },
+              ].map((f, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2.5 text-caption text-white/80 font-medium"
+                >
+                  <Check className="w-4 h-4 text-primary-300 shrink-0 mt-0.5" />
+                  <span>{f.text}</span>
+                </div>
+              ))}
+            </div>
+
+            {balance?.is_premium ? (
+              <button
+                type="button"
+                disabled
+                className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
+              >
+                <span>Pro Plan Activated</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleUpgrade}
+                disabled={processing}
+                aria-busy={processing}
+                className="app-btn-primary app-btn-sm inline-flex w-full items-center justify-center gap-2 shadow-soft-sm active:scale-95 duration-200"
+              >
+                {processing ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                )}
+                <span>Activate Pro (demo)</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={confirmDowngradeOpen}
+        title="Switch to Free Student?"
+        message={downgradeMessage}
+        confirmLabel="Confirm downgrade"
+        cancelLabel="Keep Practice Pro"
+        destructive
+        loading={processing}
+        onConfirm={handleDowngrade}
+        onClose={() => {
+          if (!processing) {
+            setConfirmDowngradeOpen(false)
+          }
+        }}
+      />
+    </div>
   )
 }

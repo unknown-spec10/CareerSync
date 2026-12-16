@@ -31,7 +31,11 @@ function mockApi({ recommended, moreMatches, moreTotal }) {
     if (url.startsWith('/api/recommendations/')) {
       if (url.includes('more_offset=2')) {
         return Promise.resolve({
-          data: { more_matches: [rec(13)], more_total: moreTotal, more_offset: 2 },
+          data: {
+            more_matches: [rec(13)],
+            more_total: moreTotal,
+            more_offset: 2,
+          },
         })
       }
       return Promise.resolve({
@@ -65,7 +69,9 @@ describe('useRecommendations — presentation cut', () => {
     // The shared `credits` entry outlives a test: a warm balance would skip the
     // reads the bypass flow is supposed to make.
     clearQueryCache()
-    secureStorage.getItem.mockImplementation((k) => (k === 'db_applicant_id' ? 7 : null))
+    secureStorage.getItem.mockImplementation((k) =>
+      k === 'db_applicant_id' ? 7 : null,
+    )
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
 
@@ -74,19 +80,29 @@ describe('useRecommendations — presentation cut', () => {
   })
 
   it('splits the API response into recommended cards + paged more matches', async () => {
-    mockApi({ recommended: [rec(1), rec(2)], moreMatches: [rec(11), rec(12)], moreTotal: 2 })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    mockApi({
+      recommended: [rec(1), rec(2)],
+      moreMatches: [rec(11), rec(12)],
+      moreTotal: 2,
+    })
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     await waitFor(() => {
       expect(result.current.rawRecommendations).toHaveLength(2)
     })
-    expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1, 2])
+    expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([
+      1, 2,
+    ])
     expect(result.current.moreMatches.map((r) => r.job.id)).toEqual([11, 12])
     expect(result.current.moreTotal).toBe(2)
     expect(result.current.hasMoreMatches).toBe(true)
     expect(result.current.showMoreMatches).toBe(false)
     // Details map covers both slices so JobCards resolve scores.
-    expect(Object.keys(result.current.recommendationDetailsByJobId).sort()).toEqual(['1', '11', '12', '2'])
+    expect(
+      Object.keys(result.current.recommendationDetailsByJobId).sort(),
+    ).toEqual(['1', '11', '12', '2'])
   })
 
   it('ignores a slow first-pass profile response landing after a fresher pass', async () => {
@@ -97,7 +113,13 @@ describe('useRecommendations — presentation cut', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({
-          data: { recommended: [rec(1)], more_matches: [], total: 1, more_total: 0, more_offset: 0 },
+          data: {
+            recommended: [rec(1)],
+            more_matches: [],
+            total: 1,
+            more_total: 0,
+            more_offset: 0,
+          },
         })
       }
       if (url === '/api/student/profile') {
@@ -111,7 +133,9 @@ describe('useRecommendations — presentation cut', () => {
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     await waitFor(() => expect(profileResolvers).toHaveLength(1))
     await act(async () => {
@@ -121,14 +145,26 @@ describe('useRecommendations — presentation cut', () => {
 
     // The fresher (second) pass resolves first and lands.
     await act(async () => {
-      profileResolvers[1]({ data: { skills: ['FreshSkill'], personal_info: { location: 'Pune, IN' } } })
+      profileResolvers[1]({
+        data: {
+          skills: ['FreshSkill'],
+          personal_info: { location: 'Pune, IN' },
+        },
+      })
     })
-    await waitFor(() => expect(result.current.candidateSkills).toEqual(['freshskill']))
+    await waitFor(() =>
+      expect(result.current.candidateSkills).toEqual(['freshskill']),
+    )
     expect(result.current.candidateCity).toBe('pune')
 
     // The stale first pass resolves late: it must not overwrite either badge.
     await act(async () => {
-      profileResolvers[0]({ data: { skills: ['StaleSkill'], personal_info: { location: 'Delhi, IN' } } })
+      profileResolvers[0]({
+        data: {
+          skills: ['StaleSkill'],
+          personal_info: { location: 'Delhi, IN' },
+        },
+      })
     })
     expect(result.current.candidateSkills).toEqual(['freshskill'])
     expect(result.current.candidateCity).toBe('pune')
@@ -156,7 +192,9 @@ describe('useRecommendations — presentation cut', () => {
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     // Resolve the payload explicitly: the profile enrichment read no longer
     // brackets the recommendation read, so it cannot mark the pass as finished.
@@ -173,8 +211,14 @@ describe('useRecommendations — presentation cut', () => {
   })
 
   it('loads further more_matches pages with more_offset and appends them', async () => {
-    mockApi({ recommended: [rec(1), rec(2)], moreMatches: [rec(11), rec(12)], moreTotal: 3 })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    mockApi({
+      recommended: [rec(1), rec(2)],
+      moreMatches: [rec(11), rec(12)],
+      moreTotal: 3,
+    })
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     await waitFor(() => {
       expect(result.current.moreMatches).toHaveLength(2)
@@ -185,8 +229,12 @@ describe('useRecommendations — presentation cut', () => {
       await result.current.loadMoreMatches()
     })
 
-    expect(result.current.moreMatches.map((r) => r.job.id)).toEqual([11, 12, 13])
-    const pageCall = api.get.mock.calls.find(([url]) => url.includes('more_offset=2'))
+    expect(result.current.moreMatches.map((r) => r.job.id)).toEqual([
+      11, 12, 13,
+    ])
+    const pageCall = api.get.mock.calls.find(([url]) =>
+      url.includes('more_offset=2'),
+    )
     expect(pageCall[0]).toContain('purpose=browse')
     expect(pageCall[0]).toContain('include_recommended=false')
     expect(result.current.canLoadMoreMatches).toBe(false)
@@ -194,7 +242,9 @@ describe('useRecommendations — presentation cut', () => {
 
   it('toggles the show-more affordance without refetching', async () => {
     mockApi({ recommended: [rec(1)], moreMatches: [rec(11)], moreTotal: 1 })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     await waitFor(() => {
       expect(result.current.hasMoreMatches).toBe(true)
@@ -217,7 +267,9 @@ describe('useRecommendations — presentation cut', () => {
         })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        return Promise.resolve({
+          data: { recommended: [rec(1)], more_matches: [], total: 1 },
+        })
       }
       if (url === '/api/student/profile') {
         return Promise.resolve({ data: { skills: [], personal_info: {} } })
@@ -228,13 +280,17 @@ describe('useRecommendations — presentation cut', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
 
     await waitFor(() => expect(resolveApplicant).toBeTypeOf('function'))
     // With no id stored, this read is the only way to address the cards: it is
     // the one dependency they keep, so nothing is issued before it resolves.
     expect(
-      api.get.mock.calls.some(([url]) => url.startsWith('/api/recommendations/'))
+      api.get.mock.calls.some(([url]) =>
+        url.startsWith('/api/recommendations/'),
+      ),
     ).toBe(false)
 
     await act(async () => {
@@ -245,19 +301,32 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.rawRecommendations).toHaveLength(1)
       expect(result.current.candidateCity).toBe('kolkata')
     })
-    const applicantCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/applicant')
+    const applicantCalls = api.get.mock.calls.filter(
+      ([url]) => url === '/api/student/applicant',
+    )
     expect(applicantCalls).toHaveLength(1)
-    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
-    expect(recCall[0]).toMatch(/^\/api\/recommendations\/7\?purpose=browse&t=\d+$/)
+    const recCall = api.get.mock.calls.find(([url]) =>
+      url.startsWith('/api/recommendations/'),
+    )
+    expect(recCall[0]).toMatch(
+      /^\/api\/recommendations\/7\?purpose=browse&t=\d+$/,
+    )
     expect(secureStorage.setItem).toHaveBeenCalledWith('db_applicant_id', '7')
   })
 
   it('treats a second recompute while one is in flight as a no-op', async () => {
     mockApi({ recommended: [rec(1)], moreMatches: [], moreTotal: 0 })
     let resolvePost
-    api.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve }))
+    api.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        }),
+    )
 
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
     await waitFor(() => {
       expect(result.current.rawRecommendations).toHaveLength(1)
     })
@@ -269,7 +338,9 @@ describe('useRecommendations — presentation cut', () => {
     })
 
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/applicant/7/generate-recommendations')
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/applicant/7/generate-recommendations',
+    )
     expect(result.current.recalcLoading).toBe(true)
 
     await act(async () => {
@@ -289,12 +360,15 @@ describe('useRecommendations — presentation cut', () => {
         balanceReads.push(balance)
         return Promise.resolve({ data: { current_credits: balance } })
       }
-      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7 } })
+      if (url === '/api/student/applicant')
+        return Promise.resolve({ data: { id: 7 } })
       if (url === '/api/student/profile') {
         return Promise.resolve({ data: { skills: [], personal_info: {} } })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        return Promise.resolve({
+          data: { recommended: [rec(1)], more_matches: [], total: 1 },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -303,7 +377,9 @@ describe('useRecommendations — presentation cut', () => {
       return Promise.resolve({ data: { credits_left: 45 } })
     })
 
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+    const { result } = renderHook(() =>
+      useRecommendations({ enabled: true, toast }),
+    )
     await waitFor(() => expect(result.current.creditsBalance).toBe(50))
 
     await act(async () => {
@@ -346,7 +422,9 @@ describe('useRecommendations — presentation cut', () => {
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
 
-      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+      const { result } = renderHook(() =>
+        useRecommendations({ enabled: true, toast }),
+      )
 
       // Nothing has resolved yet, and all three reads are already issued: the
       // profile does not follow the cards, and the stored id means the applicant
@@ -364,7 +442,10 @@ describe('useRecommendations — presentation cut', () => {
       await act(async () => {
         resolveApplicant({ data: { id: 7 } })
         resolveProfile({
-          data: { skills: [{ name: 'React' }], personal_info: { location: 'Kolkata, India' } },
+          data: {
+            skills: [{ name: 'React' }],
+            personal_info: { location: 'Kolkata, India' },
+          },
         })
       })
       await waitFor(() => {
@@ -373,9 +454,13 @@ describe('useRecommendations — presentation cut', () => {
       })
 
       await act(async () => {
-        resolveRecs({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        resolveRecs({
+          data: { recommended: [rec(1)], more_matches: [], total: 1 },
+        })
       })
-      expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1])
+      expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([
+        1,
+      ])
     })
 
     it('keeps the recommendations when only the profile enrichment read fails', async () => {
@@ -384,10 +469,14 @@ describe('useRecommendations — presentation cut', () => {
           return Promise.resolve({ data: { id: 7 } })
         }
         if (url === '/api/student/profile') {
-          return Promise.reject({ response: { status: 500, data: { detail: 'profile down' } } })
+          return Promise.reject({
+            response: { status: 500, data: { detail: 'profile down' } },
+          })
         }
         if (url.startsWith('/api/recommendations/')) {
-          return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+          return Promise.resolve({
+            data: { recommended: [rec(1)], more_matches: [], total: 1 },
+          })
         }
         if (url === '/api/credits/balance') {
           return Promise.resolve({ data: { current_credits: 50 } })
@@ -395,17 +484,21 @@ describe('useRecommendations — presentation cut', () => {
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
 
-      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+      const { result } = renderHook(() =>
+        useRecommendations({ enabled: true, toast }),
+      )
 
       await waitFor(() => {
-        expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1])
+        expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([
+          1,
+        ])
       })
       // Enrichment only: logged, never the page banner, and the cards stay.
       expect(result.current.fetchError).toBeNull()
       expect(result.current.candidateSkills).toEqual([])
       expect(console.error).toHaveBeenCalledWith(
         'Error fetching student profile details:',
-        expect.anything()
+        expect.anything(),
       )
     })
 
@@ -414,14 +507,19 @@ describe('useRecommendations — presentation cut', () => {
       api.get.mockImplementation((url) => {
         if (url === '/api/student/applicant') {
           return Promise.reject({
-            response: { status: 500, data: { detail: 'Applicant read failed' } },
+            response: {
+              status: 500,
+              data: { detail: 'Applicant read failed' },
+            },
           })
         }
         if (url === '/api/student/profile') {
           return Promise.resolve({ data: { skills: [], personal_info: {} } })
         }
         if (url.startsWith('/api/recommendations/')) {
-          return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+          return Promise.resolve({
+            data: { recommended: [rec(1)], more_matches: [], total: 1 },
+          })
         }
         if (url === '/api/credits/balance') {
           return Promise.resolve({ data: { current_credits: 50 } })
@@ -429,7 +527,9 @@ describe('useRecommendations — presentation cut', () => {
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
 
-      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+      const { result } = renderHook(() =>
+        useRecommendations({ enabled: true, toast }),
+      )
 
       await waitFor(() => {
         expect(result.current.fetchError).toBe('Applicant read failed')
@@ -437,7 +537,9 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.needsResume).toBe(false)
       // Without an id the cards cannot be addressed at all: no read is issued.
       expect(
-        api.get.mock.calls.map(([url]) => url).some((url) => url.startsWith('/api/recommendations/'))
+        api.get.mock.calls
+          .map(([url]) => url)
+          .some((url) => url.startsWith('/api/recommendations/')),
       ).toBe(false)
     })
 
@@ -446,7 +548,13 @@ describe('useRecommendations — presentation cut', () => {
       api.get.mockImplementation((url) => {
         if (url === '/api/student/applicant') {
           return Promise.reject({
-            response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+            response: {
+              status: 404,
+              data: {
+                detail:
+                  'Applicant profile not found. Please upload your resume.',
+              },
+            },
           })
         }
         if (url === '/api/student/profile') {
@@ -458,7 +566,9 @@ describe('useRecommendations — presentation cut', () => {
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
 
-      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+      const { result } = renderHook(() =>
+        useRecommendations({ enabled: true, toast }),
+      )
 
       await waitFor(() => {
         expect(result.current.needsResume).toBe(true)
@@ -466,7 +576,9 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.fetchError).toBeNull()
       expect(result.current.rawRecommendations).toEqual([])
       expect(
-        api.get.mock.calls.map(([url]) => url).some((url) => url.startsWith('/api/recommendations/'))
+        api.get.mock.calls
+          .map(([url]) => url)
+          .some((url) => url.startsWith('/api/recommendations/')),
       ).toBe(false)
     })
   })

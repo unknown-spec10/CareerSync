@@ -22,7 +22,11 @@ function CopyButton({ code, onCopy }) {
       }}
       className="inline-flex items-center gap-xs px-sm py-0.5 rounded-sm bg-surface-raised text-ink text-caption hover:bg-surface-overlay transition-colors"
     >
-      {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      {copied ? (
+        <Check size={13} aria-hidden="true" />
+      ) : (
+        <Copy size={13} aria-hidden="true" />
+      )}
       <span>{copied ? 'Copied' : 'Copy'}</span>
     </button>
   )
@@ -33,12 +37,17 @@ const Markdown = memo(function Markdown({ text, onCopy }) {
     () => ({
       pre: ({ children }) => {
         const child = Children.toArray(children).find(isValidElement)
-        const code = (child ? String(child.props.children ?? '') : String(children ?? '')).replace(/\n$/, '')
-        const lang = /language-(\w+)/.exec(child?.props.className ?? '')?.[1] ?? 'text'
+        const code = (
+          child ? String(child.props.children ?? '') : String(children ?? '')
+        ).replace(/\n$/, '')
+        const lang =
+          /language-(\w+)/.exec(child?.props.className ?? '')?.[1] ?? 'text'
         return (
           <div className="bg-canvas border border-hairline rounded overflow-hidden mt-sm">
             <div className="px-sm py-xs border-b border-hairline flex items-center justify-between">
-              <span className="font-mono text-caption text-ink-muted">{lang}</span>
+              <span className="font-mono text-caption text-ink-muted">
+                {lang}
+              </span>
               {onCopy && <CopyButton code={code} onCopy={onCopy} />}
             </div>
             <pre>{child ?? children}</pre>
@@ -46,7 +55,7 @@ const Markdown = memo(function Markdown({ text, onCopy }) {
         )
       },
     }),
-    [onCopy]
+    [onCopy],
   )
 
   return (

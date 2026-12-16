@@ -25,7 +25,7 @@ export default function ForgotPasswordPage() {
     () => () => {
       if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
     },
-    []
+    [],
   )
 
   const handleSubmit = async (e) => {
@@ -44,10 +44,10 @@ export default function ForgotPasswordPage() {
 
     try {
       await api.post('/api/auth/forgot-password', { email: sanitizedEmail })
-      
+
       setSuccess(true)
       toast.success('Password reset code sent! Check your email.')
-      
+
       // Navigate to reset password page after 2 seconds
       redirectTimerRef.current = setTimeout(() => {
         navigate('/reset-password', { state: { email: sanitizedEmail } })
@@ -69,9 +69,7 @@ export default function ForgotPasswordPage() {
               <div className="w-16 h-16 rounded-card border border-hairline bg-surface-sunken flex items-center justify-center mx-auto mb-4">
                 <Mail className="w-8 h-8 text-primary-600 dark:text-primary-400" />
               </div>
-              <h1 className="app-page-title mb-2">
-                Forgot Password?
-              </h1>
+              <h1 className="app-page-title mb-2">Forgot Password?</h1>
               <p className="text-body text-ink-muted">
                 Enter your email and we'll send you a reset code
               </p>
@@ -89,7 +87,8 @@ export default function ForgotPasswordPage() {
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value)
-                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: '' }))
+                    if (fieldErrors.email)
+                      setFieldErrors((prev) => ({ ...prev, email: '' }))
                   }}
                   placeholder="you@example.com"
                   required
@@ -105,7 +104,11 @@ export default function ForgotPasswordPage() {
                   aria-busy={loading}
                   className="app-btn-primary w-full"
                 >
-                  {loading ? <Spinner className="h-5 w-5" /> : <Mail className="h-5 w-5 shrink-0" />}
+                  {loading ? (
+                    <Spinner className="h-5 w-5" />
+                  ) : (
+                    <Mail className="h-5 w-5 shrink-0" />
+                  )}
                   <span>Send Reset Code</span>
                 </button>
 
@@ -123,14 +126,20 @@ export default function ForgotPasswordPage() {
             ) : (
               <div role="status" className="text-center py-8">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="w-8 h-8 text-success" aria-hidden="true" />
+                  <CheckCircle
+                    className="w-8 h-8 text-success"
+                    aria-hidden="true"
+                  />
                 </div>
                 <h3 className="font-display text-title font-bold text-ink mb-2">
                   Check Your Email!
                 </h3>
                 <p className="text-body text-ink-muted mb-6">
-                  We've sent a 6-digit reset code to<br />
-                  <span className="text-primary-600 dark:text-primary-400 font-semibold">{email}</span>
+                  We've sent a 6-digit reset code to
+                  <br />
+                  <span className="text-primary-600 dark:text-primary-400 font-semibold">
+                    {email}
+                  </span>
                 </p>
                 <p className="text-caption text-ink-subtle">
                   Redirecting to password reset page...

@@ -19,7 +19,11 @@ export const getAdminOverview = async () => {
   return response.data
 }
 
-export const getAdminUsers = async ({ skip = 0, limit = 20, search = '' } = {}) => {
+export const getAdminUsers = async ({
+  skip = 0,
+  limit = 20,
+  search = '',
+} = {}) => {
   const response = await api.get('/api/admin/users', {
     params: withSearch({ skip, limit }, search),
   })
@@ -31,7 +35,11 @@ export const updateAdminUser = async (userId, payload) => {
   return response.data
 }
 
-export const getAdminJobs = async ({ status = 'pending', skip = 0, limit = 20 } = {}) => {
+export const getAdminJobs = async ({
+  status = 'pending',
+  skip = 0,
+  limit = 20,
+} = {}) => {
   const response = await api.get('/api/admin/jobs', {
     params: { status, skip, limit },
   })

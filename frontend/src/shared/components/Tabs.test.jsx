@@ -24,7 +24,9 @@ describe('Tabs', () => {
   it('wires tablist, tab, tabpanel, aria-selected, aria-controls, aria-labelledby, and roving tabIndex', () => {
     render(<DemoTabs />)
 
-    expect(screen.getByRole('tablist', { name: 'Demo tabs' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('tablist', { name: 'Demo tabs' }),
+    ).toBeInTheDocument()
 
     const tabOne = screen.getByRole('tab', { name: 'One' })
     const tabTwo = screen.getByRole('tab', { name: 'Two' })

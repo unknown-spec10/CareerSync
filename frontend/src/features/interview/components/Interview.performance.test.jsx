@@ -44,7 +44,11 @@ vi.mock('../../../shared/api/streamNamedSse', () => ({
 }))
 
 vi.mock('../../../shared/hooks/useCachedQuery', () => ({
-  CACHE_KEYS: { credits: 'credits', user: 'user', applications: 'applications' },
+  CACHE_KEYS: {
+    credits: 'credits',
+    user: 'user',
+    applications: 'applications',
+  },
   invalidate: vi.fn(),
 }))
 
@@ -85,10 +89,15 @@ function makeActiveState(turnCount = 30) {
     problem: {
       id: 'lru-cache',
       title: 'Design an LRU Cache',
-      statement: '# Design an LRU Cache\n\nImplement `get` and `put` in **O(1)** time.',
+      statement:
+        '# Design an LRU Cache\n\nImplement `get` and `put` in **O(1)** time.',
       difficulty: 'medium',
     },
-    initial_code: { python: 'class LRUCache:\n    pass', javascript: '', cpp: '' },
+    initial_code: {
+      python: 'class LRUCache:\n    pass',
+      javascript: '',
+      cpp: '',
+    },
     language: 'python',
     code: 'class LRUCache:\n    pass',
     phase: 'CORE_TASK',
@@ -136,7 +145,7 @@ describe('Interview clock isolation and pane memoization', () => {
       <LiveInterviewHarness
         initialState={makeActiveState(30)}
         onRender={harnessRenderSpy}
-      />
+      />,
     )
 
     // Flush resumeFrom microtasks
@@ -240,7 +249,10 @@ describe('Interview clock isolation and pane memoization', () => {
 
     const copyButtons = screen.getAllByRole('button', { name: 'Copy' })
     fireEvent.click(copyButtons[0])
-    expect(copySnippet).toHaveBeenCalledWith('How do I sort a list?', 'items = sorted(nums)')
+    expect(copySnippet).toHaveBeenCalledWith(
+      'How do I sort a list?',
+      'items = sorted(nums)',
+    )
   })
 
   it('only re-renders the active streaming turn in InterviewerPanel, not unchanged historical turns', () => {
@@ -266,12 +278,16 @@ describe('Interview clock isolation and pane memoization', () => {
 
     // Stream a new token onto the last turn while keeping historical turn references intact
     const updatedTurns = initialTurns.map((t, idx) =>
-      idx === initialTurns.length - 1 ? { ...t, text: `${t.text} more tokens` } : t
+      idx === initialTurns.length - 1
+        ? { ...t, text: `${t.text} more tokens` }
+        : t,
     )
     rerender(<InterviewerPanel iv={{ ...baseIv, transcript: updatedTurns }} />)
 
     expect(reactMarkdownSpy).toHaveBeenCalledTimes(1)
-    expect(reactMarkdownSpy).toHaveBeenCalledWith(updatedTurns[updatedTurns.length - 1].text)
+    expect(reactMarkdownSpy).toHaveBeenCalledWith(
+      updatedTurns[updatedTurns.length - 1].text,
+    )
   })
 
   it('benchmark: drops ReactMarkdown invocations over 30 ticks with 30 turns from O(N) per tick to 0', async () => {
@@ -282,7 +298,10 @@ describe('Interview clock isolation and pane memoization', () => {
     function UnoptimizedBaseline() {
       const [remainingSec, setRemainingSec] = useState(2700)
       useEffect(() => {
-        const id = setInterval(() => setRemainingSec((s) => Math.max(0, s - 1)), 1000)
+        const id = setInterval(
+          () => setRemainingSec((s) => Math.max(0, s - 1)),
+          1000,
+        )
         return () => clearInterval(id)
       }, [])
       return (
@@ -309,7 +328,9 @@ describe('Interview clock isolation and pane memoization', () => {
 
     // Optimized implementation: external clock store + memoized Markdown/TranscriptTurn
     reactMarkdownSpy.mockClear()
-    const optimized = render(<LiveInterviewHarness initialState={makeActiveState(30)} />)
+    const optimized = render(
+      <LiveInterviewHarness initialState={makeActiveState(30)} />,
+    )
     await act(async () => {
       await Promise.resolve()
     })

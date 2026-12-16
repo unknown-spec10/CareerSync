@@ -19,8 +19,12 @@ vi.mock('../shared/api/api', () => ({
   clearApiReadCache: vi.fn(),
 }))
 
-vi.mock('../features/interview/hooks/useLiveInterview', () => ({ default: vi.fn() }))
-vi.mock('../features/interview/components/EditorPane', () => ({ default: () => null }))
+vi.mock('../features/interview/hooks/useLiveInterview', () => ({
+  default: vi.fn(),
+}))
+vi.mock('../features/interview/components/EditorPane', () => ({
+  default: () => null,
+}))
 vi.mock('../features/interview/hooks/useAudioRecorder', () => ({
   default: vi.fn(),
   MAX_RECORD_SECONDS: 55,
@@ -91,7 +95,11 @@ const liveState = (overrides = {}) => ({
   join: vi.fn().mockResolvedValue({ session_id: 'sess-1' }),
   resumeFrom: vi.fn().mockResolvedValue(undefined),
   refreshActive: vi.fn().mockResolvedValue({ status: 'none' }),
-  loadProblems: vi.fn().mockResolvedValue({ problems: [], execution_enabled: false, suggested_slug: null }),
+  loadProblems: vi.fn().mockResolvedValue({
+    problems: [],
+    execution_enabled: false,
+    suggested_slug: null,
+  }),
   refreshHistory: vi.fn().mockResolvedValue([]),
   sendGreeting: vi.fn(),
   send: vi.fn(),
@@ -133,7 +141,10 @@ describe('auth pages — banners are announced', () => {
   it('RegisterPage reports a failed signup in a live alert', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'That email is already registered' } },
+      response: {
+        status: 400,
+        data: { detail: 'That email is already registered' },
+      },
     })
     renderAt(<RegisterPage />, ['/register'])
 
@@ -163,13 +174,16 @@ describe('auth pages — banners are announced', () => {
   it('VerifyCodePage reports a rejected code as an alert and a resend as a status', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Invalid or expired verification code' } },
+      response: {
+        status: 400,
+        data: { detail: 'Invalid or expired verification code' },
+      },
     })
     renderAt(
       <Routes>
         <Route path="/verify-code" element={<VerifyCodePage />} />
       </Routes>,
-      ['/verify-code?email=student%40example.com']
+      ['/verify-code?email=student%40example.com'],
     )
 
     await user.type(screen.getByPlaceholderText('Enter 6-digit code'), '000000')
@@ -178,7 +192,9 @@ describe('auth pages — banners are announced', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Invalid or expired verification code')
 
-    api.post.mockResolvedValueOnce({ data: { message: 'New verification code sent!' } })
+    api.post.mockResolvedValueOnce({
+      data: { message: 'New verification code sent!' },
+    })
     await user.click(screen.getByRole('button', { name: /resend code/i }))
 
     const status = await screen.findByRole('status')
@@ -186,19 +202,34 @@ describe('auth pages — banners are announced', () => {
   })
 
   it('LoginPage announces the post-redirect success message', () => {
-    renderAt(<Routes><Route path="/login" element={<LoginPage />} /></Routes>, [
-      { pathname: '/login', state: { message: 'Email verified successfully! Please login.' } },
-    ])
+    renderAt(
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+      </Routes>,
+      [
+        {
+          pathname: '/login',
+          state: { message: 'Email verified successfully! Please login.' },
+        },
+      ],
+    )
 
     const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('Email verified successfully! Please login.')
+    expect(status).toHaveTextContent(
+      'Email verified successfully! Please login.',
+    )
   })
 })
 
 describe('password visibility toggles', () => {
   it('LoginPage names its toggle and exposes the pressed state', async () => {
     const user = userEvent.setup()
-    renderAt(<Routes><Route path="/login" element={<LoginPage />} /></Routes>, ['/login'])
+    renderAt(
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+      </Routes>,
+      ['/login'],
+    )
 
     const password = screen.getByPlaceholderText('Enter your password')
     expect(password).toHaveAttribute('type', 'password')
@@ -208,10 +239,9 @@ describe('password visibility toggles', () => {
 
     await user.click(show)
 
-    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(
+      screen.getByRole('button', { name: 'Hide password' }),
+    ).toHaveAttribute('aria-pressed', 'true')
     expect(password).toHaveAttribute('type', 'text')
   })
 
@@ -223,10 +253,9 @@ describe('password visibility toggles', () => {
     await user.click(screen.getByRole('button', { name: 'Show password' }))
 
     expect(password).toHaveAttribute('type', 'text')
-    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(
+      screen.getByRole('button', { name: 'Hide password' }),
+    ).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('ResetPasswordPage gives the new and confirm toggles distinct names', async () => {
@@ -241,12 +270,11 @@ describe('password visibility toggles', () => {
     expect(newPassword).toHaveAttribute('type', 'text')
     // The two toggles are independent, and each one still names its own field.
     expect(confirmPassword).toHaveAttribute('type', 'password')
-    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
     expect(
-      screen.getByRole('button', { name: 'Show confirmation password' })
+      screen.getByRole('button', { name: 'Hide password' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Show confirmation password' }),
     ).toHaveAttribute('aria-pressed', 'false')
   })
 })
@@ -260,10 +288,12 @@ describe('interview controls', () => {
       status: 'ready',
       overall_score: 0.8,
     }
-    useLiveInterview.mockReturnValue(liveState({
-      history: [row],
-      refreshHistory: vi.fn().mockResolvedValue([row]),
-    }))
+    useLiveInterview.mockReturnValue(
+      liveState({
+        history: [row],
+        refreshHistory: vi.fn().mockResolvedValue([row]),
+      }),
+    )
     renderAt(
       <Routes>
         <Route path="/dashboard/interview" element={<InterviewPage />} />
@@ -272,11 +302,15 @@ describe('interview controls', () => {
           element={<div>RESULTS_MARKER</div>}
         />
       </Routes>,
-      ['/dashboard/interview']
+      ['/dashboard/interview'],
     )
 
-    const link = await screen.findByRole('link', { name: /Design an LRU Cache/ })
-    expect(screen.getByRole('button', { name: 'Start the interview' })).toBeInTheDocument()
+    const link = await screen.findByRole('link', {
+      name: /Design an LRU Cache/,
+    })
+    expect(
+      screen.getByRole('button', { name: 'Start the interview' }),
+    ).toBeInTheDocument()
 
     await user.click(link)
 
@@ -289,18 +323,25 @@ describe('interview controls', () => {
       <Routes>
         <Route path="/dashboard/interview" element={<InterviewPage />} />
       </Routes>,
-      ['/dashboard/interview']
+      ['/dashboard/interview'],
     )
 
     await user.click(await screen.findByRole('button', { name: 'Test Mic' }))
-    expect(await screen.findByText('Voice not supported in this browser')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Voice not supported in this browser'),
+    ).toBeInTheDocument()
   })
 
   it('InterviewSessionPage shows recorder failures and named mic/speaker toggles', async () => {
     const activeState = {
       status: 'active',
       session_id: 'sess-1',
-      problem: { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', statement: 's', difficulty: 'medium' },
+      problem: {
+        id: 'rate-limiter',
+        title: 'Design a Sliding-Window Rate Limiter',
+        statement: 's',
+        difficulty: 'medium',
+      },
       initial_code: { python: '', javascript: '', cpp: '' },
       language: 'python',
       code: '',
@@ -310,29 +351,44 @@ describe('interview controls', () => {
       transcript: [],
       execution_enabled: false,
     }
-    useLiveInterview.mockReturnValue(liveState({
-      notice: 'Microphone permission denied',
-      session: {
-        session_id: 'sess-1',
-        problem: activeState.problem,
-        duration_sec: 2700,
-      },
-      refreshActive: vi.fn().mockResolvedValue(activeState),
-    }))
+    useLiveInterview.mockReturnValue(
+      liveState({
+        notice: 'Microphone permission denied',
+        session: {
+          session_id: 'sess-1',
+          problem: activeState.problem,
+          duration_sec: 2700,
+        },
+        refreshActive: vi.fn().mockResolvedValue(activeState),
+      }),
+    )
 
     renderAt(
       <Routes>
-        <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        <Route
+          path="/dashboard/interview/:sessionId"
+          element={<InterviewSessionPage />}
+        />
       </Routes>,
-      ['/dashboard/interview/sess-1']
+      ['/dashboard/interview/sess-1'],
     )
 
-    expect(await screen.findByText('Microphone permission denied')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Enable Mic/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Toggle speaker' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'End Interview' })).toBeInTheDocument()
+    expect(
+      await screen.findByText('Microphone permission denied'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Enable Mic/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Toggle speaker' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: 'End Interview' }),
+    ).toBeInTheDocument()
     // Run-less Phase 1: no Run Code button while execution is disabled.
-    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Run Code/ }),
+    ).not.toBeInTheDocument()
   })
 
   it('Interview provides single-pointer resize buttons for problem/editor and workspace/sidebar panes in coding mode', async () => {
@@ -342,7 +398,12 @@ describe('interview controls', () => {
       phase: 'CORE_TASK',
       session: {
         session_id: 'sess-1',
-        problem: { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', statement: 'Build a rate limiter.', difficulty: 'medium' },
+        problem: {
+          id: 'rate-limiter',
+          title: 'Design a Sliding-Window Rate Limiter',
+          statement: 'Build a rate limiter.',
+          difficulty: 'medium',
+        },
         duration_sec: 2700,
       },
     })
@@ -350,23 +411,39 @@ describe('interview controls', () => {
     render(<Interview iv={iv} />)
 
     // Split resize controls stay hidden until Split view is enabled.
-    expect(screen.queryByRole('group', { name: 'Resize problem and editor panes' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('separator', { name: 'Resize problem and editor panes' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: 'Resize problem and editor panes' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('separator', {
+        name: 'Resize problem and editor panes',
+      }),
+    ).not.toBeInTheDocument()
 
     // Sidebar resize controls live outside the sidebar tablist and hide below lg like their divider.
     const sidebarTablist = screen.getByRole('tablist', { name: 'Sidebar mode' })
     expect(within(sidebarTablist).queryByRole('group')).toBeNull()
 
-    const sidebarGroup = screen.getByRole('group', { name: 'Resize workspace and sidebar' })
+    const sidebarGroup = screen.getByRole('group', {
+      name: 'Resize workspace and sidebar',
+    })
     expect(sidebarGroup).toHaveClass('hidden', 'lg:inline-flex')
 
-    const sidebarDivider = screen.getByRole('separator', { name: 'Resize workspace and sidebar' })
+    const sidebarDivider = screen.getByRole('separator', {
+      name: 'Resize workspace and sidebar',
+    })
     expect(within(sidebarDivider).queryByRole('button')).toBeNull()
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '65')
 
-    const narrowWorkspace = within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' })
-    const resetWorkspace = within(sidebarGroup).getByRole('button', { name: 'Reset workspace and sidebar split' })
-    const widenWorkspace = within(sidebarGroup).getByRole('button', { name: 'Widen workspace pane' })
+    const narrowWorkspace = within(sidebarGroup).getByRole('button', {
+      name: 'Narrow workspace pane',
+    })
+    const resetWorkspace = within(sidebarGroup).getByRole('button', {
+      name: 'Reset workspace and sidebar split',
+    })
+    const widenWorkspace = within(sidebarGroup).getByRole('button', {
+      name: 'Widen workspace pane',
+    })
 
     expect(resetWorkspace).toBeDisabled()
     expect(resetWorkspace).toHaveTextContent('65/35')
@@ -405,14 +482,24 @@ describe('interview controls', () => {
 
     // Enable Split view and test problem/editor single-pointer resize buttons.
     await user.click(screen.getByRole('button', { name: 'Split' }))
-    const splitGroup = screen.getByRole('group', { name: 'Resize problem and editor panes' })
-    const splitDivider = screen.getByRole('separator', { name: 'Resize problem and editor panes' })
+    const splitGroup = screen.getByRole('group', {
+      name: 'Resize problem and editor panes',
+    })
+    const splitDivider = screen.getByRole('separator', {
+      name: 'Resize problem and editor panes',
+    })
     expect(within(splitDivider).queryByRole('button')).toBeNull()
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
 
-    const narrowProblem = within(splitGroup).getByRole('button', { name: 'Narrow problem pane' })
-    const resetProblem = within(splitGroup).getByRole('button', { name: 'Reset problem and editor split' })
-    const widenProblem = within(splitGroup).getByRole('button', { name: 'Widen problem pane' })
+    const narrowProblem = within(splitGroup).getByRole('button', {
+      name: 'Narrow problem pane',
+    })
+    const resetProblem = within(splitGroup).getByRole('button', {
+      name: 'Reset problem and editor split',
+    })
+    const widenProblem = within(splitGroup).getByRole('button', {
+      name: 'Widen problem pane',
+    })
 
     expect(resetProblem).toBeDisabled()
     expect(resetProblem).toHaveTextContent('38/62')
@@ -469,7 +556,12 @@ describe('interview controls', () => {
       codeByLang: { notes: 'Initial architecture notes' },
       session: {
         session_id: 'sess-2',
-        problem: { id: 'news-feed', title: 'Design a News Feed', statement: 'Design a scalable news feed.', difficulty: 'hard' },
+        problem: {
+          id: 'news-feed',
+          title: 'Design a News Feed',
+          statement: 'Design a scalable news feed.',
+          difficulty: 'hard',
+        },
         duration_sec: 2700,
       },
     })
@@ -480,22 +572,44 @@ describe('interview controls', () => {
     expect(within(sidebarTablist).getAllByRole('tab')).toHaveLength(1)
     expect(within(sidebarTablist).queryByRole('group')).toBeNull()
 
-    const sidebarGroup = screen.getByRole('group', { name: 'Resize workspace and sidebar' })
-    const sidebarDivider = screen.getByRole('separator', { name: 'Resize workspace and sidebar' })
-    await user.click(within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' }))
+    const sidebarGroup = screen.getByRole('group', {
+      name: 'Resize workspace and sidebar',
+    })
+    const sidebarDivider = screen.getByRole('separator', {
+      name: 'Resize workspace and sidebar',
+    })
+    await user.click(
+      within(sidebarGroup).getByRole('button', {
+        name: 'Narrow workspace pane',
+      }),
+    )
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '55')
 
     await user.click(screen.getByRole('button', { name: 'Split' }))
-    const splitGroup = screen.getByRole('group', { name: 'Resize problem and scratchpad panes' })
-    const splitDivider = screen.getByRole('separator', { name: 'Resize problem and scratchpad panes' })
+    const splitGroup = screen.getByRole('group', {
+      name: 'Resize problem and scratchpad panes',
+    })
+    const splitDivider = screen.getByRole('separator', {
+      name: 'Resize problem and scratchpad panes',
+    })
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
 
-    await user.click(within(splitGroup).getByRole('button', { name: 'Widen problem pane' }))
+    await user.click(
+      within(splitGroup).getByRole('button', { name: 'Widen problem pane' }),
+    )
     expect(splitDivider).toHaveAttribute('aria-valuenow', '48')
 
-    await user.click(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' }))
+    await user.click(
+      within(splitGroup).getByRole('button', {
+        name: 'Reset problem and scratchpad split',
+      }),
+    )
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
-    expect(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' })).toBeDisabled()
+    expect(
+      within(splitGroup).getByRole('button', {
+        name: 'Reset problem and scratchpad split',
+      }),
+    ).toBeDisabled()
   })
 })
 
@@ -516,21 +630,28 @@ describe('learning-path cards are reachable by keyboard', () => {
 
     renderAt(
       <Routes>
-        <Route path="/dashboard/learning-paths" element={<MyLearningPathsPage />} />
+        <Route
+          path="/dashboard/learning-paths"
+          element={<MyLearningPathsPage />}
+        />
         <Route
           path="/dashboard/learning-path/:pathId"
           element={<div>LEARNING_PATH_DETAIL</div>}
         />
       </Routes>,
-      ['/dashboard/learning-paths']
+      ['/dashboard/learning-paths'],
     )
 
-    const link = await screen.findByRole('link', { name: /python & sql learning path/i })
+    const link = await screen.findByRole('link', {
+      name: /python & sql learning path/i,
+    })
     expect(link).toHaveAttribute('href', '/dashboard/learning-path/11')
     // The toggle/delete buttons must stay outside the link: a button nested in
     // a link is invalid and its clicks would navigate.
     expect(within(link).queryByRole('button')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Delete learning path' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Delete learning path' }),
+    ).toBeInTheDocument()
 
     await user.click(link)
 
@@ -545,7 +666,12 @@ describe('skip link stacking', () => {
 
     const skipLink = screen.getByRole('link', { name: 'Skip to main content' })
     expect(skipLink).toHaveAttribute('href', '#main-content')
-    expect(skipLink).toHaveClass('sr-only', 'focus:not-sr-only', 'focus:fixed', 'focus:z-[60]')
+    expect(skipLink).toHaveClass(
+      'sr-only',
+      'focus:not-sr-only',
+      'focus:fixed',
+      'focus:z-[60]',
+    )
     expect(skipLink).not.toHaveClass('focus:absolute', 'focus:z-50')
     expect(document.getElementById('main-content')).toBeInTheDocument()
   })

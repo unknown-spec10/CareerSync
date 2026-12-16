@@ -26,7 +26,7 @@ function renderRegister(initialEntry = '/register') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       {registerRoutes()}
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -38,7 +38,8 @@ const nameField = () => screen.getByPlaceholderText('Jane Smith')
 const emailField = () => screen.getByPlaceholderText('you@example.com')
 const passwordField = () => screen.getByPlaceholderText('Min. 8 characters')
 const phoneField = () => screen.getByPlaceholderText('+91 99999 00000')
-const submitButton = () => screen.getByRole('button', { name: /^create account$/i })
+const submitButton = () =>
+  screen.getByRole('button', { name: /^create account$/i })
 
 async function fillRegistration(user, overrides = {}) {
   const values = {
@@ -71,14 +72,19 @@ describe('RegisterPage — account creation contract', () => {
   it('renders the heading, the four registration fields and the sign-in link', () => {
     renderRegister()
 
-    expect(screen.getByRole('heading', { name: /create account/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: /create account/i }),
+    ).toBeInTheDocument()
     expect(nameField()).toBeInTheDocument()
     expect(emailField()).toHaveAttribute('type', 'email')
     expect(passwordField()).toHaveAttribute('type', 'password')
     expect(passwordField()).toHaveAttribute('minLength', '8')
     expect(phoneField()).toHaveAttribute('type', 'tel')
     expect(submitButton()).toBeEnabled()
-    expect(screen.getByRole('link', { name: /sign in here/i })).toHaveAttribute('href', '/login')
+    expect(screen.getByRole('link', { name: /sign in here/i })).toHaveAttribute(
+      'href',
+      '/login',
+    )
   })
 
   it('does not submit an empty form — native constraint validation blocks the request', async () => {
@@ -103,7 +109,9 @@ describe('RegisterPage — account creation contract', () => {
 
   it('POSTs the registration payload to /api/auth/register with role forced to student', async () => {
     const user = userEvent.setup()
-    api.post.mockResolvedValueOnce({ data: { message: 'User registered successfully' } })
+    api.post.mockResolvedValueOnce({
+      data: { message: 'User registered successfully' },
+    })
     renderRegister()
 
     // A mixed-case address is normalised before it is stored or verified.
@@ -120,9 +128,13 @@ describe('RegisterPage — account creation contract', () => {
     })
 
     // Success advances to the in-page verification step (no navigation yet).
-    expect(await screen.findByRole('heading', { name: /check your email/i })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: /check your email/i }),
+    ).toBeInTheDocument()
     expect(screen.getByText('new@example.com')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^create account$/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^create account$/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
   })
 
@@ -140,7 +152,9 @@ describe('RegisterPage — account creation contract', () => {
 
     expect(await screen.findByText('Registration failed')).toBeInTheDocument()
     expect(screen.queryByText('[object Object]')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: /check your email/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: /check your email/i }),
+    ).not.toBeInTheDocument()
 
     // A string detail is surfaced verbatim on the retry.
     api.post.mockRejectedValueOnce({
@@ -148,7 +162,9 @@ describe('RegisterPage — account creation contract', () => {
     })
     await user.click(submitButton())
 
-    expect(await screen.findByText('Email already registered')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Email already registered'),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Registration failed')).not.toBeInTheDocument()
     expect(api.post).toHaveBeenCalledTimes(2)
     // The typed values survive the failure so the user can retry.
@@ -158,7 +174,11 @@ describe('RegisterPage — account creation contract', () => {
   it('disables the submit button and marks it busy while the request is in flight', async () => {
     const user = userEvent.setup()
     let resolveRegister
-    api.post.mockReturnValueOnce(new Promise((resolve) => { resolveRegister = resolve }))
+    api.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRegister = resolve
+      }),
+    )
     renderRegister()
 
     await fillRegistration(user)
@@ -170,7 +190,9 @@ describe('RegisterPage — account creation contract', () => {
 
     resolveRegister({ data: {} })
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /check your email/i })).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: /check your email/i }),
+      ).toBeInTheDocument()
     })
   })
 
@@ -196,7 +218,9 @@ describe('RegisterPage — account creation contract', () => {
 
     await user.click(verifyButton)
 
-    await waitFor(() => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument(),
+    )
     expect(api.post).toHaveBeenLastCalledWith('/api/auth/verify-code', {
       email: values.email,
       code: '123456',
@@ -218,16 +242,23 @@ describe('RegisterPage — account creation contract', () => {
     const originalLocation = window.location
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { origin: 'http://localhost:3000', href: 'http://localhost:3000/register' },
+      value: {
+        origin: 'http://localhost:3000',
+        href: 'http://localhost:3000/register',
+      },
     })
 
     try {
       renderRegister()
-      const googleButton = screen.getByRole('button', { name: /continue with google/i })
+      const googleButton = screen.getByRole('button', {
+        name: /continue with google/i,
+      })
       expect(googleButton).toBeEnabled()
 
       await user.click(googleButton)
-      expect(window.location.href).toBe('http://localhost:3000/api/auth/google/login?role=student')
+      expect(window.location.href).toBe(
+        'http://localhost:3000/api/auth/google/login?role=student',
+      )
     } finally {
       Object.defineProperty(window, 'location', {
         configurable: true,
@@ -249,7 +280,9 @@ describe('RegisterPage — account creation contract', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/couldn't send a verification code/i)
     expect(alert).toHaveTextContent('new@example.com')
-    expect(screen.queryByText(/we sent a 6-digit code/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/we sent a 6-digit code/i),
+    ).not.toBeInTheDocument()
   })
 
   it('provides Edit email address (preserving form fields) and Back to Sign In on the verification step', async () => {
@@ -263,11 +296,17 @@ describe('RegisterPage — account creation contract', () => {
     await user.click(submitButton())
     await screen.findByRole('heading', { name: /check your email/i })
 
-    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/login')
+    expect(
+      screen.getByRole('link', { name: /back to sign in/i }),
+    ).toHaveAttribute('href', '/login')
 
-    await user.click(screen.getByRole('button', { name: /edit email address/i }))
+    await user.click(
+      screen.getByRole('button', { name: /edit email address/i }),
+    )
 
-    expect(await screen.findByRole('heading', { name: /create account/i })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: /create account/i }),
+    ).toBeInTheDocument()
     expect(nameField()).toHaveValue(values.name)
     expect(emailField()).toHaveValue('typo@example.com')
     expect(passwordField()).toHaveValue(values.password)

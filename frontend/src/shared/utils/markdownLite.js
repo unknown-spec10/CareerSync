@@ -28,7 +28,9 @@ export function safeHref(href) {
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
   try {
     const url = new URL(trimmed)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? trimmed : null
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? trimmed
+      : null
   } catch {
     return null
   }
@@ -88,7 +90,9 @@ export function parseBlocks(source, options = {}) {
     flushQuote()
   }
 
-  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const lines = String(source ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
   for (const rawLine of lines) {
     const line = rawLine.trim()
 
@@ -117,7 +121,11 @@ export function parseBlocks(source, options = {}) {
     const heading = HEADING_RE.exec(line)
     if (heading) {
       flushAll()
-      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() })
+      blocks.push({
+        type: 'heading',
+        level: heading[1].length,
+        text: heading[2].trim(),
+      })
       continue
     }
 
@@ -151,7 +159,11 @@ export function parseBlocks(source, options = {}) {
       }
     }
 
-    if (indentedListContinuation && items.length > 0 && INDENTED_CONTINUATION_RE.test(rawLine)) {
+    if (
+      indentedListContinuation &&
+      items.length > 0 &&
+      INDENTED_CONTINUATION_RE.test(rawLine)
+    ) {
       items[items.length - 1] += ` ${line}`
       continue
     }
@@ -191,7 +203,7 @@ export function tokenizeInline(text, options = {}) {
   let last = 0
   const re = new RegExp(
     links ? INLINE_WITH_LINKS_RE_SOURCE : INLINE_BASIC_RE_SOURCE,
-    'g'
+    'g',
   )
 
   let match

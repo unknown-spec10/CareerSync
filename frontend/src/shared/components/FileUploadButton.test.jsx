@@ -8,7 +8,7 @@ describe('FileUploadButton', () => {
     const { container } = render(
       <FileUploadButton accept=".pdf" onChange={vi.fn()}>
         Upload Resume
-      </FileUploadButton>
+      </FileUploadButton>,
     )
 
     const button = screen.getByRole('button', { name: 'Upload Resume' })
@@ -25,9 +25,13 @@ describe('FileUploadButton', () => {
   it('activates the hidden file input on click, Enter, and Space', async () => {
     const user = userEvent.setup()
     const { container } = render(
-      <FileUploadButton accept="image/*" onChange={vi.fn()} aria-label="Upload Photo">
+      <FileUploadButton
+        accept="image/*"
+        onChange={vi.fn()}
+        aria-label="Upload Photo"
+      >
         Photo
-      </FileUploadButton>
+      </FileUploadButton>,
     )
 
     const button = screen.getByRole('button', { name: 'Upload Photo' })
@@ -50,7 +54,7 @@ describe('FileUploadButton', () => {
     const { container } = render(
       <FileUploadButton accept=".pdf" onChange={vi.fn()} disabled>
         Upload Resume
-      </FileUploadButton>
+      </FileUploadButton>,
     )
 
     const button = screen.getByRole('button', { name: 'Upload Resume' })

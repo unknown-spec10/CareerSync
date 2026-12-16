@@ -16,7 +16,7 @@ const renderHero = () =>
         <Route path="/dashboard" element={<div>DASHBOARD_PAGE</div>} />
         <Route path="/dashboard/upgrade" element={<div>UPGRADE_PAGE</div>} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('Hero', () => {
@@ -32,17 +32,24 @@ describe('Hero', () => {
     render(
       <MemoryRouter>
         <Hero />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     expect(
-      screen.getByRole('heading', { level: 1, name: /your professional journey/i })
+      screen.getByRole('heading', {
+        level: 1,
+        name: /your professional journey/i,
+      }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /get started free/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /get started free/i }),
+    ).toBeInTheDocument()
     const browseJobs = screen.getByRole('link', { name: /browse jobs/i })
     expect(browseJobs).toBeInTheDocument()
     expect(browseJobs).toHaveAttribute('href', '/jobs')
-    expect(screen.queryByRole('button', { name: /view demo/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /view demo/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('uses the CSS reveal class instead of a JS animation runtime', () => {
@@ -52,7 +59,7 @@ describe('Hero', () => {
     const { container } = render(
       <MemoryRouter>
         <Hero />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     expect(container.querySelectorAll('.app-reveal').length).toBeGreaterThan(1)
@@ -87,7 +94,11 @@ describe('Hero', () => {
   it('renders working action buttons in pricing cards and the bottom banner', async () => {
     const user = userEvent.setup()
 
-    for (const buttonName of ['Create Free Account', 'Try Pro Demo', 'Create Account']) {
+    for (const buttonName of [
+      'Create Free Account',
+      'Try Pro Demo',
+      'Create Account',
+    ]) {
       const { unmount } = renderHero()
       await user.click(screen.getByRole('button', { name: buttonName }))
       expect(screen.getByText('REGISTER_PAGE')).toBeInTheDocument()
@@ -96,7 +107,11 @@ describe('Hero', () => {
 
     secureStorage.setItem('token', 'tok-123')
     secureStorage.setItem('user', { id: 1, role: 'student' })
-    for (const buttonName of ['Create Free Account', 'Try Pro Demo', 'Create Account']) {
+    for (const buttonName of [
+      'Create Free Account',
+      'Try Pro Demo',
+      'Create Account',
+    ]) {
       const { unmount } = renderHero()
       await user.click(screen.getByRole('button', { name: buttonName }))
       expect(screen.getByText('DASHBOARD_PAGE')).toBeInTheDocument()
@@ -115,14 +130,16 @@ describe('Hero', () => {
     render(
       <MemoryRouter>
         <Hero />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     expect(
-      screen.getByRole('heading', { level: 3, name: /ats resume scorecard/i })
+      screen.getByRole('heading', { level: 3, name: /ats resume scorecard/i }),
     ).toBeInTheDocument()
     expect(screen.getByText(/0–100 score/i)).toBeInTheDocument()
-    expect(screen.queryByText(/portfolio optimization/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/portfolio optimization/i),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/recruiters/i)).not.toBeInTheDocument()
   })
 
@@ -130,16 +147,16 @@ describe('Hero', () => {
     render(
       <MemoryRouter>
         <Hero />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     // The live engine charges CREDIT_CONFIG["LIVE_INTERVIEW_COST"] = 10 once
     // at session create; the retired per-question pricing is gone.
     expect(
-      screen.getByText('10 credits — a live mock interview')
+      screen.getByText('10 credits — a live mock interview'),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText(/5–15 credits by question count/)
+      screen.queryByText(/5–15 credits by question count/),
     ).not.toBeInTheDocument()
   })
 })

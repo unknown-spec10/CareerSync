@@ -8,10 +8,10 @@
  */
 export function sanitizeEmail(email) {
   if (typeof email !== 'string') return ''
-  
+
   const trimmed = email.trim().toLowerCase()
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  
+
   return emailRegex.test(trimmed) ? trimmed : ''
 }
 

@@ -42,7 +42,9 @@ function buildPreviewBody(bodyBlocks, maxChars) {
   for (const block of bodyBlocks) {
     const pieces = block.type === 'list' ? block.items : [block.text]
     for (const rawPiece of pieces) {
-      const piece = String(rawPiece ?? '').replace(/\s+/g, ' ').trim()
+      const piece = String(rawPiece ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
       if (!piece) continue
       buffer = buffer ? `${buffer} ${piece}` : piece
       if (buffer.length >= maxChars) {
@@ -64,14 +66,21 @@ function renderInlineTokens(tokens, { allowLinks = true } = {}) {
     }
     if (token.type === 'code') {
       return (
-        <code key={i} className="font-mono text-[0.9em] bg-surface-sunken rounded px-1">
+        <code
+          key={i}
+          className="font-mono text-[0.9em] bg-surface-sunken rounded px-1"
+        >
           {token.text}
         </code>
       )
     }
     if (token.type === 'link') {
       if (!allowLinks) {
-        return <Fragment key={i}>{renderInlineTokens(token.children, { allowLinks: false })}</Fragment>
+        return (
+          <Fragment key={i}>
+            {renderInlineTokens(token.children, { allowLinks: false })}
+          </Fragment>
+        )
       }
       return (
         <a
@@ -89,14 +98,22 @@ function renderInlineTokens(tokens, { allowLinks = true } = {}) {
   })
 }
 
-const JobDescription = memo(function JobDescription({ children, preview = false }) {
+const JobDescription = memo(function JobDescription({
+  children,
+  preview = false,
+}) {
   const blocks = useMemo(() => {
-    const source = preview ? slicePreviewText(children, PREVIEW_SOURCE_CHAR_BUDGET) : children
+    const source = preview
+      ? slicePreviewText(children, PREVIEW_SOURCE_CHAR_BUDGET)
+      : children
     return markdownLite.parseBlocks(source, PARSE_OPTIONS)
   }, [children, preview])
 
   const renderText = (text, options) =>
-    renderInlineTokens(markdownLite.tokenizeInline(text, INLINE_OPTIONS), options)
+    renderInlineTokens(
+      markdownLite.tokenizeInline(text, INLINE_OPTIONS),
+      options,
+    )
 
   if (preview) {
     if (blocks.length === 0) return null
@@ -113,7 +130,9 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
           </h4>
         )}
         {bodyText && (
-          <p className={`${headingText ? 'line-clamp-3' : 'line-clamp-4'} leading-relaxed text-inherit`}>
+          <p
+            className={`${headingText ? 'line-clamp-3' : 'line-clamp-4'} leading-relaxed text-inherit`}
+          >
             {renderText(bodyText, { allowLinks: false })}
           </p>
         )}
@@ -126,9 +145,13 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
       {blocks.map((block, index) => {
         if (block.type === 'heading') {
           return block.level <= 2 ? (
-            <h2 key={index} className="text-sm font-bold text-ink mb-2">{renderText(block.text)}</h2>
+            <h2 key={index} className="text-sm font-bold text-ink mb-2">
+              {renderText(block.text)}
+            </h2>
           ) : (
-            <h3 key={index} className="text-sm font-semibold text-ink mb-1.5">{renderText(block.text)}</h3>
+            <h3 key={index} className="text-sm font-semibold text-ink mb-1.5">
+              {renderText(block.text)}
+            </h3>
           )
         }
 
@@ -140,7 +163,9 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
           return (
             <ListTag key={index} className={listClass}>
               {block.items.map((item, itemIndex) => (
-                <li key={itemIndex} className="leading-relaxed pl-1">{renderText(item)}</li>
+                <li key={itemIndex} className="leading-relaxed pl-1">
+                  {renderText(item)}
+                </li>
               ))}
             </ListTag>
           )
@@ -148,7 +173,10 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
 
         if (block.type === 'blockquote') {
           return (
-            <blockquote key={index} className="border-l-2 border-hairline pl-3 mb-2 text-ink-muted">
+            <blockquote
+              key={index}
+              className="border-l-2 border-hairline pl-3 mb-2 text-ink-muted"
+            >
               {renderText(block.text)}
             </blockquote>
           )
@@ -156,14 +184,20 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
 
         if (block.type === 'raw') {
           return (
-            <p key={index} className="mb-2 last:mb-0 leading-relaxed text-inherit whitespace-pre-wrap">
+            <p
+              key={index}
+              className="mb-2 last:mb-0 leading-relaxed text-inherit whitespace-pre-wrap"
+            >
               {block.text}
             </p>
           )
         }
 
         return (
-          <p key={index} className="mb-2 last:mb-0 leading-relaxed text-inherit">
+          <p
+            key={index}
+            className="mb-2 last:mb-0 leading-relaxed text-inherit"
+          >
             {renderText(block.text)}
           </p>
         )

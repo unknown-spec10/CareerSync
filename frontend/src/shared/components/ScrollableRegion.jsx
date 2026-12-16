@@ -23,7 +23,7 @@ const ScrollableRegion = forwardRef(function ScrollableRegion(
     children,
     ...rest
   },
-  forwardedRef
+  forwardedRef,
 ) {
   const internalRef = useRef(null)
 
@@ -36,7 +36,7 @@ const ScrollableRegion = forwardRef(function ScrollableRegion(
         forwardedRef.current = node
       }
     },
-    [forwardedRef]
+    [forwardedRef],
   )
 
   const isOverflowing = useScrollableFocus(internalRef, {
@@ -58,13 +58,11 @@ const ScrollableRegion = forwardRef(function ScrollableRegion(
   const computedRole = isMain
     ? undefined
     : isFocusable
-      ? role ?? 'region'
+      ? (role ?? 'region')
       : role
 
-  const computedAriaLabel =
-    isMain || isFocusable ? label : undefined
-  const computedAriaLabelledBy =
-    isMain || isFocusable ? labelledBy : undefined
+  const computedAriaLabel = isMain || isFocusable ? label : undefined
+  const computedAriaLabelledBy = isMain || isFocusable ? labelledBy : undefined
 
   return (
     <Component

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
-import { resumePreviewUrl, resumeDownloadUrl } from '../../../shared/api/endpoints'
+import {
+  resumePreviewUrl,
+  resumeDownloadUrl,
+} from '../../../shared/api/endpoints'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const PREVIEW_TOKEN_REFRESH_MS = 4 * 60 * 1000
@@ -38,13 +41,18 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
       if (!enabled) return ''
 
       const cached = tokenRef.current
-      const isFresh = cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
+      const isFresh =
+        cached.value && Date.now() - cached.fetchedAt < PREVIEW_TOKEN_REFRESH_MS
       if (!force && isFresh) return cached.value
 
       const generation = generationRef.current
-      const response = await api.post('/api/student/resume/preview-token', null, {
-        invalidateCache: false,
-      })
+      const response = await api.post(
+        '/api/student/resume/preview-token',
+        null,
+        {
+          invalidateCache: false,
+        },
+      )
       const value = response.data?.preview_token
       if (!value) throw new Error('The server did not return a preview token')
 
@@ -53,7 +61,7 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
       setToken(tokenRef.current)
       return value
     },
-    [enabled]
+    [enabled],
   )
 
   useEffect(() => {
@@ -112,7 +120,7 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
         setError(getApiError(err, 'Unable to download your resume'))
       }
     },
-    [downloadUrl, filename]
+    [downloadUrl, filename],
   )
 
   return {

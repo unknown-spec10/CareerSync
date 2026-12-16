@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { coalesceAdapter, clearApiReadCache, __resetInFlightGetsForTests } from './api'
+import {
+  coalesceAdapter,
+  clearApiReadCache,
+  __resetInFlightGetsForTests,
+} from './api'
 import { setAuthToken, clearAuthToken } from '../utils/authToken'
 
 beforeEach(() => {
@@ -22,7 +26,11 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 
-const config = (overrides = {}) => ({ method: 'get', url: '/api/credits/balance', ...overrides })
+const config = (overrides = {}) => ({
+  method: 'get',
+  url: '/api/credits/balance',
+  ...overrides,
+})
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe('coalesceAdapter — one read per screen, never stale after a write', () => {
@@ -165,7 +173,8 @@ describe('coalesceAdapter — one read per screen, never stale after a write', (
   it('preserves readCache and inFlightGets when a non-GET opts out via invalidateCache: false', async () => {
     const inFlightGate = deferred()
     const adapter = vi.fn((req) => {
-      if (req.url === '/api/auth/me') return Promise.resolve({ data: { id: 1 } })
+      if (req.url === '/api/auth/me')
+        return Promise.resolve({ data: { id: 1 } })
       if (req.url === '/api/credits/balance') return inFlightGate.promise
       if (req.url === '/api/student/resume/preview-token') {
         return Promise.resolve({ data: { preview_token: 'tok-123' } })
@@ -184,27 +193,39 @@ describe('coalesceAdapter — one read per screen, never stale after a write', (
         method: 'post',
         url: '/api/student/resume/preview-token',
         invalidateCache: false,
-      })
+      }),
     )
 
     // Warm readCache entry is still served without another adapter call.
     await send(config({ url: '/api/auth/me' }))
     // In-flight GET is still coalesced onto the existing request.
     const joinedCredits = send(config({ url: '/api/credits/balance' }))
-    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me')).toHaveLength(1)
-    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance')).toHaveLength(1)
+    expect(
+      adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me'),
+    ).toHaveLength(1)
+    expect(
+      adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance'),
+    ).toHaveLength(1)
 
     // Resolving the in-flight GET still populates readCache (cacheGeneration did not bump).
     inFlightGate.resolve({ data: { current_credits: 50 } })
-    await expect(pendingCredits).resolves.toEqual({ data: { current_credits: 50 } })
-    await expect(joinedCredits).resolves.toEqual({ data: { current_credits: 50 } })
+    await expect(pendingCredits).resolves.toEqual({
+      data: { current_credits: 50 },
+    })
+    await expect(joinedCredits).resolves.toEqual({
+      data: { current_credits: 50 },
+    })
 
     await send(config({ url: '/api/credits/balance' }))
-    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance')).toHaveLength(1)
+    expect(
+      adapter.mock.calls.filter(([r]) => r.url === '/api/credits/balance'),
+    ).toHaveLength(1)
 
     // A normal mutating write without invalidateCache: false still clears the cache.
     await send(config({ method: 'patch', url: '/api/student/profile' }))
     await send(config({ url: '/api/auth/me' }))
-    expect(adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me')).toHaveLength(2)
+    expect(
+      adapter.mock.calls.filter(([r]) => r.url === '/api/auth/me'),
+    ).toHaveLength(2)
   })
 })

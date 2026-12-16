@@ -14,5 +14,10 @@ import { Loader2 } from 'lucide-react'
  * hung request.
  */
 export default function Spinner({ className = 'h-4 w-4' }) {
-  return <Loader2 className={`${className} shrink-0 animate-spin`} aria-hidden="true" />
+  return (
+    <Loader2
+      className={`${className} shrink-0 animate-spin`}
+      aria-hidden="true"
+    />
+  )
 }

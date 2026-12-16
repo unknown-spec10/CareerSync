@@ -4,8 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
-vi.mock('../components/EditorPane', () => ({ default: () => <div>EDITOR_PANE</div> }))
-vi.mock('../components/CopilotPanel', () => ({ default: () => <div>COPILOT_PANEL</div> }))
+vi.mock('../components/EditorPane', () => ({
+  default: () => <div>EDITOR_PANE</div>,
+}))
+vi.mock('../components/CopilotPanel', () => ({
+  default: () => <div>COPILOT_PANEL</div>,
+}))
 
 import useLiveInterview from '../hooks/useLiveInterview'
 import InterviewSessionPage from './InterviewSessionPage'
@@ -13,7 +17,12 @@ import InterviewSessionPage from './InterviewSessionPage'
 const activeState = (status) => ({
   status,
   session_id: 'sess-9',
-  problem: { id: 'rate-limiter', title: 'Design a Sliding-Window Rate Limiter', statement: 'Design it.', difficulty: 'medium' },
+  problem: {
+    id: 'rate-limiter',
+    title: 'Design a Sliding-Window Rate Limiter',
+    statement: 'Design it.',
+    difficulty: 'medium',
+  },
   initial_code: { python: '', javascript: '', cpp: '' },
   language: 'python',
   code: '',
@@ -26,7 +35,11 @@ const activeState = (status) => ({
 
 function liveState(overrides = {}) {
   return {
-    session: { session_id: 'sess-9', problem: activeState('active').problem, duration_sec: 2700 },
+    session: {
+      session_id: 'sess-9',
+      problem: activeState('active').problem,
+      duration_sec: 2700,
+    },
     phase: 'INTRO',
     remainingSec: 2700,
     presence: 'listening',
@@ -76,24 +89,38 @@ describe('InterviewSessionPage (live workspace)', () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
-    expect(state.resumeFrom).toHaveBeenCalledWith(expect.objectContaining({ status: 'created' }))
+    expect(
+      await screen.findByText('Design a Sliding-Window Rate Limiter'),
+    ).toBeInTheDocument()
+    expect(state.resumeFrom).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'created' }),
+    )
     expect(state.sendGreeting).toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Run Code/ }),
+    ).not.toBeInTheDocument()
   })
 
   it('keeps the announcement live region visually hidden', async () => {
-    useLiveInterview.mockReturnValue(liveState({ announcement: 'Next question' }))
+    useLiveInterview.mockReturnValue(
+      liveState({ announcement: 'Next question' }),
+    )
     const { container } = render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const region = container.querySelector('[aria-live="polite"]')
@@ -107,11 +134,16 @@ describe('InterviewSessionPage (live workspace)', () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(await screen.findByRole('button', { name: /Run Code/ })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /Run Code/ }),
+    ).toBeInTheDocument()
   })
 
   it('renders the editor in coding mode', async () => {
@@ -119,49 +151,68 @@ describe('InterviewSessionPage (live workspace)', () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Design a Sliding-Window Rate Limiter'),
+    ).toBeInTheDocument()
     expect(await screen.findByText('EDITOR_PANE')).toBeInTheDocument()
   })
 
   it('discussion mode uses the scratchpad and never mounts the editor, copilot or Run', async () => {
-    useLiveInterview.mockReturnValue(liveState({
-      mode: 'discussion',
-      language: 'notes',
-      codeByLang: { notes: 'requirements: idempotent retries' },
-      // Even a stale execution flag must not resurrect Run in this mode.
-      executionEnabled: true,
-      session: {
-        session_id: 'sess-9',
-        problem: {
-          id: 'rag-pipeline-architecture',
-          title: 'Design a RAG Pipeline',
-          statement: 'Design it.',
-          difficulty: 'medium',
-          mode: 'discussion',
-        },
-        duration_sec: 2400,
+    useLiveInterview.mockReturnValue(
+      liveState({
         mode: 'discussion',
-        role: { source: 'manual', title: 'ML / AI Engineer', company: null, skills: [] },
-      },
-    }))
+        language: 'notes',
+        codeByLang: { notes: 'requirements: idempotent retries' },
+        // Even a stale execution flag must not resurrect Run in this mode.
+        executionEnabled: true,
+        session: {
+          session_id: 'sess-9',
+          problem: {
+            id: 'rag-pipeline-architecture',
+            title: 'Design a RAG Pipeline',
+            statement: 'Design it.',
+            difficulty: 'medium',
+            mode: 'discussion',
+          },
+          duration_sec: 2400,
+          mode: 'discussion',
+          role: {
+            source: 'manual',
+            title: 'ML / AI Engineer',
+            company: null,
+            skills: [],
+          },
+        },
+      }),
+    )
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const notes = await screen.findByLabelText('Design notes')
     expect(notes).toHaveValue('requirements: idempotent retries')
     expect(screen.queryByText('EDITOR_PANE')).not.toBeInTheDocument()
     expect(screen.queryByText('COPILOT_PANEL')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText('Programming language'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Run Code/ }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/ML \/ AI Engineer/)).toBeInTheDocument()
   })
 
@@ -178,32 +229,48 @@ describe('InterviewSessionPage (live workspace)', () => {
 
     const endInterview = vi
       .fn()
-      .mockRejectedValueOnce({ response: { data: { detail: 'Network unreachable' } } })
+      .mockRejectedValueOnce({
+        response: { data: { detail: 'Network unreachable' } },
+      })
       .mockResolvedValueOnce('sess-9')
     useLiveInterview.mockReturnValue(liveState({ endInterview }))
 
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
-          <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_MARKER</div>} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
+          <Route
+            path="/dashboard/interview/results/:sessionId"
+            element={<div>RESULTS_MARKER</div>}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    await user.click(await screen.findByRole('button', { name: 'End Interview' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'End Interview' }),
+    )
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAttribute('open')
 
-    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+    await user.click(
+      within(dialog).getByRole('button', { name: 'End & Evaluate' }),
+    )
 
     // Failure keeps the student in Interview with an inline error and retry button.
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Network unreachable')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Network unreachable',
+    )
     expect(dialog).toHaveAttribute('open')
     expect(screen.queryByText('RESULTS_MARKER')).not.toBeInTheDocument()
 
     // Retrying succeeds and navigates to results.
-    await user.click(within(dialog).getByRole('button', { name: /Retry End & Evaluate/i }))
+    await user.click(
+      within(dialog).getByRole('button', { name: /Retry End & Evaluate/i }),
+    )
     expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
     expect(endInterview).toHaveBeenCalledTimes(2)
   })
@@ -220,24 +287,33 @@ describe('InterviewSessionPage (live workspace)', () => {
         listening: false,
         toggleMic,
         send,
-      })
+      }),
     )
 
     const { rerender } = render(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    const startingButtons = await screen.findAllByRole('button', { name: /Requesting mic…/i })
+    const startingButtons = await screen.findAllByRole('button', {
+      name: /Requesting mic…/i,
+    })
     expect(startingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of startingButtons) {
       expect(btn).toBeDisabled()
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
-    expect(screen.getAllByRole('status').some((el) => /Requesting mic…/i.test(el.textContent))).toBe(true)
+    expect(
+      screen
+        .getAllByRole('status')
+        .some((el) => /Requesting mic…/i.test(el.textContent)),
+    ).toBe(true)
 
     // Switch to transcribing state
     useLiveInterview.mockReturnValue(
@@ -245,28 +321,40 @@ describe('InterviewSessionPage (live workspace)', () => {
         voiceStatus: 'transcribing',
         micOn: false,
         listening: false,
-        notice: '55-second recording limit reached. Sending your transcribed answer.',
+        notice:
+          '55-second recording limit reached. Sending your transcribed answer.',
         toggleMic,
         send,
-      })
+      }),
     )
     rerender(
       <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
         <Routes>
-          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route
+            path="/dashboard/interview/:sessionId"
+            element={<InterviewSessionPage />}
+          />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    const transcribingButtons = screen.getAllByRole('button', { name: /Transcribing…/i })
+    const transcribingButtons = screen.getAllByRole('button', {
+      name: /Transcribing…/i,
+    })
     expect(transcribingButtons.length).toBeGreaterThanOrEqual(2)
     for (const btn of transcribingButtons) {
       expect(btn).toBeDisabled()
       expect(btn).toHaveAttribute('aria-busy', 'true')
     }
-    expect(screen.getAllByRole('status').some((el) => /Transcribing…/i.test(el.textContent))).toBe(true)
     expect(
-      screen.getByText('55-second recording limit reached. Sending your transcribed answer.')
+      screen
+        .getAllByRole('status')
+        .some((el) => /Transcribing…/i.test(el.textContent)),
+    ).toBe(true)
+    expect(
+      screen.getByText(
+        '55-second recording limit reached. Sending your transcribed answer.',
+      ),
     ).toBeInTheDocument()
 
     // Text composer stays active while transcribing

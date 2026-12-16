@@ -41,7 +41,7 @@ export default function InterviewSessionPage() {
 
   const handleEnded = useCallback(
     () => navigate(`/dashboard/interview/results/${sessionId}`),
-    [navigate, sessionId]
+    [navigate, sessionId],
   )
 
   return <Interview iv={iv} onEnded={handleEnded} />

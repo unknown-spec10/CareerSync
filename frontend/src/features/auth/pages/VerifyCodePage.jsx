@@ -1,6 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-react'
+import {
+  CheckCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Mail,
+  KeyRound,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import Spinner from '../../../shared/components/Spinner'
@@ -22,7 +28,7 @@ export default function VerifyCodePage() {
     () => () => {
       if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
     },
-    []
+    [],
   )
 
   const handleSubmit = async (e) => {
@@ -34,7 +40,9 @@ export default function VerifyCodePage() {
       setStatus('success')
       setMessage(resp.data?.message || 'Email verified successfully!')
       redirectTimerRef.current = setTimeout(() => {
-        navigate('/login', { state: { message: 'Email verified! Please login.' } })
+        navigate('/login', {
+          state: { message: 'Email verified! Please login.' },
+        })
       }, 1500)
     } catch (err) {
       setStatus('error')
@@ -61,20 +69,32 @@ export default function VerifyCodePage() {
         <div className="text-center mb-8">
           <KeyRound className="w-16 h-16 text-primary-600 dark:text-primary-400 mx-auto mb-4" />
           <h1 className="app-page-title mb-2">Verify Your Email</h1>
-          <p className="text-body text-ink-muted">Enter the verification code sent to your email</p>
+          <p className="text-body text-ink-muted">
+            Enter the verification code sent to your email
+          </p>
         </div>
 
         <div className="surface-card p-6">
           {status === 'error' && (
-            <div role="alert" className="mb-4 p-3 bg-error/10 border border-error/20 rounded-card flex items-center space-x-2">
+            <div
+              role="alert"
+              className="mb-4 p-3 bg-error/10 border border-error/20 rounded-card flex items-center space-x-2"
+            >
               <AlertTriangle className="w-5 h-5 text-error-ink" />
-              <span className="text-error-ink text-caption font-medium">{message}</span>
+              <span className="text-error-ink text-caption font-medium">
+                {message}
+              </span>
             </div>
           )}
           {status === 'success' && (
-            <div role="status" className="mb-4 p-3 bg-success/10 border border-success/20 rounded-card flex items-center space-x-2">
+            <div
+              role="status"
+              className="mb-4 p-3 bg-success/10 border border-success/20 rounded-card flex items-center space-x-2"
+            >
               <CheckCircle className="w-5 h-5 text-success-ink" />
-              <span className="text-success-ink text-caption font-medium">{message}</span>
+              <span className="text-success-ink text-caption font-medium">
+                {message}
+              </span>
             </div>
           )}
 
@@ -114,24 +134,33 @@ export default function VerifyCodePage() {
               aria-busy={status === 'loading'}
               className="app-btn-primary w-full"
             >
-              {status === 'loading' ? <Spinner className="h-5 w-5" /> : <KeyRound className="h-5 w-5 shrink-0" />}
+              {status === 'loading' ? (
+                <Spinner className="h-5 w-5" />
+              ) : (
+                <KeyRound className="h-5 w-5 shrink-0" />
+              )}
               <span>Verify Code</span>
             </button>
           </form>
 
           <div className="mt-6 space-y-3">
-            <button type="button"
+            <button
+              type="button"
               onClick={handleResend}
               disabled={status === 'loading' || !email}
               aria-busy={status === 'loading'}
               className="app-btn-secondary w-full"
             >
-              {status === 'loading' ? <Spinner className="h-5 w-5" /> : <Mail className="h-5 w-5 shrink-0" />}
+              {status === 'loading' ? (
+                <Spinner className="h-5 w-5" />
+              ) : (
+                <Mail className="h-5 w-5 shrink-0" />
+              )}
               <span>Resend Code</span>
             </button>
 
-            <Link 
-              to="/login" 
+            <Link
+              to="/login"
               className="inline-flex items-center justify-center gap-1 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
             >
               <ArrowLeft className="w-4 h-4" />

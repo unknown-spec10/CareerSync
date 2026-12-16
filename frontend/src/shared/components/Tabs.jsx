@@ -51,7 +51,7 @@ export function TabList({
     if (!keys.includes(event.key)) return
 
     const tabs = Array.from(
-      listRef.current?.querySelectorAll('[role="tab"]:not([disabled])') || []
+      listRef.current?.querySelectorAll('[role="tab"]:not([disabled])') || [],
     )
     if (tabs.length === 0) return
 

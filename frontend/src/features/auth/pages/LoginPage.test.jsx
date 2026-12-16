@@ -1,6 +1,12 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, renderHook } from '@testing-library/react'
+import {
+  render,
+  screen,
+  waitFor,
+  act,
+  renderHook,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
@@ -23,8 +29,15 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
 import NoPortalPage from './NoPortalPage'
-import { __resetAuthTokenForTests, setAuthToken } from '../../../shared/utils/authToken'
-import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  __resetAuthTokenForTests,
+  setAuthToken,
+} from '../../../shared/utils/authToken'
+import {
+  useCachedQuery,
+  clearQueryCache,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 
 const signedInUser = {
   id: 1,
@@ -36,7 +49,8 @@ const signedInUser = {
 }
 
 // A session token shaped like the ones the API mints (`sub` = the user id).
-const jwtFor = (id) => `hdr.${btoa(JSON.stringify({ sub: String(id), role: 'student' }))}.sig`
+const jwtFor = (id) =>
+  `hdr.${btoa(JSON.stringify({ sub: String(id), role: 'student' }))}.sig`
 
 function LocationProbe() {
   const location = useLocation()
@@ -61,22 +75,22 @@ function loginRoutes() {
     <Routes>
       <Route
         path="/login"
-        element={(
+        element={
           <>
             <LoginPage />
             <LocationProbe />
           </>
-        )}
+        }
       />
       <Route
         path="/student/dashboard"
-        element={(
+        element={
           <>
             <div>STUDENT_DASH</div>
             <CachedUserProbe />
             <LocationProbe />
           </>
-        )}
+        }
       />
       <Route path="/student/applications" element={<div>STUDENT_APPS</div>} />
       <Route path="/admin/dashboard" element={<div>ADMIN_DASH</div>} />
@@ -92,7 +106,7 @@ function renderLogin(initialEntry = '/login') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       {loginRoutes()}
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -120,23 +134,38 @@ describe('LoginPage — credential login contract', () => {
     })
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
 
     expect(api.post).toHaveBeenCalledTimes(1)
     const [url, body, config] = api.post.mock.calls[0]
     expect(url).toBe('/api/auth/login')
-    expect(config.headers['Content-Type']).toBe('application/x-www-form-urlencoded')
+    expect(config.headers['Content-Type']).toBe(
+      'application/x-www-form-urlencoded',
+    )
     // OAuth2PasswordRequestForm expects username/password fields
     expect(body.get('username')).toBe('student@example.com')
     expect(body.get('password')).toBe('secret123')
 
     // Session persisted for the rest of the app
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('tok-abc')
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual({ id: 1, role: 'student' })
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe(
+      'tok-abc',
+    )
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual({
+      id: 1,
+      role: 'student',
+    })
     expect(api.defaults.headers.common.Authorization).toBe('Bearer tok-abc')
   })
 
@@ -147,14 +176,17 @@ describe('LoginPage — credential login contract', () => {
     })
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'hr@corp.com')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'hr@corp.com',
+    )
     await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
     // No employer portal exists, so the user is told that explicitly rather
     // than being routed into a student dashboard their role cannot open.
     expect(
-      await screen.findByRole('heading', { name: /no portal for this role/i })
+      await screen.findByRole('heading', { name: /no portal for this role/i }),
     ).toBeInTheDocument()
     expect(screen.getByText(/no employer portal/i)).toBeInTheDocument()
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
@@ -167,7 +199,10 @@ describe('LoginPage — credential login contract', () => {
     })
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
     await user.type(screen.getByPlaceholderText('Enter your password'), 'bad')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
@@ -183,7 +218,11 @@ describe('LoginPage — credential login contract', () => {
   it('disables the submit button while a login request is in flight', async () => {
     const user = userEvent.setup()
     let resolveLogin
-    api.post.mockReturnValueOnce(new Promise((resolve) => { resolveLogin = resolve }))
+    api.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLogin = resolve
+      }),
+    )
     renderLogin()
 
     await user.type(screen.getByPlaceholderText('you@example.com'), 's@e.com')
@@ -195,13 +234,19 @@ describe('LoginPage — credential login contract', () => {
     expect(submit).toHaveAttribute('aria-busy', 'true')
 
     resolveLogin({ data: { access_token: 't', user: { role: 'student' } } })
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
   })
 
   it('renders navigation links to registration and password reset', () => {
     renderLogin()
-    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/register')
-    expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
+    expect(
+      screen.getByRole('link', { name: /create an account/i }),
+    ).toHaveAttribute('href', '/register')
+    expect(
+      screen.getByRole('link', { name: /forgot password/i }),
+    ).toHaveAttribute('href', '/forgot-password')
   })
 
   it('renders desktop and mobile CareerSync AI brand headers as links to /', () => {
@@ -220,14 +265,24 @@ describe('LoginPage — credential login contract', () => {
     })
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'remember@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'pw123456')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'remember@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'pw123456',
+    )
     await user.click(screen.getByRole('checkbox', { name: /remember me/i }))
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     // Only the email is persisted for prefill — never the password or token.
-    expect(localStorage.getItem('remembered_email')).toBe('remember@example.com')
+    expect(localStorage.getItem('remembered_email')).toBe(
+      'remember@example.com',
+    )
   })
 
   it('prefills the email from a previous remember-me choice and clears it when unchecked', async () => {
@@ -238,14 +293,18 @@ describe('LoginPage — credential login contract', () => {
     })
     renderLogin()
 
-    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('back@example.com')
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue(
+      'back@example.com',
+    )
     expect(screen.getByRole('checkbox', { name: /remember me/i })).toBeChecked()
 
     await user.click(screen.getByRole('checkbox', { name: /remember me/i }))
     await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     expect(localStorage.getItem('remembered_email')).toBeNull()
   })
 })
@@ -270,20 +329,33 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
       data: {
         access_token: 'tok-oauth',
         token_type: 'bearer',
-        user: { id: 9, email: 'oauth@example.com', name: 'OAuth User', role: 'student' },
+        user: {
+          id: 9,
+          email: 'oauth@example.com',
+          name: 'OAuth User',
+          role: 'student',
+        },
       },
     })
     renderLogin('/login?exchange=code-123')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
 
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'code-123' }, {
-      withCredentials: true,
-    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/auth/google/exchange',
+      { code: 'code-123' },
+      {
+        withCredentials: true,
+      },
+    )
 
     // Same session persistence as the password flow
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('tok-oauth')
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe(
+      'tok-oauth',
+    )
     expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual({
       id: 9,
       email: 'oauth@example.com',
@@ -299,9 +371,11 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
     })
     renderLogin('/login?exchange=cookie-code')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     const exchangeCall = api.post.mock.calls.find(
-      ([url]) => url === '/api/auth/google/exchange'
+      ([url]) => url === '/api/auth/google/exchange',
     )
     expect(exchangeCall).toBeDefined()
     expect(exchangeCall[1]).toEqual({ code: 'cookie-code' })
@@ -319,30 +393,42 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
         <MemoryRouter initialEntries={['/login?exchange=strict-code']}>
           {loginRoutes()}
         </MemoryRouter>
-      </React.StrictMode>
+      </React.StrictMode>,
     )
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/auth/google/exchange', { code: 'strict-code' }, {
-      withCredentials: true,
-    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/auth/google/exchange',
+      { code: 'strict-code' },
+      {
+        withCredentials: true,
+      },
+    )
   })
 
   it('shows the backend error and stays on the login page for an invalid or expired code', async () => {
     api.post.mockRejectedValueOnce({
       response: {
         status: 400,
-        data: { detail: 'Invalid or expired exchange code. Please sign in again.' },
+        data: {
+          detail: 'Invalid or expired exchange code. Please sign in again.',
+        },
       },
     })
     renderLogin('/login?exchange=stale-code')
 
     // The backend detail is reported verbatim exactly once, in the inline
     // alert — the same single-channel display as a failed password login.
-    const notice = await screen.findByText('Invalid or expired exchange code. Please sign in again.')
+    const notice = await screen.findByText(
+      'Invalid or expired exchange code. Please sign in again.',
+    )
     expect(
-      screen.getAllByText('Invalid or expired exchange code. Please sign in again.')
+      screen.getAllByText(
+        'Invalid or expired exchange code. Please sign in again.',
+      ),
     ).toHaveLength(1)
     expect(notice.closest('[role="alert"]')).not.toBeNull()
     expect(screen.getAllByRole('alert')).toHaveLength(1)
@@ -357,7 +443,11 @@ describe('LoginPage - Google OAuth exchange redemption', () => {
   it('does not call the exchange endpoint when no exchange param is present', async () => {
     renderLogin()
 
-    await waitFor(() => expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(
+        screen.getByPlaceholderText('you@example.com'),
+      ).toBeInTheDocument(),
+    )
     expect(api.post).not.toHaveBeenCalled()
     expect(api.get).not.toHaveBeenCalled()
   })
@@ -387,18 +477,28 @@ describe('LoginPage — post-login shared cache (P1-24)', () => {
     })
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
 
     // The post-login user read went through the shared cache (not a standalone
     // /api/auth/me), and the entry is warm for the next surface.
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(api.get).toHaveBeenCalledWith('/api/auth/me')
     await waitFor(() => {
-      expect(screen.getByTestId('cached-user')).toHaveTextContent('student@example.com')
+      expect(screen.getByTestId('cached-user')).toHaveTextContent(
+        'student@example.com',
+      )
     })
   })
 
@@ -408,17 +508,23 @@ describe('LoginPage — post-login shared cache (P1-24)', () => {
     })
     renderLogin('/login?exchange=code-cache')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     expect(api.get).toHaveBeenCalledWith('/api/auth/me')
     await waitFor(() => {
-      expect(screen.getByTestId('cached-user')).toHaveTextContent('student@example.com')
+      expect(screen.getByTestId('cached-user')).toHaveTextContent(
+        'student@example.com',
+      )
     })
   })
 
   it('strips a bare ?token= query parameter without calling /api/auth/me or creating a session', async () => {
     renderLogin(`/login?token=${encodeURIComponent(jwtFor(12))}`)
 
-    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(''),
+    )
     expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalled()
@@ -431,7 +537,9 @@ describe('LoginPage — post-login shared cache (P1-24)', () => {
   it('strips an empty ?token= query parameter and stays on the sign-in form', async () => {
     renderLogin('/login?token=')
 
-    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(''),
+    )
     expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalled()
     expect(api.post).not.toHaveBeenCalled()
@@ -469,32 +577,48 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
     const oldUserFetcher = vi
       .fn()
       .mockResolvedValue({ id: 1, email: 'first@example.com', role: 'student' })
-    const warmUser = renderHook(() => useCachedQuery(CACHE_KEYS.user, oldUserFetcher))
-    await waitFor(() => expect(warmUser.result.current.data).toMatchObject({ id: 1 }))
+    const warmUser = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.user, oldUserFetcher),
+    )
+    await waitFor(() =>
+      expect(warmUser.result.current.data).toMatchObject({ id: 1 }),
+    )
     warmUser.unmount()
 
     const creditsFetcher = vi.fn().mockResolvedValue({ current_credits: 30 })
-    const warmCredits = renderHook(() => useCachedQuery(CACHE_KEYS.credits, creditsFetcher))
-    await waitFor(() => expect(warmCredits.result.current.data).toEqual({ current_credits: 30 }))
+    const warmCredits = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.credits, creditsFetcher),
+    )
+    await waitFor(() =>
+      expect(warmCredits.result.current.data).toEqual({ current_credits: 30 }),
+    )
     warmCredits.unmount()
 
     // A different account signs in.
     api.post.mockResolvedValueOnce({
       data: { access_token: jwtFor(2), user: { id: 2, role: 'student' } },
     })
-    api.get.mockResolvedValue({ data: { id: 2, email: 'second@example.com', role: 'student' } })
+    api.get.mockResolvedValue({
+      data: { id: 2, email: 'second@example.com', role: 'student' },
+    })
     renderLogin()
     await submitPasswordLogin('second@example.com')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     // The shared entry the dashboard renders is this account's read, never the
     // previous account's warm copy.
     await waitFor(() =>
-      expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+      expect(screen.getByTestId('cached-user')).toHaveTextContent(
+        'second@example.com',
+      ),
     )
 
     // The previous account's balance is not served either: a consumer re-reads.
-    const nextCredits = renderHook(() => useCachedQuery(CACHE_KEYS.credits, creditsFetcher))
+    const nextCredits = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.credits, creditsFetcher),
+    )
     await waitFor(() => expect(creditsFetcher).toHaveBeenCalledTimes(2))
     nextCredits.unmount()
   })
@@ -504,22 +628,33 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
     setAuthToken(jwtFor(1))
     let releaseOld
     const oldUserFetcher = vi.fn(
-      () => new Promise((resolve) => { releaseOld = resolve })
+      () =>
+        new Promise((resolve) => {
+          releaseOld = resolve
+        }),
     )
-    const pending = renderHook(() => useCachedQuery(CACHE_KEYS.user, oldUserFetcher))
+    const pending = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.user, oldUserFetcher),
+    )
     await waitFor(() => expect(oldUserFetcher).toHaveBeenCalledTimes(1))
     pending.unmount()
 
     api.post.mockResolvedValueOnce({
       data: { access_token: jwtFor(2), user: { id: 2, role: 'student' } },
     })
-    api.get.mockResolvedValue({ data: { id: 2, email: 'second@example.com', role: 'student' } })
+    api.get.mockResolvedValue({
+      data: { id: 2, email: 'second@example.com', role: 'student' },
+    })
     renderLogin()
     await submitPasswordLogin('second@example.com')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
     await waitFor(() =>
-      expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('cached-user')).toHaveTextContent(
+        'second@example.com',
+      ),
     )
 
     // The pre-boundary read finally answers with the account that signed out.
@@ -529,7 +664,9 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
     })
 
     // It is discarded, not cached: the surface still renders this session.
-    expect(screen.getByTestId('cached-user')).toHaveTextContent('second@example.com')
+    expect(screen.getByTestId('cached-user')).toHaveTextContent(
+      'second@example.com',
+    )
   })
 
   it('does not overwrite an existing session when visiting /login?token=<attacker_jwt>', async () => {
@@ -541,14 +678,22 @@ describe('LoginPage — a sign-in cannot inherit the previous session (C2)', () 
 
     renderLogin(`/login?token=${encodeURIComponent(jwtFor(2))}`)
 
-    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''))
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(''),
+    )
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalled()
     expect(api.post).not.toHaveBeenCalled()
     expect(mocks.clearApiReadCache).not.toHaveBeenCalled()
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe(victimToken)
-    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual(victimUser)
-    expect(api.defaults.headers.common.Authorization).toBe(`Bearer ${victimToken}`)
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe(
+      victimToken,
+    )
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual(
+      victimUser,
+    )
+    expect(api.defaults.headers.common.Authorization).toBe(
+      `Bearer ${victimToken}`,
+    )
   })
 })
 
@@ -579,35 +724,53 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(
-      'Your session expired. Sign in again to return to where you left off.'
+      'Your session expired. Sign in again to return to where you left off.',
     )
     expect(screen.getByTestId('location-search')).toHaveTextContent('')
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
     await user.type(screen.getByPlaceholderText('Enter your password'), 'wrong')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('Invalid email or password')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('Invalid email or password')).toBeInTheDocument(),
+    )
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(
-      screen.queryByText('Your session expired. Sign in again to return to where you left off.')
+      screen.queryByText(
+        'Your session expired. Sign in again to return to where you left off.',
+      ),
     ).not.toBeInTheDocument()
   })
 
   it('restores a saved student route after password login and clears storage', async () => {
     const user = userEvent.setup()
-    sessionStorage.setItem('post_login_redirect', '/student/applications?status=applied')
+    sessionStorage.setItem(
+      'post_login_redirect',
+      '/student/applications?status=applied',
+    )
     api.post.mockResolvedValueOnce({
       data: { access_token: 'tok-student', user: { id: 1, role: 'student' } },
     })
 
     renderLogin('/login?reason=session_expired')
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument(),
+    )
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
@@ -619,7 +782,9 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
 
     renderLogin('/login?exchange=code-redirect')
 
-    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument(),
+    )
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
@@ -632,11 +797,19 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
 
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'admin@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'admin@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('ADMIN_USERS')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('ADMIN_USERS')).toBeInTheDocument(),
+    )
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
@@ -649,11 +822,19 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
 
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
@@ -666,11 +847,19 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
 
     renderLogin()
 
-    await user.type(screen.getByPlaceholderText('you@example.com'), 'student@example.com')
-    await user.type(screen.getByPlaceholderText('Enter your password'), 'secret123')
+    await user.type(
+      screen.getByPlaceholderText('you@example.com'),
+      'student@example.com',
+    )
+    await user.type(
+      screen.getByPlaceholderText('Enter your password'),
+      'secret123',
+    )
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument(),
+    )
     expect(screen.queryByText('ADMIN_USERS')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
@@ -678,8 +867,12 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
   it('describes the student workflow in the left panel without employer-alignment claims', () => {
     renderLogin()
     expect(
-      screen.getByText(/parse your resume, match against approved job listings, and practise interviews with structured feedback\./i)
+      screen.getByText(
+        /parse your resume, match against approved job listings, and practise interviews with structured feedback\./i,
+      ),
     ).toBeInTheDocument()
-    expect(screen.queryByText(/candidates and employers/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/candidates and employers/i),
+    ).not.toBeInTheDocument()
   })
 })

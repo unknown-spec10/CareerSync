@@ -1,8 +1,18 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  Briefcase, Clock, CheckCircle, Upload, MapPin,
-  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
+  Briefcase,
+  Clock,
+  CheckCircle,
+  Upload,
+  MapPin,
+  Sparkles,
+  Play,
+  ArrowRight,
+  Mic,
+  ChevronRight,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react'
 
 import api from '../../../shared/api/api'
@@ -16,7 +26,10 @@ import FormField from '../../../shared/components/FormField'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
-import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 
 export default function StudentDashboard() {
@@ -28,10 +41,8 @@ export default function StudentDashboard() {
   const [studentProfile, setStudentProfile] = useState(null)
   // The application list is shared with the layout bell, the job board's
   // Applied badges and the applications page — not a dashboard copy.
-  const {
-    data: applicationsData,
-    refetch: refetchApplications,
-  } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
+  const { data: applicationsData, refetch: refetchApplications } =
+    useCachedQuery(CACHE_KEYS.applications, loadApplications)
   const jobApplications = applicationsData ?? []
   const [recommendations, setRecommendations] = useState([])
   const [moreTotal, setMoreTotal] = useState(0)
@@ -49,115 +60,133 @@ export default function StudentDashboard() {
   // Upload State
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [selectedResume, setSelectedResume] = useState(null)
-  const [refreshingRecommendations, setRefreshingRecommendations] = useState(false)
+  const [refreshingRecommendations, setRefreshingRecommendations] =
+    useState(false)
 
   // Interview history rows. The readiness card derives its count and the
   // latest scored debrief from the same read — `null` means the read
   // failed or never ran, which is not the same as "no interviews yet".
   const [interviewSessions, setInterviewSessions] = useState(null)
 
-  const fetchAll = useCallback(async ({ showLoader = true } = {}) => {
-    try {
-      if (showLoader) setLoading(true)
-      const storedId = secureStorage.getItem('db_applicant_id')
-      let profileId = storedId
+  const fetchAll = useCallback(
+    async ({ showLoader = true } = {}) => {
+      try {
+        if (showLoader) setLoading(true)
+        const storedId = secureStorage.getItem('db_applicant_id')
+        let profileId = storedId
 
-      // Wave 1: independent reads fire together so one slow/failed call
-      // cannot delay the others (previously five sequential awaits). The
-      // applications read is the shared one: `refetchApplications()` joins an
-      // in-flight read from the shell (one request for the whole screen) and
-      // goes through the same normalisation and error policy as every other
-      // consumer.
-      const ts = Date.now()
-      const [applicantResult, studentProfileResult, appsResult, scorecardResult] = await Promise.allSettled([
-        api.get(`/api/student/applicant?t=${ts}`),
-        api.get(`/api/student/profile?t=${ts}`),
-        refetchApplications(),
-        api.get(`/api/student/resume/scorecard?t=${ts}`),
-      ])
-
-      const failures = []
-
-      if (applicantResult.status === 'fulfilled') {
-        const profile = applicantResult.value?.data || null
-        setApplicantData(profile)
-        setApplicantLoaded(true)
-        if (profile?.id != null) {
-          profileId = profile.id
-          secureStorage.setItem('db_applicant_id', String(profileId))
-        }
-      } else {
-        // 404 means "no applicant row yet" — a new account, not a failed
-        // read. Treat it as a successful empty read so the onboarding prompt
-        // shows instead of an error banner with a misleading Retry button.
-        const status = applicantResult.reason?.response?.status
-        if (status === 404) {
-          setApplicantData(null)
-          setApplicantLoaded(true)
-        } else {
-          failures.push('your profile')
-        }
-      }
-
-      if (studentProfileResult.status === 'fulfilled') {
-        setStudentProfile(studentProfileResult.value.data || null)
-      } else {
-        failures.push('your resume details')
-      }
-
-      // `refetch()` resolves the shared read's value: an array on success,
-      // `undefined` when the read failed (the failure is already recorded on
-      // the entry, with the same message policy as every other read).
-      if (!Array.isArray(appsResult.value)) {
-        failures.push('your applications')
-      }
-
-      if (scorecardResult.status === 'fulfilled') {
-        setScorecard(scorecardResult.value?.data || null)
-      } else {
-        // 404 means "nothing parsed yet" — a real state, not a failure.
-        const status = scorecardResult.reason?.response?.status
-        if (status !== 404) failures.push('your ATS scorecard')
-        setScorecard(null)
-      }
-
-      // Wave 2: dependent reads need the resolved profileId, but still run
-      // in parallel with each other.
-      if (profileId) {
-        const recTs = Date.now()
-        const [recResult, interviewResult] = await Promise.allSettled([
-          api.get(`/api/recommendations/${profileId}?more_limit=0&t=${recTs}`),
-          api.get('/api/live-interview/history'),
+        // Wave 1: independent reads fire together so one slow/failed call
+        // cannot delay the others (previously five sequential awaits). The
+        // applications read is the shared one: `refetchApplications()` joins an
+        // in-flight read from the shell (one request for the whole screen) and
+        // goes through the same normalisation and error policy as every other
+        // consumer.
+        const ts = Date.now()
+        const [
+          applicantResult,
+          studentProfileResult,
+          appsResult,
+          scorecardResult,
+        ] = await Promise.allSettled([
+          api.get(`/api/student/applicant?t=${ts}`),
+          api.get(`/api/student/profile?t=${ts}`),
+          refetchApplications(),
+          api.get(`/api/student/resume/scorecard?t=${ts}`),
         ])
 
-        if (recResult.status === 'fulfilled') {
-          const data = recResult.value.data || {}
-          // Presentation cut: `recommended` top slice plus the paged
-          // `more_matches` remainder. The list is served once, never repeated.
-          setRecommendations(Array.isArray(data.recommended) ? data.recommended : [])
-          setMoreTotal(data.more_total ?? (Array.isArray(data.more_matches) ? data.more_matches.length : 0))
+        const failures = []
+
+        if (applicantResult.status === 'fulfilled') {
+          const profile = applicantResult.value?.data || null
+          setApplicantData(profile)
+          setApplicantLoaded(true)
+          if (profile?.id != null) {
+            profileId = profile.id
+            secureStorage.setItem('db_applicant_id', String(profileId))
+          }
         } else {
-          failures.push('your recommendations')
+          // 404 means "no applicant row yet" — a new account, not a failed
+          // read. Treat it as a successful empty read so the onboarding prompt
+          // shows instead of an error banner with a misleading Retry button.
+          const status = applicantResult.reason?.response?.status
+          if (status === 404) {
+            setApplicantData(null)
+            setApplicantLoaded(true)
+          } else {
+            failures.push('your profile')
+          }
         }
 
-        if (interviewResult.status === 'fulfilled') {
-          setInterviewSessions(interviewResult.value.data || [])
+        if (studentProfileResult.status === 'fulfilled') {
+          setStudentProfile(studentProfileResult.value.data || null)
         } else {
-          failures.push('your interview history')
+          failures.push('your resume details')
         }
+
+        // `refetch()` resolves the shared read's value: an array on success,
+        // `undefined` when the read failed (the failure is already recorded on
+        // the entry, with the same message policy as every other read).
+        if (!Array.isArray(appsResult.value)) {
+          failures.push('your applications')
+        }
+
+        if (scorecardResult.status === 'fulfilled') {
+          setScorecard(scorecardResult.value?.data || null)
+        } else {
+          // 404 means "nothing parsed yet" — a real state, not a failure.
+          const status = scorecardResult.reason?.response?.status
+          if (status !== 404) failures.push('your ATS scorecard')
+          setScorecard(null)
+        }
+
+        // Wave 2: dependent reads need the resolved profileId, but still run
+        // in parallel with each other.
+        if (profileId) {
+          const recTs = Date.now()
+          const [recResult, interviewResult] = await Promise.allSettled([
+            api.get(
+              `/api/recommendations/${profileId}?more_limit=0&t=${recTs}`,
+            ),
+            api.get('/api/live-interview/history'),
+          ])
+
+          if (recResult.status === 'fulfilled') {
+            const data = recResult.value.data || {}
+            // Presentation cut: `recommended` top slice plus the paged
+            // `more_matches` remainder. The list is served once, never repeated.
+            setRecommendations(
+              Array.isArray(data.recommended) ? data.recommended : [],
+            )
+            setMoreTotal(
+              data.more_total ??
+                (Array.isArray(data.more_matches)
+                  ? data.more_matches.length
+                  : 0),
+            )
+          } else {
+            failures.push('your recommendations')
+          }
+
+          if (interviewResult.status === 'fulfilled') {
+            setInterviewSessions(interviewResult.value.data || [])
+          } else {
+            failures.push('your interview history')
+          }
+        }
+
+        setLoadError(
+          failures.length > 0
+            ? `Some dashboard data could not be loaded: ${failures.join(', ')}. Refresh to try again.`
+            : '',
+        )
+      } catch (err) {
+        setLoadError(getApiError(err, 'The dashboard could not be loaded.'))
+      } finally {
+        if (showLoader) setLoading(false)
       }
-
-      setLoadError(
-        failures.length > 0
-          ? `Some dashboard data could not be loaded: ${failures.join(', ')}. Refresh to try again.`
-          : ''
-      )
-    } catch (err) {
-      setLoadError(getApiError(err, 'The dashboard could not be loaded.'))
-    } finally {
-      if (showLoader) setLoading(false)
-    }
-  }, [refetchApplications])
+    },
+    [refetchApplications],
+  )
 
   useEffect(() => {
     fetchAll()
@@ -167,7 +196,8 @@ export default function StudentDashboard() {
   // page uses. The dashboard adapts it to its own reads — the poll needs the
   // resume payload, and a settled parse re-runs the dashboard's reads.
   const resumeUpload = useResumeUpload({
-    refreshResume: async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+    refreshResume: async () =>
+      (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
     refreshRecommendations: () => fetchAll({ showLoader: false }),
     currentParseUpdatedAt: studentProfile?.parse_updated_at ?? null,
   })
@@ -245,16 +275,27 @@ export default function StudentDashboard() {
   // Real ATS scorecard. `null` means "no scorecard yet": render an em dash, not
   // a plausible-looking default, and never describe the resume in prose we did
   // not compute.
-  const scoreTotal = typeof scorecard?.total === 'number' ? Math.round(scorecard.total) : null
+  const scoreTotal =
+    typeof scorecard?.total === 'number' ? Math.round(scorecard.total) : null
   const formattedScore = scoreTotal ?? 0
   const matchColor =
-    scoreTotal == null ? 'text-ink-subtle' : scoreTotal >= 80 ? 'text-success-ink' : scoreTotal >= 50 ? 'text-warning-ink' : 'text-error-ink'
+    scoreTotal == null
+      ? 'text-ink-subtle'
+      : scoreTotal >= 80
+        ? 'text-success-ink'
+        : scoreTotal >= 50
+          ? 'text-warning-ink'
+          : 'text-error-ink'
   const weakestSection = (() => {
     const breakdown = scorecard?.breakdown
     if (!breakdown || typeof breakdown !== 'object') return null
-    const entries = Object.entries(breakdown).filter(([, value]) => typeof value === 'number')
+    const entries = Object.entries(breakdown).filter(
+      ([, value]) => typeof value === 'number',
+    )
     if (entries.length === 0) return null
-    const [key, value] = entries.reduce((lowest, entry) => (entry[1] < lowest[1] ? entry : lowest))
+    const [key, value] = entries.reduce((lowest, entry) =>
+      entry[1] < lowest[1] ? entry : lowest,
+    )
     return { label: key.replace(/_/g, ' '), score: Math.round(value) }
   })()
 
@@ -263,9 +304,10 @@ export default function StudentDashboard() {
   // latest debrief. `ready` is the live engine's completed status; the retired
   // written-flow `completed` no longer exists in this endpoint's rows.
   const completedInterviewsCount = (interviewSessions ?? []).filter(
-    (s) => s.status?.toLowerCase() === 'ready'
+    (s) => s.status?.toLowerCase() === 'ready',
   ).length
-  const latestScored = (interviewSessions ?? []).find((s) => s.overall_score != null) ?? null
+  const latestScored =
+    (interviewSessions ?? []).find((s) => s.overall_score != null) ?? null
 
   // First-run checklist. Every `done` flag is a signal this page already
   // loads — nothing is inferred from the absence of a failed read.
@@ -301,10 +343,16 @@ export default function StudentDashboard() {
   const renderRecommendationCard = (rec, index) => {
     // Never invent a match percentage: a missing score renders as "—".
     const rawMatchScore = rec.match_score ?? rec.score
-    const matchScore = typeof rawMatchScore === 'number' ? Math.round(rawMatchScore) : null
-    const scoreColor = matchScore == null
-      ? 'text-ink-subtle'
-      : matchScore >= 90 ? 'text-success-ink' : matchScore >= 75 ? 'text-primary' : 'text-warning-ink'
+    const matchScore =
+      typeof rawMatchScore === 'number' ? Math.round(rawMatchScore) : null
+    const scoreColor =
+      matchScore == null
+        ? 'text-ink-subtle'
+        : matchScore >= 90
+          ? 'text-success-ink'
+          : matchScore >= 75
+            ? 'text-primary'
+            : 'text-warning-ink'
 
     return (
       <Link
@@ -321,12 +369,17 @@ export default function StudentDashboard() {
               {rec.job_title || rec.job?.title || 'Untitled role'}
             </h4>
             <div className="flex items-center gap-sm text-ink-muted font-body text-caption mt-1">
-              <span className="font-semibold">{rec.company || rec.job?.company || 'Company not listed'}</span>
+              <span className="font-semibold">
+                {rec.company || rec.job?.company || 'Company not listed'}
+              </span>
               {(rec.location || rec.job?.location) && (
                 <>
                   <span aria-hidden="true">•</span>
                   <span className="flex items-center gap-0.5">
-                    <MapPin className="w-3.5 h-3.5 text-ink-subtle" aria-hidden="true" />
+                    <MapPin
+                      className="w-3.5 h-3.5 text-ink-subtle"
+                      aria-hidden="true"
+                    />
                     {rec.location || rec.job?.location}
                   </span>
                 </>
@@ -340,7 +393,9 @@ export default function StudentDashboard() {
             <span className={`font-display text-title ${scoreColor} font-bold`}>
               {matchScore == null ? '—' : `${matchScore}%`}
             </span>
-            <span className={`text-overline uppercase ${scoreColor}`}>Match</span>
+            <span className={`text-overline uppercase ${scoreColor}`}>
+              Match
+            </span>
           </div>
           <span
             aria-hidden="true"
@@ -368,7 +423,7 @@ export default function StudentDashboard() {
             {hasProfile
               ? `You have ${jobApplications.length} application${jobApplications.length === 1 ? '' : 's'} tracked and ${totalRecommendations} recommendation${totalRecommendations === 1 ? '' : 's'}.`
               : applicantLoaded
-                ? "Upload your resume to receive AI-guided matching and interview prep."
+                ? 'Upload your resume to receive AI-guided matching and interview prep.'
                 : 'Your profile could not be loaded right now. Retry below.'}
           </p>
         </div>
@@ -393,112 +448,149 @@ export default function StudentDashboard() {
           className="mb-lg flex flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink sm:flex-row sm:items-center sm:justify-between"
         >
           <span className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
             <span>{loadError}</span>
           </span>
-          <button type="button" onClick={fetchAll} className="app-btn-secondary app-btn-sm shrink-0">
+          <button
+            type="button"
+            onClick={fetchAll}
+            className="app-btn-secondary app-btn-sm shrink-0"
+          >
             Retry
           </button>
         </div>
       )}
 
       {/* First-run checklist: single onboarding surface while something is still missing. */}
-      {!loading && applicantLoaded && onboardingSteps.some((step) => !step.done) && (
-        <section aria-labelledby="onboarding-heading" className="surface-card mb-xl p-lg">
-          <div className="mb-md flex items-start justify-between gap-4">
-            <div>
-              <h2 id="onboarding-heading" className="app-section-title">Get set up</h2>
-              <p className="mt-1 text-caption text-ink-muted">
-                Three steps, then this dashboard is built from your own data.
-              </p>
+      {!loading &&
+        applicantLoaded &&
+        onboardingSteps.some((step) => !step.done) && (
+          <section
+            aria-labelledby="onboarding-heading"
+            className="surface-card mb-xl p-lg"
+          >
+            <div className="mb-md flex items-start justify-between gap-4">
+              <div>
+                <h2 id="onboarding-heading" className="app-section-title">
+                  Get set up
+                </h2>
+                <p className="mt-1 text-caption text-ink-muted">
+                  Three steps, then this dashboard is built from your own data.
+                </p>
+              </div>
+              <span className="text-caption font-medium text-ink-muted shrink-0">
+                {onboardingSteps.filter((step) => step.done).length} of{' '}
+                {onboardingSteps.length} completed
+              </span>
             </div>
-            <span className="text-caption font-medium text-ink-muted shrink-0">
-              {onboardingSteps.filter((step) => step.done).length} of {onboardingSteps.length} completed
-            </span>
-          </div>
-          <ul className="flex flex-col divide-y divide-hairline">
-            {onboardingSteps.map((step, index) => (
-              <li key={step.key} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-pill text-caption font-semibold ${
-                      step.done
-                        ? 'bg-success/10 text-success-ink'
-                        : 'border border-hairline bg-surface-sunken text-ink-subtle'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {step.done ? <CheckCircle className="h-4 w-4" /> : index + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <p className={`text-caption font-semibold ${step.done ? 'text-ink-muted line-through' : 'text-ink'}`}>
-                      {step.label}
-                    </p>
-                    {!step.done && <p className="text-[11px] text-ink-subtle">{step.hint}</p>}
-                  </div>
-                </div>
-                {!step.done && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    {step.secondaryTo && (
-                      <Link to={step.secondaryTo} className="app-btn-secondary app-btn-sm shrink-0">
-                        {step.secondaryLabel}
-                      </Link>
-                    )}
-                    {step.to ? (
-                      <Link to={step.to} className="app-btn-secondary app-btn-sm shrink-0">
-                        {step.actionLabel}
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={step.onClick}
-                        className={`${step.key === 'resume' ? 'app-btn-primary' : 'app-btn-secondary'} app-btn-sm shrink-0`}
+            <ul className="flex flex-col divide-y divide-hairline">
+              {onboardingSteps.map((step, index) => (
+                <li
+                  key={step.key}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-pill text-caption font-semibold ${
+                        step.done
+                          ? 'bg-success/10 text-success-ink'
+                          : 'border border-hairline bg-surface-sunken text-ink-subtle'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {step.done ? (
+                        <CheckCircle className="h-4 w-4" />
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-caption font-semibold ${step.done ? 'text-ink-muted line-through' : 'text-ink'}`}
                       >
-                        {step.actionLabel}
-                      </button>
-                    )}
+                        {step.label}
+                      </p>
+                      {!step.done && (
+                        <p className="text-[11px] text-ink-subtle">
+                          {step.hint}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                  {!step.done && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {step.secondaryTo && (
+                        <Link
+                          to={step.secondaryTo}
+                          className="app-btn-secondary app-btn-sm shrink-0"
+                        >
+                          {step.secondaryLabel}
+                        </Link>
+                      )}
+                      {step.to ? (
+                        <Link
+                          to={step.to}
+                          className="app-btn-secondary app-btn-sm shrink-0"
+                        >
+                          {step.actionLabel}
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={step.onClick}
+                          className={`${step.key === 'resume' ? 'app-btn-primary' : 'app-btn-secondary'} app-btn-sm shrink-0`}
+                        >
+                          {step.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
       {/* Bento Grid Layout: rendered once the student has a profile. */}
       {hasProfile && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg mb-xl items-start">
-          
           {/* Main Pane (8/12 width) */}
           <div className="lg:col-span-8 flex flex-col gap-lg">
-            
             {/* Resume Health Score Card */}
             <div className="surface-card p-lg relative overflow-hidden group">
               <div className="flex flex-col md:flex-row items-center gap-lg relative z-10">
                 {/* Circular Score Indicator */}
                 <div className="w-36 h-36 shrink-0 relative flex items-center justify-center">
-                  <svg className={`w-full h-full transform -rotate-90 ${matchColor}`} viewBox="0 0 36 36">
-                    <path 
-                      className="text-surface-sunken" 
-                      strokeWidth="3" 
-                      stroke="currentColor" 
-                      fill="none" 
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" 
+                  <svg
+                    className={`w-full h-full transform -rotate-90 ${matchColor}`}
+                    viewBox="0 0 36 36"
+                  >
+                    <path
+                      className="text-surface-sunken"
+                      strokeWidth="3"
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                     />
-                    <path 
-                      strokeDasharray={`${formattedScore}, 100`} 
-                      strokeWidth="3.5" 
-                      strokeLinecap="round" 
-                      stroke="currentColor" 
-                      fill="none" 
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" 
+                    <path
+                      strokeDasharray={`${formattedScore}, 100`}
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                     />
                   </svg>
                   <div className="absolute flex flex-col items-center justify-center">
                     <span className="font-display text-display-lg font-bold text-ink">
                       {scoreTotal == null ? '—' : scoreTotal}
                     </span>
-                    <span className="text-overline text-ink-subtle">ATS score</span>
+                    <span className="text-overline text-ink-subtle">
+                      ATS score
+                    </span>
                   </div>
                 </div>
 
@@ -515,7 +607,9 @@ export default function StudentDashboard() {
                       ATS scorecard ready
                     </div>
                   )}
-                  <h2 className="app-section-title mb-sm">Resume Suitability</h2>
+                  <h2 className="app-section-title mb-sm">
+                    Resume Suitability
+                  </h2>
                   <p className="text-body text-ink-muted mb-md leading-relaxed">
                     {scoreTotal == null
                       ? 'Upload a resume to run the rule-based ATS check. This card fills in as soon as a scorecard exists.'
@@ -549,7 +643,10 @@ export default function StudentDashboard() {
             <div>
               <div className="flex justify-between items-center mb-md">
                 <h3 className="app-section-title">Recommended Match Roles</h3>
-                <Link to="/jobs" className="font-body text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline flex items-center gap-0.5">
+                <Link
+                  to="/jobs"
+                  className="font-body text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline flex items-center gap-0.5"
+                >
                   View All <ChevronRight className="w-4 h-4" />
                 </Link>
               </div>
@@ -560,7 +657,8 @@ export default function StudentDashboard() {
                     <Briefcase className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <p className="text-body text-ink-muted max-w-md">
-                    No match recommendations generated yet. Refresh matches or upload an updated resume.
+                    No match recommendations generated yet. Refresh matches or
+                    upload an updated resume.
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <button
@@ -574,7 +672,11 @@ export default function StudentDashboard() {
                         className={`h-4 w-4 shrink-0 ${refreshingRecommendations ? 'animate-spin' : ''}`}
                         aria-hidden="true"
                       />
-                      <span>{refreshingRecommendations ? 'Refreshing…' : 'Refresh Recommendations'}</span>
+                      <span>
+                        {refreshingRecommendations
+                          ? 'Refreshing…'
+                          : 'Refresh Recommendations'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -592,7 +694,6 @@ export default function StudentDashboard() {
                 </div>
               )}
             </div>
-
           </div>
 
           {/* Right Sidebar Pane (4/12 width) — sticky on lg+ so it stays
@@ -601,22 +702,28 @@ export default function StudentDashboard() {
               `self-start` keeps the grid item from stretching (required for
               sticky to engage) and `lg:top-6` offsets it below the header. */}
           <div className="lg:col-span-4 flex flex-col gap-lg lg:sticky lg:top-6 self-start">
-            
             {/* Interview Readiness Card */}
             <div className="surface-card p-md">
               <div className="flex items-center gap-sm mb-md">
                 <Mic className="w-5 h-5 text-interactive-purple" />
-                <h3 className="font-display text-title text-ink">Interview Readiness</h3>
+                <h3 className="font-display text-title text-ink">
+                  Interview Readiness
+                </h3>
               </div>
               <div className="bg-surface-sunken rounded-card p-sm flex items-center justify-between mb-md">
                 <div className="flex items-center gap-sm">
                   <div className="w-8 h-8 bg-interactive-purple/10 rounded-pill flex items-center justify-center text-interactive-purple">
                     <Mic className="w-4 h-4" />
                   </div>
-                  <span className="font-body text-caption text-ink">Mock Interviews</span>
+                  <span className="font-body text-caption text-ink">
+                    Mock Interviews
+                  </span>
                 </div>
                 <span className="font-display text-title text-ink">
-                  {completedInterviewsCount} <span className="text-ink-subtle text-[11px] font-normal uppercase">Done</span>
+                  {completedInterviewsCount}{' '}
+                  <span className="text-ink-subtle text-[11px] font-normal uppercase">
+                    Done
+                  </span>
                 </span>
               </div>
               <p className="font-body text-caption text-ink-muted mb-md leading-relaxed">
@@ -636,38 +743,92 @@ export default function StudentDashboard() {
                   Open latest debrief
                 </Link>
               )}
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => navigate('/dashboard/interview')}
                 className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2"
               >
-                <Play className="h-4 w-4 shrink-0 fill-current" /> Start Practice
+                <Play className="h-4 w-4 shrink-0 fill-current" /> Start
+                Practice
               </button>
             </div>
 
             {/* Recent Applications Card */}
             <div className="surface-card p-md flex-1">
-              <h3 className="font-display text-title text-ink mb-md">Recent Applications</h3>
-              
+              <h3 className="font-display text-title text-ink mb-md">
+                Recent Applications
+              </h3>
+
               {jobApplications.length === 0 ? (
-                <div className="text-center py-6 text-caption text-ink-muted">No active applications. Explore jobs to apply.</div>
+                <div className="text-center py-6 text-caption text-ink-muted">
+                  No active applications. Explore jobs to apply.
+                </div>
               ) : (
                 <div className="divide-y divide-hairline">
                   {jobApplications.slice(0, 3).map((app, index) => {
-                    const statusKey = String(app.status || 'applied').toLowerCase()
+                    const statusKey = String(
+                      app.status || 'applied',
+                    ).toLowerCase()
                     const statusStyles = {
-                      applied: { label: 'Applied', tone: 'info', dotColor: 'bg-primary-600' },
-                      under_review: { label: 'Under review', tone: 'info', dotColor: 'bg-primary-600' },
-                      reviewing: { label: 'Under review', tone: 'info', dotColor: 'bg-primary-600' },
-                      shortlisted: { label: 'Shortlisted', tone: 'info', dotColor: 'bg-primary-600' },
-                      interviewing: { label: 'Interviewing', tone: 'warning', dotColor: 'bg-warning' },
-                      interview: { label: 'Interviewing', tone: 'warning', dotColor: 'bg-warning' },
-                      offered: { label: 'Offer received', tone: 'success', dotColor: 'bg-success' },
-                      accepted: { label: 'Accepted', tone: 'success', dotColor: 'bg-success' },
-                      declined: { label: 'Offer declined', tone: 'neutral', dotColor: 'bg-ink-subtle' },
-                      rejected: { label: 'Not selected', tone: 'danger', dotColor: 'bg-error' },
-                      withdrawn: { label: 'Withdrawn', tone: 'neutral', dotColor: 'bg-ink-subtle' },
+                      applied: {
+                        label: 'Applied',
+                        tone: 'info',
+                        dotColor: 'bg-primary-600',
+                      },
+                      under_review: {
+                        label: 'Under review',
+                        tone: 'info',
+                        dotColor: 'bg-primary-600',
+                      },
+                      reviewing: {
+                        label: 'Under review',
+                        tone: 'info',
+                        dotColor: 'bg-primary-600',
+                      },
+                      shortlisted: {
+                        label: 'Shortlisted',
+                        tone: 'info',
+                        dotColor: 'bg-primary-600',
+                      },
+                      interviewing: {
+                        label: 'Interviewing',
+                        tone: 'warning',
+                        dotColor: 'bg-warning',
+                      },
+                      interview: {
+                        label: 'Interviewing',
+                        tone: 'warning',
+                        dotColor: 'bg-warning',
+                      },
+                      offered: {
+                        label: 'Offer received',
+                        tone: 'success',
+                        dotColor: 'bg-success',
+                      },
+                      accepted: {
+                        label: 'Accepted',
+                        tone: 'success',
+                        dotColor: 'bg-success',
+                      },
+                      declined: {
+                        label: 'Offer declined',
+                        tone: 'neutral',
+                        dotColor: 'bg-ink-subtle',
+                      },
+                      rejected: {
+                        label: 'Not selected',
+                        tone: 'danger',
+                        dotColor: 'bg-error',
+                      },
+                      withdrawn: {
+                        label: 'Withdrawn',
+                        tone: 'neutral',
+                        dotColor: 'bg-ink-subtle',
+                      },
                     }
-                    const { label, tone, dotColor } = statusStyles[statusKey] || {
+                    const { label, tone, dotColor } = statusStyles[
+                      statusKey
+                    ] || {
                       label: statusKey.replace(/_/g, ' '),
                       tone: 'info',
                       dotColor: 'bg-primary-600',
@@ -677,7 +838,9 @@ export default function StudentDashboard() {
                     const rowContent = (
                       <>
                         <div className="flex min-w-0 items-center gap-sm">
-                          <div className={`h-2 w-2 shrink-0 rounded-pill ${dotColor}`}></div>
+                          <div
+                            className={`h-2 w-2 shrink-0 rounded-pill ${dotColor}`}
+                          ></div>
                           <div className="min-w-0">
                             <p className="truncate font-body text-caption font-semibold text-ink">
                               {app.company || app.job?.company || 'Company'}
@@ -688,7 +851,12 @@ export default function StudentDashboard() {
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <StatusBadge size="xs" tone={tone} label={label} className="shrink-0" />
+                          <StatusBadge
+                            size="xs"
+                            tone={tone}
+                            label={label}
+                            className="shrink-0"
+                          />
                           {hasJobId && (
                             <ChevronRight
                               className="w-4 h-4 text-ink-subtle group-hover:text-ink transition-colors shrink-0"
@@ -700,7 +868,10 @@ export default function StudentDashboard() {
                     )
 
                     return (
-                      <div key={app.application_id || app.id || index} className="py-1 first:pt-0 last:pb-0">
+                      <div
+                        key={app.application_id || app.id || index}
+                        className="py-1 first:pt-0 last:pb-0"
+                      >
                         {hasJobId ? (
                           <Link
                             to={`/job/${app.job_id}`}
@@ -718,7 +889,7 @@ export default function StudentDashboard() {
                   })}
                 </div>
               )}
-              
+
               <div className="mt-md pt-sm border-t border-hairline flex items-center justify-between gap-3">
                 <Link
                   to="/student/applications"
@@ -734,9 +905,7 @@ export default function StudentDashboard() {
                 </Link>
               </div>
             </div>
-
           </div>
-
         </div>
       )}
 
@@ -771,12 +940,14 @@ export default function StudentDashboard() {
             </div>
           )}
           <div>
-            <label htmlFor="resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
-            <input 
+            <label htmlFor="resume-file" className="app-label mb-2 block">
+              Resume File (PDF/DOCX/TXT)
+            </label>
+            <input
               id="resume-file"
-              type="file" 
-              name="resume" 
-              required 
+              type="file"
+              name="resume"
+              required
               accept=".pdf,.docx,.txt"
               className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
               onChange={(e) => setSelectedResume(e.target.files[0])}
@@ -784,7 +955,10 @@ export default function StudentDashboard() {
           </div>
           {selectedResume && (
             <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
+              <CheckCircle
+                className="w-4 h-4 text-success-ink"
+                aria-hidden="true"
+              />
               <span>Selected: {selectedResume.name}</span>
             </div>
           )}
@@ -794,18 +968,21 @@ export default function StudentDashboard() {
             placeholder="Preferred Location"
             className="app-input"
           />
-          <button 
-            type="submit" 
-            className="app-btn-primary w-full" 
+          <button
+            type="submit"
+            className="app-btn-primary w-full"
             disabled={uploadBusy}
             aria-busy={uploadBusy}
           >
-            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            {uploadBusy ? (
+              <Spinner className="h-4 w-4" />
+            ) : (
+              <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
             <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
           </button>
         </form>
       </Modal>
-
     </div>
   )
 }

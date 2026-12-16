@@ -1,9 +1,15 @@
-export const LEGACY_BOOKKEEPING_KEYS = new Set(['is_deleted', 'deleted_at', 'session_id'])
+export const LEGACY_BOOKKEEPING_KEYS = new Set([
+  'is_deleted',
+  'deleted_at',
+  'session_id',
+])
 
 const MAX_TITLE_LENGTH = 160
 
 function truncateLabel(text, maxLen = 48) {
-  const cleaned = String(text || '').replace(/\s+/g, ' ').trim()
+  const cleaned = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (cleaned.length <= maxLen) return cleaned
   const slice = cleaned.slice(0, maxLen)
   const lastSpace = slice.lastIndexOf(' ')
@@ -17,7 +23,10 @@ function titleCaseIfLower(text) {
     : text
 }
 
-export function getLearningPathTitle(path, { fallback = null, useSkillGaps = true } = {}) {
+export function getLearningPathTitle(
+  path,
+  { fallback = null, useSkillGaps = true } = {},
+) {
   const explicit = typeof path?.title === 'string' ? path.title.trim() : ''
   if (explicit) return explicit
 
@@ -31,7 +40,12 @@ export function getLearningPathTitle(path, { fallback = null, useSkillGaps = tru
     }
   }
 
-  if (candidates.length === 0 && useSkillGaps && path?.skill_gaps && typeof path.skill_gaps === 'object') {
+  if (
+    candidates.length === 0 &&
+    useSkillGaps &&
+    path?.skill_gaps &&
+    typeof path.skill_gaps === 'object'
+  ) {
     for (const rawKey of Object.keys(path.skill_gaps)) {
       if (LEGACY_BOOKKEEPING_KEYS.has(rawKey)) continue
       const cleaned = rawKey.replace(/_/g, ' ').replace(/\s+/g, ' ').trim()
@@ -51,7 +65,9 @@ export function getLearningPathTitle(path, { fallback = null, useSkillGaps = tru
   }
 
   if (fallback !== null) return fallback
-  return path?.id != null ? `Learning Path #${path.id}` : 'Personalized Learning Path'
+  return path?.id != null
+    ? `Learning Path #${path.id}`
+    : 'Personalized Learning Path'
 }
 
 export function getPathStatusMeta(status) {
@@ -65,7 +81,8 @@ export function getPathStatusMeta(status) {
   if (status === 'in_progress') {
     return {
       label: 'In Progress',
-      badgeClass: 'bg-primary-500/10 border-primary-500/25 text-primary-700 dark:text-primary-300',
+      badgeClass:
+        'bg-primary-500/10 border-primary-500/25 text-primary-700 dark:text-primary-300',
       dotClass: 'bg-primary-600 dark:bg-primary-400',
     }
   }
@@ -78,15 +95,19 @@ export function getPathStatusMeta(status) {
 
 export function isRoadmapStage(entry) {
   return Boolean(
-    entry && (entry.week || entry.skill_focus || entry.action || entry.why_recommended)
+    entry &&
+    (entry.week || entry.skill_focus || entry.action || entry.why_recommended),
   )
 }
 
 export function buildLearningPathItems(learningPath) {
   const roadmapSource =
-    Array.isArray(learningPath?.roadmap_stages) && learningPath.roadmap_stages.length > 0
+    Array.isArray(learningPath?.roadmap_stages) &&
+    learningPath.roadmap_stages.length > 0
       ? learningPath.roadmap_stages
-      : (Array.isArray(learningPath?.topics_outline) ? learningPath.topics_outline : [])
+      : Array.isArray(learningPath?.topics_outline)
+        ? learningPath.topics_outline
+        : []
 
   const hasGeneratedStages = roadmapSource.some(isRoadmapStage)
 
@@ -98,15 +119,21 @@ export function buildLearningPathItems(learningPath) {
     if (isRoadmapStage(entry)) {
       const key = `milestone:${milestoneIdx}`
       milestoneIdx += 1
-      return [{
-        key,
-        type: 'milestone',
-        week: entry.week || `Week ${index + 1}`,
-        title: entry.title || entry.skill_focus || entry.action || `Week ${index + 1}`,
-        description: entry.action || '',
-        whyRecommended: entry.why_recommended || '',
-        whatItAchieves: entry.what_it_achieves || '',
-      }]
+      return [
+        {
+          key,
+          type: 'milestone',
+          week: entry.week || `Week ${index + 1}`,
+          title:
+            entry.title ||
+            entry.skill_focus ||
+            entry.action ||
+            `Week ${index + 1}`,
+          description: entry.action || '',
+          whyRecommended: entry.why_recommended || '',
+          whatItAchieves: entry.what_it_achieves || '',
+        },
+      ]
     }
 
     const topicItems = []
@@ -162,15 +189,17 @@ export function buildLearningPathItems(learningPath) {
   ]
 
   const skillGapEntries = Object.entries(learningPath?.skill_gaps || {}).filter(
-    ([skill]) => !LEGACY_BOOKKEEPING_KEYS.has(skill)
+    ([skill]) => !LEGACY_BOOKKEEPING_KEYS.has(skill),
   )
 
-  const fallbackItems = skillGapEntries.slice(0, 6).map(([skill, level], idx) => ({
-    key: `topic:${idx}`,
-    type: 'topic',
-    title: skill,
-    description: `${level} priority area`,
-  }))
+  const fallbackItems = skillGapEntries
+    .slice(0, 6)
+    .map(([skill, level], idx) => ({
+      key: `topic:${idx}`,
+      type: 'topic',
+      title: skill,
+      description: `${level} priority area`,
+    }))
 
   const displayItems = allItems.length > 0 ? allItems : fallbackItems
 

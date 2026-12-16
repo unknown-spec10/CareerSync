@@ -55,7 +55,8 @@ export const sessionIdentity = () => {
   if (subject) return `u:${subject}`
 
   const stored = secureStorage.getItem('user')
-  if (stored && stored.id !== undefined && stored.id !== null) return `u:${stored.id}`
+  if (stored && stored.id !== undefined && stored.id !== null)
+    return `u:${stored.id}`
 
   return 'anon'
 }

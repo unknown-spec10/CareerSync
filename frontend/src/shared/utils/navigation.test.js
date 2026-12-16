@@ -19,7 +19,9 @@ describe('getDashboardPath', () => {
 
   it('routes an employer to the explicit no-portal screen, not a student route', () => {
     expect(getDashboardPath('employer')).toBe('/no-portal')
-    expect(getDashboardPath('employer', '/student/dashboard')).toBe('/no-portal')
+    expect(getDashboardPath('employer', '/student/dashboard')).toBe(
+      '/no-portal',
+    )
   })
 
   it('keeps the caller-provided fallback for unknown roles', () => {
@@ -42,7 +44,9 @@ describe('navigation post-login redirect helpers', () => {
     it('accepts safe relative in-app paths with query and hash', () => {
       expect(isSafeReturnPath('/student/applications')).toBe(true)
       expect(isSafeReturnPath('/student/profile?tab=resume#skills')).toBe(true)
-      expect(isSafeReturnPath('/dashboard/interview/sess-42?mode=coding')).toBe(true)
+      expect(isSafeReturnPath('/dashboard/interview/sess-42?mode=coding')).toBe(
+        true,
+      )
       expect(isSafeReturnPath('/admin/users?page=2')).toBe(true)
       expect(isSafeReturnPath('/results/99')).toBe(true)
     })
@@ -72,9 +76,15 @@ describe('navigation post-login redirect helpers', () => {
 
   describe('isPathAllowedForRole', () => {
     it('allows student routes for students and blocks admin/no-portal routes', () => {
-      expect(isPathAllowedForRole('/student/applications?status=applied', 'student')).toBe(true)
-      expect(isPathAllowedForRole('/dashboard/interview/abc', 'student')).toBe(true)
-      expect(isPathAllowedForRole('/dashboard/learning-paths', 'student')).toBe(true)
+      expect(
+        isPathAllowedForRole('/student/applications?status=applied', 'student'),
+      ).toBe(true)
+      expect(isPathAllowedForRole('/dashboard/interview/abc', 'student')).toBe(
+        true,
+      )
+      expect(isPathAllowedForRole('/dashboard/learning-paths', 'student')).toBe(
+        true,
+      )
       expect(isPathAllowedForRole('/results/7', 'student')).toBe(true)
       expect(isPathAllowedForRole('/jobs', 'student')).toBe(true)
       expect(isPathAllowedForRole('/job/42', 'student')).toBe(true)
@@ -84,12 +94,16 @@ describe('navigation post-login redirect helpers', () => {
     })
 
     it('allows admin routes for admins and blocks student-only routes', () => {
-      expect(isPathAllowedForRole('/admin/users?search=jane', 'admin')).toBe(true)
+      expect(isPathAllowedForRole('/admin/users?search=jane', 'admin')).toBe(
+        true,
+      )
       expect(isPathAllowedForRole('/admin/jobs', 'admin')).toBe(true)
       expect(isPathAllowedForRole('/admin/dashboard', 'admin')).toBe(true)
       expect(isPathAllowedForRole('/jobs', 'admin')).toBe(true)
       expect(isPathAllowedForRole('/student/profile', 'admin')).toBe(false)
-      expect(isPathAllowedForRole('/dashboard/interview/abc', 'admin')).toBe(false)
+      expect(isPathAllowedForRole('/dashboard/interview/abc', 'admin')).toBe(
+        false,
+      )
       expect(isPathAllowedForRole('/results/7', 'admin')).toBe(false)
       expect(isPathAllowedForRole('/no-portal', 'admin')).toBe(false)
     })
@@ -104,10 +118,16 @@ describe('navigation post-login redirect helpers', () => {
 
   describe('savePostLoginRedirect & consumePostLoginRedirect', () => {
     it('persists safe paths and consumes them once for an allowed role', () => {
-      expect(savePostLoginRedirect('/student/applications?tab=active')).toBe(true)
-      expect(sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY)).toBe('/student/applications?tab=active')
+      expect(savePostLoginRedirect('/student/applications?tab=active')).toBe(
+        true,
+      )
+      expect(sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY)).toBe(
+        '/student/applications?tab=active',
+      )
 
-      expect(consumePostLoginRedirect('student')).toBe('/student/applications?tab=active')
+      expect(consumePostLoginRedirect('student')).toBe(
+        '/student/applications?tab=active',
+      )
       expect(sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY)).toBeNull()
       expect(consumePostLoginRedirect('student')).toBeNull()
     })

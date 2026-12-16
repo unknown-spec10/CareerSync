@@ -29,7 +29,7 @@ export const checkSkillMatch = (candidateSkills, requiredSkillName) => {
   if (!candidateSkills || !requiredSkillName) return false
   const reqName = requiredSkillName.toLowerCase().trim()
   let regexReq = null
-  return candidateSkills.some(cand => {
+  return candidateSkills.some((cand) => {
     const candName = String(cand).toLowerCase().trim()
     if (candName === reqName) return true
     if (reqName.length >= 3 || candName.length >= 3) {

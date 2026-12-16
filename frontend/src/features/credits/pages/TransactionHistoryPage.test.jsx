@@ -42,7 +42,7 @@ const renderPage = () =>
   render(
     <MemoryRouter>
       <TransactionHistoryPage />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('TransactionHistoryPage', () => {
@@ -64,20 +64,24 @@ describe('TransactionHistoryPage', () => {
       () =>
         new Promise((resolve) => {
           resolveTransactions = resolve
-        })
+        }),
     )
 
     const { container } = renderPage()
 
     // Loading skeleton: no heading/rows yet, pulse placeholders only.
     expect(container.querySelector('.animate-pulse')).not.toBeNull()
-    expect(screen.queryByText('Credit Transaction History')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Credit Transaction History'),
+    ).not.toBeInTheDocument()
 
     await act(async () => {
       resolveTransactions({ data: transactions })
     })
 
-    expect(await screen.findByText('Credit Transaction History')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Credit Transaction History'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Full Interview')).toBeInTheDocument()
     expect(screen.getByText('Weekly Refill')).toBeInTheDocument()
     expect(screen.getByText('Improvement Bonus')).toBeInTheDocument()
@@ -96,7 +100,9 @@ describe('TransactionHistoryPage', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/could not load your credit history/i)
     expect(alert).toHaveTextContent('Credit ledger unavailable')
-    expect(within(alert).getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
+    expect(
+      within(alert).getByRole('button', { name: /^retry$/i }),
+    ).toBeInTheDocument()
 
     // A failed read must never be presented as "you have no transactions",
     // and the summary card must not be derived from the failed payload.
@@ -109,7 +115,10 @@ describe('TransactionHistoryPage', () => {
 
   it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
     api.get.mockRejectedValue({
-      response: { status: 404, data: { detail: 'No ledger for this applicant yet' } },
+      response: {
+        status: 404,
+        data: { detail: 'No ledger for this applicant yet' },
+      },
     })
 
     renderPage()
@@ -121,7 +130,9 @@ describe('TransactionHistoryPage', () => {
   })
 
   it('does not report an aborted read as an error', async () => {
-    api.get.mockRejectedValue(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+    api.get.mockRejectedValue(
+      Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }),
+    )
 
     renderPage()
 
@@ -276,14 +287,14 @@ describe('TransactionHistoryPage', () => {
     await screen.findByText('Credit Refund')
 
     expect(
-      screen.getByText('Refund: Full interview failed after being charged')
+      screen.getByText('Refund: Full interview failed after being charged'),
     ).toBeInTheDocument()
 
     // Only the first row should render a description element (.mt-1)
     const descriptionNodes = container.querySelectorAll('.app-reveal .mt-1')
     expect(descriptionNodes).toHaveLength(1)
     expect(descriptionNodes[0]).toHaveTextContent(
-      'Refund: Full interview failed after being charged'
+      'Refund: Full interview failed after being charged',
     )
   })
 
@@ -399,10 +410,10 @@ describe('TransactionHistoryPage', () => {
     expect(screen.getByText('Activity')).toBeInTheDocument()
 
     expect(
-      screen.getByText('Upgraded to Pro: Instantly refilled to 300 credits')
+      screen.getByText('Upgraded to Pro: Instantly refilled to 300 credits'),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Bypassed recommendations cooldown (charged 5 credits)')
+      screen.getByText('Bypassed recommendations cooldown (charged 5 credits)'),
     ).toBeInTheDocument()
 
     // Refund row icon badge uses success token styling

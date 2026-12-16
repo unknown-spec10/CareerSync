@@ -14,10 +14,16 @@ function renderPath(pathId = 'lp-1') {
   return render(
     <MemoryRouter initialEntries={[`/dashboard/learning-path/${pathId}`]}>
       <Routes>
-        <Route path="/dashboard/learning-path/:pathId" element={<LearningPathPage />} />
-        <Route path="/dashboard/interview" element={<div>INTERVIEW_SETUP</div>} />
+        <Route
+          path="/dashboard/learning-path/:pathId"
+          element={<LearningPathPage />}
+        />
+        <Route
+          path="/dashboard/interview"
+          element={<div>INTERVIEW_SETUP</div>}
+        />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -36,10 +42,16 @@ describe('LearningPathPage — honest media CTA contract', () => {
       data: {
         status: 'ready',
         recommended_courses: [
-          { title: 'Real Course', video_id: 'abc123', focus_skills: ['Python'] },
+          {
+            title: 'Real Course',
+            video_id: 'abc123',
+            focus_skills: ['Python'],
+          },
           { title: 'Course Without Video', focus_skills: ['SQL'] },
         ],
-        recommended_projects: [{ title: 'Orphan Project', description: 'no link attached' }],
+        recommended_projects: [
+          { title: 'Orphan Project', description: 'no link attached' },
+        ],
         practice_problems: [],
         topics_outline: [],
         skill_gaps: {},
@@ -50,11 +62,17 @@ describe('LearningPathPage — honest media CTA contract', () => {
     await screen.findByText('Your Personalized Learning Journey')
 
     // Live video item keeps its working CTA.
-    expect(screen.getByRole('button', { name: /play video/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /play video/i }),
+    ).toBeInTheDocument()
     // Items without generated media/source render no control at all: a disabled
     // "coming soon" button is a dead affordance, not an honest fallback.
-    expect(screen.queryByRole('button', { name: /video coming soon/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /link coming soon/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /video coming soon/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /link coming soon/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument()
     // The items themselves are still listed.
     expect(screen.getByText('Course Without Video')).toBeInTheDocument()
@@ -85,7 +103,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
 
     expect(await screen.findByText('Graphs')).toBeInTheDocument()
     expect(screen.getByText(/what it achieves:/i)).toBeInTheDocument()
-    expect(screen.getByText(/you can traverse a graph without notes/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/you can traverse a graph without notes/i),
+    ).toBeInTheDocument()
     expect(screen.getByText(/graph questions are common/i)).toBeInTheDocument()
   })
 
@@ -95,13 +115,16 @@ describe('LearningPathPage — honest media CTA contract', () => {
         status: 'ready',
         recommended_courses: [],
         recommended_projects: [],
-        practice_problems: [{
-          title: 'Two Sum',
-          platform: 'LeetCode',
-          difficulty: 'Easy',
-          url: 'https://leetcode.com/problems/two-sum/',
-          practice_focus: 'Narrate constraints and two edge cases aloud for four minutes before coding.',
-        }],
+        practice_problems: [
+          {
+            title: 'Two Sum',
+            platform: 'LeetCode',
+            difficulty: 'Easy',
+            url: 'https://leetcode.com/problems/two-sum/',
+            practice_focus:
+              'Narrate constraints and two edge cases aloud for four minutes before coding.',
+          },
+        ],
         topics_outline: [],
         skill_gaps: {},
       },
@@ -109,7 +132,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
     renderPath()
 
     expect(await screen.findByText('Two Sum')).toBeInTheDocument()
-    expect(screen.getByText(/Narrate constraints and two edge cases aloud/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Narrate constraints and two edge cases aloud/i),
+    ).toBeInTheDocument()
   })
 
   it('renders skill_gaps as a skill → level map, never as bookkeeping', async () => {
@@ -148,10 +173,18 @@ describe('LearningPathPage — honest media CTA contract', () => {
 
     // A deleted or unknown path is gone, not temporarily unreadable: there is
     // nothing a Retry could bring back.
-    expect(await screen.findByText('Learning path not found')).toBeInTheDocument()
-    expect(screen.queryByText('This learning path could not be loaded')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /back to learning paths/i })).toBeInTheDocument()
+    expect(
+      await screen.findByText('Learning path not found'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This learning path could not be loaded'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^retry$/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /back to learning paths/i }),
+    ).toBeInTheDocument()
   })
 
   it('keeps the retryable failure card for a 5xx', async () => {
@@ -160,10 +193,14 @@ describe('LearningPathPage — honest media CTA contract', () => {
     })
     renderPath()
 
-    expect(await screen.findByText('This learning path could not be loaded')).toBeInTheDocument()
+    expect(
+      await screen.findByText('This learning path could not be loaded'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Learning service is down')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
-    expect(screen.queryByText('Learning path not found')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Learning path not found'),
+    ).not.toBeInTheDocument()
   })
 
   it('renders an honest empty state when the path has no items at all', async () => {
@@ -181,7 +218,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
 
     await screen.findByText('Your learning path is ready')
     expect(
-      screen.getByText(/no course, project, or practice items were returned yet/i)
+      screen.getByText(
+        /no course, project, or practice items were returned yet/i,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -218,7 +257,7 @@ describe('LearningPathPage — honest media CTA contract', () => {
       expect(screen.queryByText(/personalized/i)).not.toBeInTheDocument()
       // The notice must not blank the paid-for stages.
       expect(screen.getByText('Graphs')).toBeInTheDocument()
-    }
+    },
   )
 
   it('keeps the personalized claim for an AI-generated path', async () => {
@@ -236,7 +275,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
     renderPath()
 
     // Control: the fallback guard must not make every path look like a template.
-    expect(await screen.findByText('Your Personalized Learning Journey')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Your Personalized Learning Journey'),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/template used/i)).not.toBeInTheDocument()
   })
 
@@ -263,7 +304,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
     expect(screen.getByText('Week 3')).toBeInTheDocument()
     // The generated schedule is the source of truth; a generic "2-4 weeks per
     // module" rule contradicts it and must not be shown alongside it.
-    expect(screen.queryByText(/Spend 2-4 weeks on each module/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Spend 2-4 weeks on each module/i),
+    ).not.toBeInTheDocument()
   })
 
   it('does not tell the student to regenerate an idempotent path', async () => {
@@ -290,7 +333,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
       data: {
         status: 'ready',
         recommended_courses: [],
-        recommended_projects: [{ title: 'Capstone Project', description: 'Build it.' }],
+        recommended_projects: [
+          { title: 'Capstone Project', description: 'Build it.' },
+        ],
         practice_problems: [],
         topics_outline: [],
         skill_gaps: {},
@@ -335,7 +380,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
     expect(link).toHaveAttribute('href', 'https://example.com/ddia-guide')
     expect(link).toHaveAttribute('target', '_blank')
     expect(screen.getByText('Unlinked Reading')).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: /open course/i })).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: /open course/i })).toHaveLength(
+      1,
+    )
   })
 
   it('toggles item completion optimistically, persists via PATCH, and rolls back on error', async () => {
@@ -378,16 +425,22 @@ describe('LearningPathPage — honest media CTA contract', () => {
     })
 
     renderPath('1')
-    expect(await screen.findByText('0 of 2 items completed')).toBeInTheDocument()
+    expect(
+      await screen.findByText('0 of 2 items completed'),
+    ).toBeInTheDocument()
 
-    const firstCheckbox = screen.getByRole('checkbox', { name: /mark step 01 sql indexing as completed/i })
+    const firstCheckbox = screen.getByRole('checkbox', {
+      name: /mark step 01 sql indexing as completed/i,
+    })
     await user.click(firstCheckbox)
 
     expect(api.patch).toHaveBeenCalledWith('/api/learning-paths/1/progress', {
       item_key: 'course:0',
       completed: true,
     })
-    expect(await screen.findByText('1 of 2 items completed')).toBeInTheDocument()
+    expect(
+      await screen.findByText('1 of 2 items completed'),
+    ).toBeInTheDocument()
     expect(screen.getByText('50%')).toBeInTheDocument()
     expect(screen.getByText('In Progress')).toBeInTheDocument()
 
@@ -439,9 +492,13 @@ describe('LearningPathPage — honest media CTA contract', () => {
     })
 
     renderPath('1')
-    expect(await screen.findByRole('heading', { name: 'SQL Learning Path' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'SQL Learning Path' }),
+    ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /edit learning path title/i }))
+    await user.click(
+      screen.getByRole('button', { name: /edit learning path title/i }),
+    )
     const input = screen.getByRole('textbox', { name: /learning path title/i })
     await user.clear(input)
     await user.type(input, 'System Design & SQL Interview Prep')
@@ -451,7 +508,9 @@ describe('LearningPathPage — honest media CTA contract', () => {
       title: 'System Design & SQL Interview Prep',
     })
     expect(
-      await screen.findByRole('heading', { name: 'System Design & SQL Interview Prep' })
+      await screen.findByRole('heading', {
+        name: 'System Design & SQL Interview Prep',
+      }),
     ).toBeInTheDocument()
   })
 })

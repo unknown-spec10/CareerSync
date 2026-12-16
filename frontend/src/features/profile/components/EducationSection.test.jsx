@@ -11,7 +11,7 @@ describe('EducationSection', () => {
           { institution: 'NIT', degree: 'B.Tech', cgpa: '8.9 / 10' },
           { institution: 'MIT', degree: 'MS', grade: '3.9 / 4.0' },
         ]}
-      />
+      />,
     )
 
     expect(screen.getByText('CGPA: 8.9 / 10')).toBeInTheDocument()
@@ -25,22 +25,36 @@ describe('EducationSection', () => {
     render(<EducationSection education={[]} editing onAdd={onAdd} />)
 
     await user.click(screen.getByRole('button', { name: /add education/i }))
-    await user.type(screen.getByLabelText('Institution'), 'National Institute of Technology')
+    await user.type(
+      screen.getByLabelText('Institution'),
+      'National Institute of Technology',
+    )
     await user.type(screen.getByLabelText('Degree'), 'B.Tech')
     await user.type(screen.getByLabelText('Field of Study'), 'Computer Science')
     await user.type(screen.getByLabelText('CGPA'), '8.9 / 10')
 
     await user.click(screen.getByRole('button', { name: /start date/i }))
-    const startCalendar = screen.getByRole('dialog', { name: 'Start Date calendar' })
-    await user.selectOptions(within(startCalendar).getByLabelText('Year'), '2022')
+    const startCalendar = screen.getByRole('dialog', {
+      name: 'Start Date calendar',
+    })
+    await user.selectOptions(
+      within(startCalendar).getByLabelText('Year'),
+      '2022',
+    )
     await user.selectOptions(within(startCalendar).getByLabelText('Month'), '8')
-    await user.click(within(startCalendar).getByRole('button', { name: 'Aug 15, 2022' }))
+    await user.click(
+      within(startCalendar).getByRole('button', { name: 'Aug 15, 2022' }),
+    )
 
     await user.click(screen.getByRole('button', { name: /end date/i }))
-    const endCalendar = screen.getByRole('dialog', { name: 'End Date calendar' })
+    const endCalendar = screen.getByRole('dialog', {
+      name: 'End Date calendar',
+    })
     await user.selectOptions(within(endCalendar).getByLabelText('Year'), '2026')
     await user.selectOptions(within(endCalendar).getByLabelText('Month'), '5')
-    await user.click(within(endCalendar).getByRole('button', { name: 'May 10, 2026' }))
+    await user.click(
+      within(endCalendar).getByRole('button', { name: 'May 10, 2026' }),
+    )
 
     await user.click(screen.getByRole('button', { name: /^add$/i }))
 
@@ -72,7 +86,7 @@ describe('EducationSection', () => {
         ]}
         editing
         onUpdate={onUpdate}
-      />
+      />,
     )
 
     await user.click(screen.getByRole('button', { name: /edit nit/i }))
@@ -88,7 +102,7 @@ describe('EducationSection', () => {
       expect.objectContaining({
         institution: 'NIT',
         cgpa: '9.1 / 10',
-      })
+      }),
     )
 
     await user.click(screen.getByRole('button', { name: /edit nit/i }))
@@ -101,7 +115,7 @@ describe('EducationSection', () => {
         institution: 'NIT',
         cgpa: null,
         grade: null,
-      })
+      }),
     )
   })
 })

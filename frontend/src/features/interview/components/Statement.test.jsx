@@ -23,10 +23,16 @@ describe('Statement', () => {
 
     // The leading title repeats the workspace header, so the pane shows an
     // eyebrow instead.
-    expect(screen.queryByText('Design a Reliable Webhook Delivery System')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Design a Reliable Webhook Delivery System'),
+    ).not.toBeInTheDocument()
     expect(screen.getByText('Problem brief')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Current Scale & Constraints' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'What to Cover' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Current Scale & Constraints' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'What to Cover' }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/#/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument()
 
@@ -43,7 +49,9 @@ describe('Statement', () => {
 
     // Numbered items keep their own list semantics.
     const ordered = screen.getAllByRole('list')[1]
-    expect(within(ordered).getAllByRole('listitem')[0]).toHaveTextContent('Clarify payload limits')
+    expect(within(ordered).getAllByRole('listitem')[0]).toHaveTextContent(
+      'Clarify payload limits',
+    )
     expect(screen.getByText('payload').tagName).toBe('CODE')
   })
 

@@ -61,8 +61,12 @@ describe('profile upload controls are keyboard reachable', () => {
     expect(container.querySelector('label[role="button"]')).toBeNull()
 
     const avatar = screen.getByRole('button', { name: 'Upload Photo' })
-    const avatarInput = document.querySelector('input[type=file][accept="image/*"]')
-    const avatarClick = vi.spyOn(avatarInput, 'click').mockImplementation(() => {})
+    const avatarInput = document.querySelector(
+      'input[type=file][accept="image/*"]',
+    )
+    const avatarClick = vi
+      .spyOn(avatarInput, 'click')
+      .mockImplementation(() => {})
     expect(avatar.tagName).toBe('BUTTON')
     await user.click(avatar)
     expect(avatarClick).toHaveBeenCalledTimes(1)
@@ -74,9 +78,11 @@ describe('profile upload controls are keyboard reachable', () => {
 
     const resume = screen.getByRole('button', { name: 'Upload Resume' })
     const resumeInput = document.querySelector(
-      'input[type=file][accept=".pdf,.docx,.txt"]'
+      'input[type=file][accept=".pdf,.docx,.txt"]',
     )
-    const resumeClick = vi.spyOn(resumeInput, 'click').mockImplementation(() => {})
+    const resumeClick = vi
+      .spyOn(resumeInput, 'click')
+      .mockImplementation(() => {})
     expect(resume.tagName).toBe('BUTTON')
     await user.click(resume)
     expect(resumeClick).toHaveBeenCalledTimes(1)
@@ -93,7 +99,9 @@ describe('profile upload controls are keyboard reachable', () => {
     expect(container.querySelector('label[role="button"]')).toBeNull()
 
     const upload = screen.getByRole('button', { name: 'Upload Resume' })
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const input = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     const click = vi.spyOn(input, 'click').mockImplementation(() => {})
     expect(upload.tagName).toBe('BUTTON')
     await user.click(upload)
@@ -118,24 +126,33 @@ describe('ProfileHeader failure logging', () => {
   it.each([
     [400, 'warn'],
     [500, 'error'],
-  ])('logs a handled avatar-upload %s at %s level and keeps the user-facing error', async (status, level) => {
-    api.post.mockRejectedValueOnce({
-      response: { status, data: { detail: 'Avatar upload was rejected' } },
-    })
-    render(<ProfileHeader {...headerProps} />)
+  ])(
+    'logs a handled avatar-upload %s at %s level and keeps the user-facing error',
+    async (status, level) => {
+      api.post.mockRejectedValueOnce({
+        response: { status, data: { detail: 'Avatar upload was rejected' } },
+      })
+      render(<ProfileHeader {...headerProps} />)
 
-    const input = document.querySelector('input[type=file][accept="image/*"]')
-    fireEvent.change(input, {
-      target: { files: [new File(['x'], 'avatar.png', { type: 'image/png' })] },
-    })
+      const input = document.querySelector('input[type=file][accept="image/*"]')
+      fireEvent.change(input, {
+        target: {
+          files: [new File(['x'], 'avatar.png', { type: 'image/png' })],
+        },
+      })
 
-    await waitFor(() => expect(headerProps.toast.error).toHaveBeenCalledWith('Avatar upload was rejected'))
-    if (level === 'warn') {
-      expect(console.warn).toHaveBeenCalledTimes(1)
-      expect(console.error).not.toHaveBeenCalled()
-    } else {
-      expect(console.error).toHaveBeenCalledTimes(1)
-      expect(console.warn).not.toHaveBeenCalled()
-    }
-  })
+      await waitFor(() =>
+        expect(headerProps.toast.error).toHaveBeenCalledWith(
+          'Avatar upload was rejected',
+        ),
+      )
+      if (level === 'warn') {
+        expect(console.warn).toHaveBeenCalledTimes(1)
+        expect(console.error).not.toHaveBeenCalled()
+      } else {
+        expect(console.error).toHaveBeenCalledTimes(1)
+        expect(console.warn).not.toHaveBeenCalled()
+      }
+    },
+  )
 })

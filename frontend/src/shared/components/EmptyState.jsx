@@ -29,7 +29,9 @@ export default function EmptyState({
     <div className={className}>
       {Icon && <Icon className={iconClassName} aria-hidden="true" />}
       {title && <Title className={titleClassName || undefined}>{title}</Title>}
-      {description && <p className={descriptionClassName || undefined}>{description}</p>}
+      {description && (
+        <p className={descriptionClassName || undefined}>{description}</p>
+      )}
       {action}
     </div>
   )

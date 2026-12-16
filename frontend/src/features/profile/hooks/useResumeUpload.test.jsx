@@ -8,7 +8,8 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 
-const resumeFile = () => new File(['resume'], 'resume.pdf', { type: 'application/pdf' })
+const resumeFile = () =>
+  new File(['resume'], 'resume.pdf', { type: 'application/pdf' })
 
 function renderUploadHook({ refreshResume } = {}) {
   const refreshResumeMock = refreshResume ?? vi.fn().mockResolvedValue({})
@@ -18,7 +19,7 @@ function renderUploadHook({ refreshResume } = {}) {
     useResumeUpload({
       refreshResume: refreshResumeMock,
       refreshRecommendations,
-    })
+    }),
   )
   return { result, refreshResumeMock, refreshRecommendations, onParsed }
 }
@@ -49,38 +50,54 @@ describe('useResumeUpload — parse outcomes', () => {
 
     expect(result.current.data.statusType).not.toBe('success')
     expect(result.current.data.statusMessage).toMatch(/already on file/i)
-    expect(result.current.data.statusMessage).not.toMatch(/parsed successfully/i)
+    expect(result.current.data.statusMessage).not.toMatch(
+      /parsed successfully/i,
+    )
     // The duplicate policy answers without queueing a parse.
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/parse/app_x',
+      null,
+      expect.anything(),
+    )
     expect(refreshRecommendations).not.toHaveBeenCalled()
     expect(onParsed).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['ok:false', { ok: false, reason: 'applicant_not_found', status: 'failed' }],
+    [
+      'ok:false',
+      { ok: false, reason: 'applicant_not_found', status: 'failed' },
+    ],
     ['status failed', { status: 'failed', reason: 'extract_failed' }],
     ['parse_status failed', { status: 'accepted', parse_status: 'failed' }],
-  ])('renders a failed parse (%s) as an error and does not settle the upload', async (_label, parseBody) => {
-    api.post
-      .mockResolvedValueOnce({ data: { status: 'ok', applicant_id: 'app_x' } })
-      .mockResolvedValueOnce({ data: parseBody })
-    const { result, onParsed } = renderUploadHook()
+  ])(
+    'renders a failed parse (%s) as an error and does not settle the upload',
+    async (_label, parseBody) => {
+      api.post
+        .mockResolvedValueOnce({
+          data: { status: 'ok', applicant_id: 'app_x' },
+        })
+        .mockResolvedValueOnce({ data: parseBody })
+      const { result, onParsed } = renderUploadHook()
 
-    await act(async () => {
-      await result.current.upload(resumeFile(), { onParsed })
-    })
+      await act(async () => {
+        await result.current.upload(resumeFile(), { onParsed })
+      })
 
-    expect(result.current.data.statusType).toBe('error')
-    expect(result.current.data.statusMessage).toBeTruthy()
-    expect(result.current.parsing).toBe(false)
-    expect(onParsed).not.toHaveBeenCalled()
-  })
+      expect(result.current.data.statusType).toBe('error')
+      expect(result.current.data.statusMessage).toBeTruthy()
+      expect(result.current.parsing).toBe(false)
+      expect(onParsed).not.toHaveBeenCalled()
+    },
+  )
 
   it('does not claim success when the fresh profile still has no parsed data', async () => {
     api.post
       .mockResolvedValueOnce({ data: { status: 'ok', applicant_id: 'app_x' } })
-      .mockResolvedValueOnce({ data: { status: 'accepted', applicant_id: 'app_x' } })
+      .mockResolvedValueOnce({
+        data: { status: 'accepted', applicant_id: 'app_x' },
+      })
     const { result, onParsed } = renderUploadHook()
 
     await act(async () => {
@@ -89,7 +106,9 @@ describe('useResumeUpload — parse outcomes', () => {
 
     // `applicant_id` alone is not proof the parser produced anything.
     expect(result.current.data.statusType).not.toBe('success')
-    expect(result.current.data.statusMessage).not.toMatch(/parsed successfully/i)
+    expect(result.current.data.statusMessage).not.toMatch(
+      /parsed successfully/i,
+    )
     expect(result.current.parsing).toBe(false)
     expect(onParsed).not.toHaveBeenCalled()
   })
@@ -98,7 +117,9 @@ describe('useResumeUpload — parse outcomes', () => {
     const parsed = { applicant_id: 'app_x', summary: 'Backend engineer.' }
     api.post
       .mockResolvedValueOnce({ data: { status: 'ok', applicant_id: 'app_x' } })
-      .mockResolvedValueOnce({ data: { status: 'accepted', applicant_id: 'app_x' } })
+      .mockResolvedValueOnce({
+        data: { status: 'accepted', applicant_id: 'app_x' },
+      })
     const { result, refreshRecommendations, onParsed } = renderUploadHook({
       refreshResume: vi.fn().mockResolvedValue(parsed),
     })
@@ -148,7 +169,10 @@ describe('useResumeUpload — parse outcomes', () => {
 
   it('clears a latched rate-limit error on a new profile action or upload', async () => {
     api.post.mockRejectedValue({
-      response: { status: 429, data: { detail: 'Upload rate limit reached. Try again later.' } },
+      response: {
+        status: 429,
+        data: { detail: 'Upload rate limit reached. Try again later.' },
+      },
     })
     const { result } = renderUploadHook()
 
@@ -165,7 +189,12 @@ describe('useResumeUpload — parse outcomes', () => {
 
     // A new upload supersedes the stale message while it is in flight.
     let resolveUpload
-    api.post.mockImplementationOnce(() => new Promise((resolve) => { resolveUpload = resolve }))
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpload = resolve
+        }),
+    )
     await act(async () => {
       result.current.upload(resumeFile())
       await Promise.resolve()
@@ -181,8 +210,15 @@ describe('useResumeUpload — parse outcomes', () => {
   it('uploads and parses only once when upload is called twice synchronously', async () => {
     let resolveUpload
     api.post
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveUpload = resolve }))
-      .mockResolvedValueOnce({ data: { status: 'accepted', applicant_id: 'app_x' } })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveUpload = resolve
+          }),
+      )
+      .mockResolvedValueOnce({
+        data: { status: 'accepted', applicant_id: 'app_x' },
+      })
     const { result } = renderUploadHook()
     const file = resumeFile()
 
@@ -193,14 +229,18 @@ describe('useResumeUpload — parse outcomes', () => {
       result.current.upload(file)
     })
 
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/upload/resume')).toHaveLength(1)
+    expect(
+      api.post.mock.calls.filter(([url]) => url === '/api/upload/resume'),
+    ).toHaveLength(1)
 
     await act(async () => {
       resolveUpload({ data: { status: 'ok', applicant_id: 'app_x' } })
       await Promise.resolve()
     })
     await waitFor(() => {
-      expect(api.post.mock.calls.filter(([url]) => url === '/parse/app_x')).toHaveLength(1)
+      expect(
+        api.post.mock.calls.filter(([url]) => url === '/parse/app_x'),
+      ).toHaveLength(1)
     })
     expect(api.post).toHaveBeenCalledTimes(2)
   })
@@ -235,7 +275,7 @@ describe('useResumeUpload — parse outcomes', () => {
           refreshResume,
           refreshRecommendations,
           currentParseUpdatedAt: baseline,
-        })
+        }),
       )
 
       let uploadPromise
@@ -246,7 +286,11 @@ describe('useResumeUpload — parse outcomes', () => {
 
       // Upload already returned parse_task_id, so POST /parse must not be called.
       expect(api.post).toHaveBeenCalledTimes(1)
-      expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+      expect(api.post).not.toHaveBeenCalledWith(
+        '/parse/app_x',
+        null,
+        expect.anything(),
+      )
       expect(result.current.parsing).toBe(true)
 
       // Poll 1: still processing despite old summary present -> must keep polling.
@@ -305,7 +349,7 @@ describe('useResumeUpload — parse outcomes', () => {
           refreshResume,
           refreshRecommendations,
           currentParseUpdatedAt: baseline,
-        })
+        }),
       )
 
       let uploadPromise
@@ -359,7 +403,7 @@ describe('useResumeUpload — parse outcomes', () => {
           refreshResume,
           refreshRecommendations,
           currentParseUpdatedAt: baseline,
-        })
+        }),
       )
 
       let uploadPromise
@@ -377,7 +421,9 @@ describe('useResumeUpload — parse outcomes', () => {
 
       expect(result.current.parsing).toBe(false)
       expect(result.current.data.statusType).toBe('error')
-      expect(result.current.data.statusMessage).toMatch(/previous profile data remains visible/i)
+      expect(result.current.data.statusMessage).toMatch(
+        /previous profile data remains visible/i,
+      )
       expect(refreshRecommendations).not.toHaveBeenCalled()
       expect(onParsed).not.toHaveBeenCalled()
     } finally {

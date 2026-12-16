@@ -26,12 +26,15 @@ function resetRoutes() {
 // The email arrives from the forgot-password page as router state, so the
 // page can greet the user by address and offer a resend.
 function renderReset(
-  initialEntry = { pathname: '/reset-password', state: { email: 'student@example.com' } }
+  initialEntry = {
+    pathname: '/reset-password',
+    state: { email: 'student@example.com' },
+  },
 ) {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       {resetRoutes()}
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -39,11 +42,17 @@ const emailField = () => screen.getByLabelText('Email Address')
 const codeField = () => screen.getByLabelText('6-Digit Reset Code')
 const newPasswordField = () => screen.getByLabelText('New Password')
 const confirmPasswordField = () => screen.getByLabelText('Confirm New Password')
-const submitButton = () => screen.getByRole('button', { name: /^reset password$/i })
+const submitButton = () =>
+  screen.getByRole('button', { name: /^reset password$/i })
 
 async function fillReset(
   user,
-  { code = '123456', password = 'newpassword1', confirm = password, email } = {}
+  {
+    code = '123456',
+    password = 'newpassword1',
+    confirm = password,
+    email,
+  } = {},
 ) {
   if (email !== undefined) {
     await user.clear(emailField())
@@ -70,14 +79,18 @@ describe('ResetPasswordPage — code + new password contract', () => {
   it('renders the email, code and both password fields, greeting the user by the email from router state', () => {
     renderReset()
 
-    expect(screen.getByRole('heading', { name: /reset password/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: /reset password/i }),
+    ).toBeInTheDocument()
     expect(emailField()).toHaveValue('student@example.com')
     expect(screen.getByText('student@example.com')).toBeInTheDocument()
     expect(codeField()).toHaveAttribute('maxLength', '6')
     expect(newPasswordField()).toHaveAttribute('type', 'password')
     expect(confirmPasswordField()).toHaveAttribute('type', 'password')
     expect(submitButton()).toBeEnabled()
-    expect(screen.getByRole('link', { name: /back to login/i })).toHaveAttribute('href', '/login')
+    expect(
+      screen.getByRole('link', { name: /back to login/i }),
+    ).toHaveAttribute('href', '/login')
   })
 
   it('does not submit without an email address', async () => {
@@ -100,7 +113,9 @@ describe('ResetPasswordPage — code + new password contract', () => {
     await fillReset(user, { confirm: 'newpassword2' })
     await user.click(submitButton())
 
-    expect(await screen.findByText('Passwords do not match')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Passwords do not match'),
+    ).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
     // Client-side rejection leaves the entered code intact for a retry.
     expect(codeField()).toHaveValue('123456')
@@ -117,7 +132,9 @@ describe('ResetPasswordPage — code + new password contract', () => {
     await fillReset(user, { code: '123' })
     await user.click(submitButton())
 
-    expect(await screen.findByText('Please enter a valid 6-digit code')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Please enter a valid 6-digit code'),
+    ).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
     // NOTE: the separate `newPassword.length < 8` branch is unreachable in a
     // real browser — the input's native `minLength={8}` blocks the submit
@@ -145,7 +162,9 @@ describe('ResetPasswordPage — code + new password contract', () => {
     renderReset()
 
     await fillReset(user, { code: '123' })
-    expect(await screen.findByText(/enter all 6 digits \(3 entered\)/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/enter all 6 digits \(3 entered\)/i),
+    ).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
   })
 
@@ -171,7 +190,11 @@ describe('ResetPasswordPage — code + new password contract', () => {
     api.post.mockResolvedValueOnce({ data: {} })
     renderReset({ pathname: '/reset-password' })
 
-    await fillReset(user, { code: '654321', password: 'brandnewpass', email: 'Student@Example.COM' })
+    await fillReset(user, {
+      code: '654321',
+      password: 'brandnewpass',
+      email: 'Student@Example.COM',
+    })
     await user.click(submitButton())
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
@@ -186,16 +209,23 @@ describe('ResetPasswordPage — code + new password contract', () => {
   it('shows the backend detail when the reset is rejected', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Invalid or expired reset code' } },
+      response: {
+        status: 400,
+        data: { detail: 'Invalid or expired reset code' },
+      },
     })
     renderReset()
 
     await fillReset(user)
     await user.click(submitButton())
 
-    expect(await screen.findByText('Invalid or expired reset code')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Invalid or expired reset code'),
+    ).toBeInTheDocument()
     // No success panel, no redirect — the form stays for another attempt.
-    expect(screen.queryByRole('heading', { name: /password reset successful/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: /password reset successful/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
     expect(submitButton()).toBeEnabled()
   })
@@ -208,15 +238,21 @@ describe('ResetPasswordPage — code + new password contract', () => {
     await fillReset(user)
     await user.click(submitButton())
 
-    expect(await screen.findByRole('heading', { name: /password reset successful/i })).toBeInTheDocument()
-    expect(screen.getByText(/your password has been updated successfully/i)).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', {
+        name: /password reset successful/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/your password has been updated successfully/i),
+    ).toBeInTheDocument()
     expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
 
     // The page redirects itself after 2s; wait for it so the pending timer
     // cannot outlive the test.
     await waitFor(
       () => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument(),
-      { timeout: 3000 }
+      { timeout: 3000 },
     )
     expect(api.post).toHaveBeenCalledTimes(1)
   })
@@ -224,13 +260,18 @@ describe('ResetPasswordPage — code + new password contract', () => {
   it('surfaces backend 429 rate-limit error message when resending a reset code', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 429, data: { detail: 'Too many requests. Try again later.' } },
+      response: {
+        status: 429,
+        data: { detail: 'Too many requests. Try again later.' },
+      },
     })
     renderReset()
 
     await user.click(screen.getByRole('button', { name: /resend/i }))
 
-    expect(await screen.findByText('Too many requests. Try again later.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Too many requests. Try again later.'),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Failed to resend code')).not.toBeInTheDocument()
     expect(api.post).toHaveBeenCalledWith('/api/auth/forgot-password', {
       email: 'student@example.com',

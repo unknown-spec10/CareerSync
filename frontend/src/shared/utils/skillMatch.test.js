@@ -42,7 +42,14 @@ describe('checkSkillMatch', () => {
   })
 
   it('returns consistent results across repeated calls and large skill vocabularies', () => {
-    const candidateSkills = ['JavaScript', 'TypeScript', 'React', 'Node.js', 'Docker', 'Kubernetes']
+    const candidateSkills = [
+      'JavaScript',
+      'TypeScript',
+      'React',
+      'Node.js',
+      'Docker',
+      'Kubernetes',
+    ]
     for (let i = 0; i < 10; i++) {
       expect(checkSkillMatch(candidateSkills, 'React')).toBe(true)
       expect(checkSkillMatch(candidateSkills, 'Kubernetes')).toBe(true)

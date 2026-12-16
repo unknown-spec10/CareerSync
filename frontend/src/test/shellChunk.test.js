@@ -27,7 +27,8 @@ function sourceFiles(dir, out = []) {
   return out
 }
 
-const relative = (file) => path.relative(process.cwd(), file).split(path.sep).join('/')
+const relative = (file) =>
+  path.relative(process.cwd(), file).split(path.sep).join('/')
 const read = (file) => fs.readFileSync(path.resolve(file), 'utf8')
 
 // Every `prefers-reduced-motion: reduce` block body in a stylesheet, so a rule
@@ -35,7 +36,10 @@ const read = (file) => fs.readFileSync(path.resolve(file), 'utf8')
 function reduceMotionBlocks(css) {
   const blocks = []
   let index = 0
-  while ((index = css.indexOf('@media (prefers-reduced-motion: reduce)', index)) !== -1) {
+  while (
+    (index = css.indexOf('@media (prefers-reduced-motion: reduce)', index)) !==
+    -1
+  ) {
     const open = css.indexOf('{', index)
     if (open === -1) break
     let depth = 0
@@ -62,8 +66,8 @@ describe('animation stays in CSS', () => {
       offenders,
       offenders.length
         ? `Animate with CSS (.app-reveal / .app-collapse / animate-spin in src/app/index.css) ` +
-          `instead of framer-motion:\n\n${offenders.join('\n')}`
-        : ''
+            `instead of framer-motion:\n\n${offenders.join('\n')}`
+        : '',
     ).toEqual([])
   })
 
@@ -86,6 +90,8 @@ describe('animation stays in CSS', () => {
     // The base layer only neutralises Tailwind's loop classes and spatial
     // transitions, so a new keyframe animation must opt out explicitly.
     const css = read(path.join(SOURCE_ROOT, 'app/index.css'))
-    expect(reduceMotionBlocks(css).join('\n')).toMatch(/\.app-reveal\b[^{}]*{[^{}]*animation:\s*none/)
+    expect(reduceMotionBlocks(css).join('\n')).toMatch(
+      /\.app-reveal\b[^{}]*{[^{}]*animation:\s*none/,
+    )
   })
 })

@@ -55,7 +55,10 @@ const Statement = memo(function Statement({ text, label = 'Problem brief' }) {
   return (
     <article className="mx-auto flex w-full max-w-[68ch] flex-col gap-4">
       <p className="eyebrow flex items-center gap-2">
-        <span className="h-1.5 w-1.5 rounded-full bg-primary-500" aria-hidden="true" />
+        <span
+          className="h-1.5 w-1.5 rounded-full bg-primary-500"
+          aria-hidden="true"
+        />
         {label}
       </p>
 
@@ -67,7 +70,10 @@ const Statement = memo(function Statement({ text, label = 'Problem brief' }) {
           return (
             <Tag key={index} className={className}>
               {block.level !== 3 && (
-                <span className="h-4 w-1 shrink-0 rounded-pill bg-primary-500" aria-hidden="true" />
+                <span
+                  className="h-4 w-1 shrink-0 rounded-pill bg-primary-500"
+                  aria-hidden="true"
+                />
               )}
               {block.text}
             </Tag>

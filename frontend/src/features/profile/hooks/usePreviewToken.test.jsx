@@ -25,12 +25,14 @@ describe('usePreviewToken', () => {
     api.post.mockResolvedValue({ data: { preview_token: 'tok-1' } })
 
     const { result } = renderHook(() =>
-      usePreviewToken({ enabled: true, resumeToken: 0, filename: 'ada.pdf' })
+      usePreviewToken({ enabled: true, resumeToken: 0, filename: 'ada.pdf' }),
     )
 
     expect(api.post).not.toHaveBeenCalled()
     expect(result.current.data.previewUrl).toBe('')
-    expect(result.current.data.downloadUrl).toBe('/api/student/resume/preview?download=1')
+    expect(result.current.data.downloadUrl).toBe(
+      '/api/student/resume/preview?download=1',
+    )
     expect(result.current.data.showPreview).toBe(false)
 
     await act(async () => {
@@ -38,9 +40,13 @@ describe('usePreviewToken', () => {
     })
 
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token', null, {
-      invalidateCache: false,
-    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+      null,
+      {
+        invalidateCache: false,
+      },
+    )
     expect(result.current.data.showPreview).toBe(true)
     expect(result.current.data.previewUrl).toContain('token=tok-1')
   })
@@ -51,7 +57,7 @@ describe('usePreviewToken', () => {
       .mockResolvedValueOnce({ data: { preview_token: 'tok-refreshed' } })
 
     const { result } = renderHook(() =>
-      usePreviewToken({ enabled: true, resumeToken: 0, filename: 'ada.pdf' })
+      usePreviewToken({ enabled: true, resumeToken: 0, filename: 'ada.pdf' }),
     )
 
     await act(async () => {
@@ -93,7 +99,7 @@ describe('usePreviewToken', () => {
     const { result, rerender } = renderHook(
       ({ enabled, resumeToken }) =>
         usePreviewToken({ enabled, resumeToken, filename: 'ada.pdf' }),
-      { initialProps: { enabled: true, resumeToken: 0 } }
+      { initialProps: { enabled: true, resumeToken: 0 } },
     )
 
     await act(async () => {
@@ -131,7 +137,7 @@ describe('usePreviewToken', () => {
 
   it('performs zero network requests and keeps showPreview false when disabled', async () => {
     const { result } = renderHook(() =>
-      usePreviewToken({ enabled: false, resumeToken: null, filename: null })
+      usePreviewToken({ enabled: false, resumeToken: null, filename: null }),
     )
 
     expect(result.current.data.showPreview).toBe(false)

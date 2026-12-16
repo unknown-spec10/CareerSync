@@ -8,13 +8,15 @@ import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
   const handleCopy = useCallback(
     (code) => copySnippet(msg.prompt ?? '', code),
-    [copySnippet, msg.prompt]
+    [copySnippet, msg.prompt],
   )
 
   if (msg.role === 'user') {
     return (
       <div className="bg-surface-raised border border-hairline rounded p-md">
-        <span className="font-body text-caption text-ink-muted block mb-xs">You</span>
+        <span className="font-body text-caption text-ink-muted block mb-xs">
+          You
+        </span>
         <p className="font-body text-body text-ink text-pretty">{msg.text}</p>
       </div>
     )
@@ -22,7 +24,9 @@ const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
 
   return (
     <div className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
-      <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
+      <span className="font-body text-caption text-interactive-purple">
+        AI Assistant
+      </span>
       <Markdown text={msg.text} onCopy={handleCopy} />
     </div>
   )
@@ -44,7 +48,9 @@ export default function CopilotPanel({ iv }) {
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden border-t-2 border-interactive-purple/40 bg-canvas">
       <div className="shrink-0 px-lg py-sm border-b border-interactive-purple/25 bg-interactive-purple/10 flex items-center justify-between gap-sm">
-        <span className="font-display text-title text-ink">AI Coding Assistant</span>
+        <span className="font-display text-title text-ink">
+          AI Coding Assistant
+        </span>
         <span
           role="status"
           className="inline-flex items-center gap-xs px-sm py-0.5 rounded-full bg-interactive-purple/15 border border-interactive-purple/40 text-interactive-purple font-body text-caption"
@@ -62,8 +68,8 @@ export default function CopilotPanel({ iv }) {
       >
         {iv.copilot.length === 0 && (
           <p className="font-body text-body text-ink-muted text-pretty">
-            Ask about syntax, data structures, or edge cases. Every prompt and any code you copy is
-            visible to the interviewer.
+            Ask about syntax, data structures, or edge cases. Every prompt and
+            any code you copy is visible to the interviewer.
           </p>
         )}
         {iv.copilot.map((msg) => (
@@ -88,7 +94,11 @@ export default function CopilotPanel({ iv }) {
           className="shrink-0 border-t border-warning/40 bg-warning/10 px-md py-sm flex items-center justify-between gap-sm font-body text-body text-ink"
         >
           <div className="flex items-center gap-sm min-w-0">
-            <AlertTriangle size={16} className="shrink-0 text-warning-ink" aria-hidden="true" />
+            <AlertTriangle
+              size={16}
+              className="shrink-0 text-warning-ink"
+              aria-hidden="true"
+            />
             <span className="text-pretty">{iv.copilotNotice}</span>
           </div>
           <button
@@ -106,9 +116,9 @@ export default function CopilotPanel({ iv }) {
         <form
           className="flex items-center gap-xs"
           onSubmit={(e) => {
-            e.preventDefault();
-            void iv.askCopilot(prompt);
-            iv.setCopilotDraft?.('');
+            e.preventDefault()
+            void iv.askCopilot(prompt)
+            iv.setCopilotDraft?.('')
           }}
         >
           <FormField
@@ -118,8 +128,8 @@ export default function CopilotPanel({ iv }) {
             type="text"
             value={prompt}
             onChange={(e) => {
-              iv.setCopilotDraft?.(e.target.value);
-              iv.activity();
+              iv.setCopilotDraft?.(e.target.value)
+              iv.activity()
             }}
             disabled={iv.copilotBusy}
             placeholder="Ask AI Assistant about syntax or edge cases..."

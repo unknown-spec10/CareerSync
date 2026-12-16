@@ -23,7 +23,11 @@ const profilePayload = {
     verdict: 'Ready for junior roles.',
   },
   technical_skills: {
-    React: { level: 'Strong', score_history: [0.8], trend_summary: 'Improving.' },
+    React: {
+      level: 'Strong',
+      score_history: [0.8],
+      trend_summary: 'Improving.',
+    },
   },
 }
 
@@ -31,7 +35,7 @@ const renderAiGuru = () =>
   render(
     <MemoryRouter>
       <AiGuruPage />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('AiGuruPage — layout and naming contract', () => {
@@ -49,7 +53,7 @@ describe('AiGuruPage — layout and naming contract', () => {
     renderAiGuru()
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'AI Guru' })
+      await screen.findByRole('heading', { level: 1, name: 'AI Guru' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Living Candidate/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Living Persona/i)).not.toBeInTheDocument()
@@ -61,7 +65,9 @@ describe('AiGuruPage — layout and naming contract', () => {
 
     await screen.findByText('Role readiness')
     const readiness = screen.getByText('Role readiness').closest('section')
-    const trajectories = screen.getByText('Skill trajectories').closest('section')
+    const trajectories = screen
+      .getByText('Skill trajectories')
+      .closest('section')
     expect(readiness).not.toBeNull()
     expect(trajectories).not.toBeNull()
 
@@ -69,7 +75,9 @@ describe('AiGuruPage — layout and naming contract', () => {
     expect(readiness.parentElement).toBe(trajectories.parentElement)
 
     const hasStickyRail = [...document.querySelectorAll('*')].some((el) =>
-      /(^|\s)sticky(\s|$)|lg:sticky/.test(typeof el.className === 'string' ? el.className : '')
+      /(^|\s)sticky(\s|$)|lg:sticky/.test(
+        typeof el.className === 'string' ? el.className : '',
+      ),
     )
     expect(hasStickyRail).toBe(false)
   })

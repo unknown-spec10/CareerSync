@@ -14,13 +14,69 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 
 const applications = [
-  { id: 1, application_id: 71, job_id: 11, job_title: 'Frontend Dev', company: 'Acme', status: 'interview', applied_at: '2026-08-01' },
-  { id: 2, application_id: 72, job_id: 12, job_title: 'Backend Dev', company: 'Globex', status: 'applied', applied_at: '2026-08-05' },
-  { id: 3, application_id: 73, job_id: 13, job_title: 'Fullstack Dev', company: 'Initech', status: 'offered', applied_at: '2026-07-20' },
-  { id: 4, application_id: 74, job_id: 14, job_title: 'Data Eng', company: 'Umbrella', status: 'rejected', applied_at: '2026-07-11' },
-  { id: 5, application_id: 75, job_id: 15, job_title: 'Platform Eng', company: 'Vandelay', status: 'accepted', applied_at: '2026-06-30' },
-  { id: 6, application_id: 76, job_id: 16, job_title: 'Mobile Dev', company: 'Hooli', status: 'withdrawn', applied_at: '2026-06-01' },
-  { id: 7, application_id: 77, job_id: 17, job_title: 'Systems Eng', company: 'Datadog', status: 'declined', applied_at: '2026-06-15' },
+  {
+    id: 1,
+    application_id: 71,
+    job_id: 11,
+    job_title: 'Frontend Dev',
+    company: 'Acme',
+    status: 'interview',
+    applied_at: '2026-08-01',
+  },
+  {
+    id: 2,
+    application_id: 72,
+    job_id: 12,
+    job_title: 'Backend Dev',
+    company: 'Globex',
+    status: 'applied',
+    applied_at: '2026-08-05',
+  },
+  {
+    id: 3,
+    application_id: 73,
+    job_id: 13,
+    job_title: 'Fullstack Dev',
+    company: 'Initech',
+    status: 'offered',
+    applied_at: '2026-07-20',
+  },
+  {
+    id: 4,
+    application_id: 74,
+    job_id: 14,
+    job_title: 'Data Eng',
+    company: 'Umbrella',
+    status: 'rejected',
+    applied_at: '2026-07-11',
+  },
+  {
+    id: 5,
+    application_id: 75,
+    job_id: 15,
+    job_title: 'Platform Eng',
+    company: 'Vandelay',
+    status: 'accepted',
+    applied_at: '2026-06-30',
+  },
+  {
+    id: 6,
+    application_id: 76,
+    job_id: 16,
+    job_title: 'Mobile Dev',
+    company: 'Hooli',
+    status: 'withdrawn',
+    applied_at: '2026-06-01',
+  },
+  {
+    id: 7,
+    application_id: 77,
+    job_id: 17,
+    job_title: 'Systems Eng',
+    company: 'Datadog',
+    status: 'declined',
+    applied_at: '2026-06-15',
+  },
 ]
 
 const renderTracker = (props = {}) =>
@@ -32,7 +88,7 @@ const renderTracker = (props = {}) =>
         onPrepareAI={() => {}}
         {...props}
       />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 const lane = (name) => screen.getByRole('region', { name })
@@ -61,26 +117,50 @@ describe('ApplicationTracker — lane mapping', () => {
     lanes.forEach((name) => expect(lane(name)).toBeInTheDocument())
 
     expect(within(lane('Applied')).getByText('Backend Dev')).toBeInTheDocument()
-    expect(within(lane('Interviewing')).getByText('Frontend Dev')).toBeInTheDocument()
-    expect(within(lane('Offered')).getByText('Fullstack Dev')).toBeInTheDocument()
+    expect(
+      within(lane('Interviewing')).getByText('Frontend Dev'),
+    ).toBeInTheDocument()
+    expect(
+      within(lane('Offered')).getByText('Fullstack Dev'),
+    ).toBeInTheDocument()
     expect(within(lane('Rejected')).getByText('Data Eng')).toBeInTheDocument()
     // accepted, declined, and withdrawn all collapse into Closed
     expect(within(lane('Closed')).getByText('Platform Eng')).toBeInTheDocument()
     expect(within(lane('Closed')).getByText('Mobile Dev')).toBeInTheDocument()
     expect(within(lane('Closed')).getByText('Systems Eng')).toBeInTheDocument()
-    expect(within(lane('Closed')).getByText('Offer declined')).toBeInTheDocument()
+    expect(
+      within(lane('Closed')).getByText('Offer declined'),
+    ).toBeInTheDocument()
 
     // No card is duplicated across lanes.
     expect(screen.getAllByText('Frontend Dev')).toHaveLength(1)
     expect(screen.getAllByText('Platform Eng')).toHaveLength(1)
-    expect(within(lane('Applied')).queryByText('Frontend Dev')).not.toBeInTheDocument()
-    expect(within(lane('Interviewing')).queryByText('Data Eng')).not.toBeInTheDocument()
+    expect(
+      within(lane('Applied')).queryByText('Frontend Dev'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(lane('Interviewing')).queryByText('Data Eng'),
+    ).not.toBeInTheDocument()
   })
 
   it('counts each lane from the applications it renders and keeps payload order', () => {
     const ordered = [
-      { id: 1, application_id: 91, job_id: 1, job_title: 'First Role', company: 'A', status: 'applied' },
-      { id: 2, application_id: 92, job_id: 2, job_title: 'Second Role', company: 'B', status: 'applied' },
+      {
+        id: 1,
+        application_id: 91,
+        job_id: 1,
+        job_title: 'First Role',
+        company: 'A',
+        status: 'applied',
+      },
+      {
+        id: 2,
+        application_id: 92,
+        job_id: 2,
+        job_title: 'Second Role',
+        company: 'B',
+        status: 'applied',
+      },
     ]
     renderTracker({ applications: ordered })
 
@@ -92,7 +172,9 @@ describe('ApplicationTracker — lane mapping', () => {
 
     const first = within(applied).getByText('First Role')
     const second = within(applied).getByText('Second Role')
-    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })
 
@@ -104,11 +186,21 @@ describe('ApplicationTracker — empty and loading states', () => {
   it('shows an honest empty state per lane when there are no applications', () => {
     renderTracker({ applications: [] })
 
-    expect(within(lane('Applied')).getByText('No applications yet')).toBeInTheDocument()
-    expect(within(lane('Interviewing')).getByText('No active interviews')).toBeInTheDocument()
-    expect(within(lane('Offered')).getByText('No offers yet — keep going!')).toBeInTheDocument()
-    expect(within(lane('Rejected')).getByText('No rejections — great!')).toBeInTheDocument()
-    expect(within(lane('Closed')).getByText('Nothing accepted or withdrawn yet')).toBeInTheDocument()
+    expect(
+      within(lane('Applied')).getByText('No applications yet'),
+    ).toBeInTheDocument()
+    expect(
+      within(lane('Interviewing')).getByText('No active interviews'),
+    ).toBeInTheDocument()
+    expect(
+      within(lane('Offered')).getByText('No offers yet — keep going!'),
+    ).toBeInTheDocument()
+    expect(
+      within(lane('Rejected')).getByText('No rejections — great!'),
+    ).toBeInTheDocument()
+    expect(
+      within(lane('Closed')).getByText('Nothing accepted or withdrawn yet'),
+    ).toBeInTheDocument()
 
     expect(lane('Applied').querySelector('h4')).toBeNull()
     // The tracker renders what it was given; fetching belongs to the page.
@@ -126,11 +218,21 @@ describe('ApplicationTracker — empty and loading states', () => {
       expect(region).toHaveAttribute('aria-busy', 'true')
       expect(within(region).getByText('—')).toBeInTheDocument()
       // While loading, no lane falls through to its "nothing here" copy.
-      expect(within(region).queryByText('No applications yet')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No active interviews')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No offers yet — keep going!')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No rejections — great!')).not.toBeInTheDocument()
-      expect(within(region).queryByText('Nothing accepted or withdrawn yet')).not.toBeInTheDocument()
+      expect(
+        within(region).queryByText('No applications yet'),
+      ).not.toBeInTheDocument()
+      expect(
+        within(region).queryByText('No active interviews'),
+      ).not.toBeInTheDocument()
+      expect(
+        within(region).queryByText('No offers yet — keep going!'),
+      ).not.toBeInTheDocument()
+      expect(
+        within(region).queryByText('No rejections — great!'),
+      ).not.toBeInTheDocument()
+      expect(
+        within(region).queryByText('Nothing accepted or withdrawn yet'),
+      ).not.toBeInTheDocument()
     })
   })
 
@@ -160,11 +262,21 @@ describe('ApplicationTracker — status-change boundary', () => {
     renderTracker({ onOfferDecision })
 
     const offered = lane('Offered')
-    await userEvent.click(within(offered).getByRole('button', { name: 'Accept' }))
-    expect(onOfferDecision).toHaveBeenLastCalledWith(applications[2], 'accepted')
+    await userEvent.click(
+      within(offered).getByRole('button', { name: 'Accept' }),
+    )
+    expect(onOfferDecision).toHaveBeenLastCalledWith(
+      applications[2],
+      'accepted',
+    )
 
-    await userEvent.click(within(offered).getByRole('button', { name: 'Decline' }))
-    expect(onOfferDecision).toHaveBeenLastCalledWith(applications[2], 'declined')
+    await userEvent.click(
+      within(offered).getByRole('button', { name: 'Decline' }),
+    )
+    expect(onOfferDecision).toHaveBeenLastCalledWith(
+      applications[2],
+      'declined',
+    )
 
     expect(onOfferDecision).toHaveBeenCalledTimes(2)
     // The write is the page's job: the component never PATCHes by itself.
@@ -175,43 +287,69 @@ describe('ApplicationTracker — status-change boundary', () => {
     renderTracker({ onOfferDecision, pendingStatusIds: new Set([73]) })
 
     const offered = lane('Offered')
-    expect(within(offered).getByRole('button', { name: 'Accept' })).toBeDisabled()
-    expect(within(offered).getByRole('button', { name: 'Decline' })).toBeDisabled()
+    expect(
+      within(offered).getByRole('button', { name: 'Accept' }),
+    ).toBeDisabled()
+    expect(
+      within(offered).getByRole('button', { name: 'Decline' }),
+    ).toBeDisabled()
   })
 
   it('leaves non-offer lanes without Accept/Decline actions', () => {
     renderTracker({ onOfferDecision })
 
-    expect(within(lane('Applied')).queryByRole('button', { name: 'Accept' })).toBeNull()
-    expect(within(lane('Closed')).queryByRole('button', { name: 'Decline' })).toBeNull()
-    expect(within(lane('Applied')).getByRole('link', { name: /view details/i })).toBeInTheDocument()
+    expect(
+      within(lane('Applied')).queryByRole('button', { name: 'Accept' }),
+    ).toBeNull()
+    expect(
+      within(lane('Closed')).queryByRole('button', { name: 'Decline' }),
+    ).toBeNull()
+    expect(
+      within(lane('Applied')).getByRole('link', { name: /view details/i }),
+    ).toBeInTheDocument()
   })
 
   it('renders Withdraw on active lanes only and reports it through onWithdraw without patching', async () => {
     const onWithdraw = vi.fn()
     renderTracker({ onWithdraw })
 
-    await userEvent.click(within(lane('Applied')).getByRole('button', { name: 'Withdraw' }))
+    await userEvent.click(
+      within(lane('Applied')).getByRole('button', { name: 'Withdraw' }),
+    )
     expect(onWithdraw).toHaveBeenLastCalledWith(applications[1])
 
-    await userEvent.click(within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' }))
+    await userEvent.click(
+      within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' }),
+    )
     expect(onWithdraw).toHaveBeenLastCalledWith(applications[0])
 
-    await userEvent.click(within(lane('Offered')).getByRole('button', { name: 'Withdraw' }))
+    await userEvent.click(
+      within(lane('Offered')).getByRole('button', { name: 'Withdraw' }),
+    )
     expect(onWithdraw).toHaveBeenLastCalledWith(applications[2])
 
     expect(onWithdraw).toHaveBeenCalledTimes(3)
-    expect(within(lane('Rejected')).queryByRole('button', { name: 'Withdraw' })).toBeNull()
-    expect(within(lane('Closed')).queryByRole('button', { name: 'Withdraw' })).toBeNull()
+    expect(
+      within(lane('Rejected')).queryByRole('button', { name: 'Withdraw' }),
+    ).toBeNull()
+    expect(
+      within(lane('Closed')).queryByRole('button', { name: 'Withdraw' }),
+    ).toBeNull()
     expect(api.patch).not.toHaveBeenCalled()
   })
 
   it('disables Withdraw while an application status write is pending', () => {
     renderTracker({ pendingStatusIds: new Set([71, 72, 73]) })
 
-    expect(within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
-    expect(within(lane('Applied')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
-    expect(within(lane('Offered')).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+    expect(
+      within(lane('Interviewing')).getByRole('button', { name: 'Withdraw' }),
+    ).toBeDisabled()
+    expect(
+      within(lane('Applied')).getByRole('button', { name: 'Withdraw' }),
+    ).toBeDisabled()
+    expect(
+      within(lane('Offered')).getByRole('button', { name: 'Withdraw' }),
+    ).toBeDisabled()
   })
 
   it('links card titles and View Details to /job/:jobId across all lanes when job_id exists', () => {
@@ -226,25 +364,70 @@ describe('ApplicationTracker — status-change boundary', () => {
 
     expected.forEach(({ laneName, title, href }) => {
       const region = lane(laneName)
-      expect(within(region).getByRole('link', { name: title })).toHaveAttribute('href', href)
-      expect(within(region).getByRole('link', { name: /view details/i })).toHaveAttribute('href', href)
+      expect(within(region).getByRole('link', { name: title })).toHaveAttribute(
+        'href',
+        href,
+      )
+      expect(
+        within(region).getByRole('link', { name: /view details/i }),
+      ).toHaveAttribute('href', href)
     })
 
     const closed = lane('Closed')
-    expect(within(closed).getByRole('link', { name: 'Platform Eng' })).toHaveAttribute('href', '/job/15')
-    expect(within(closed).getByRole('link', { name: 'Mobile Dev' })).toHaveAttribute('href', '/job/16')
-    expect(within(closed).getByRole('link', { name: 'Systems Eng' })).toHaveAttribute('href', '/job/17')
-    const closedDetailsLinks = within(closed).getAllByRole('link', { name: /view details/i })
-    expect(closedDetailsLinks.map((link) => link.getAttribute('href'))).toEqual(['/job/15', '/job/16', '/job/17'])
+    expect(
+      within(closed).getByRole('link', { name: 'Platform Eng' }),
+    ).toHaveAttribute('href', '/job/15')
+    expect(
+      within(closed).getByRole('link', { name: 'Mobile Dev' }),
+    ).toHaveAttribute('href', '/job/16')
+    expect(
+      within(closed).getByRole('link', { name: 'Systems Eng' }),
+    ).toHaveAttribute('href', '/job/17')
+    const closedDetailsLinks = within(closed).getAllByRole('link', {
+      name: /view details/i,
+    })
+    expect(closedDetailsLinks.map((link) => link.getAttribute('href'))).toEqual(
+      ['/job/15', '/job/16', '/job/17'],
+    )
   })
 
   it('omits job links when job_id is absent', () => {
     const withoutJobIds = [
-      { id: 1, application_id: 81, job_title: 'Orphan Applied', company: 'A', status: 'applied' },
-      { id: 2, application_id: 82, job_title: 'Orphan Interview', company: 'B', status: 'interview' },
-      { id: 3, application_id: 83, job_title: 'Orphan Offered', company: 'C', status: 'offered' },
-      { id: 4, application_id: 84, job_title: 'Orphan Rejected', company: 'D', status: 'rejected' },
-      { id: 5, application_id: 85, job_title: 'Orphan Closed', company: 'E', status: 'withdrawn' },
+      {
+        id: 1,
+        application_id: 81,
+        job_title: 'Orphan Applied',
+        company: 'A',
+        status: 'applied',
+      },
+      {
+        id: 2,
+        application_id: 82,
+        job_title: 'Orphan Interview',
+        company: 'B',
+        status: 'interview',
+      },
+      {
+        id: 3,
+        application_id: 83,
+        job_title: 'Orphan Offered',
+        company: 'C',
+        status: 'offered',
+      },
+      {
+        id: 4,
+        application_id: 84,
+        job_title: 'Orphan Rejected',
+        company: 'D',
+        status: 'rejected',
+      },
+      {
+        id: 5,
+        application_id: 85,
+        job_title: 'Orphan Closed',
+        company: 'E',
+        status: 'withdrawn',
+      },
     ]
     renderTracker({ applications: withoutJobIds })
 

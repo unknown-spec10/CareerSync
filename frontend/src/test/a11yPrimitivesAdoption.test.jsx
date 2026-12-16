@@ -15,7 +15,9 @@ vi.mock('../shared/api/api', () => ({
   clearApiReadCache: vi.fn(),
 }))
 
-vi.mock('../features/interview/components/EditorPane', () => ({ default: () => <div data-testid="mock-editor" /> }))
+vi.mock('../features/interview/components/EditorPane', () => ({
+  default: () => <div data-testid="mock-editor" />,
+}))
 
 import api from '../shared/api/api'
 import ProfileSidebar from '../features/profile/components/ProfileSidebar'
@@ -91,9 +93,17 @@ describe('Accessible primitives adoption across feature modules', () => {
   })
 
   it('ProfileSidebar exposes uniquely named complementary and navigation landmarks', () => {
-    render(<MemoryRouter><ProfileSidebar /></MemoryRouter>)
-    expect(screen.getByRole('complementary', { name: 'Profile sections' })).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: 'Sections' })).toBeInTheDocument()
+    render(
+      <MemoryRouter>
+        <ProfileSidebar />
+      </MemoryRouter>,
+    )
+    expect(
+      screen.getByRole('complementary', { name: 'Profile sections' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('navigation', { name: 'Sections' }),
+    ).toBeInTheDocument()
   })
 
   it('ResumeSection announces upload status via StatusBanner roles', () => {
@@ -109,17 +119,33 @@ describe('Accessible primitives adoption across feature modules', () => {
       onSelectJob: vi.fn(),
       recommendations: [],
       onScorecardRetry: vi.fn(),
-      preview: { data: { showPreview: false, previewUrl: null }, loading: false, error: null, toggle: vi.fn(), download: vi.fn() },
+      preview: {
+        data: { showPreview: false, previewUrl: null },
+        loading: false,
+        error: null,
+        toggle: vi.fn(),
+        download: vi.fn(),
+      },
     }
     const { rerender } = render(
-      <ResumeSection {...baseProps} statusMessage="Parsing resume..." statusType="info" />
+      <ResumeSection
+        {...baseProps}
+        statusMessage="Parsing resume..."
+        statusType="info"
+      />,
     )
     expect(screen.getByRole('status')).toHaveTextContent('Parsing resume...')
 
     rerender(
-      <ResumeSection {...baseProps} statusMessage="Unsupported file format" statusType="error" />
+      <ResumeSection
+        {...baseProps}
+        statusMessage="Unsupported file format"
+        statusType="error"
+      />,
     )
-    expect(screen.getByRole('alert')).toHaveTextContent('Unsupported file format')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Unsupported file format',
+    )
   })
 
   it('InterviewerPanel announces presence, notices, queued count, and interim speech without a live region on the transcript feed', () => {
@@ -128,23 +154,42 @@ describe('Accessible primitives adoption across feature modules', () => {
       notice: 'Reconnecting audio stream...',
       queuedCount: 2,
       interim: 'Let me check edge cases',
-      transcript: [{ id: 't1', role: 'interviewer', text: 'Explain your approach.', ts: '00:05' }],
+      transcript: [
+        {
+          id: 't1',
+          role: 'interviewer',
+          text: 'Explain your approach.',
+          ts: '00:05',
+        },
+      ],
     })
     const { container } = render(<InterviewerPanel iv={iv} />)
 
     const statuses = screen.getAllByRole('status')
-    expect(statuses.some((el) => el.textContent.includes('Thinking...'))).toBe(true)
-    expect(statuses.some((el) => el.textContent.includes('2 queued — sends next'))).toBe(true)
-    expect(statuses.some((el) => el.textContent.includes('Let me check edge cases'))).toBe(true)
-    expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting audio stream...')
+    expect(statuses.some((el) => el.textContent.includes('Thinking...'))).toBe(
+      true,
+    )
+    expect(
+      statuses.some((el) => el.textContent.includes('2 queued — sends next')),
+    ).toBe(true)
+    expect(
+      statuses.some((el) => el.textContent.includes('Let me check edge cases')),
+    ).toBe(true)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Reconnecting audio stream...',
+    )
 
     const transcriptText = screen.getByText('Explain your approach.')
-    expect(transcriptText.closest('[role="status"], [role="alert"], [aria-live]')).toBeNull()
+    expect(
+      transcriptText.closest('[role="status"], [role="alert"], [aria-live]'),
+    ).toBeNull()
     expect(container.querySelectorAll('[aria-live]').length).toBe(0)
   })
 
   it('Evaluating exposes role="status" while polling and role="alert" on failure', async () => {
-    api.get.mockResolvedValueOnce({ data: { status: 'ERROR', message: 'Scoring timed out.' } })
+    api.get.mockResolvedValueOnce({
+      data: { status: 'ERROR', message: 'Scoring timed out.' },
+    })
     render(<Evaluating sid="sess-1" onReady={vi.fn()} />)
 
     const alert = await screen.findByRole('alert')
@@ -157,14 +202,23 @@ describe('Accessible primitives adoption across feature modules', () => {
     render(<Interview iv={makeInterviewProp()} onEnded={vi.fn()} />)
 
     // 1. Coding workspace tabs (Code Editor is initially selected)
-    const workspaceList = screen.getByRole('tablist', { name: 'Coding workspace tabs' })
-    const problemTab = within(workspaceList).getByRole('tab', { name: 'Problem Statement' })
-    const editorTab = within(workspaceList).getByRole('tab', { name: 'Code Editor' })
+    const workspaceList = screen.getByRole('tablist', {
+      name: 'Coding workspace tabs',
+    })
+    const problemTab = within(workspaceList).getByRole('tab', {
+      name: 'Problem Statement',
+    })
+    const editorTab = within(workspaceList).getByRole('tab', {
+      name: 'Code Editor',
+    })
     expect(editorTab).toHaveAttribute('aria-selected', 'true')
     expect(editorTab).toHaveAttribute('tabindex', '0')
     expect(problemTab).toHaveAttribute('aria-selected', 'false')
     expect(problemTab).toHaveAttribute('tabindex', '-1')
-    expect(problemTab).toHaveAttribute('aria-controls', 'interview-workspace-problem-panel')
+    expect(problemTab).toHaveAttribute(
+      'aria-controls',
+      'interview-workspace-problem-panel',
+    )
 
     editorTab.focus()
     await user.keyboard('{ArrowLeft}')
@@ -176,14 +230,23 @@ describe('Accessible primitives adoption across feature modules', () => {
     expect(editorTab).toHaveAttribute('aria-selected', 'true')
 
     // 2. Execution drawer tabs + collapsible drawer toggle
-    const drawerToggle = screen.getByRole('button', { name: 'Collapse or expand output drawer' })
+    const drawerToggle = screen.getByRole('button', {
+      name: 'Collapse or expand output drawer',
+    })
     expect(drawerToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(drawerToggle).toHaveAttribute('aria-controls', 'interview-output-drawer')
+    expect(drawerToggle).toHaveAttribute(
+      'aria-controls',
+      'interview-output-drawer',
+    )
     expect(document.getElementById('interview-output-drawer')).not.toBeNull()
 
-    const drawerList = screen.getByRole('tablist', { name: 'Execution drawer tabs' })
+    const drawerList = screen.getByRole('tablist', {
+      name: 'Execution drawer tabs',
+    })
     const casesTab = within(drawerList).getByRole('tab', { name: 'Test Cases' })
-    const consoleTab = within(drawerList).getByRole('tab', { name: 'Console Output' })
+    const consoleTab = within(drawerList).getByRole('tab', {
+      name: 'Console Output',
+    })
     casesTab.focus()
     await user.keyboard('{End}')
     expect(consoleTab).toHaveFocus()
@@ -194,8 +257,12 @@ describe('Accessible primitives adoption across feature modules', () => {
 
     // 3. Sidebar mode tabs
     const sidebarList = screen.getByRole('tablist', { name: 'Sidebar mode' })
-    const interviewerTab = within(sidebarList).getByRole('tab', { name: 'Interviewer' })
-    const assistantTab = within(sidebarList).getByRole('tab', { name: 'AI Assistant' })
+    const interviewerTab = within(sidebarList).getByRole('tab', {
+      name: 'Interviewer',
+    })
+    const assistantTab = within(sidebarList).getByRole('tab', {
+      name: 'AI Assistant',
+    })
     interviewerTab.focus()
     await user.keyboard('{ArrowRight}')
     expect(assistantTab).toHaveFocus()
@@ -207,18 +274,26 @@ describe('Accessible primitives adoption across feature modules', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview') {
         return Promise.resolve({
-          data: { users_total: 10, applicants_total: 5, uploads_total: 3, jobs_by_status: {}, credit_totals: {} },
+          data: {
+            users_total: 10,
+            applicants_total: 5,
+            uploads_total: 3,
+            jobs_by_status: {},
+            credit_totals: {},
+          },
         })
       }
-      if (url === '/api/admin/audit-logs') return Promise.resolve({ data: { logs: [], total: 0 } })
-      if (url === '/api/admin/config') return Promise.resolve({ data: { config: [] } })
+      if (url === '/api/admin/audit-logs')
+        return Promise.resolve({ data: { logs: [], total: 0 } })
+      if (url === '/api/admin/config')
+        return Promise.resolve({ data: { config: [] } })
       return Promise.resolve({ data: {} })
     })
 
     render(
       <MemoryRouter>
         <AdminDashboardPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const auditTab = await screen.findByRole('tab', { name: 'Audit log' })
@@ -231,7 +306,10 @@ describe('Accessible primitives adoption across feature modules', () => {
     await user.keyboard('{ArrowRight}')
     expect(configTab).toHaveFocus()
     expect(configTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'admin-config-tab')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute(
+      'aria-labelledby',
+      'admin-config-tab',
+    )
 
     await user.keyboard('{Home}')
     expect(auditTab).toHaveFocus()
@@ -244,7 +322,7 @@ describe('Accessible primitives adoption across feature modules', () => {
     render(
       <MemoryRouter>
         <TransactionHistoryPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const allBtn = await screen.findByRole('button', { name: 'All' })
@@ -268,10 +346,12 @@ describe('Accessible primitives adoption across feature modules', () => {
     const { unmount } = render(
       <MemoryRouter>
         <AiGuruPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    const juniorBar = await screen.findByRole('progressbar', { name: 'Junior roles' })
+    const juniorBar = await screen.findByRole('progressbar', {
+      name: 'Junior roles',
+    })
     expect(juniorBar).toHaveAttribute('aria-valuenow', '80')
     expect(juniorBar).toHaveAttribute('aria-valuemin', '0')
     expect(juniorBar).toHaveAttribute('aria-valuemax', '100')
@@ -292,10 +372,12 @@ describe('Accessible primitives adoption across feature modules', () => {
     render(
       <MemoryRouter>
         <MyLearningPathsPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    const pathBar = await screen.findByRole('progressbar', { name: 'Learning Path #42 progress' })
+    const pathBar = await screen.findByRole('progressbar', {
+      name: 'Learning Path #42 progress',
+    })
     expect(pathBar).toHaveAttribute('aria-valuenow', '60')
     expect(pathBar).toHaveAttribute('aria-valuemin', '0')
     expect(pathBar).toHaveAttribute('aria-valuemax', '100')
@@ -306,9 +388,11 @@ describe('Accessible primitives adoption across feature modules', () => {
     const { unmount } = render(
       <MemoryRouter>
         <AdminUsersPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    const userCount = await screen.findByText(/3 accounts matching the current search/i)
+    const userCount = await screen.findByText(
+      /3 accounts matching the current search/i,
+    )
     expect(userCount).toHaveAttribute('role', 'status')
     unmount()
 
@@ -316,7 +400,7 @@ describe('Accessible primitives adoption across feature modules', () => {
     render(
       <MemoryRouter>
         <AdminJobsPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
     const jobCount = await screen.findByText(/2 pending listings/i)
     expect(jobCount).toHaveAttribute('role', 'status')

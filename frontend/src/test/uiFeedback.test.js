@@ -1,6 +1,10 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { findDeadErrorStates, findDoubleReports, scanDirectory } from '../../scripts/audit-ui-feedback.mjs'
+import {
+  findDeadErrorStates,
+  findDoubleReports,
+  scanDirectory,
+} from '../../scripts/audit-ui-feedback.mjs'
 
 // Rule 1 is the release guard for the "banner + toast" class. Entries are
 // `src/path/file.jsx:line`; keep this empty unless a hit is a proven false
@@ -39,7 +43,7 @@ describe('UI feedback: one failure, one channel', () => {
   it('has no un-allowlisted double-report catches', () => {
     const { rules } = scanDirectory(SOURCE_ROOT)
     const offenders = rules['double-report'].filter(
-      (finding) => !ALLOWED.includes(`${finding.file}:${finding.line}`)
+      (finding) => !ALLOWED.includes(`${finding.file}:${finding.line}`),
     )
     const message = offenders.length
       ? `A catch reports the same failure twice. Remove one channel, or add an explicit allowlist entry:\n\n${offenders.map(describeFinding).join('\n\n')}`
@@ -110,7 +114,7 @@ export default function Page() {
       offenders,
       offenders.length
         ? `An error state is set but never rendered — the user sees nothing:\n\n${offenders.map(describeFinding).join('\n\n')}`
-        : ''
+        : '',
     ).toEqual([])
   })
 
@@ -121,7 +125,7 @@ export default function Page() {
       offenders,
       offenders.length
         ? `A catch swallows a failure. Surface it, or justify it with \`// silent-ok: <reason>\`:\n\n${offenders.map(describeFinding).join('\n\n')}`
-        : ''
+        : '',
     ).toEqual([])
   })
 })

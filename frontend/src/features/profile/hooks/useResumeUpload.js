@@ -40,7 +40,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  * the message is what the user needs to read.
  */
 const responseMessage = (data) => {
-  if (typeof data?.message === 'string' && data.message.trim()) return data.message
+  if (typeof data?.message === 'string' && data.message.trim())
+    return data.message
   if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail
   return ''
 }
@@ -105,7 +106,7 @@ export function useResumeUpload({
             setParsing(false)
             setStatusType('error')
             setStatusMessage(
-              'We could not parse your new resume. Your previous profile data remains visible — upload a replacement file to try again.'
+              'We could not parse your new resume. Your previous profile data remains visible — upload a replacement file to try again.',
             )
             return null
           }
@@ -119,7 +120,8 @@ export function useResumeUpload({
             (baselineUpdatedAt
               ? isNewerParseTimestamp(data?.parse_updated_at, baselineUpdatedAt)
               : Boolean(data?.parse_updated_at) || hasParsedResumeData(data))
-          const settledLegacy = !parseStatus && !baselineUpdatedAt && hasParsedResumeData(data)
+          const settledLegacy =
+            !parseStatus && !baselineUpdatedAt && hasParsedResumeData(data)
 
           if (settledByStatus || settledLegacy) {
             setParsing(false)
@@ -139,10 +141,12 @@ export function useResumeUpload({
       if (pollCancelledRef.current) return null
       setParsing(false)
       setStatusType('info')
-      setStatusMessage('Parsing is taking longer than usual. Please refresh after a moment.')
+      setStatusMessage(
+        'Parsing is taking longer than usual. Please refresh after a moment.',
+      )
       return null
     },
-    [refreshResume, refreshRecommendations]
+    [refreshResume, refreshRecommendations],
   )
 
   const upload = useCallback(
@@ -201,7 +205,8 @@ export function useResumeUpload({
           setParsing(false)
           setStatusType('error')
           setStatusMessage(
-            responseMessage(uploadData) || 'The resume could not be uploaded. Please try again.'
+            responseMessage(uploadData) ||
+              'The resume could not be uploaded. Please try again.',
           )
           return
         }
@@ -209,7 +214,9 @@ export function useResumeUpload({
         if (!uploadData.applicant_id) {
           setParsing(false)
           setStatusType('error')
-          setStatusMessage('The upload did not return a profile to parse. Please try again.')
+          setStatusMessage(
+            'The upload did not return a profile to parse. Please try again.',
+          )
           return
         }
 
@@ -227,9 +234,13 @@ export function useResumeUpload({
 
         setStatusMessage('Resume uploaded. Parsing in progress...')
 
-        const parseResponse = await api.post(`/parse/${uploadData.applicant_id}`, null, {
-          timeout: 120000,
-        })
+        const parseResponse = await api.post(
+          `/parse/${uploadData.applicant_id}`,
+          null,
+          {
+            timeout: 120000,
+          },
+        )
         const parseData = parseResponse?.data ?? {}
 
         if (
@@ -242,7 +253,8 @@ export function useResumeUpload({
           setParsing(false)
           setStatusType('error')
           setStatusMessage(
-            responseMessage(parseData) || 'The resume could not be parsed. Please try again.'
+            responseMessage(parseData) ||
+              'The resume could not be parsed. Please try again.',
           )
           return
         }
@@ -267,7 +279,7 @@ export function useResumeUpload({
         if (!hasParsedResumeData(fresh)) {
           setStatusType('error')
           setStatusMessage(
-            'The parse finished, but no resume details were found. Try a different file.'
+            'The parse finished, but no resume details were found. Try a different file.',
           )
           return
         }
@@ -287,7 +299,13 @@ export function useResumeUpload({
         setUploading(false)
       }
     },
-    [uploading, parsing, refreshResume, refreshRecommendations, pollForParsedResume]
+    [
+      uploading,
+      parsing,
+      refreshResume,
+      refreshRecommendations,
+      pollForParsedResume,
+    ],
   )
 
   // Any other profile action (avatar upload, preview, edit/save) supersedes a

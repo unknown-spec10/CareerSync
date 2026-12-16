@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
+import {
+  render,
+  screen,
+  waitFor,
+  act,
+  fireEvent,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
@@ -10,7 +17,11 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
-import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  clearQueryCache,
+  invalidate,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 
 const enc = (value) => btoa(JSON.stringify(value))
 
@@ -68,9 +79,12 @@ let creditsQueue
 function mockProfileApi() {
   api.get.mockImplementation((url) => {
     if (url === '/api/auth/me') {
-      return meQueue.length > 0 ? meQueue.shift()() : Promise.resolve({ data: meResponse })
+      return meQueue.length > 0
+        ? meQueue.shift()()
+        : Promise.resolve({ data: meResponse })
     }
-    if (url === '/api/student/profile') return Promise.resolve({ data: resumePayload })
+    if (url === '/api/student/profile')
+      return Promise.resolve({ data: resumePayload })
     if (url === '/api/credits/balance') {
       if (creditsQueue.length > 0) return creditsQueue.shift()()
       return Promise.resolve({
@@ -104,7 +118,7 @@ const renderPage = (initialEntries = ['/student/profile']) =>
   render(
     <MemoryRouter initialEntries={initialEntries}>
       <StudentProfile />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('StudentProfile', () => {
@@ -114,7 +128,10 @@ describe('StudentProfile', () => {
     // The shared `user`/`credits` cache outlives a test: a warm entry would
     // skip the reads these assertions describe.
     clearQueryCache()
-    sessionStorage.setItem('_secure_user', enc({ id: 5, email: 'ada@example.com', role: 'student' }))
+    sessionStorage.setItem(
+      '_secure_user',
+      enc({ id: 5, email: 'ada@example.com', role: 'student' }),
+    )
     sessionStorage.setItem('_secure_token', enc(SESSION_JWT))
     sessionStorage.setItem('_secure_db_applicant_id', enc(7))
     resumePayload = parsedResume
@@ -153,7 +170,10 @@ describe('StudentProfile', () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
         return Promise.reject({
-          response: { status: 400, data: { detail: 'Invalid file type. Supported: PDF, DOCX, TXT' } },
+          response: {
+            status: 400,
+            data: { detail: 'Invalid file type. Supported: PDF, DOCX, TXT' },
+          },
         })
       }
       return Promise.resolve({ data: {} })
@@ -161,16 +181,25 @@ describe('StudentProfile', () => {
 
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    fireEvent.change(input, { target: { files: [new File(['x'], 'bad.png', { type: 'image/png' })] } })
+    const input = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
+    fireEvent.change(input, {
+      target: { files: [new File(['x'], 'bad.png', { type: 'image/png' })] },
+    })
 
-    const message = await screen.findByText('Invalid file type. Supported: PDF, DOCX, TXT')
+    const message = await screen.findByText(
+      'Invalid file type. Supported: PDF, DOCX, TXT',
+    )
     expect(message.closest('[role="alert"]')).not.toBeNull()
     // One channel only: the Resume section does not repeat the same message.
-    expect(screen.getAllByText('Invalid file type. Supported: PDF, DOCX, TXT')).toHaveLength(1)
+    expect(
+      screen.getAllByText('Invalid file type. Supported: PDF, DOCX, TXT'),
+    ).toHaveLength(1)
   })
 
-  const RATE_LIMIT_MESSAGE = 'Upload rate limit reached. Wait a minute and try again.'
+  const RATE_LIMIT_MESSAGE =
+    'Upload rate limit reached. Wait a minute and try again.'
 
   function mockRateLimitedUpload() {
     api.post.mockImplementation((url) => {
@@ -180,7 +209,9 @@ describe('StudentProfile', () => {
         })
       }
       if (url === '/api/auth/profile/picture') {
-        return Promise.resolve({ data: { profile_picture_url: 'https://example.com/avatar.png' } })
+        return Promise.resolve({
+          data: { profile_picture_url: 'https://example.com/avatar.png' },
+        })
       }
       if (url === '/api/student/resume/preview-token') {
         return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
@@ -192,9 +223,13 @@ describe('StudentProfile', () => {
   async function latchRateLimitError() {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const input = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     fireEvent.change(input, {
-      target: { files: [new File(['x'], 'too-many.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [new File(['x'], 'too-many.pdf', { type: 'application/pdf' })],
+      },
     })
     expect(await screen.findByText(RATE_LIMIT_MESSAGE)).toBeInTheDocument()
   }
@@ -207,7 +242,7 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
 
     await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument(),
     )
   })
 
@@ -215,13 +250,15 @@ describe('StudentProfile', () => {
     mockRateLimitedUpload()
     await latchRateLimitError()
 
-    const avatarInput = document.querySelector('input[type=file][accept="image/*"]')
+    const avatarInput = document.querySelector(
+      'input[type=file][accept="image/*"]',
+    )
     fireEvent.change(avatarInput, {
       target: { files: [new File(['x'], 'avatar.png', { type: 'image/png' })] },
     })
 
     await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument(),
     )
   })
 
@@ -233,7 +270,7 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /view preview/i }))
 
     await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
+      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument(),
     )
     expect(await screen.findByTitle('Resume Preview')).toBeInTheDocument()
   })
@@ -265,7 +302,9 @@ describe('StudentProfile', () => {
 
     await screen.findByDisplayValue('Ada Lovelace')
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith(`/api/recommendations/${opaque}?more_limit=0`)
+      expect(api.get).toHaveBeenCalledWith(
+        `/api/recommendations/${opaque}?more_limit=0`,
+      )
     })
     expect(api.get).not.toHaveBeenCalledWith('/api/recommendations/7')
   })
@@ -280,7 +319,9 @@ describe('StudentProfile', () => {
       expect(api.get).toHaveBeenCalledWith('/api/student/profile')
     })
     expect(
-      api.get.mock.calls.some(([url]) => url.startsWith('/api/recommendations/'))
+      api.get.mock.calls.some(([url]) =>
+        url.startsWith('/api/recommendations/'),
+      ),
     ).toBe(false)
   })
 
@@ -288,14 +329,18 @@ describe('StudentProfile', () => {
     renderPage()
 
     expect(
-      await screen.findByText('Backend engineer with Python and React experience.')
+      await screen.findByText(
+        'Backend engineer with Python and React experience.',
+      ),
     ).toBeInTheDocument()
     expect(screen.getByText('Summary')).toBeInTheDocument()
     expect(screen.getByText('Python')).toBeInTheDocument()
     expect(screen.getByText('React')).toBeInTheDocument()
 
     const download = await screen.findByRole('link', { name: /download/i })
-    expect(download.getAttribute('href')).toContain('/api/student/resume/preview?download=1')
+    expect(download.getAttribute('href')).toContain(
+      '/api/student/resume/preview?download=1',
+    )
     expect(download.getAttribute('href')).not.toContain('token=')
     expect(download).not.toHaveAttribute('target', '_blank')
     expect(download).toHaveAttribute('download', 'ada_resume.pdf')
@@ -304,8 +349,12 @@ describe('StudentProfile', () => {
   it('renders the honest empty state when there is no parsed resume data', async () => {
     resumePayload = {}
     const first = renderPage()
-    expect(await screen.findByText('No resume uploaded yet')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(
+      await screen.findByText('No resume uploaded yet'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /download/i }),
+    ).not.toBeInTheDocument()
     first.unmount()
 
     // A file exists but nothing was parsed out of it: the page says exactly
@@ -313,7 +362,9 @@ describe('StudentProfile', () => {
     resumePayload = { resume_filename: 'old_upload.pdf' }
     renderPage()
     expect(
-      await screen.findByText('Your file is uploaded, but nothing has been parsed yet')
+      await screen.findByText(
+        'Your file is uploaded, but nothing has been parsed yet',
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByText('No resume uploaded yet')).not.toBeInTheDocument()
   })
@@ -327,9 +378,11 @@ describe('StudentProfile', () => {
     expect(api.post).not.toHaveBeenCalledWith(
       '/api/student/resume/preview-token',
       expect.anything(),
-      expect.anything()
+      expect.anything(),
     )
-    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+    )
 
     // The anchor cannot send a header; its click handler downloads through the
     // authenticated client, so neither preview token nor session JWT is in href.
@@ -340,9 +393,13 @@ describe('StudentProfile', () => {
 
     await user.click(screen.getByRole('button', { name: /view preview/i }))
 
-    expect(api.post).toHaveBeenCalledWith('/api/student/resume/preview-token', null, {
-      invalidateCache: false,
-    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+      null,
+      {
+        invalidateCache: false,
+      },
+    )
 
     const iframe = await screen.findByTitle('Resume Preview')
     const src = iframe.getAttribute('src')
@@ -373,7 +430,9 @@ describe('StudentProfile', () => {
     // Scorecard GET starts on mount even while /api/student/profile is still pending.
     await waitFor(() => {
       expect(
-        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+        api.get.mock.calls.filter(
+          ([url]) => url === '/api/student/resume/scorecard',
+        ),
       ).toHaveLength(1)
     })
 
@@ -386,7 +445,9 @@ describe('StudentProfile', () => {
     expect(await screen.findByText('ATS Resume Grader')).toBeInTheDocument()
     expect(screen.getByText('78%')).toBeInTheDocument()
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      api.get.mock.calls.filter(
+        ([url]) => url === '/api/student/resume/scorecard',
+      ),
     ).toHaveLength(1)
     expect(api.post).not.toHaveBeenCalled()
   })
@@ -394,14 +455,21 @@ describe('StudentProfile', () => {
   it('keeps the empty state when there is no parsed resume and the speculative scorecard returns 404', async () => {
     resumePayload = {}
     scorecardQueue = [
-      () => Promise.reject({ response: { status: 404, data: { detail: 'No parsed resume found' } } }),
+      () =>
+        Promise.reject({
+          response: { status: 404, data: { detail: 'No parsed resume found' } },
+        }),
     ]
 
     renderPage()
 
-    expect(await screen.findByText('No resume uploaded yet')).toBeInTheDocument()
+    expect(
+      await screen.findByText('No resume uploaded yet'),
+    ).toBeInTheDocument()
     expect(screen.queryByText('No parsed resume found')).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /download/i }),
+    ).not.toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
   })
 
@@ -410,36 +478,44 @@ describe('StudentProfile', () => {
     api.post
       .mockResolvedValueOnce({ data: { preview_token: 'tok-before-save' } })
       .mockResolvedValueOnce({ data: { preview_token: 'tok-after-save' } })
-    api.patch.mockResolvedValue({ data: { ...parsedResume, skills: ['Python', 'React', 'Go'] } })
+    api.patch.mockResolvedValue({
+      data: { ...parsedResume, skills: ['Python', 'React', 'Go'] },
+    })
 
     renderPage()
     await screen.findByText('ATS Resume Grader')
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      api.get.mock.calls.filter(
+        ([url]) => url === '/api/student/resume/scorecard',
+      ),
     ).toHaveLength(1)
 
     // Mint a preview token before editing.
     await user.click(screen.getByRole('button', { name: /view preview/i }))
-    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
-      'token=tok-before-save'
-    )
+    expect(
+      (await screen.findByTitle('Resume Preview')).getAttribute('src'),
+    ).toContain('token=tok-before-save')
 
     // Save profile edits -> scorecard refreshes once, preview closes & cached token invalidates.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     await waitFor(() => {
       expect(
-        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+        api.get.mock.calls.filter(
+          ([url]) => url === '/api/student/resume/scorecard',
+        ),
       ).toHaveLength(2)
     })
     expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
 
     // Reopening preview mints a fresh token rather than reusing tok-before-save.
     await user.click(screen.getByRole('button', { name: /view preview/i }))
-    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
-      'token=tok-after-save'
-    )
+    expect(
+      (await screen.findByTitle('Resume Preview')).getAttribute('src'),
+    ).toContain('token=tok-after-save')
   })
 
   it('refreshes the scorecard once and invalidates a minted preview token after a new resume parses', async () => {
@@ -448,10 +524,14 @@ describe('StudentProfile', () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/student/resume/preview-token') {
         previewPostCount += 1
-        return Promise.resolve({ data: { preview_token: `tok-upload-${previewPostCount}` } })
+        return Promise.resolve({
+          data: { preview_token: `tok-upload-${previewPostCount}` },
+        })
       }
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+        return Promise.resolve({
+          data: { applicant_id: parsedResume.applicant_id },
+        })
       }
       if (url.startsWith('/parse/')) {
         return Promise.resolve({ data: { status: 'completed' } })
@@ -462,33 +542,43 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByText('ATS Resume Grader')
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      api.get.mock.calls.filter(
+        ([url]) => url === '/api/student/resume/scorecard',
+      ),
     ).toHaveLength(1)
 
     // Open preview before uploading a new resume.
     await user.click(screen.getByRole('button', { name: /view preview/i }))
-    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
-      'token=tok-upload-1'
-    )
+    expect(
+      (await screen.findByTitle('Resume Preview')).getAttribute('src'),
+    ).toContain('token=tok-upload-1')
 
     // Upload a new resume -> scorecard refreshes once after parse settles & preview token resets.
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const input = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     fireEvent.change(input, {
-      target: { files: [new File(['resume'], 'updated.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'updated.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
 
     await waitFor(() => {
       expect(
-        api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+        api.get.mock.calls.filter(
+          ([url]) => url === '/api/student/resume/scorecard',
+        ),
       ).toHaveLength(2)
     })
     expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
 
     // Reopening preview mints a new token.
     await user.click(screen.getByRole('button', { name: /view preview/i }))
-    expect((await screen.findByTitle('Resume Preview')).getAttribute('src')).toContain(
-      'token=tok-upload-2'
-    )
+    expect(
+      (await screen.findByTitle('Resume Preview')).getAttribute('src'),
+    ).toContain('token=tok-upload-2')
   })
 
   it('shows the ATS scorecard failure inline with Retry instead of hiding the grader', async () => {
@@ -514,7 +604,9 @@ describe('StudentProfile', () => {
       expect(screen.queryByText('Grader offline')).not.toBeInTheDocument()
     })
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
+      api.get.mock.calls.filter(
+        ([url]) => url === '/api/student/resume/scorecard',
+      ),
     ).toHaveLength(2)
   })
 
@@ -550,7 +642,7 @@ describe('StudentProfile', () => {
 
     await waitFor(() => {
       expect(
-        api.get.mock.calls.filter(([url]) => url === '/api/auth/me')
+        api.get.mock.calls.filter(([url]) => url === '/api/auth/me'),
       ).toHaveLength(2)
     })
     // The refresh must not clobber the unsaved field; the server copy is only
@@ -580,7 +672,9 @@ describe('StudentProfile', () => {
 
     // …and a later Save must persist the restored value, never the discarded one.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -591,7 +685,7 @@ describe('StudentProfile', () => {
             phone: '+911234567890',
             location: 'Pune',
           },
-        })
+        }),
       )
     })
   })
@@ -600,23 +694,32 @@ describe('StudentProfile', () => {
     meQueue = [
       () =>
         Promise.reject({
-          response: { status: 500, data: { detail: 'Identity service offline' } },
+          response: {
+            status: 500,
+            data: { detail: 'Identity service offline' },
+          },
         }),
     ]
     const user = userEvent.setup()
 
     renderPage()
 
-    expect(await screen.findByText('Your profile could not be loaded')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Your profile could not be loaded'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Identity service offline')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /^retry$/i }))
 
     expect(await screen.findByDisplayValue('Ada Lovelace')).toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.queryByText('Your profile could not be loaded')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Your profile could not be loaded'),
+      ).not.toBeInTheDocument()
     })
-    expect(screen.queryByText('Identity service offline')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Identity service offline'),
+    ).not.toBeInTheDocument()
   })
 
   it('keeps the saved location on screen after Save without a page reload', async () => {
@@ -645,7 +748,9 @@ describe('StudentProfile', () => {
     const locationInput = screen.getByLabelText('Location')
     await user.clear(locationInput)
     await user.type(locationInput, 'Chennai')
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -656,7 +761,7 @@ describe('StudentProfile', () => {
             phone: '+911234567890',
             location: 'Chennai',
           },
-        })
+        }),
       )
     })
     expect(await screen.findByDisplayValue('Chennai')).toBeInTheDocument()
@@ -668,7 +773,9 @@ describe('StudentProfile', () => {
       invalidate(CACHE_KEYS.user)
     })
     await waitFor(() => {
-      expect(api.get.mock.calls.filter(([url]) => url === '/api/auth/me')).toHaveLength(3)
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/auth/me'),
+      ).toHaveLength(3)
     })
     expect(screen.getByLabelText('Location').value).toBe('Chennai')
   })
@@ -689,7 +796,9 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
     await user.clear(nameInput)
     await user.type(nameInput, malicious)
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -700,7 +809,7 @@ describe('StudentProfile', () => {
             phone: '+911234567890',
             location: 'Pune',
           },
-        })
+        }),
       )
     })
     expect(screen.getByLabelText('Full Name').value).toBe(malicious)
@@ -717,11 +826,22 @@ describe('StudentProfile', () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: false })
 
     try {
-      renderPage([{ pathname: '/student/profile', hash: '#resume', state: { from: '/student/dashboard' } }])
+      renderPage([
+        {
+          pathname: '/student/profile',
+          hash: '#resume',
+          state: { from: '/student/dashboard' },
+        },
+      ])
 
-      const graderHeading = await screen.findByRole('heading', { name: /ats resume grader/i })
+      const graderHeading = await screen.findByRole('heading', {
+        name: /ats resume grader/i,
+      })
       await waitFor(() => {
-        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({
+          behavior: 'smooth',
+          block: 'start',
+        })
       })
       await waitFor(() => {
         expect(graderHeading).toHaveFocus()
@@ -751,7 +871,10 @@ describe('StudentProfile', () => {
 
       await screen.findByRole('heading', { name: /ats resume grader/i })
       await waitFor(() => {
-        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' })
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({
+          behavior: 'auto',
+          block: 'start',
+        })
       })
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView
@@ -763,19 +886,27 @@ describe('StudentProfile', () => {
     renderPage(['/student/profile'])
 
     await screen.findByRole('heading', { name: /ats resume grader/i })
-    expect(screen.queryByRole('link', { name: /back to dashboard/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /back to dashboard/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('opens directly in edit mode for ?setup=manual and ?edit=true', async () => {
     const first = renderPage(['/student/profile?setup=manual'])
-    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
+    expect(
+      (await screen.findAllByRole('button', { name: /save changes/i })).length,
+    ).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /add education/i })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /add experience/i })).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: /add experience/i }),
+    ).toBeEnabled()
     expect(screen.getByLabelText('Add a skill')).toBeInTheDocument()
     first.unmount()
 
     renderPage(['/student/profile?edit=true'])
-    expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
+    expect(
+      (await screen.findAllByRole('button', { name: /save changes/i })).length,
+    ).toBeGreaterThan(0)
   })
 
   it('adds, edits, and deletes skills, education, and experience inline and discards on Cancel', async () => {
@@ -789,7 +920,7 @@ describe('StudentProfile', () => {
           experience: payload.experience,
           llm_provenance: { manual_edit: true, source: 'resume' },
         },
-      })
+      }),
     )
 
     renderPage()
@@ -807,7 +938,11 @@ describe('StudentProfile', () => {
     const eduInstitution = screen.getByLabelText('Institution')
     await user.type(eduInstitution, 'Stanford University')
     await user.type(screen.getByLabelText('Degree'), 'MS')
-    await user.click(within(eduInstitution.closest('form')).getByRole('button', { name: /^add$/i }))
+    await user.click(
+      within(eduInstitution.closest('form')).getByRole('button', {
+        name: /^add$/i,
+      }),
+    )
     expect(screen.getByText('Stanford University')).toBeInTheDocument()
 
     // Cancel discards all section edits
@@ -823,8 +958,12 @@ describe('StudentProfile', () => {
     const expTitle = screen.getByLabelText('Job Title')
     await user.type(expTitle, 'Intern')
     await user.type(screen.getByLabelText('Company'), 'FinStack')
-    await user.click(within(expTitle.closest('form')).getByRole('button', { name: /^add$/i }))
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      within(expTitle.closest('form')).getByRole('button', { name: /^add$/i }),
+    )
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
@@ -834,7 +973,7 @@ describe('StudentProfile', () => {
           experience: expect.arrayContaining([
             expect.objectContaining({ title: 'Intern', company: 'FinStack' }),
           ]),
-        })
+        }),
       )
     })
   })
@@ -847,7 +986,9 @@ describe('StudentProfile', () => {
     }
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+        return Promise.resolve({
+          data: { applicant_id: parsedResume.applicant_id },
+        })
       }
       if (url.startsWith('/parse/')) {
         return Promise.resolve({ data: { status: 'completed' } })
@@ -861,21 +1002,31 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
 
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const input = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     fireEvent.change(input, {
-      target: { files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [new File(['resume'], 'new.pdf', { type: 'application/pdf' })],
+      },
     })
 
     // Upload is held until the user confirms the dialog
-    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
+    expect(
+      await screen.findByText(/replace manually edited profile/i),
+    ).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/upload/resume',
+      expect.anything(),
+      expect.anything(),
+    )
 
     await user.click(screen.getByRole('button', { name: /upload & replace/i }))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
         '/api/upload/resume',
         expect.any(FormData),
-        expect.any(Object)
+        expect.any(Object),
       )
     })
   })
@@ -883,8 +1034,16 @@ describe('StudentProfile', () => {
   const pickCalendarDate = async (user, trigger, { month, year, dayLabel }) => {
     await user.click(trigger)
     const calendar = screen.getByRole('dialog')
-    if (year) await user.selectOptions(within(calendar).getByLabelText('Year'), String(year))
-    if (month) await user.selectOptions(within(calendar).getByLabelText('Month'), String(month))
+    if (year)
+      await user.selectOptions(
+        within(calendar).getByLabelText('Year'),
+        String(year),
+      )
+    if (month)
+      await user.selectOptions(
+        within(calendar).getByLabelText('Month'),
+        String(month),
+      )
     await user.click(within(calendar).getByRole('button', { name: dayLabel }))
   }
 
@@ -898,7 +1057,7 @@ describe('StudentProfile', () => {
           education: payload.education,
           experience: payload.experience,
         },
-      })
+      }),
     )
 
     renderPage()
@@ -908,7 +1067,9 @@ describe('StudentProfile', () => {
     // Existing legacy parsed dates open in normalized, themed calendars.
     await user.click(screen.getByRole('button', { name: 'Edit MIT' }))
     const eduForm = screen.getByLabelText('Institution').closest('form')
-    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    const eduStart = within(eduForm).getByRole('button', {
+      name: /start date/i,
+    })
     const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
     expect(eduStart).toHaveTextContent('Jan 1, 2018')
     expect(eduEnd).toHaveTextContent('Jan 1, 2022')
@@ -930,17 +1091,23 @@ describe('StudentProfile', () => {
     const expForm = screen.getByLabelText('Job Title').closest('form')
     await user.type(screen.getByLabelText('Job Title'), 'Intern')
     await user.type(screen.getByLabelText('Company'), 'FinStack')
-    const expStart = within(expForm).getByRole('button', { name: /start date/i })
+    const expStart = within(expForm).getByRole('button', {
+      name: /start date/i,
+    })
     await pickCalendarDate(user, expStart, {
       month: 5,
       year: 2025,
       dayLabel: 'May 1, 2025',
     })
     await user.click(within(expForm).getByLabelText('I currently work here'))
-    expect(within(expForm).getByRole('button', { name: /end date/i })).toBeDisabled()
+    expect(
+      within(expForm).getByRole('button', { name: /end date/i }),
+    ).toBeDisabled()
     await user.click(within(expForm).getByRole('button', { name: /^add$/i }))
 
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/student/profile',
@@ -960,7 +1127,7 @@ describe('StudentProfile', () => {
               end_date: 'Present',
             }),
           ]),
-        })
+        }),
       )
     })
   })
@@ -973,7 +1140,9 @@ describe('StudentProfile', () => {
     await user.click(screen.getByRole('button', { name: /add education/i }))
     const eduForm = screen.getByLabelText('Institution').closest('form')
     await user.type(screen.getByLabelText('Institution'), 'New College')
-    const eduStart = within(eduForm).getByRole('button', { name: /start date/i })
+    const eduStart = within(eduForm).getByRole('button', {
+      name: /start date/i,
+    })
     await pickCalendarDate(user, eduStart, {
       month: 5,
       year: 2025,
@@ -982,10 +1151,18 @@ describe('StudentProfile', () => {
 
     const eduEnd = within(eduForm).getByRole('button', { name: /end date/i })
     await user.click(eduEnd)
-    const endCalendar = screen.getByRole('dialog', { name: 'End Date calendar' })
-    expect(within(endCalendar).getByRole('button', { name: 'May 9, 2025' })).toBeDisabled()
-    expect(within(endCalendar).getByRole('button', { name: 'May 10, 2025' })).toBeEnabled()
-    await user.click(within(endCalendar).getByRole('button', { name: 'May 20, 2025' }))
+    const endCalendar = screen.getByRole('dialog', {
+      name: 'End Date calendar',
+    })
+    expect(
+      within(endCalendar).getByRole('button', { name: 'May 9, 2025' }),
+    ).toBeDisabled()
+    expect(
+      within(endCalendar).getByRole('button', { name: 'May 10, 2025' }),
+    ).toBeEnabled()
+    await user.click(
+      within(endCalendar).getByRole('button', { name: 'May 20, 2025' }),
+    )
     await user.click(within(eduForm).getByRole('button', { name: /^add$/i }))
     expect(screen.getByText('New College')).toBeInTheDocument()
     expect(screen.getByText('May 10, 2025 - May 20, 2025')).toBeInTheDocument()
@@ -994,15 +1171,20 @@ describe('StudentProfile', () => {
   it('surfaces the backend detail when saving the profile fails', async () => {
     const user = userEvent.setup()
     api.patch.mockRejectedValue({
-      response: { status: 422, data: { detail: 'Experience title and company must not be blank' } },
+      response: {
+        status: 422,
+        data: { detail: 'Experience title and company must not be blank' },
+      },
     })
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    await user.click(
+      screen.getAllByRole('button', { name: /save changes/i })[0],
+    )
 
     expect(
-      await screen.findByText('Experience title and company must not be blank')
+      await screen.findByText('Experience title and company must not be blank'),
     ).toBeInTheDocument()
   })
 
@@ -1023,14 +1205,30 @@ describe('StudentProfile', () => {
       return el
     })
 
-    expect(within(resumeSection).getByText('Ada Lovelace with skills in Python, React.')).toBeInTheDocument()
-    expect(within(resumeSection).getByText('No resume file attached')).toBeInTheDocument()
-    expect(within(resumeSection).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+    expect(
+      within(resumeSection).getByText(
+        'Ada Lovelace with skills in Python, React.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(resumeSection).getByText('No resume file attached'),
+    ).toBeInTheDocument()
+    expect(
+      within(resumeSection).getByRole('button', { name: /upload resume/i }),
+    ).toBeInTheDocument()
 
-    expect(within(resumeSection).queryByText('Your uploaded resume')).not.toBeInTheDocument()
-    expect(within(resumeSection).queryByRole('button', { name: /view preview/i })).not.toBeInTheDocument()
-    expect(within(resumeSection).queryByRole('link', { name: /download/i })).not.toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/student/resume/preview-token')
+    expect(
+      within(resumeSection).queryByText('Your uploaded resume'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(resumeSection).queryByRole('button', { name: /view preview/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(resumeSection).queryByRole('link', { name: /download/i }),
+    ).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/student/resume/preview-token',
+    )
   })
 
   it('uploads a resume from #resume on a manual profile through ConfirmDialog and switches to file card with Replace Resume', async () => {
@@ -1048,7 +1246,9 @@ describe('StudentProfile', () => {
           resume_filename: 'ada_cv.pdf',
           llm_provenance: { manual_edit: false, source: 'resume' },
         }
-        return Promise.resolve({ data: { applicant_id: parsedResume.applicant_id } })
+        return Promise.resolve({
+          data: { applicant_id: parsedResume.applicant_id },
+        })
       }
       if (url.startsWith('/parse/')) {
         return Promise.resolve({ data: { status: 'completed' } })
@@ -1064,29 +1264,51 @@ describe('StudentProfile', () => {
     const resumeSection = await waitFor(() => {
       const el = document.getElementById('resume')
       expect(el).not.toBeNull()
-      expect(within(el).getByText('No resume file attached')).toBeInTheDocument()
+      expect(
+        within(el).getByText('No resume file attached'),
+      ).toBeInTheDocument()
       return el
     })
 
-    const resumeFileInput = resumeSection.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const resumeFileInput = resumeSection.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     expect(resumeFileInput).not.toBeNull()
     fireEvent.change(resumeFileInput, {
-      target: { files: [new File(['resume'], 'ada_cv.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'ada_cv.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
 
     // ConfirmDialog intercepts manual-edit overwrite
-    expect(await screen.findByText(/replace manually edited profile/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/upload/resume', expect.anything(), expect.anything())
+    expect(
+      await screen.findByText(/replace manually edited profile/i),
+    ).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/upload/resume',
+      expect.anything(),
+      expect.anything(),
+    )
 
     await user.click(screen.getByRole('button', { name: /upload & replace/i }))
 
     await waitFor(() => {
       expect(within(resumeSection).getByText('ada_cv.pdf')).toBeInTheDocument()
     })
-    expect(within(resumeSection).getByRole('button', { name: /view preview/i })).toBeInTheDocument()
-    expect(within(resumeSection).getByRole('link', { name: /download/i })).toBeInTheDocument()
-    expect(within(resumeSection).getByRole('button', { name: /replace resume/i })).toBeInTheDocument()
-    expect(within(resumeSection).queryByText('No resume file attached')).not.toBeInTheDocument()
+    expect(
+      within(resumeSection).getByRole('button', { name: /view preview/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(resumeSection).getByRole('link', { name: /download/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(resumeSection).getByRole('button', { name: /replace resume/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(resumeSection).queryByText('No resume file attached'),
+    ).not.toBeInTheDocument()
   })
 
   it('reaches 100% completeness immediately when parsed resume includes education[].cgpa and all editable sections', async () => {
@@ -1107,14 +1329,21 @@ describe('StudentProfile', () => {
       ],
       experience: [
         parsedResume.experience[0],
-        { title: 'Intern', company: 'Beta Labs', start_date: '2021', end_date: '2022' },
+        {
+          title: 'Intern',
+          company: 'Beta Labs',
+          start_date: '2021',
+          end_date: '2022',
+        },
       ],
     }
 
     renderPage()
     expect(await screen.findByText('100%')).toBeInTheDocument()
     expect(screen.getByText(/profile complete!/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /add cgpa/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /add cgpa/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('jumps to the target section and activates edit mode when a missing-item link is clicked', async () => {
@@ -1130,11 +1359,18 @@ describe('StudentProfile', () => {
       renderPage()
       await screen.findByDisplayValue('Ada Lovelace')
 
-      const cgpaLink = screen.getByRole('button', { name: 'Add CGPA (Education)' })
+      const cgpaLink = screen.getByRole('button', {
+        name: 'Add CGPA (Education)',
+      })
       await user.click(cgpaLink)
 
-      expect(screen.getByRole('region', { name: /unsaved profile changes/i })).toBeInTheDocument()
-      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(
+        screen.getByRole('region', { name: /unsaved profile changes/i }),
+      ).toBeInTheDocument()
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      })
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView
       window.matchMedia = originalMatchMedia
@@ -1148,7 +1384,7 @@ describe('StudentProfile', () => {
       () =>
         new Promise((resolve) => {
           resolvePatch = resolve
-        })
+        }),
     )
 
     renderPage()
@@ -1156,28 +1392,38 @@ describe('StudentProfile', () => {
 
     // Hidden when not editing
     expect(
-      screen.queryByRole('region', { name: /unsaved profile changes/i })
+      screen.queryByRole('region', { name: /unsaved profile changes/i }),
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
 
-    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
-    expect(within(stickyBar).getByText(/editing profile · unsaved changes/i)).toBeInTheDocument()
+    const stickyBar = screen.getByRole('region', {
+      name: /unsaved profile changes/i,
+    })
+    expect(
+      within(stickyBar).getByText(/editing profile · unsaved changes/i),
+    ).toBeInTheDocument()
 
     // Modify name and click Cancel on sticky bar -> restores snapshot
     await user.clear(nameInput)
     await user.type(nameInput, 'Katherine Johnson')
-    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    await user.click(
+      within(stickyBar).getByRole('button', { name: /^cancel$/i }),
+    )
 
     expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
     expect(
-      screen.queryByRole('region', { name: /unsaved profile changes/i })
+      screen.queryByRole('region', { name: /unsaved profile changes/i }),
     ).not.toBeInTheDocument()
 
     // Re-enter edit mode and save via sticky bar -> Save Changes is disabled while in-flight
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    const activeStickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
-    const stickySaveBtn = within(activeStickyBar).getByRole('button', { name: /save changes/i })
+    const activeStickyBar = screen.getByRole('region', {
+      name: /unsaved profile changes/i,
+    })
+    const stickySaveBtn = within(activeStickyBar).getByRole('button', {
+      name: /save changes/i,
+    })
 
     await user.click(stickySaveBtn)
     expect(stickySaveBtn).toBeDisabled()
@@ -1188,7 +1434,7 @@ describe('StudentProfile', () => {
 
     await waitFor(() => {
       expect(
-        screen.queryByRole('region', { name: /unsaved profile changes/i })
+        screen.queryByRole('region', { name: /unsaved profile changes/i }),
       ).not.toBeInTheDocument()
     })
   })
@@ -1207,17 +1453,21 @@ describe('StudentProfile', () => {
     expect(await screen.findByText('Bengaluru, Karnataka')).toBeInTheDocument()
     expect(
       screen.getByText(
-        /Updating your profile from Priya_Sharma_Resume_2026\.pdf\. Your saved location and job preferences are preserved\./i
-      )
+        /Updating your profile from Priya_Sharma_Resume_2026\.pdf\. Your saved location and job preferences are preserved\./i,
+      ),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Resume parsing is in progress/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Resume parsing is in progress/i),
+    ).toBeInTheDocument()
 
     // Previous resume summary and ATS scorecard remain visible while parsing.
     expect(screen.getByText(parsedResume.summary)).toBeInTheDocument()
     expect(await screen.findByText(/78/)).toBeInTheDocument()
 
     // Upload Resume button is disabled while processing.
-    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const uploadInput = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     expect(uploadInput).toBeDisabled()
   })
 
@@ -1232,14 +1482,20 @@ describe('StudentProfile', () => {
 
     expect(await screen.findByText(parsedResume.summary)).toBeInTheDocument()
     expect(
-      screen.getByText(/We could not parse your latest resume upload/i).closest('[role="alert"]')
+      screen
+        .getByText(/We could not parse your latest resume upload/i)
+        .closest('[role="alert"]'),
     ).not.toBeNull()
     expect(
-      screen.getByText(/Your latest resume upload failed to parse/i).closest('[role="alert"]')
+      screen
+        .getByText(/Your latest resume upload failed to parse/i)
+        .closest('[role="alert"]'),
     ).not.toBeNull()
 
     // Upload Resume button remains enabled so the student can upload a replacement file.
-    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    const uploadInput = document.querySelector(
+      'input[type=file][accept=".pdf,.docx,.txt"]',
+    )
     expect(uploadInput).not.toBeDisabled()
   })
 })

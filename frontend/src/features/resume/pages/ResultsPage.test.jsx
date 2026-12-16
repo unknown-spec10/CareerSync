@@ -15,17 +15,28 @@ const renderResults = () =>
     <MemoryRouter initialEntries={['/results/app_1']}>
       <Routes>
         <Route path="/results/:applicantId" element={<ResultsPage />} />
-        <Route path="/student/dashboard" element={<div>STUDENT DASHBOARD</div>} />
+        <Route
+          path="/student/dashboard"
+          element={<div>STUDENT DASHBOARD</div>}
+        />
         <Route path="/student/profile" element={<div>STUDENT PROFILE</div>} />
         <Route path="/" element={<div>HOME</div>} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 const parsedPayload = {
   parsed_data: {
     personal_info: { name: 'Jane Doe', email: 'jane@x.com' },
-    education: [{ institution: 'MIT', degree: 'BSc', cgpa: '8.9', year_start: '2020', year_end: '2024' }],
+    education: [
+      {
+        institution: 'MIT',
+        degree: 'BSc',
+        cgpa: '8.9',
+        year_start: '2020',
+        year_end: '2024',
+      },
+    ],
     skills: [{ name: 'React' }, { name: 'Python' }],
     experience: [],
     projects: [],
@@ -47,7 +58,9 @@ describe('ResultsPage — resume analysis surface', () => {
     api.get.mockResolvedValueOnce({ data: parsedPayload })
     renderResults()
 
-    expect(await screen.findByText('Resume Analysis Results')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Resume Analysis Results'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Jane Doe')).toBeInTheDocument()
     expect(screen.getByText('MIT')).toBeInTheDocument()
     // Skill chips render from real data
@@ -56,20 +69,26 @@ describe('ResultsPage — resume analysis surface', () => {
   })
 
   it('shows an honest error card with Retry and Back to Dashboard actions when loading fails', async () => {
-    api.get.mockRejectedValueOnce({ response: { status: 404, data: { detail: 'Applicant not found' } } })
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Applicant not found' } },
+    })
     renderResults()
 
     expect(await screen.findByText('Error Loading Results')).toBeInTheDocument()
     expect(screen.getByText('Applicant not found')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: /back to dashboard/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /back to dashboard/i }),
+    )
     expect(await screen.findByText('STUDENT DASHBOARD')).toBeInTheDocument()
   })
 
   it('recovers when clicking Retry on the error card without a full page reload', async () => {
     api.get
-      .mockRejectedValueOnce({ response: { status: 503, data: { detail: 'Temporary outage' } } })
+      .mockRejectedValueOnce({
+        response: { status: 503, data: { detail: 'Temporary outage' } },
+      })
       .mockResolvedValueOnce({ data: parsedPayload })
     renderResults()
 
@@ -77,7 +96,9 @@ describe('ResultsPage — resume analysis surface', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
 
-    expect(await screen.findByText('Resume Analysis Results')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Resume Analysis Results'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Jane Doe')).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(api.get).toHaveBeenNthCalledWith(2, '/api/applicant/app_1')
@@ -89,10 +110,14 @@ describe('ResultsPage — resume analysis surface', () => {
 
     await screen.findByText('Resume Analysis Results')
 
-    const scorecardLink = screen.getByRole('link', { name: /view ats scorecard/i })
+    const scorecardLink = screen.getByRole('link', {
+      name: /view ats scorecard/i,
+    })
     expect(scorecardLink).toHaveAttribute('href', '/student/profile#resume')
 
-    await userEvent.click(screen.getByRole('button', { name: /back to dashboard/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /back to dashboard/i }),
+    )
     expect(await screen.findByText('STUDENT DASHBOARD')).toBeInTheDocument()
   })
 
@@ -132,7 +157,9 @@ describe('ResultsPage — resume analysis surface', () => {
       'ocr_engine',
       'unrecognized_internal_token',
     ]) {
-      expect(screen.queryByText(new RegExp(rawToken, 'i'))).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(new RegExp(rawToken, 'i')),
+      ).not.toBeInTheDocument()
     }
   })
 
@@ -148,7 +175,9 @@ describe('ResultsPage — resume analysis surface', () => {
 
     await screen.findByText('Resume Analysis Results')
     expect(screen.queryByText('Resume Parse Notices')).not.toBeInTheDocument()
-    expect(screen.queryByText(/internal_debug_flag_only/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/internal_debug_flag_only/i),
+    ).not.toBeInTheDocument()
   })
 
   it('does not render the removed Export Report button (dead-UI regression)', async () => {
@@ -156,13 +185,18 @@ describe('ResultsPage — resume analysis surface', () => {
     renderResults()
     await screen.findByText('Resume Analysis Results')
 
-    expect(screen.queryByRole('button', { name: /export report/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /export report/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('does not fabricate 0% accuracy when the payload has no confidence field', async () => {
     api.get.mockResolvedValueOnce({
       data: {
-        parsed_data: { personal_info: { name: 'Jane Doe' }, skills: [{ name: 'React' }] },
+        parsed_data: {
+          personal_info: { name: 'Jane Doe' },
+          skills: [{ name: 'React' }],
+        },
         // The real applicant read has per-section data but no llm_confidence.
         per_section_confidence: { name: 0.8 },
       },
@@ -194,7 +228,9 @@ describe('ResultsPage — resume analysis surface', () => {
     // The rail is the lg:col-span-1 grid item; locate it via a
     // class-substring selector (no layout engine needed — asserts the
     // Tailwind sticky contract, not computed position).
-    const rail = screen.getByText('Personal Information').closest('[class*="lg:col-span-1"]')
+    const rail = screen
+      .getByText('Personal Information')
+      .closest('[class*="lg:col-span-1"]')
     expect(rail).not.toBeNull()
     expect(rail.className).toMatch(/lg:sticky/)
     expect(rail.className).toMatch(/lg:top-6/)

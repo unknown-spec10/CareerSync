@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  Clock,
+  RefreshCw,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -29,7 +36,10 @@ function SafeLink({ to, className, children }) {
 }
 
 function BackToLobbyLink({ variant = 'secondary' }) {
-  const cls = variant === 'primary' ? 'app-btn-primary app-btn-sm' : 'app-btn-secondary app-btn-sm'
+  const cls =
+    variant === 'primary'
+      ? 'app-btn-primary app-btn-sm'
+      : 'app-btn-secondary app-btn-sm'
   return (
     <SafeLink to="/dashboard/interview" className={cls}>
       <ArrowLeft size={16} aria-hidden="true" />
@@ -115,7 +125,10 @@ export default function Evaluating({ sid, onReady }) {
       } catch (err) {
         if (alive) {
           setPollError(
-            getApiError(err, 'Connection problem while checking the evaluation. Retrying...')
+            getApiError(
+              err,
+              'Connection problem while checking the evaluation. Retrying...',
+            ),
           )
           scheduleNext(2500)
         }
@@ -153,16 +166,25 @@ export default function Evaluating({ sid, onReady }) {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
-          <Clock size={32} className="text-primary-600 dark:text-primary-400" aria-hidden="true" />
+          <Clock
+            size={32}
+            className="text-primary-600 dark:text-primary-400"
+            aria-hidden="true"
+          />
           <p className="font-display text-title text-ink">
-            {isCreated ? 'Interview not started yet' : 'Interview still in progress'}
+            {isCreated
+              ? 'Interview not started yet'
+              : 'Interview still in progress'}
           </p>
           <p className="font-body text-body text-ink-muted text-pretty">
-            This session has not been ended yet, so evaluation has not started. Resume the
-            interview to finish and receive your debrief.
+            This session has not been ended yet, so evaluation has not started.
+            Resume the interview to finish and receive your debrief.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-sm">
-            <SafeLink to={`/dashboard/interview/${sid}`} className="app-btn-primary app-btn-sm">
+            <SafeLink
+              to={`/dashboard/interview/${sid}`}
+              className="app-btn-primary app-btn-sm"
+            >
               <span>Resume interview</span>
               <ArrowRight size={16} aria-hidden="true" />
             </SafeLink>
@@ -178,9 +200,12 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
           <Ban size={32} className="text-ink-muted" aria-hidden="true" />
-          <p className="font-display text-title text-ink">Interview abandoned</p>
+          <p className="font-display text-title text-ink">
+            Interview abandoned
+          </p>
           <p className="font-body text-body text-ink-muted text-pretty">
-            This session was abandoned before evaluation, so no debrief was generated.
+            This session was abandoned before evaluation, so no debrief was
+            generated.
           </p>
           <BackToLobbyLink variant="primary" />
         </div>
@@ -197,8 +222,9 @@ export default function Evaluating({ sid, onReady }) {
             Evaluation is taking longer than expected
           </p>
           <p className="font-body text-body text-ink-muted text-pretty">
-            We paused automatic checking after 3 minutes. Your transcript and code are safe — check
-            again now or come back from Interview Prep in a moment.
+            We paused automatic checking after 3 minutes. Your transcript and
+            code are safe — check again now or come back from Interview Prep in
+            a moment.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-sm">
             <button
@@ -219,8 +245,15 @@ export default function Evaluating({ sid, onReady }) {
   if (phase === 'error') {
     return (
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
-          <AlertTriangle size={32} className="text-warning" aria-hidden="true" />
+        <div
+          role="alert"
+          className="flex flex-col items-center gap-lg text-center max-w-md"
+        >
+          <AlertTriangle
+            size={32}
+            className="text-warning"
+            aria-hidden="true"
+          />
           <p className="font-display text-title text-ink">Evaluation failed</p>
           <p className="font-body text-body text-ink-muted text-pretty">
             {message} You can retry — your transcript and code are preserved.
@@ -245,8 +278,14 @@ export default function Evaluating({ sid, onReady }) {
   return (
     <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
       <div className="flex flex-col items-center gap-lg max-w-md w-full">
-        <div role="status" className="flex flex-col items-center gap-lg text-center">
-          <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
+        <div
+          role="status"
+          className="flex flex-col items-center gap-lg text-center"
+        >
+          <div
+            className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner"
+            aria-hidden="true"
+          />
           <p className="font-body text-body text-ink-muted text-pretty">
             Evaluating session, code diffs, and AI collaboration...
           </p>

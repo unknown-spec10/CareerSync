@@ -4,7 +4,13 @@ import { getApiError } from '../../../shared/utils/apiError'
 
 // Paginated public job listings for non-student browsing.
 // Logic moved verbatim from JobsPage.jsx; only active when `enabled`.
-export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) {
+export function useJobs({
+  enabled,
+  debouncedFilters,
+  page,
+  setPage,
+  pageSize,
+}) {
   const [jobs, setJobs] = useState([])
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(true)
@@ -20,46 +26,51 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
   const prevFiltersRef = useRef(debouncedFilters)
   const prevEnabledRef = useRef(enabled)
 
-  const runFetch = useCallback(async (targetPage, filters, isStale = () => false) => {
-    const requestId = ++requestIdRef.current
-    const stale = () => isStale() || requestId !== requestIdRef.current
+  const runFetch = useCallback(
+    async (targetPage, filters, isStale = () => false) => {
+      const requestId = ++requestIdRef.current
+      const stale = () => isStale() || requestId !== requestIdRef.current
 
-    try {
-      setLoading(true)
-      setFetchError(null)
+      try {
+        setLoading(true)
+        setFetchError(null)
 
-      const response = await api.get('/api/jobs', {
-        params: {
-          skip: (targetPage - 1) * pageSize,
-          limit: pageSize,
-          q: filters.q,
-          location: filters.location,
-          work_type: filters.work_type,
-          sort: filters.sort,
-        },
-      })
+        const response = await api.get('/api/jobs', {
+          params: {
+            skip: (targetPage - 1) * pageSize,
+            limit: pageSize,
+            q: filters.q,
+            location: filters.location,
+            work_type: filters.work_type,
+            sort: filters.sort,
+          },
+        })
 
-      if (stale()) return
+        if (stale()) return
 
-      const newJobs = response.data?.jobs || response.data || []
-      setTotal(response.data?.total || 0)
+        const newJobs = response.data?.jobs || response.data || []
+        setTotal(response.data?.total || 0)
 
-      if (targetPage === 1) {
-        setJobs(newJobs)
-      } else {
-        setJobs((prev) => [...prev, ...newJobs])
+        if (targetPage === 1) {
+          setJobs(newJobs)
+        } else {
+          setJobs((prev) => [...prev, ...newJobs])
+        }
+
+        setHasMore(newJobs.length === pageSize)
+      } catch (error) {
+        if (stale()) return
+        console.error('Error fetching jobs:', error)
+        setHasMore(false)
+        setFetchError(
+          getApiError(error, 'Unable to fetch jobs right now. Please retry.'),
+        )
+      } finally {
+        if (!stale()) setLoading(false)
       }
-
-      setHasMore(newJobs.length === pageSize)
-    } catch (error) {
-      if (stale()) return
-      console.error('Error fetching jobs:', error)
-      setHasMore(false)
-      setFetchError(getApiError(error, 'Unable to fetch jobs right now. Please retry.'))
-    } finally {
-      if (!stale()) setLoading(false)
-    }
-  }, [pageSize])
+    },
+    [pageSize],
+  )
 
   // One effect owns both the filter reset and the fetch. Reset and fetch in
   // the same pass: when a filter change arrives while the list is on page > 1,
@@ -102,7 +113,7 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
 
   const fetchJobs = useCallback(
     () => runFetch(page, debouncedFilters),
-    [runFetch, page, debouncedFilters]
+    [runFetch, page, debouncedFilters],
   )
 
   return { jobs, total, hasMore, loading, fetchError, fetchJobs }

@@ -1,14 +1,23 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { 
-  Menu, X, LayoutDashboard, Briefcase, LogOut, 
-  User, Sparkles, BookOpen, Sun, Moon 
+import {
+  Menu,
+  X,
+  LayoutDashboard,
+  Briefcase,
+  LogOut,
+  User,
+  Sparkles,
+  BookOpen,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 
-const iconButton = 'inline-flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-surface-raised text-ink-muted shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong hover:text-ink'
+const iconButton =
+  'inline-flex h-10 w-10 items-center justify-center rounded-full border border-hairline bg-surface-raised text-ink-muted shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong hover:text-ink'
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false)
@@ -29,7 +38,10 @@ export default function Navbar() {
 
       if (currentScrollY < previousScrollY.current || currentScrollY < 20) {
         setNavbarVisible(true)
-      } else if (currentScrollY > previousScrollY.current && currentScrollY > 100) {
+      } else if (
+        currentScrollY > previousScrollY.current &&
+        currentScrollY > 100
+      ) {
         setNavbarVisible(false)
       }
 
@@ -54,8 +66,13 @@ export default function Navbar() {
     const id = location.hash.slice(1)
     const target = document.getElementById(id)
     if (!target) return
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
+    const reducedMotion = window.matchMedia?.(
+      '(prefers-reduced-motion: reduce)',
+    ).matches
+    target.scrollIntoView({
+      behavior: reducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
   }, [location.pathname, location.hash])
 
   const handleLogout = () => {
@@ -69,8 +86,13 @@ export default function Navbar() {
     event.preventDefault()
     const target = document.getElementById(targetId)
     if (!target) return
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
+    const reducedMotion = window.matchMedia?.(
+      '(prefers-reduced-motion: reduce)',
+    ).matches
+    target.scrollIntoView({
+      behavior: reducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    })
   }
 
   // Define navigation links based on user role
@@ -79,15 +101,23 @@ export default function Navbar() {
       // Public landing page links
       return [
         { to: '/#features', label: 'Features', targetId: 'features' },
-        { to: '/#how-it-works', label: 'How It Works', targetId: 'how-it-works' },
-        { to: '/#pricing', label: 'Pricing', targetId: 'pricing' }
+        {
+          to: '/#how-it-works',
+          label: 'How It Works',
+          targetId: 'how-it-works',
+        },
+        { to: '/#pricing', label: 'Pricing', targetId: 'pricing' },
       ]
     }
 
     switch (user.role) {
       case 'student':
         return [
-          { to: '/student/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+          {
+            to: '/student/dashboard',
+            label: 'Dashboard',
+            icon: LayoutDashboard,
+          },
           { to: '/student/profile', label: 'Profile', icon: User },
           { to: '/dashboard/interview', label: 'Practice', icon: Sparkles },
           { to: '/dashboard/learning-paths', label: 'Paths', icon: BookOpen },
@@ -102,16 +132,24 @@ export default function Navbar() {
   const navLinks = getNavLinks()
   const isActive = (path) => {
     const [pathname, search = ''] = path.split('?')
-    return location.pathname === pathname && location.search === (search ? `?${search}` : '')
+    return (
+      location.pathname === pathname &&
+      location.search === (search ? `?${search}` : '')
+    )
   }
 
   return (
-    <nav aria-label="Main navigation" className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out ${
-      navbarVisible ? 'translate-y-0' : '-translate-y-full'
-    }`}>
-      <div className={`nav-glass border-b transition-[border-color,box-shadow] duration-300 ${
-        scrolled ? 'border-hairline shadow-soft-xs' : 'border-transparent'
-      }`}>
+    <nav
+      aria-label="Main navigation"
+      className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out ${
+        navbarVisible ? 'translate-y-0' : '-translate-y-full'
+      }`}
+    >
+      <div
+        className={`nav-glass border-b transition-[border-color,box-shadow] duration-300 ${
+          scrolled ? 'border-hairline shadow-soft-xs' : 'border-transparent'
+        }`}
+      >
         <div className="landing-shell">
           <div className="flex h-16 items-center justify-between gap-6 md:h-20">
             {/* Logo */}
@@ -130,48 +168,58 @@ export default function Navbar() {
 
             {/* Desktop Nav Links */}
             <div className="hidden flex-grow items-center justify-center gap-1 md:flex">
-              {user ? (
-                navLinks.map((link) => {
-                  const Icon = link.icon
-                  const active = isActive(link.to)
-                  return (
+              {user
+                ? navLinks.map((link) => {
+                    const Icon = link.icon
+                    const active = isActive(link.to)
+                    return (
+                      <Link
+                        key={link.to}
+                        to={link.to}
+                        className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-caption font-semibold transition-colors duration-200 ${
+                          active
+                            ? 'bg-primary-600 text-white shadow-soft-xs dark:bg-primary-500 dark:text-white'
+                            : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                        }`}
+                      >
+                        <Icon
+                          className={`h-4 w-4 ${active ? 'text-white' : 'text-primary-500 dark:text-primary-400'}`}
+                        />
+                        <span>{link.label}</span>
+                      </Link>
+                    )
+                  })
+                : // Public Landing Navigation links
+                  navLinks.map((link) => (
                     <Link
                       key={link.to}
                       to={link.to}
-                      className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-caption font-semibold transition-colors duration-200 ${
-                        active
-                          ? 'bg-primary-600 text-white shadow-soft-xs dark:bg-primary-500 dark:text-white'
-                          : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                      }`}
+                      onClick={(e) => handleNavClick(e, link.targetId)}
+                      className="rounded-full px-3.5 py-2 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
                     >
-                      <Icon className={`h-4 w-4 ${active ? 'text-white' : 'text-primary-500 dark:text-primary-400'}`} />
-                      <span>{link.label}</span>
+                      {link.label}
                     </Link>
-                  )
-                })
-              ) : (
-                // Public Landing Navigation links
-                navLinks.map((link) => (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    onClick={(e) => handleNavClick(e, link.targetId)}
-                    className="rounded-full px-3.5 py-2 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
-                  >
-                    {link.label}
-                  </Link>
-                ))
-              )}
+                  ))}
             </div>
 
             {/* Right Area: Theme Toggle & Login/Signup */}
             <div className="hidden items-center gap-2.5 md:flex">
-              <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={iconButton}
+                aria-label="Toggle Theme"
+              >
+                {theme === 'light' ? (
+                  <Moon className="h-4 w-4" />
+                ) : (
+                  <Sun className="h-4 w-4" />
+                )}
               </button>
 
               {user ? (
-                <button type="button"
+                <button
+                  type="button"
                   onClick={handleLogout}
                   className="inline-flex items-center gap-2 rounded-full border border-hairline bg-transparent px-4 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:border-hairline-strong hover:text-ink"
                 >
@@ -180,14 +228,14 @@ export default function Navbar() {
                 </button>
               ) : (
                 <>
-                  <Link 
-                    to="/login" 
+                  <Link
+                    to="/login"
                     className="rounded-full px-3.5 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:text-ink"
                   >
                     Log In
                   </Link>
-                  <Link 
-                    to="/register" 
+                  <Link
+                    to="/register"
                     className="inline-flex items-center rounded-full bg-primary-600 px-5 py-2.5 text-caption font-semibold text-white shadow-soft-xs transition-[background-color,box-shadow] duration-200 hover:bg-primary-700 hover:shadow-soft-sm dark:bg-primary-500 dark:hover:bg-primary-600"
                   >
                     Sign Up
@@ -198,17 +246,31 @@ export default function Navbar() {
 
             {/* Mobile menu toggle */}
             <div className="flex items-center gap-2 md:hidden">
-              <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={iconButton}
+                aria-label="Toggle Theme"
+              >
+                {theme === 'light' ? (
+                  <Moon className="h-4 w-4" />
+                ) : (
+                  <Sun className="h-4 w-4" />
+                )}
               </button>
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className={iconButton}
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-navigation"
               >
-                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                {mobileMenuOpen ? (
+                  <X className="h-5 w-5" />
+                ) : (
+                  <Menu className="h-5 w-5" />
+                )}
               </button>
             </div>
           </div>
@@ -226,46 +288,45 @@ export default function Navbar() {
           inert={mobileMenuOpen ? undefined : ''}
         >
           <div className="landing-shell space-y-1 py-4">
-            {user ? (
-              navLinks.map((link) => {
-                const Icon = link.icon
-                const active = isActive(link.to)
-                return (
+            {user
+              ? navLinks.map((link) => {
+                  const Icon = link.icon
+                  const active = isActive(link.to)
+                  return (
+                    <Link
+                      key={link.to}
+                      to={link.to}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`flex items-center gap-2.5 rounded-card px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
+                        active
+                          ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300'
+                          : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                      <span>{link.label}</span>
+                    </Link>
+                  )
+                })
+              : navLinks.map((link) => (
                   <Link
                     key={link.to}
                     to={link.to}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-2.5 rounded-card px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
-                      active
-                        ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300'
-                        : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                    }`}
+                    onClick={(e) => {
+                      setMobileMenuOpen(false)
+                      handleNavClick(e, link.targetId)
+                    }}
+                    className="block rounded-card px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
                   >
-                    <Icon className="h-5 w-5" />
-                    <span>{link.label}</span>
+                    {link.label}
                   </Link>
-                )
-              })
-            ) : (
-              navLinks.map((link) => (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  onClick={(e) => {
-                    setMobileMenuOpen(false)
-                    handleNavClick(e, link.targetId)
-                  }}
-                  className="block rounded-card px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-200 hover:bg-surface-sunken hover:text-ink"
-                >
-                  {link.label}
-                </Link>
-              ))
-            )}
+                ))}
 
             {/* Mobile Logout/Login */}
             {user ? (
               <div className="mt-3 border-t border-hairline pt-3">
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => {
                     handleLogout()
                     setMobileMenuOpen(false)

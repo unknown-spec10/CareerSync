@@ -42,11 +42,20 @@ const renderPage = () =>
   render(
     <MemoryRouter initialEntries={['/dashboard/learning-paths']}>
       <Routes>
-        <Route path="/dashboard/learning-paths" element={<MyLearningPathsPage />} />
-        <Route path="/dashboard/learning-path/:pathId" element={<div>LEARNING_PATH_DETAIL</div>} />
-        <Route path="/dashboard/interview" element={<div>INTERVIEW_LOBBY</div>} />
+        <Route
+          path="/dashboard/learning-paths"
+          element={<MyLearningPathsPage />}
+        />
+        <Route
+          path="/dashboard/learning-path/:pathId"
+          element={<div>LEARNING_PATH_DETAIL</div>}
+        />
+        <Route
+          path="/dashboard/interview"
+          element={<div>INTERVIEW_LOBBY</div>}
+        />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('MyLearningPathsPage', () => {
@@ -69,7 +78,7 @@ describe('MyLearningPathsPage', () => {
       () =>
         new Promise((resolve) => {
           resolvePaths = resolve
-        })
+        }),
     )
 
     const { container } = renderPage()
@@ -87,7 +96,9 @@ describe('MyLearningPathsPage', () => {
     expect(screen.getByText('Python')).toBeInTheDocument()
     expect(screen.getByText('+1 more')).toBeInTheDocument()
     expect(screen.getByText('40% Complete')).toBeInTheDocument()
-    expect(screen.queryByText('No Active Learning Paths Yet')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('No Active Learning Paths Yet'),
+    ).not.toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/applicant/7')
   })
 
@@ -102,8 +113,12 @@ describe('MyLearningPathsPage', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/could not load your learning paths/i)
     expect(alert).toHaveTextContent('Path service down')
-    expect(within(alert).getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
-    expect(screen.queryByText('No Active Learning Paths Yet')).not.toBeInTheDocument()
+    expect(
+      within(alert).getByRole('button', { name: /^retry$/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('No Active Learning Paths Yet'),
+    ).not.toBeInTheDocument()
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/applicant/7')
     expect(console.error).toHaveBeenCalled()
   })
@@ -123,7 +138,9 @@ describe('MyLearningPathsPage', () => {
 
   it('does not report an aborted paths read as an error', async () => {
     seedApplicant()
-    api.get.mockRejectedValue(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+    api.get.mockRejectedValue(
+      Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }),
+    )
 
     renderPage()
 
@@ -135,15 +152,22 @@ describe('MyLearningPathsPage', () => {
     seedApplicant()
     api.get.mockResolvedValue({ data: [path] })
     api.post.mockRejectedValue({
-      response: { status: 429, data: { detail: 'Please wait before retrying.' } },
+      response: {
+        status: 429,
+        data: { detail: 'Please wait before retrying.' },
+      },
     })
     const user = userEvent.setup()
 
     renderPage()
     await screen.findByText('Python & SQL Learning Path')
-    await user.click(screen.getByRole('button', { name: /mark learning path as completed/i }))
+    await user.click(
+      screen.getByRole('button', { name: /mark learning path as completed/i }),
+    )
 
-    expect(await screen.findByText('Failed to complete path.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Failed to complete path.'),
+    ).toBeInTheDocument()
     expect(console.error).not.toHaveBeenCalled()
     expect(console.warn).toHaveBeenCalled()
   })
@@ -157,11 +181,15 @@ describe('MyLearningPathsPage', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/could not load your learning paths/i)
     expect(alert).toHaveTextContent(/unable to load your learning paths/i)
-    expect(screen.queryByText('No Active Learning Paths Yet')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('No Active Learning Paths Yet'),
+    ).not.toBeInTheDocument()
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(api.get).toHaveBeenCalledWith('/api/student/applicant')
     // The paths endpoint is never reached after the applicant read fails.
-    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/learning-paths/'))
+    expect(api.get).not.toHaveBeenCalledWith(
+      expect.stringContaining('/api/learning-paths/'),
+    )
   })
 
   it('re-issues both reads on Retry and recovers from a transient applicant failure', async () => {
@@ -185,7 +213,9 @@ describe('MyLearningPathsPage', () => {
 
     await user.click(screen.getByRole('button', { name: /^retry$/i }))
 
-    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Python & SQL Learning Path'),
+    ).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
@@ -199,10 +229,12 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
 
-    expect(await screen.findByText('No Active Learning Paths Yet')).toBeInTheDocument()
+    expect(
+      await screen.findByText('No Active Learning Paths Yet'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: /start interview practice/i })
+      screen.getByRole('button', { name: /start interview practice/i }),
     ).toBeInTheDocument()
   })
 
@@ -219,9 +251,11 @@ describe('MyLearningPathsPage', () => {
     // its countdown comes from the row's deleted_at (2 days ago -> 28 days left).
     expect(screen.getByText('Python & SQL Learning Path')).toBeInTheDocument()
     const trashSection = trashHeading.closest('div')
-    expect(within(trashSection).getByText('System Design Trash Plan')).toBeInTheDocument()
     expect(
-      within(trashSection).getByText(/Will be permanently deleted in 28 days/i)
+      within(trashSection).getByText('System Design Trash Plan'),
+    ).toBeInTheDocument()
+    expect(
+      within(trashSection).getByText(/Will be permanently deleted in 28 days/i),
     ).toBeInTheDocument()
   })
 
@@ -231,7 +265,9 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
 
-    expect(await screen.findByText(/no deletion date recorded/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/no deletion date recorded/i),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/NaN days/i)).not.toBeInTheDocument()
   })
 
@@ -259,9 +295,13 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
     await screen.findByText('Python & SQL Learning Path')
-    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+    await user.click(
+      screen.getByRole('button', { name: /delete learning path/i }),
+    )
 
-    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    const dialog = await screen.findByRole('dialog', {
+      name: /delete this learning path/i,
+    })
     await user.click(within(dialog).getByRole('button', { name: /^delete$/i }))
 
     // The toast popover is deferred while `dialog[open]` owns the top layer, so
@@ -281,12 +321,18 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
     await screen.findByText('Python & SQL Learning Path')
-    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+    await user.click(
+      screen.getByRole('button', { name: /delete learning path/i }),
+    )
 
-    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    const dialog = await screen.findByRole('dialog', {
+      name: /delete this learning path/i,
+    })
     await user.click(within(dialog).getByRole('button', { name: /^delete$/i }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -296,7 +342,9 @@ describe('MyLearningPathsPage', () => {
     api.post.mockResolvedValue({ data: {} })
 
     renderPage()
-    const restoreButton = await screen.findByRole('button', { name: /restore pathway/i })
+    const restoreButton = await screen.findByRole('button', {
+      name: /restore pathway/i,
+    })
 
     await act(async () => {
       restoreButton.click()
@@ -306,7 +354,7 @@ describe('MyLearningPathsPage', () => {
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.post).toHaveBeenCalledWith('/api/learning-paths/12/restore')
     expect(
-      await screen.findByText('Learning path successfully restored!')
+      await screen.findByText('Learning path successfully restored!'),
     ).toBeInTheDocument()
   })
 
@@ -318,9 +366,13 @@ describe('MyLearningPathsPage', () => {
 
     renderPage()
     await screen.findByText('Python & SQL Learning Path')
-    await user.click(screen.getByRole('button', { name: /delete learning path/i }))
+    await user.click(
+      screen.getByRole('button', { name: /delete learning path/i }),
+    )
 
-    const dialog = await screen.findByRole('dialog', { name: /delete this learning path/i })
+    const dialog = await screen.findByRole('dialog', {
+      name: /delete this learning path/i,
+    })
     const confirm = within(dialog).getByRole('button', { name: /^delete$/i })
     await act(async () => {
       confirm.click()
@@ -363,36 +415,52 @@ describe('MyLearningPathsPage', () => {
       priority_skills: [],
       skill_gaps: {},
     }
-    api.get.mockResolvedValue({ data: [inProgressPath, completedPath, untitledFallback] })
+    api.get.mockResolvedValue({
+      data: [inProgressPath, completedPath, untitledFallback],
+    })
     const user = userEvent.setup()
 
     renderPage()
 
-    expect(await screen.findByText('System Design & SQL Interview Prep')).toBeInTheDocument()
+    expect(
+      await screen.findByText('System Design & SQL Interview Prep'),
+    ).toBeInTheDocument()
     expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
     expect(screen.getByText('Learning Path #23')).toBeInTheDocument()
 
     // Filter by status: In Progress
     const filterGroup = screen.getByRole('group', { name: /filter by status/i })
-    await user.click(within(filterGroup).getByRole('button', { name: 'In Progress' }))
+    await user.click(
+      within(filterGroup).getByRole('button', { name: 'In Progress' }),
+    )
 
-    expect(screen.getByText('System Design & SQL Interview Prep')).toBeInTheDocument()
-    expect(screen.queryByText('React Frontend Architecture')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('System Design & SQL Interview Prep'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('React Frontend Architecture'),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('Learning Path #23')).not.toBeInTheDocument()
 
     // Search with no match -> shows filtered empty state with Clear filters
-    const searchInput = screen.getByRole('searchbox', { name: /search learning paths/i })
+    const searchInput = screen.getByRole('searchbox', {
+      name: /search learning paths/i,
+    })
     await user.type(searchInput, 'Kubernetes')
     expect(screen.getByText('No matching learning paths')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /clear filters/i }))
-    expect(screen.getByText('System Design & SQL Interview Prep')).toBeInTheDocument()
+    expect(
+      screen.getByText('System Design & SQL Interview Prep'),
+    ).toBeInTheDocument()
     expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
     expect(screen.getByText('Learning Path #23')).toBeInTheDocument()
 
     // Search by keyword -> matches React card
     await user.type(searchInput, 'react')
     expect(screen.getByText('React Frontend Architecture')).toBeInTheDocument()
-    expect(screen.queryByText('System Design & SQL Interview Prep')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('System Design & SQL Interview Prep'),
+    ).not.toBeInTheDocument()
   })
 })

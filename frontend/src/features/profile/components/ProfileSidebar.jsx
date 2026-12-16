@@ -31,7 +31,10 @@ export default function ProfileSidebar() {
         >
           Sections
         </h3>
-        <nav aria-labelledby="profile-sections-heading" className="flex flex-col gap-1">
+        <nav
+          aria-labelledby="profile-sections-heading"
+          className="flex flex-col gap-1"
+        >
           {SECTIONS.map(({ id, label, Icon }) => {
             const isActive = activeId === id
             return (
@@ -45,7 +48,10 @@ export default function ProfileSidebar() {
                     : 'font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                <Icon
+                  className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+                  aria-hidden="true"
+                />
                 <span>{label}</span>
               </a>
             )

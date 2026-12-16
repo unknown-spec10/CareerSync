@@ -19,7 +19,7 @@ const PasswordInput = forwardRef(function PasswordInput(
     className = '',
     ...inputProps
   },
-  ref
+  ref,
 ) {
   const [visible, setVisible] = useState(false)
 

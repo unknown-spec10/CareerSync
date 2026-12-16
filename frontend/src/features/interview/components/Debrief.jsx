@@ -1,5 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ClipboardCheck,
+  Copy,
+  Download,
+  RotateCcw,
+  Search,
+} from 'lucide-react'
 import Markdown from './Markdown'
 import {
   buildDebriefMarkdown,
@@ -15,7 +23,10 @@ const DebriefCodeViewer = lazy(() => import('./DebriefCodeViewer'))
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
 // in a single header row. No page-local typefaces or button shapes — the
 // report reads as part of the product, not a standalone artifact.
-const MODE_LABEL = { coding: 'Coding interview', discussion: 'System design & discussion' }
+const MODE_LABEL = {
+  coding: 'Coding interview',
+  discussion: 'System design & discussion',
+}
 const LANG_LABEL = { python: 'Python 3', javascript: 'JavaScript', cpp: 'C++' }
 
 function ScoreBar({ percent, weakest, label }) {
@@ -56,13 +67,16 @@ export default function Debrief({
   const isDiscussion = mode === 'discussion'
   const transcript = useMemo(
     () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
-    [debrief.transcript]
+    [debrief.transcript],
   )
-  const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
+  const finalCode =
+    typeof debrief.final_code === 'string' ? debrief.final_code : ''
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
-    const moments = Array.isArray(debrief.key_moments) ? debrief.key_moments : []
+    const moments = Array.isArray(debrief.key_moments)
+      ? debrief.key_moments
+      : []
     for (const m of moments) {
       const idx = findClosestTurnIndex(transcript, m.timestamp)
       if (idx >= 0) indices.add(idx)
@@ -129,11 +143,11 @@ export default function Debrief({
   const scored = getScoredRubric(debrief.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
   const weakestKey = scored.reduce(
-    (weakest, entry) => (
-      !weakest || entry.item.score / entry.item.max < weakest.item.score / weakest.item.max
+    (weakest, entry) =>
+      !weakest ||
+      entry.item.score / entry.item.max < weakest.item.score / weakest.item.max
         ? entry
-        : weakest
-    ),
+        : weakest,
     null,
   )?.key
 
@@ -160,7 +174,9 @@ export default function Debrief({
               </h1>
               <p className="app-page-subtitle">{debrief.executive_summary}</p>
               <p className="mt-2 text-caption text-ink-muted">
-                {role?.title ? `${role.title}${role.company ? ` · ${role.company}` : ''} — ` : ''}
+                {role?.title
+                  ? `${role.title}${role.company ? ` · ${role.company}` : ''} — `
+                  : ''}
                 {MODE_LABEL[mode] ?? MODE_LABEL.coding}
               </p>
             </div>
@@ -169,30 +185,48 @@ export default function Debrief({
                 <span className="block font-display text-title-lg text-primary-600 dark:text-primary-400 tabular-nums">
                   {overallPercent}%
                 </span>
-                <span className="text-caption text-ink-muted">Overall score</span>
+                <span className="text-caption text-ink-muted">
+                  Overall score
+                </span>
               </div>
             )}
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
-            <button type="button" onClick={download} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={download}
+              className="app-btn-secondary app-btn-sm"
+            >
               <Download size={16} aria-hidden="true" />
               <span>Download report</span>
             </button>
             {onRetry && (
-              <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm">
+              <button
+                type="button"
+                onClick={onRetry}
+                className="app-btn-secondary app-btn-sm"
+              >
                 <RotateCcw size={16} aria-hidden="true" />
                 <span>Retry this problem</span>
               </button>
             )}
             {topActions}
-            <button type="button" onClick={onNewMock} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={onNewMock}
+              className="app-btn-secondary app-btn-sm"
+            >
               <span>Start new mock</span>
             </button>
           </div>
         </header>
 
         <div className="mb-6 border-b border-hairline">
-          <div role="tablist" aria-label="Debrief sections" className="flex items-center gap-8">
+          <div
+            role="tablist"
+            aria-label="Debrief sections"
+            className="flex items-center gap-8"
+          >
             {tabs.map((tab) => {
               const selected = activeTab === tab.id
               return (
@@ -224,7 +258,10 @@ export default function Debrief({
             aria-labelledby="debrief-tab-overview"
           >
             {scored.length > 0 && (
-              <section aria-labelledby="rubric-heading" className="surface-card p-6 md:p-8 mb-8">
+              <section
+                aria-labelledby="rubric-heading"
+                className="surface-card p-6 md:p-8 mb-8"
+              >
                 <h2 id="rubric-heading" className="app-section-title mb-6">
                   Rubric breakdown
                 </h2>
@@ -248,7 +285,9 @@ export default function Debrief({
                               </span>
                             )}
                           </div>
-                          <p className="text-caption text-ink-muted text-pretty">{item.summary}</p>
+                          <p className="text-caption text-ink-muted text-pretty">
+                            {item.summary}
+                          </p>
                         </div>
                         <div className="flex items-center gap-4">
                           <ScoreBar
@@ -262,7 +301,10 @@ export default function Debrief({
                             }`}
                           >
                             {item.score.toFixed(1)}
-                            <span className="font-normal text-ink-muted"> / {item.max}</span>
+                            <span className="font-normal text-ink-muted">
+                              {' '}
+                              / {item.max}
+                            </span>
                           </span>
                         </div>
                       </li>
@@ -273,7 +315,10 @@ export default function Debrief({
             )}
 
             {debrief.key_moments && debrief.key_moments.length > 0 && (
-              <section aria-labelledby="moments-heading" className="surface-card p-6 md:p-8 mb-8">
+              <section
+                aria-labelledby="moments-heading"
+                className="surface-card p-6 md:p-8 mb-8"
+              >
                 <h2 id="moments-heading" className="app-section-title mb-6">
                   Key moments
                 </h2>
@@ -281,7 +326,10 @@ export default function Debrief({
                   {debrief.key_moments.map((m) => {
                     const open = openMoment === m.id
                     return (
-                      <li key={m.id} className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5">
+                      <li
+                        key={m.id}
+                        className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5"
+                      >
                         <div className="flex items-start gap-3">
                           {transcript.length > 0 ? (
                             <button
@@ -309,13 +357,17 @@ export default function Debrief({
                                 {m.headline}
                               </span>
                               {m.note && !open && (
-                                <span className="text-caption text-ink-muted line-clamp-2">{m.note}</span>
+                                <span className="text-caption text-ink-muted line-clamp-2">
+                                  {m.note}
+                                </span>
                               )}
                             </span>
                             <ChevronDown
                               size={16}
                               className="text-ink-subtle shrink-0 mt-1 transition-transform"
-                              style={{ transform: open ? 'rotate(180deg)' : '' }}
+                              style={{
+                                transform: open ? 'rotate(180deg)' : '',
+                              }}
                               aria-hidden="true"
                             />
                           </button>
@@ -324,11 +376,15 @@ export default function Debrief({
                           <div className="mt-4 flex flex-col gap-3">
                             {m.code_diff && (
                               <pre className="overflow-x-auto rounded-card border border-hairline bg-surface-raised px-4 py-3">
-                                <code className="font-mono text-caption text-ink">{m.code_diff}</code>
+                                <code className="font-mono text-caption text-ink">
+                                  {m.code_diff}
+                                </code>
                               </pre>
                             )}
                             {m.note && (
-                              <p className="text-caption text-ink-muted text-pretty">{m.note}</p>
+                              <p className="text-caption text-ink-muted text-pretty">
+                                {m.note}
+                              </p>
                             )}
                           </div>
                         )}
@@ -340,7 +396,10 @@ export default function Debrief({
             )}
 
             {debrief.study_plan && debrief.study_plan.length > 0 && (
-              <section aria-labelledby="study-heading" className="surface-card p-6 md:p-8 mb-8">
+              <section
+                aria-labelledby="study-heading"
+                className="surface-card p-6 md:p-8 mb-8"
+              >
                 <h2 id="study-heading" className="app-section-title mb-6">
                   Recommended study plan
                 </h2>
@@ -354,8 +413,12 @@ export default function Debrief({
                         {i + 1}
                       </span>
                       <div className="flex flex-col gap-1 min-w-0">
-                        <span className="text-body font-semibold text-ink">{item.title}</span>
-                        <span className="text-caption text-ink-muted text-pretty">{item.detail}</span>
+                        <span className="text-body font-semibold text-ink">
+                          {item.title}
+                        </span>
+                        <span className="text-caption text-ink-muted text-pretty">
+                          {item.detail}
+                        </span>
                       </div>
                     </li>
                   ))}
@@ -399,15 +462,20 @@ export default function Debrief({
             </div>
 
             {transcript.length === 0 ? (
-              <p className="text-body text-ink-muted">No transcript was recorded for this session.</p>
+              <p className="text-body text-ink-muted">
+                No transcript was recorded for this session.
+              </p>
             ) : filteredTurns.length === 0 ? (
-              <p className="text-body text-ink-muted">No transcript turns match your search.</p>
+              <p className="text-body text-ink-muted">
+                No transcript turns match your search.
+              </p>
             ) : (
               <div className="flex flex-col gap-4">
                 {filteredTurns.map(({ turn, index }) => {
                   const isInterviewer = turn.role === 'interviewer'
                   const isHighlighted = highlightedTurn === index
-                  const isKeyMoment = isHighlighted || keyMomentTurnIndices.has(index)
+                  const isKeyMoment =
+                    isHighlighted || keyMomentTurnIndices.has(index)
                   return (
                     <div
                       key={`${turn.ts || '00:00'}-${index}`}
@@ -486,7 +554,13 @@ export default function Debrief({
                   ) : (
                     <Copy size={15} aria-hidden="true" />
                   )}
-                  <span>{copied ? 'Copied' : isDiscussion ? 'Copy notes' : 'Copy code'}</span>
+                  <span>
+                    {copied
+                      ? 'Copied'
+                      : isDiscussion
+                        ? 'Copy notes'
+                        : 'Copy code'}
+                  </span>
                 </button>
               )}
             </div>
@@ -509,7 +583,10 @@ export default function Debrief({
                   </div>
                 }
               >
-                <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
+                <DebriefCodeViewer
+                  language={debrief.language || 'python'}
+                  code={finalCode}
+                />
               </Suspense>
             )}
           </section>
@@ -518,4 +595,3 @@ export default function Debrief({
     </div>
   )
 }
-

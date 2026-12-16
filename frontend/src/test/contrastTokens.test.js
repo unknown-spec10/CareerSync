@@ -7,9 +7,13 @@ const WCAG_AA_NORMAL = 4.5
 
 function parseHex(hex) {
   const clean = hex.trim().replace(/^#/, '')
-  const normalized = clean.length === 3
-    ? clean.split('').map((c) => c + c).join('')
-    : clean
+  const normalized =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean
   if (!/^[0-9a-fA-F]{6}$/.test(normalized)) {
     throw new Error(`Invalid hex color: ${hex}`)
   }
@@ -27,15 +31,19 @@ function channelToLinear(c) {
 
 function relativeLuminance([r, g, b]) {
   return (
-    0.2126 * channelToLinear(r)
-    + 0.7152 * channelToLinear(g)
-    + 0.0722 * channelToLinear(b)
+    0.2126 * channelToLinear(r) +
+    0.7152 * channelToLinear(g) +
+    0.0722 * channelToLinear(b)
   )
 }
 
 export function contrastRatio(fgHex, bgHex) {
-  const l1 = relativeLuminance(typeof fgHex === 'string' ? parseHex(fgHex) : fgHex)
-  const l2 = relativeLuminance(typeof bgHex === 'string' ? parseHex(bgHex) : bgHex)
+  const l1 = relativeLuminance(
+    typeof fgHex === 'string' ? parseHex(fgHex) : fgHex,
+  )
+  const l2 = relativeLuminance(
+    typeof bgHex === 'string' ? parseHex(bgHex) : bgHex,
+  )
   const lighter = Math.max(l1, l2)
   const darker = Math.min(l1, l2)
   return (lighter + 0.05) / (darker + 0.05)
@@ -69,11 +77,7 @@ const SURFACES = [
   '--color-surface-overlay',
 ]
 
-const TEXT_INKS = [
-  '--color-ink',
-  '--color-ink-muted',
-  '--color-ink-subtle',
-]
+const TEXT_INKS = ['--color-ink', '--color-ink-muted', '--color-ink-subtle']
 
 const STATUS_WASHES = [
   { token: '--color-success-ink', washHex: '#10b981' },
@@ -94,11 +98,14 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
       for (const ink of TEXT_INKS) {
         expect(tokens[ink], `${themeName} missing ${ink}`).toBeDefined()
         for (const surface of SURFACES) {
-          expect(tokens[surface], `${themeName} missing ${surface}`).toBeDefined()
+          expect(
+            tokens[surface],
+            `${themeName} missing ${surface}`,
+          ).toBeDefined()
           const ratio = contrastRatio(tokens[ink], tokens[surface])
           expect(
             ratio,
-            `${themeName} ${ink} (${tokens[ink]}) on ${surface} (${tokens[surface]}) = ${ratio.toFixed(2)}:1`
+            `${themeName} ${ink} (${tokens[ink]}) on ${surface} (${tokens[surface]}) = ${ratio.toFixed(2)}:1`,
           ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
         }
       }
@@ -113,14 +120,14 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
           const directRatio = contrastRatio(tokens[token], surfaceRgb)
           expect(
             directRatio,
-            `${themeName} ${token} (${tokens[token]}) on ${surface} (${tokens[surface]}) = ${directRatio.toFixed(2)}:1`
+            `${themeName} ${token} (${tokens[token]}) on ${surface} (${tokens[surface]}) = ${directRatio.toFixed(2)}:1`,
           ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
 
           const tintedBg = compositeOver(washRgb, 0.1, surfaceRgb)
           const washRatio = contrastRatio(tokens[token], tintedBg)
           expect(
             washRatio,
-            `${themeName} ${token} (${tokens[token]}) on 10% ${washHex} over ${surface} (${tokens[surface]}) = ${washRatio.toFixed(2)}:1`
+            `${themeName} ${token} (${tokens[token]}) on 10% ${washHex} over ${surface} (${tokens[surface]}) = ${washRatio.toFixed(2)}:1`,
           ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
         }
       }
@@ -139,7 +146,11 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
     const hoverHex = dangerMatch[1].match(/hover:bg-\[(#[0-9a-fA-F]{6})\]/)?.[1]
     expect(baseHex).toBe('#be123c')
     expect(hoverHex).toBe('#9f1239')
-    expect(contrastRatio('#ffffff', baseHex)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
-    expect(contrastRatio('#ffffff', hoverHex)).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
+    expect(contrastRatio('#ffffff', baseHex)).toBeGreaterThanOrEqual(
+      WCAG_AA_NORMAL,
+    )
+    expect(contrastRatio('#ffffff', hoverHex)).toBeGreaterThanOrEqual(
+      WCAG_AA_NORMAL,
+    )
   })
 })

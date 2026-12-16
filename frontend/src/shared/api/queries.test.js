@@ -17,7 +17,10 @@ import {
 const APPLICATIONS_URL = '/api/student/applications/jobs'
 
 const ONE_APPLICATION = [{ id: 1, job_id: 11, status: 'applied' }]
-const TWO_APPLICATIONS = [...ONE_APPLICATION, { id: 2, job_id: 12, status: 'applied' }]
+const TWO_APPLICATIONS = [
+  ...ONE_APPLICATION,
+  { id: 2, job_id: 12, status: 'applied' },
+]
 
 describe('loadApplications — the one applications read', () => {
   beforeEach(() => {
@@ -80,7 +83,10 @@ describe('loadApplications — the one applications read', () => {
 
   it('logs an aborted read at warn level without changing the error contract', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    api.get.mockRejectedValueOnce({ code: 'ERR_CANCELED', name: 'CanceledError' })
+    api.get.mockRejectedValueOnce({
+      code: 'ERR_CANCELED',
+      name: 'CanceledError',
+    })
 
     const failure = await loadApplications().catch((err) => err)
     expect(failure).toBeInstanceOf(Error)
@@ -91,11 +97,19 @@ describe('loadApplications — the one applications read', () => {
   it('serves two consumers from one api.get and propagates an invalidation to both', async () => {
     api.get.mockResolvedValue({ data: { applications: ONE_APPLICATION } })
 
-    const board = renderHook(() => useCachedQuery(CACHE_KEYS.applications, loadApplications))
-    const shell = renderHook(() => useCachedQuery(CACHE_KEYS.applications, loadApplications))
+    const board = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.applications, loadApplications),
+    )
+    const shell = renderHook(() =>
+      useCachedQuery(CACHE_KEYS.applications, loadApplications),
+    )
 
-    await waitFor(() => expect(board.result.current.data).toEqual(ONE_APPLICATION))
-    await waitFor(() => expect(shell.result.current.data).toEqual(ONE_APPLICATION))
+    await waitFor(() =>
+      expect(board.result.current.data).toEqual(ONE_APPLICATION),
+    )
+    await waitFor(() =>
+      expect(shell.result.current.data).toEqual(ONE_APPLICATION),
+    )
     // One request for the whole screen: the second consumer joins the entry.
     expect(api.get).toHaveBeenCalledTimes(1)
 
@@ -103,8 +117,12 @@ describe('loadApplications — the one applications read', () => {
     api.get.mockResolvedValue({ data: { applications: TWO_APPLICATIONS } })
     act(() => invalidate(CACHE_KEYS.applications))
 
-    await waitFor(() => expect(board.result.current.data).toEqual(TWO_APPLICATIONS))
-    await waitFor(() => expect(shell.result.current.data).toEqual(TWO_APPLICATIONS))
+    await waitFor(() =>
+      expect(board.result.current.data).toEqual(TWO_APPLICATIONS),
+    )
+    await waitFor(() =>
+      expect(shell.result.current.data).toEqual(TWO_APPLICATIONS),
+    )
     // The mutation triggered one shared re-read, not one per consumer.
     expect(api.get).toHaveBeenCalledTimes(2)
   })
@@ -122,7 +140,10 @@ describe('loadCredits — onboarding 404 is not a failed read', () => {
 
   it('resolves null when the student has no applicant row yet', async () => {
     api.get.mockRejectedValueOnce({
-      response: { status: 404, data: { detail: 'Applicant profile not found' } },
+      response: {
+        status: 404,
+        data: { detail: 'Applicant profile not found' },
+      },
     })
     await expect(loadCredits()).resolves.toBeNull()
     expect(console.error).not.toHaveBeenCalled()

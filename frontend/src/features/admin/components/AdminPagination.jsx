@@ -4,7 +4,13 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
  * Shared pagination footer for admin tables.
  * `page` is zero-based to match the backend `skip` parameter.
  */
-export default function AdminPagination({ page, pageSize, total, onPageChange, loading = false }) {
+export default function AdminPagination({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  loading = false,
+}) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const from = total === 0 ? 0 : page * pageSize + 1
   const to = Math.min(total, (page + 1) * pageSize)

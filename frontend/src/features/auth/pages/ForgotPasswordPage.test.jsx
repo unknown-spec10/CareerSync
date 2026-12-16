@@ -27,12 +27,13 @@ function renderForgot(initialEntry = '/forgot-password') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       {forgotRoutes()}
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
 const emailField = () => screen.getByLabelText('Email Address')
-const submitButton = () => screen.getByRole('button', { name: /send reset code/i })
+const submitButton = () =>
+  screen.getByRole('button', { name: /send reset code/i })
 
 describe('ForgotPasswordPage — reset-code request contract', () => {
   beforeEach(() => {
@@ -50,13 +51,17 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
   it('renders the labelled email field, submit button and back-to-login link', () => {
     renderForgot()
 
-    expect(screen.getByRole('heading', { name: /forgot password/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: /forgot password/i }),
+    ).toBeInTheDocument()
     // This page really does associate its label (`htmlFor="email"`), unlike
     // the other auth forms.
     expect(emailField()).toHaveAttribute('type', 'email')
     expect(emailField()).toBeRequired()
     expect(submitButton()).toBeEnabled()
-    expect(screen.getByRole('link', { name: /back to login/i })).toHaveAttribute('href', '/login')
+    expect(
+      screen.getByRole('link', { name: /back to login/i }),
+    ).toHaveAttribute('href', '/login')
   })
 
   it('POSTs the sanitized email to /api/auth/forgot-password', async () => {
@@ -82,18 +87,26 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
     await user.type(emailField(), 'student@example.com')
     await user.click(submitButton())
 
-    expect(await screen.findByRole('heading', { name: /check your email/i })).toBeInTheDocument()
-    expect(screen.getByText(/we've sent a 6-digit reset code/i)).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: /check your email/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/we've sent a 6-digit reset code/i),
+    ).toBeInTheDocument()
     expect(screen.getByText('student@example.com')).toBeInTheDocument()
-    expect(screen.getByText(/redirecting to password reset page/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/redirecting to password reset page/i),
+    ).toBeInTheDocument()
     expect(screen.queryByLabelText('Email Address')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /send reset code/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /send reset code/i }),
+    ).not.toBeInTheDocument()
 
     // The page redirects itself after 2s; wait for it so the pending timer
     // cannot outlive the test.
     await waitFor(
       () => expect(screen.getByText('RESET_MARKER')).toBeInTheDocument(),
-      { timeout: 3000 }
+      { timeout: 3000 },
     )
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
   })
@@ -101,16 +114,23 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
   it('surfaces the backend detail when the reset-code request fails', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'No account found with that email' } },
+      response: {
+        status: 400,
+        data: { detail: 'No account found with that email' },
+      },
     })
     renderForgot()
 
     await user.type(emailField(), 'nobody@example.com')
     await user.click(submitButton())
 
-    expect(await screen.findByText('No account found with that email')).toBeInTheDocument()
+    expect(
+      await screen.findByText('No account found with that email'),
+    ).toBeInTheDocument()
     // Failure must not advance to the success state — the form stays usable.
-    expect(screen.queryByRole('heading', { name: /check your email/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: /check your email/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('RESET_MARKER')).not.toBeInTheDocument()
     expect(emailField()).toHaveValue('nobody@example.com')
     expect(submitButton()).toBeEnabled()
@@ -119,7 +139,11 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
   it('disables the submit button and marks it busy while the request is pending', async () => {
     const user = userEvent.setup()
     let rejectRequest
-    api.post.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRequest = reject }))
+    api.post.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectRequest = reject
+      }),
+    )
     renderForgot()
 
     await user.type(emailField(), 'student@example.com')
@@ -128,10 +152,14 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
     await waitFor(() => expect(submitButton()).toBeDisabled())
     expect(submitButton()).toHaveAttribute('aria-busy', 'true')
 
-    rejectRequest({ response: { status: 500, data: { detail: 'Mail service unavailable' } } })
+    rejectRequest({
+      response: { status: 500, data: { detail: 'Mail service unavailable' } },
+    })
 
     await waitFor(() => expect(submitButton()).toBeEnabled())
     expect(submitButton()).toHaveAttribute('aria-busy', 'false')
-    expect(await screen.findByText('Mail service unavailable')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Mail service unavailable'),
+    ).toBeInTheDocument()
   })
 })

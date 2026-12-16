@@ -15,7 +15,7 @@
 :root {
   --color-primary: #003f8b;
   --color-primary-fixed-dim: #adc6ff;
-  --color-surface-variant: #FAF7F2;
+  --color-surface-variant: #faf7f2;
   --color-inverse-surface: #2d3135;
 
   /* ---- Premium landing language (phase 1, additive) -------------------
@@ -48,10 +48,14 @@
   /* Soft, layered elevation. Light mode keeps a hint of warm ink in the
      shadow so depth feels considered rather than grey. */
   --shadow-soft-xs: 0 1px 2px rgba(23, 27, 33, 0.04);
-  --shadow-soft-sm: 0 1px 2px rgba(23, 27, 33, 0.04), 0 10px 28px -18px rgba(23, 27, 33, 0.16);
-  --shadow-soft: 0 1px 2px rgba(23, 27, 33, 0.05), 0 16px 40px -22px rgba(23, 27, 33, 0.22);
-  --shadow-soft-lg: 0 2px 4px rgba(23, 27, 33, 0.04), 0 28px 64px -28px rgba(23, 27, 33, 0.28);
-  --shadow-soft-xl: 0 4px 8px rgba(23, 27, 33, 0.04), 0 48px 96px -36px rgba(23, 27, 33, 0.32);
+  --shadow-soft-sm:
+    0 1px 2px rgba(23, 27, 33, 0.04), 0 10px 28px -18px rgba(23, 27, 33, 0.16);
+  --shadow-soft:
+    0 1px 2px rgba(23, 27, 33, 0.05), 0 16px 40px -22px rgba(23, 27, 33, 0.22);
+  --shadow-soft-lg:
+    0 2px 4px rgba(23, 27, 33, 0.04), 0 28px 64px -28px rgba(23, 27, 33, 0.28);
+  --shadow-soft-xl:
+    0 4px 8px rgba(23, 27, 33, 0.04), 0 48px 96px -36px rgba(23, 27, 33, 0.32);
   --shadow-glow-primary: 0 18px 44px -20px rgba(37, 87, 167, 0.55);
 
   /* Ambient hero light. */
@@ -115,10 +119,18 @@
   /* Depth survives in dark via soft ambient falloff + a hairline top
      highlight, which reads as material rather than as a missing shadow. */
   --shadow-soft-xs: 0 1px 0 rgba(0, 0, 0, 0.35);
-  --shadow-soft-sm: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -20px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --shadow-soft: 0 2px 4px rgba(0, 0, 0, 0.42), 0 20px 48px -24px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-soft-lg: 0 2px 6px rgba(0, 0, 0, 0.45), 0 32px 72px -28px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --shadow-soft-xl: 0 4px 10px rgba(0, 0, 0, 0.5), 0 56px 112px -36px rgba(0, 0, 0, 1), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-soft-sm:
+    0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -20px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-soft:
+    0 2px 4px rgba(0, 0, 0, 0.42), 0 20px 48px -24px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-soft-lg:
+    0 2px 6px rgba(0, 0, 0, 0.45), 0 32px 72px -28px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-soft-xl:
+    0 4px 10px rgba(0, 0, 0, 0.5), 0 56px 112px -36px rgba(0, 0, 0, 1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-glow-primary: 0 20px 48px -20px rgba(37, 99, 235, 0.5);
 
   --glow-primary: rgba(96, 165, 250, 0.16);
@@ -262,7 +274,7 @@
   }
 
   .app-checkbox::before {
-    content: "";
+    content: '';
     width: 0.875rem;
     height: 0.875rem;
     transform: scale(0);
@@ -452,22 +464,38 @@
     background-image:
       linear-gradient(to right, var(--color-hairline) 1px, transparent 1px),
       linear-gradient(to bottom, var(--color-hairline) 1px, transparent 1px);
-    -webkit-mask-image: radial-gradient(ellipse 70% 55% at 50% 0%, #000 35%, transparent 100%);
-    mask-image: radial-gradient(ellipse 70% 55% at 50% 0%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(
+      ellipse 70% 55% at 50% 0%,
+      #000 35%,
+      transparent 100%
+    );
+    mask-image: radial-gradient(
+      ellipse 70% 55% at 50% 0%,
+      #000 35%,
+      transparent 100%
+    );
   }
 
   /* Ambient light wells, deliberately low-contrast and static. */
   .hero-glow-primary {
-    background: radial-gradient(closest-side, var(--glow-primary), transparent 72%);
+    background: radial-gradient(
+      closest-side,
+      var(--glow-primary),
+      transparent 72%
+    );
   }
 
   .hero-glow-accent {
-    background: radial-gradient(closest-side, var(--glow-accent), transparent 72%);
+    background: radial-gradient(
+      closest-side,
+      var(--glow-accent),
+      transparent 72%
+    );
   }
 
   .bg-grid-pattern {
     background-size: 50px 50px;
-    background-image: 
+    background-image:
       linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
   }
@@ -704,15 +732,39 @@ dialog:modal {
 /* Live-interview chrome (Phase 4 port): chat markdown rhythm, presence
    indicators, pane dividers, evaluator spinner. Token-mapped onto the app
    palette; decorative motion only — meaning always rides in text/ARIA. */
-.chat-md > :first-child { margin-top: 0; }
-.chat-md > :last-child { margin-bottom: 0; }
-.chat-md p, .chat-md ul, .chat-md ol, .chat-md pre, .chat-md blockquote { margin-top: 8px; }
-.chat-md strong { font-weight: 600; color: var(--color-ink); }
-.chat-md em { font-style: italic; }
-.chat-md ul, .chat-md ol { padding-left: 18px; }
-.chat-md ul { list-style: disc; }
-.chat-md ol { list-style: decimal; }
-.chat-md li + li { margin-top: 4px; }
+.chat-md > :first-child {
+  margin-top: 0;
+}
+.chat-md > :last-child {
+  margin-bottom: 0;
+}
+.chat-md p,
+.chat-md ul,
+.chat-md ol,
+.chat-md pre,
+.chat-md blockquote {
+  margin-top: 8px;
+}
+.chat-md strong {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.chat-md em {
+  font-style: italic;
+}
+.chat-md ul,
+.chat-md ol {
+  padding-left: 18px;
+}
+.chat-md ul {
+  list-style: disc;
+}
+.chat-md ol {
+  list-style: decimal;
+}
+.chat-md li + li {
+  margin-top: 4px;
+}
 .chat-md code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.8125rem;
@@ -720,30 +772,73 @@ dialog:modal {
   padding: 1px 5px;
   border-radius: 4px;
 }
-.chat-md pre { margin-top: 8px; overflow-x: auto; }
-.chat-md pre code { background: transparent; padding: 0; }
-.chat-md a { color: var(--color-primary); text-decoration: underline; }
+.chat-md pre {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+.chat-md pre code {
+  background: transparent;
+  padding: 0;
+}
+.chat-md a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
 
 @keyframes live-typing-dot {
-  0%, 60%, 100% { opacity: 0.25; }
-  30% { opacity: 1; }
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
 }
-.typing-dot { animation: live-typing-dot 1.2s ease-in-out infinite; }
-.typing-dot:nth-child(2) { animation-delay: 0.15s; }
-.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+.typing-dot {
+  animation: live-typing-dot 1.2s ease-in-out infinite;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
 
 @keyframes live-wave-bar {
-  0%, 100% { transform: scaleY(0.5); }
-  50% { transform: scaleY(1.2); }
+  0%,
+  100% {
+    transform: scaleY(0.5);
+  }
+  50% {
+    transform: scaleY(1.2);
+  }
 }
-.wave-bar { transform-origin: center; animation: live-wave-bar 0.9s ease-in-out infinite; }
-.wave-bar:nth-child(2) { animation-delay: 0.15s; }
-.wave-bar:nth-child(3) { animation-delay: 0.3s; }
-.wave-bar:nth-child(4) { animation-delay: 0.45s; }
-.wave-bar:nth-child(5) { animation-delay: 0.2s; }
+.wave-bar {
+  transform-origin: center;
+  animation: live-wave-bar 0.9s ease-in-out infinite;
+}
+.wave-bar:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.wave-bar:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.wave-bar:nth-child(4) {
+  animation-delay: 0.45s;
+}
+.wave-bar:nth-child(5) {
+  animation-delay: 0.2s;
+}
 
-@keyframes live-spin-slow { to { transform: rotate(360deg); } }
-.eval-spinner { animation: live-spin-slow 1s linear infinite; }
+@keyframes live-spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.eval-spinner {
+  animation: live-spin-slow 1s linear infinite;
+}
 
 .pane-divider {
   position: relative;
@@ -766,7 +861,9 @@ dialog:modal {
   pointer-events: none;
 }
 .pane-divider:hover::after,
-.pane-divider:focus-visible::after { background: var(--color-primary); }
+.pane-divider:focus-visible::after {
+  background: var(--color-primary);
+}
 .pane-divider-grip {
   position: absolute;
   top: 50%;
@@ -783,5 +880,7 @@ dialog:modal {
 @media (prefers-reduced-motion: reduce) {
   .typing-dot,
   .wave-bar,
-  .eval-spinner { animation-duration: 3s; }
+  .eval-spinner {
+    animation-duration: 3s;
+  }
 }

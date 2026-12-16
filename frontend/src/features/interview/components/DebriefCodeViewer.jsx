@@ -29,7 +29,8 @@ export default function DebriefCodeViewer({ language = 'python', code = '' }) {
         options={{
           readOnly: true,
           domReadOnly: true,
-          fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontFamily:
+            "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
           fontSize: 13,
           lineHeight: 20,
           minimap: { enabled: false },

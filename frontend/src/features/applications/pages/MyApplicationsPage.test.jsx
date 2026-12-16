@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
 
@@ -28,7 +34,7 @@ const renderApplications = (initialEntries = ['/apps']) =>
         <Route path="/dashboard/interview" element={<InterviewCoachProbe />} />
         <Route path="/job/:jobId" element={<div>JOB_DETAILS</div>} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('MyApplicationsPage — board layout contract', () => {
@@ -73,7 +79,14 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'interview' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'interview',
+              },
             ],
           },
         })
@@ -96,8 +109,21 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'applied' },
-              { id: 2, application_id: 8, job_title: 'Orphan Role', company: 'NoCo', status: 'applied' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'applied',
+              },
+              {
+                id: 2,
+                application_id: 8,
+                job_title: 'Orphan Role',
+                company: 'NoCo',
+                status: 'applied',
+              },
             ],
           },
         })
@@ -109,9 +135,13 @@ describe('MyApplicationsPage — board layout contract', () => {
     await screen.findByText('Recent Activity')
     // Row with a job id links out; the chevron affordance is not rendered
     // for rows that go nowhere.
-    const jobLink = screen.getByRole('link', { name: /applied to backend dev at acme/i })
+    const jobLink = screen.getByRole('link', {
+      name: /applied to backend dev at acme/i,
+    })
     expect(jobLink).toHaveAttribute('href', '/job/42')
-    expect(screen.getByText(/applied to orphan role at noco/i).closest('a')).toBeNull()
+    expect(
+      screen.getByText(/applied to orphan role at noco/i).closest('a'),
+    ).toBeNull()
   })
 
   it('writes an offer decision to the applications status endpoint after confirming and refetches', async () => {
@@ -120,7 +150,14 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'offered' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'offered',
+              },
             ],
           },
         })
@@ -139,15 +176,26 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(dialog).toHaveTextContent('Acme')
     expect(dialog).toHaveTextContent(/cannot be undone/i)
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept offer' }),
+    )
 
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'accepted')
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/applications/7/status',
+        'accepted',
+      ),
     )
     // The page owns the write and invalidates the shared applications entry
     // afterwards; exactly one re-read follows (mount read + invalidated read),
     // and every other consumer of the key re-renders from the same entry.
-    await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(2))
+    await waitFor(() =>
+      expect(
+        api.get.mock.calls.filter(
+          ([url]) => url === '/api/student/applications/jobs',
+        ),
+      ).toHaveLength(2),
+    )
   })
 
   it('keeps the last successful board when the background re-read fails (C15)', async () => {
@@ -162,24 +210,37 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'offered' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'offered',
+              },
             ],
           },
         })
       }
       // The PATCH landed; the re-read that follows it does not.
-      return Promise.reject({ response: { status: 503, data: { detail: REFRESH_FAILURE } } })
+      return Promise.reject({
+        response: { status: 503, data: { detail: REFRESH_FAILURE } },
+      })
     })
     api.patch.mockResolvedValue({ data: { success: true } })
     renderApplications()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
     const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept offer' }),
+    )
 
     // The write's own confirmation is a success toast; the refresh failure gets
     // one inline channel and is never duplicated as a toast.
-    expect(await screen.findByText(/application status updated successfully/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/application status updated successfully/i),
+    ).toBeInTheDocument()
     const alerts = await screen.findAllByRole('alert')
     expect(alerts).toHaveLength(1)
     expect(alerts[0]).toHaveTextContent(REFRESH_FAILURE)
@@ -198,7 +259,9 @@ describe('MyApplicationsPage — board layout contract', () => {
       if (url !== '/api/student/applications/jobs') {
         return Promise.reject(new Error(`unexpected GET ${url}`))
       }
-      return Promise.reject({ response: { status: 503, data: { detail: LOAD_FAILURE } } })
+      return Promise.reject({
+        response: { status: 503, data: { detail: LOAD_FAILURE } },
+      })
     })
     renderApplications()
 
@@ -218,7 +281,14 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'interview' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'interview',
+              },
             ],
           },
         })
@@ -227,17 +297,29 @@ describe('MyApplicationsPage — board layout contract', () => {
     })
 
     const { unmount } = renderApplications()
-    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
-    fireEvent.click(within(interviewingLane).getByRole('button', { name: /prepare with ai coach/i }))
-    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview?job=42')
+    const interviewingLane = await screen.findByRole('region', {
+      name: 'Interviewing',
+    })
+    fireEvent.click(
+      within(interviewingLane).getByRole('button', {
+        name: /prepare with ai coach/i,
+      }),
+    )
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent(
+      '/dashboard/interview?job=42',
+    )
     unmount()
 
     clearQueryCache()
     renderApplications()
     await screen.findByText('Upcoming Interviews')
     const aside = screen.getByText('Upcoming Interviews').closest('aside')
-    fireEvent.click(within(aside).getByRole('button', { name: /prepare with ai coach/i }))
-    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview?job=42')
+    fireEvent.click(
+      within(aside).getByRole('button', { name: /prepare with ai coach/i }),
+    )
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent(
+      '/dashboard/interview?job=42',
+    )
   })
 
   it('falls back to /dashboard/interview when job_id is missing on Prepare with AI Coach', async () => {
@@ -246,7 +328,13 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_title: 'Orphan Interview', company: 'Acme', status: 'interview' },
+              {
+                id: 1,
+                application_id: 7,
+                job_title: 'Orphan Interview',
+                company: 'Acme',
+                status: 'interview',
+              },
             ],
           },
         })
@@ -255,10 +343,20 @@ describe('MyApplicationsPage — board layout contract', () => {
     })
 
     renderApplications()
-    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
-    fireEvent.click(within(interviewingLane).getByRole('button', { name: /prepare with ai coach/i }))
-    expect(await screen.findByTestId('interview-location')).toHaveTextContent('/dashboard/interview')
-    expect(screen.getByTestId('interview-location').textContent).toBe('/dashboard/interview')
+    const interviewingLane = await screen.findByRole('region', {
+      name: 'Interviewing',
+    })
+    fireEvent.click(
+      within(interviewingLane).getByRole('button', {
+        name: /prepare with ai coach/i,
+      }),
+    )
+    expect(await screen.findByTestId('interview-location')).toHaveTextContent(
+      '/dashboard/interview',
+    )
+    expect(screen.getByTestId('interview-location').textContent).toBe(
+      '/dashboard/interview',
+    )
   })
 
   it('confirms withdrawal via ConfirmDialog, patches withdrawn, moves card to Closed, and updates summary', async () => {
@@ -290,7 +388,9 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     renderApplications()
     const appliedLane = await screen.findByRole('region', { name: 'Applied' })
-    fireEvent.click(within(appliedLane).getByRole('button', { name: 'Withdraw' }))
+    fireEvent.click(
+      within(appliedLane).getByRole('button', { name: 'Withdraw' }),
+    )
 
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Backend Dev')
@@ -302,20 +402,35 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(api.patch).not.toHaveBeenCalled()
 
     // Re-open and confirm withdrawal.
-    fireEvent.click(within(appliedLane).getByRole('button', { name: 'Withdraw' }))
+    fireEvent.click(
+      within(appliedLane).getByRole('button', { name: 'Withdraw' }),
+    )
     const confirmDialog = await screen.findByRole('dialog')
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Withdraw' }))
+    fireEvent.click(
+      within(confirmDialog).getByRole('button', { name: 'Withdraw' }),
+    )
 
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'withdrawn')
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/applications/7/status',
+        'withdrawn',
+      ),
     )
 
     const closedLane = screen.getByRole('region', { name: 'Closed' })
-    expect(await within(closedLane).findByText('Backend Dev')).toBeInTheDocument()
-    expect(within(closedLane).queryByRole('button', { name: 'Withdraw' })).toBeNull()
-    expect(screen.getByText('Application to Acme withdrawn')).toBeInTheDocument()
+    expect(
+      await within(closedLane).findByText('Backend Dev'),
+    ).toBeInTheDocument()
+    expect(
+      within(closedLane).queryByRole('button', { name: 'Withdraw' }),
+    ).toBeNull()
+    expect(
+      screen.getByText('Application to Acme withdrawn'),
+    ).toBeInTheDocument()
 
-    const withdrawnTile = screen.getByText('Withdrawn', { selector: 'p' }).parentElement
+    const withdrawnTile = screen.getByText('Withdrawn', {
+      selector: 'p',
+    }).parentElement
     expect(within(withdrawnTile).getByText('1')).toBeInTheDocument()
   })
 
@@ -326,7 +441,14 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Backend Dev', company: 'Acme', status: 'applied' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Backend Dev',
+                company: 'Acme',
+                status: 'applied',
+              },
             ],
           },
         })
@@ -334,12 +456,17 @@ describe('MyApplicationsPage — board layout contract', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.patch.mockImplementation(
-      () => new Promise((resolve) => { resolvePatch = resolve })
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        }),
     )
 
     renderApplications()
     const appliedLane = await screen.findByRole('region', { name: 'Applied' })
-    const cardWithdrawBtn = within(appliedLane).getByRole('button', { name: 'Withdraw' })
+    const cardWithdrawBtn = within(appliedLane).getByRole('button', {
+      name: 'Withdraw',
+    })
     fireEvent.click(cardWithdrawBtn)
 
     const dialog = await screen.findByRole('dialog')
@@ -347,8 +474,12 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     await waitFor(() => {
       expect(cardWithdrawBtn).toBeDisabled()
-      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
-      expect(within(dialog).getByRole('button', { name: 'Withdraw' })).toBeDisabled()
+      expect(
+        within(dialog).getByRole('button', { name: 'Cancel' }),
+      ).toBeDisabled()
+      expect(
+        within(dialog).getByRole('button', { name: 'Withdraw' }),
+      ).toBeDisabled()
     })
 
     // Escape cannot dismiss while loading.
@@ -356,7 +487,9 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     resolvePatch({ data: { success: true } })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
   })
 
   it('confirms declining an offer via ConfirmDialog, patches declined, moves card to Closed, and updates activity and summary without incrementing Rejected', async () => {
@@ -388,7 +521,9 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     renderApplications()
     const offeredLane = await screen.findByRole('region', { name: 'Offered' })
-    fireEvent.click(within(offeredLane).getByRole('button', { name: 'Decline' }))
+    fireEvent.click(
+      within(offeredLane).getByRole('button', { name: 'Decline' }),
+    )
 
     // No PATCH until confirmed.
     expect(api.patch).not.toHaveBeenCalled()
@@ -404,22 +539,35 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(api.patch).not.toHaveBeenCalled()
 
     // Re-open and confirm decline.
-    fireEvent.click(within(offeredLane).getByRole('button', { name: 'Decline' }))
+    fireEvent.click(
+      within(offeredLane).getByRole('button', { name: 'Decline' }),
+    )
     const confirmDialog = await screen.findByRole('dialog')
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Decline offer' }))
+    fireEvent.click(
+      within(confirmDialog).getByRole('button', { name: 'Decline offer' }),
+    )
 
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/7/status', 'declined')
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/applications/7/status',
+        'declined',
+      ),
     )
 
     const closedLane = screen.getByRole('region', { name: 'Closed' })
-    expect(await within(closedLane).findByText('Product Engineer')).toBeInTheDocument()
+    expect(
+      await within(closedLane).findByText('Product Engineer'),
+    ).toBeInTheDocument()
     expect(within(closedLane).getByText('Offer declined')).toBeInTheDocument()
     expect(screen.getByText('Offer declined at Figma')).toBeInTheDocument()
 
-    const declinedTile = screen.getByText('Declined', { selector: 'p' }).parentElement
+    const declinedTile = screen.getByText('Declined', {
+      selector: 'p',
+    }).parentElement
     expect(within(declinedTile).getByText('1')).toBeInTheDocument()
-    const rejectedTile = screen.getByText('Rejected', { selector: 'p' }).parentElement
+    const rejectedTile = screen.getByText('Rejected', {
+      selector: 'p',
+    }).parentElement
     expect(within(rejectedTile).getByText('0')).toBeInTheDocument()
   })
 
@@ -430,7 +578,14 @@ describe('MyApplicationsPage — board layout contract', () => {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, application_id: 7, job_id: 42, job_title: 'Product Engineer', company: 'Figma', status: 'offered' },
+              {
+                id: 1,
+                application_id: 7,
+                job_id: 42,
+                job_title: 'Product Engineer',
+                company: 'Figma',
+                status: 'offered',
+              },
             ],
           },
         })
@@ -438,7 +593,10 @@ describe('MyApplicationsPage — board layout contract', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.patch.mockImplementation(
-      () => new Promise((resolve) => { resolvePatch = resolve })
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        }),
     )
 
     renderApplications()
@@ -446,17 +604,25 @@ describe('MyApplicationsPage — board layout contract', () => {
     fireEvent.click(within(offeredLane).getByRole('button', { name: 'Accept' }))
 
     const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept offer' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept offer' }),
+    )
 
     await waitFor(() => {
-      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
-      expect(within(dialog).getByRole('button', { name: 'Accept offer' })).toBeDisabled()
+      expect(
+        within(dialog).getByRole('button', { name: 'Cancel' }),
+      ).toBeDisabled()
+      expect(
+        within(dialog).getByRole('button', { name: 'Accept offer' }),
+      ).toBeDisabled()
     })
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     resolvePatch({ data: { success: true } })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
   })
 })

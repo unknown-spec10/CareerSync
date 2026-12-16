@@ -17,8 +17,13 @@ describe('ProgressBar', () => {
     render(
       <div>
         <span id="path-progress-label">Course completion</span>
-        <ProgressBar value={150} min={0} max={100} labelledBy="path-progress-label" />
-      </div>
+        <ProgressBar
+          value={150}
+          min={0}
+          max={100}
+          labelledBy="path-progress-label"
+        />
+      </div>,
     )
 
     const bar = screen.getByRole('progressbar', { name: 'Course completion' })

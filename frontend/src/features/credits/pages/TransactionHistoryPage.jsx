@@ -1,11 +1,22 @@
 import { useState, useEffect } from 'react'
-import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw } from 'lucide-react'
+import {
+  ArrowDown,
+  Gift,
+  Clock,
+  Filter,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
-import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
+import {
+  creditActivityLabel,
+  creditAmount,
+  isCreditDebit,
+} from '../../../shared/utils/credits'
 
 const TransactionHistoryPage = () => {
   const [transactions, setTransactions] = useState([])
@@ -32,7 +43,7 @@ const TransactionHistoryPage = () => {
     }
   }
 
-  const filteredTransactions = transactions.filter(tx => {
+  const filteredTransactions = transactions.filter((tx) => {
     if (filter === 'all') return true
     return tx.transaction_type === filter
   })
@@ -82,7 +93,10 @@ const TransactionHistoryPage = () => {
           <div className="animate-pulse space-y-4">
             <div className="h-6 bg-surface-sunken rounded-card w-1/4"></div>
             {[...Array(5)].map((_, i) => (
-              <div key={i} className="h-20 bg-surface-sunken rounded-card"></div>
+              <div
+                key={i}
+                className="h-20 bg-surface-sunken rounded-card"
+              ></div>
             ))}
           </div>
         </div>
@@ -96,7 +110,9 @@ const TransactionHistoryPage = () => {
         <div>
           <p className="eyebrow mb-2">Credits</p>
           <h1 className="app-page-title mb-2">Credit Transaction History</h1>
-          <p className="app-page-subtitle">Track your credit usage, refills, bonuses, and refunds</p>
+          <p className="app-page-subtitle">
+            Track your credit usage, refills, bonuses, and refunds
+          </p>
         </div>
         <button
           type="button"
@@ -112,14 +128,17 @@ const TransactionHistoryPage = () => {
       <div className="surface-card p-4 mb-6">
         <div className="flex flex-wrap items-center gap-2">
           <Filter className="w-5 h-5 text-ink-subtle" />
-          <span className="text-caption font-medium text-ink-muted">Filter:</span>
+          <span className="text-caption font-medium text-ink-muted">
+            Filter:
+          </span>
           <div className="flex flex-wrap gap-2">
-            {['all', 'spend', 'refill', 'bonus', 'refund'].map(type => (
-              <button type="button"
+            {['all', 'spend', 'refill', 'bonus', 'refund'].map((type) => (
+              <button
+                type="button"
                 key={type}
                 aria-pressed={filter === type}
                 onClick={() => setFilter(type)}
-                className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
+                className={`rounded-pill font-medium transition-all ${filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill'}`}
               >
                 {type.charAt(0).toUpperCase() + type.slice(1)}
               </button>
@@ -139,77 +158,85 @@ const TransactionHistoryPage = () => {
 
       {/* Transactions List */}
       {!loadError && (
-      <div className="surface-card overflow-hidden">
-        {filteredTransactions.length > 0 ? (
-          <div className="divide-y divide-hairline">
-            {filteredTransactions.map((tx) => {
-              const description = typeof tx.description === 'string' ? tx.description.trim() : ''
-              return (
-              <div
-                key={tx.id}
-                className="app-reveal p-4 hov-surface transition-colors"
-              >
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-start space-x-4 flex-1 min-w-0">
-                    <div className={`p-2 rounded-card border shrink-0 mt-0.5 ${getTypeColor(tx.transaction_type, tx)}`}>
-                      {getTypeIcon(tx.transaction_type, tx)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-ink">
-                        {getActivityLabel(tx.activity_type)}
+        <div className="surface-card overflow-hidden">
+          {filteredTransactions.length > 0 ? (
+            <div className="divide-y divide-hairline">
+              {filteredTransactions.map((tx) => {
+                const description =
+                  typeof tx.description === 'string'
+                    ? tx.description.trim()
+                    : ''
+                return (
+                  <div
+                    key={tx.id}
+                    className="app-reveal p-4 hov-surface transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-start space-x-4 flex-1 min-w-0">
+                        <div
+                          className={`p-2 rounded-card border shrink-0 mt-0.5 ${getTypeColor(tx.transaction_type, tx)}`}
+                        >
+                          {getTypeIcon(tx.transaction_type, tx)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold text-ink">
+                            {getActivityLabel(tx.activity_type)}
+                          </div>
+                          <div className="text-caption text-ink-muted">
+                            {new Date(tx.created_at).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </div>
+                          {description && (
+                            <div className="text-caption text-ink-muted mt-1">
+                              {description}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-caption text-ink-muted">
-                        {new Date(tx.created_at).toLocaleString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit'
-                        })}
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`text-title-lg font-bold ${
+                            isDebit(tx) ? 'text-error-ink' : 'text-success-ink'
+                          }`}
+                        >
+                          {isDebit(tx) ? '-' : '+'}
+                          {Math.abs(amountOf(tx))}
+                        </div>
+                        <div className="text-caption text-ink-muted">
+                          Balance: {tx.balance_after}
+                        </div>
                       </div>
-                      {description && (
-                        <div className="text-caption text-ink-muted mt-1">{description}</div>
-                      )}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div
-                      className={`text-title-lg font-bold ${
-                        isDebit(tx)
-                          ? 'text-error-ink'
-                          : 'text-success-ink'
-                      }`}
-                    >
-                      {isDebit(tx) ? '-' : '+'}
-                      {Math.abs(amountOf(tx))}
-                    </div>
-                    <div className="text-caption text-ink-muted">
-                      Balance: {tx.balance_after}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              )
-            })}
-          </div>
-        ) : (
-          <EmptyState
-            icon={Clock}
-            title="No transactions found"
-            className="text-center py-12 text-ink-muted"
-            iconClassName="w-12 h-12 mx-auto mb-4 opacity-50"
-            titleClassName=""
-            action={filter !== 'all' && (
-              <button type="button"
-                onClick={() => setFilter('all')}
-                className="mt-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
-              >
-                Clear filter
-              </button>
-            )}
-          />
-        )}
-      </div>
+                )
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              icon={Clock}
+              title="No transactions found"
+              className="text-center py-12 text-ink-muted"
+              iconClassName="w-12 h-12 mx-auto mb-4 opacity-50"
+              titleClassName=""
+              action={
+                filter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="mt-2 text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline"
+                  >
+                    Clear filter
+                  </button>
+                )
+              }
+            />
+          )}
+        </div>
       )}
 
       {/* Summary Card */}
@@ -221,7 +248,7 @@ const TransactionHistoryPage = () => {
               <div className="text-caption text-ink-muted">Total Spent</div>
               <div className="text-title-lg font-bold text-ink">
                 {transactions
-                  .filter(tx => tx.transaction_type === 'spend')
+                  .filter((tx) => tx.transaction_type === 'spend')
                   .reduce((sum, tx) => sum + Math.abs(amountOf(tx)), 0)}
               </div>
             </div>
@@ -229,7 +256,7 @@ const TransactionHistoryPage = () => {
               <div className="text-caption text-ink-muted">Total Refilled</div>
               <div className="text-title-lg font-bold text-ink">
                 {transactions
-                  .filter(tx => tx.transaction_type === 'refill')
+                  .filter((tx) => tx.transaction_type === 'refill')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
             </div>
@@ -239,7 +266,7 @@ const TransactionHistoryPage = () => {
                   not a positive contribution to this total. */}
               <div className="text-title-lg font-bold text-ink">
                 {transactions
-                  .filter(tx => tx.transaction_type === 'bonus')
+                  .filter((tx) => tx.transaction_type === 'bonus')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
             </div>

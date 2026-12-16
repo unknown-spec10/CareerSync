@@ -3,11 +3,26 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { useScrollableFocus } from './useScrollableFocus'
 
-function setBoxMetrics(el, { clientHeight = 0, scrollHeight = 0, clientWidth = 0, scrollWidth = 0 }) {
-  Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight })
-  Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
-  Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth })
-  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth })
+function setBoxMetrics(
+  el,
+  { clientHeight = 0, scrollHeight = 0, clientWidth = 0, scrollWidth = 0 },
+) {
+  Object.defineProperty(el, 'clientHeight', {
+    configurable: true,
+    value: clientHeight,
+  })
+  Object.defineProperty(el, 'scrollHeight', {
+    configurable: true,
+    value: scrollHeight,
+  })
+  Object.defineProperty(el, 'clientWidth', {
+    configurable: true,
+    value: clientWidth,
+  })
+  Object.defineProperty(el, 'scrollWidth', {
+    configurable: true,
+    value: scrollWidth,
+  })
 }
 
 function Harness({ enabled = true, onRef }) {
@@ -40,19 +55,34 @@ describe('useScrollableFocus', () => {
     const box = screen.getByTestId('box')
     expect(box).toHaveAttribute('data-overflowing', 'false')
 
-    setBoxMetrics(box, { clientHeight: 200, scrollHeight: 450, clientWidth: 300, scrollWidth: 300 })
+    setBoxMetrics(box, {
+      clientHeight: 200,
+      scrollHeight: 450,
+      clientWidth: 300,
+      scrollWidth: 300,
+    })
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })
     expect(box).toHaveAttribute('data-overflowing', 'true')
 
-    setBoxMetrics(box, { clientHeight: 200, scrollHeight: 200, clientWidth: 300, scrollWidth: 500 })
+    setBoxMetrics(box, {
+      clientHeight: 200,
+      scrollHeight: 200,
+      clientWidth: 300,
+      scrollWidth: 500,
+    })
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })
     expect(box).toHaveAttribute('data-overflowing', 'true')
 
-    setBoxMetrics(box, { clientHeight: 200, scrollHeight: 200, clientWidth: 300, scrollWidth: 300 })
+    setBoxMetrics(box, {
+      clientHeight: 200,
+      scrollHeight: 200,
+      clientWidth: 300,
+      scrollWidth: 300,
+    })
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })

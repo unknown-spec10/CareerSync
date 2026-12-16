@@ -1,5 +1,12 @@
 import {
-  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight,
+  Calendar,
+  CheckCircle,
+  Clock,
+  Sparkles,
+  Send,
+  XCircle,
+  PartyPopper,
+  ArrowRight,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -76,7 +83,15 @@ export function mapStatusToColumn(status) {
   if (s === 'accepted' || s === 'declined' || s === 'withdrawn') return 'closed'
   if (s === 'offered') return 'offered'
   if (s === 'rejected') return 'rejected'
-  if (['interview', 'interviewing', 'reviewing', 'under_review', 'shortlisted'].includes(s)) {
+  if (
+    [
+      'interview',
+      'interviewing',
+      'reviewing',
+      'under_review',
+      'shortlisted',
+    ].includes(s)
+  ) {
     return 'interviewing'
   }
   return 'applied'
@@ -140,17 +155,31 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
-function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onWithdraw, statusPending }) {
+function ApplicationCard({
+  app,
+  laneId,
+  index,
+  onPrepareAI,
+  onOfferDecision,
+  onWithdraw,
+  statusPending,
+}) {
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
   const formattedDate = appliedAt
-    ? new Date(appliedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    ? new Date(appliedAt).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      })
     : null
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
   const hasJobId = Boolean(app.job_id)
-  const statusLabel = STATUS_LABELS[String(app.status || '').toLowerCase()] || app.status || 'Applied'
+  const statusLabel =
+    STATUS_LABELS[String(app.status || '').toLowerCase()] ||
+    app.status ||
+    'Applied'
   const isInterviewing = laneId === 'interviewing'
   const isOffered = laneId === 'offered'
   const isRejected = laneId === 'rejected'
@@ -173,7 +202,10 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CompanyLogo company={app.company || app.company_name} />
             <div className="min-w-0 flex-1">
-              <h4 className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
+              <h4
+                className="font-semibold text-caption text-ink leading-tight line-clamp-2"
+                title={app.job_title || app.title}
+              >
                 {hasJobId ? (
                   <Link
                     to={`/job/${app.job_id}`}
@@ -185,7 +217,10 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
                   roleTitle
                 )}
               </h4>
-              <p className="text-caption text-ink-muted truncate" title={app.company || app.company_name}>
+              <p
+                className="text-caption text-ink-muted truncate"
+                title={app.company || app.company_name}
+              >
                 {app.company || app.company_name || 'Company not listed'}
               </p>
             </div>
@@ -202,9 +237,15 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
         {isClosed && (
           <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
             {String(app.status).toLowerCase() === 'accepted' ? (
-              <CheckCircle className="w-3.5 h-3.5 text-success-ink" aria-hidden="true" />
+              <CheckCircle
+                className="w-3.5 h-3.5 text-success-ink"
+                aria-hidden="true"
+              />
             ) : (
-              <XCircle className="w-3.5 h-3.5 text-ink-subtle" aria-hidden="true" />
+              <XCircle
+                className="w-3.5 h-3.5 text-ink-subtle"
+                aria-hidden="true"
+              />
             )}
             <span>{statusLabel}</span>
           </div>
@@ -232,7 +273,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
         {(hasPrimaryAction || hasSecondaryRow) && (
           <div className="pt-3 border-t border-hairline">
             {isInterviewing && (
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => onPrepareAI(app)}
                 className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
               >
@@ -242,7 +284,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
             )}
             {isOffered && (
               <div className="flex gap-2">
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => onOfferDecision?.(app, 'accepted')}
                   disabled={statusPending}
                   aria-busy={statusPending}
@@ -250,7 +293,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
                 >
                   Accept
                 </button>
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => onOfferDecision?.(app, 'declined')}
                   disabled={statusPending}
                   aria-busy={statusPending}
@@ -261,7 +305,9 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
               </div>
             )}
             {hasSecondaryRow && (
-              <div className={`${hasPrimaryAction ? 'mt-3 ' : ''}flex items-center justify-between gap-2`}>
+              <div
+                className={`${hasPrimaryAction ? 'mt-3 ' : ''}flex items-center justify-between gap-2`}
+              >
                 {canWithdraw && (
                   <button
                     type="button"
@@ -278,7 +324,8 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
                     to={`/job/${app.job_id}`}
                     className="ml-auto inline-flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors"
                   >
-                    View Details <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    View Details{' '}
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
                   </Link>
                 )}
               </div>

@@ -3,8 +3,12 @@ import { parseBlocks, tokenizeInline, safeHref } from './markdownLite'
 
 describe('safeHref', () => {
   it('allows http, https, and root-relative paths', () => {
-    expect(safeHref('https://example.com/apply')).toBe('https://example.com/apply')
-    expect(safeHref('http://example.com/path?a=1')).toBe('http://example.com/path?a=1')
+    expect(safeHref('https://example.com/apply')).toBe(
+      'https://example.com/apply',
+    )
+    expect(safeHref('http://example.com/path?a=1')).toBe(
+      'http://example.com/path?a=1',
+    )
     expect(safeHref('/careers')).toBe('/careers')
     expect(safeHref('  https://example.com  ')).toBe('https://example.com')
   })
@@ -130,9 +134,7 @@ describe('tokenizeInline', () => {
   it('parses links only when links option is enabled', () => {
     const line = 'Visit [our site](https://example.com) now'
 
-    expect(tokenizeInline(line)).toEqual([
-      { type: 'text', text: line },
-    ])
+    expect(tokenizeInline(line)).toEqual([{ type: 'text', text: line }])
 
     expect(tokenizeInline(line, { links: true })).toEqual([
       { type: 'text', text: 'Visit ' },
@@ -149,8 +151,8 @@ describe('tokenizeInline', () => {
     expect(
       tokenizeInline(
         '[bad](javascript:alert(1)) and [**bold** `code`](/careers)',
-        { links: true }
-      )
+        { links: true },
+      ),
     ).toEqual([
       { type: 'text', text: '[bad](javascript:alert(1)) and ' },
       {
@@ -172,9 +174,9 @@ describe('tokenizeInline', () => {
     expect(tokenizeInline('An `unclosed code span')).toEqual([
       { type: 'text', text: 'An `unclosed code span' },
     ])
-    expect(tokenizeInline('A [broken link(https://example.com)', { links: true })).toEqual([
-      { type: 'text', text: 'A [broken link(https://example.com)' },
-    ])
+    expect(
+      tokenizeInline('A [broken link(https://example.com)', { links: true }),
+    ).toEqual([{ type: 'text', text: 'A [broken link(https://example.com)' }])
   })
 
   it('returns an empty array for empty or nullish input', () => {

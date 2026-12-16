@@ -15,13 +15,18 @@ const fromDetailItem = (item) => {
     // `loc` starts with "body"/"query"/"path"; the remaining parts are the
     // field path, which is what makes the message actionable.
     const loc = Array.isArray(item.loc)
-      ? item.loc.filter((part) => typeof part === 'string' && !['body', 'query', 'path', 'header'].includes(part))
+      ? item.loc.filter(
+          (part) =>
+            typeof part === 'string' &&
+            !['body', 'query', 'path', 'header'].includes(part),
+        )
       : []
     const field = loc.join('.')
     return field ? `${field}: ${item.msg.trim()}` : item.msg.trim()
   }
 
-  if (typeof item.message === 'string' && item.message.trim()) return item.message.trim()
+  if (typeof item.message === 'string' && item.message.trim())
+    return item.message.trim()
   return null
 }
 

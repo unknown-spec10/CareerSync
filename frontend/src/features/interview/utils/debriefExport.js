@@ -1,6 +1,16 @@
 const RUBRIC_ORDER = {
-  coding: ['problem_solving', 'code_quality', 'communication', 'ai_collaboration'],
-  discussion: ['problem_framing', 'architecture_depth', 'tradeoffs_edge_cases', 'communication'],
+  coding: [
+    'problem_solving',
+    'code_quality',
+    'communication',
+    'ai_collaboration',
+  ],
+  discussion: [
+    'problem_framing',
+    'architecture_depth',
+    'tradeoffs_edge_cases',
+    'communication',
+  ],
 }
 
 const RUBRIC_LABEL = {
@@ -51,14 +61,23 @@ export function getScoredRubric(rubric = {}, mode = 'coding') {
 export function computeOverallPercent(scored) {
   if (!scored.length) return null
   return Math.round(
-    (scored.reduce((sum, { item }) => sum + item.score / item.max, 0) / scored.length) * 100
+    (scored.reduce((sum, { item }) => sum + item.score / item.max, 0) /
+      scored.length) *
+      100,
   )
 }
 
 export function parseTimestampSeconds(ts) {
   if (typeof ts !== 'string') return null
-  const parts = ts.trim().split(':').map((part) => Number(part))
-  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+  const parts = ts
+    .trim()
+    .split(':')
+    .map((part) => Number(part))
+  if (
+    parts.length < 2 ||
+    parts.length > 3 ||
+    parts.some((n) => !Number.isFinite(n) || n < 0)
+  ) {
     return null
   }
   if (parts.length === 3) {
@@ -86,22 +105,34 @@ export function findClosestTurnIndex(transcript, timestamp) {
   return bestIndex
 }
 
-export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = null }) {
+export function buildDebriefMarkdown({
+  title,
+  debrief,
+  mode = 'coding',
+  role = null,
+}) {
   const scored = getScoredRubric(debrief?.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
   const isDiscussion = mode === 'discussion'
-  const lines = [`# ${title || debrief?.problem?.title || 'Interview Debrief'}`, '']
+  const lines = [
+    `# ${title || debrief?.problem?.title || 'Interview Debrief'}`,
+    '',
+  ]
 
   const meta = []
   meta.push(`- **Interview type:** ${MODE_LABEL[mode] ?? MODE_LABEL.coding}`)
   if (role?.title) {
-    meta.push(`- **Target role:** ${role.title}${role.company ? ` (${role.company})` : ''}`)
+    meta.push(
+      `- **Target role:** ${role.title}${role.company ? ` (${role.company})` : ''}`,
+    )
   }
   if (debrief?.problem?.difficulty) {
     meta.push(`- **Difficulty:** ${debrief.problem.difficulty}`)
   }
   if (!isDiscussion && debrief?.language) {
-    meta.push(`- **Language:** ${LANG_LABEL[debrief.language] || debrief.language}`)
+    meta.push(
+      `- **Language:** ${LANG_LABEL[debrief.language] || debrief.language}`,
+    )
   }
   if (overallPercent !== null) {
     meta.push(`- **Overall score:** ${overallPercent}%`)
@@ -116,13 +147,17 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     lines.push('## Rubric Breakdown', '')
     for (const { key, item } of scored) {
       const pct = Math.round((item.score / item.max) * 100)
-      lines.push(`### ${rubricLabelFor(key)} — ${item.score.toFixed(1)} / ${item.max} (${pct}%)`)
+      lines.push(
+        `### ${rubricLabelFor(key)} — ${item.score.toFixed(1)} / ${item.max} (${pct}%)`,
+      )
       if (item.summary) lines.push('', item.summary.trim())
       lines.push('')
     }
   }
 
-  const keyMoments = Array.isArray(debrief?.key_moments) ? debrief.key_moments : []
+  const keyMoments = Array.isArray(debrief?.key_moments)
+    ? debrief.key_moments
+    : []
   if (keyMoments.length > 0) {
     lines.push('## Key Moments', '')
     for (const m of keyMoments) {
@@ -144,7 +179,8 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     lines.push('')
   }
 
-  const finalCode = typeof debrief?.final_code === 'string' ? debrief.final_code : ''
+  const finalCode =
+    typeof debrief?.final_code === 'string' ? debrief.final_code : ''
   lines.push(isDiscussion ? '## Design Notes' : '## Submitted Code', '')
   if (finalCode.trim()) {
     if (isDiscussion) {
@@ -158,11 +194,13 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
       isDiscussion
         ? '_No design notes were saved for this session._'
         : '_No submitted code was saved for this session._',
-      ''
+      '',
     )
   }
 
-  const transcript = Array.isArray(debrief?.transcript) ? debrief.transcript : []
+  const transcript = Array.isArray(debrief?.transcript)
+    ? debrief.transcript
+    : []
   lines.push('## Session Transcript', '')
   if (transcript.length > 0) {
     for (const turn of transcript) {

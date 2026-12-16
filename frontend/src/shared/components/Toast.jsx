@@ -5,17 +5,23 @@ const icons = {
   success: CheckCircle,
   error: XCircle,
   warning: AlertTriangle,
-  info: Info
+  info: Info,
 }
 
 const colors = {
   success: 'bg-success/10 border-success/30 text-success-ink',
   error: 'bg-error/10 border-error/30 text-error-ink',
   warning: 'bg-warning/10 border-warning/30 text-warning-ink',
-  info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300'
+  info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300',
 }
 
-export function Toast({ message, type = 'info', duration = 3000, action = null, onClose }) {
+export function Toast({
+  message,
+  type = 'info',
+  duration = 3000,
+  action = null,
+  onClose,
+}) {
   const Icon = icons[type] || Info
   const [paused, setPaused] = useState(false)
 
@@ -119,7 +125,13 @@ export function ToastContainer({ toasts = [], removeToast }) {
   }, [toasts])
 
   return (
-    <div role="region" aria-label="Notifications" aria-live="polite" aria-atomic="false" className="contents">
+    <div
+      role="region"
+      aria-label="Notifications"
+      aria-live="polite"
+      aria-atomic="false"
+      className="contents"
+    >
       <div ref={regionRef} popover="manual" className="toast-region">
         {toasts.map((toast) => (
           <Toast

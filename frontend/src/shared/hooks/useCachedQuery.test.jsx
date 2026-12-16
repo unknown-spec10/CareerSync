@@ -34,11 +34,19 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
   it('reads once for every consumer of a key and shares the value', async () => {
     const fetcher = vi.fn().mockResolvedValue({ current_credits: 60 })
 
-    const first = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
-    const second = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
+    const first = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
+    const second = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
 
-    await waitFor(() => expect(first.result.current.data).toEqual({ current_credits: 60 }))
-    await waitFor(() => expect(second.result.current.data).toEqual({ current_credits: 60 }))
+    await waitFor(() =>
+      expect(first.result.current.data).toEqual({ current_credits: 60 }),
+    )
+    await waitFor(() =>
+      expect(second.result.current.data).toEqual({ current_credits: 60 }),
+    )
 
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -65,13 +73,19 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
   it('keeps a cached read inside the ttl and refetches once it expires', async () => {
     const fetcher = vi.fn().mockResolvedValue({ current_credits: 60 })
 
-    const { unmount } = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
+    const { unmount } = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
     unmount()
 
     // A remount inside the ttl reuses the cached value without a request.
-    const fresh = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
-    await waitFor(() => expect(fresh.result.current.data).toEqual({ current_credits: 60 }))
+    const fresh = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
+    await waitFor(() =>
+      expect(fresh.result.current.data).toEqual({ current_credits: 60 }),
+    )
     expect(fetcher).toHaveBeenCalledTimes(1)
     fresh.unmount()
 
@@ -85,9 +99,15 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     let balance = { current_credits: 60 }
     const fetcher = vi.fn(() => Promise.resolve(balance))
 
-    const header = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
-    const page = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
-    await waitFor(() => expect(header.result.current.data).toEqual({ current_credits: 60 }))
+    const header = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
+    const page = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
+    await waitFor(() =>
+      expect(header.result.current.data).toEqual({ current_credits: 60 }),
+    )
 
     // A mutation elsewhere changed the server value; the old value stays
     // rendered while the revalidation is in flight (no blank wallet).
@@ -95,8 +115,12 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     act(() => invalidate(KEY))
     expect(header.result.current.data).toEqual({ current_credits: 60 })
 
-    await waitFor(() => expect(header.result.current.data).toEqual({ current_credits: 300 }))
-    await waitFor(() => expect(page.result.current.data).toEqual({ current_credits: 300 }))
+    await waitFor(() =>
+      expect(header.result.current.data).toEqual({ current_credits: 300 }),
+    )
+    await waitFor(() =>
+      expect(page.result.current.data).toEqual({ current_credits: 300 }),
+    )
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
@@ -104,10 +128,14 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     const failure = new Error('revalidation down')
     let fail = false
     const fetcher = vi.fn(() =>
-      fail ? Promise.reject(failure) : Promise.resolve({ current_credits: 60 })
+      fail ? Promise.reject(failure) : Promise.resolve({ current_credits: 60 }),
     )
-    const { result } = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
-    await waitFor(() => expect(result.current.data).toEqual({ current_credits: 60 }))
+    const { result } = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
+    await waitFor(() =>
+      expect(result.current.data).toEqual({ current_credits: 60 }),
+    )
 
     fail = true
     act(() => invalidate(KEY))
@@ -127,7 +155,9 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ current_credits: 300, source: 'read-2' })
 
-    const { result } = renderHook(() => useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }))
+    const { result } = renderHook(() =>
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000 }),
+    )
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
     expect(result.current.data).toBeUndefined()
 
@@ -135,7 +165,10 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     // read resolves with the new value before the old one answers.
     act(() => invalidate(KEY))
     await waitFor(() =>
-      expect(result.current.data).toEqual({ current_credits: 300, source: 'read-2' })
+      expect(result.current.data).toEqual({
+        current_credits: 300,
+        source: 'read-2',
+      }),
     )
     expect(fetcher).toHaveBeenCalledTimes(2)
 
@@ -144,7 +177,10 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
       await first.promise
     })
 
-    expect(result.current.data).toEqual({ current_credits: 300, source: 'read-2' })
+    expect(result.current.data).toEqual({
+      current_credits: 300,
+      source: 'read-2',
+    })
   })
 
   it('retries a failed key through refetch() and recovers', async () => {
@@ -160,7 +196,9 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
       await result.current.refetch()
     })
 
-    await waitFor(() => expect(result.current.data).toEqual({ current_credits: 60 }))
+    await waitFor(() =>
+      expect(result.current.data).toEqual({ current_credits: 60 }),
+    )
     expect(result.current.error).toBeNull()
     expect(result.current.loading).toBe(false)
   })
@@ -169,7 +207,7 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     const fetcher = vi.fn().mockResolvedValue({ current_credits: 60 })
 
     const { result } = renderHook(() =>
-      useCachedQuery(KEY, fetcher, { ttlMs: 30_000, enabled: false })
+      useCachedQuery(KEY, fetcher, { ttlMs: 30_000, enabled: false }),
     )
 
     await act(async () => {
@@ -180,17 +218,33 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
   })
 
   it('drops cached data on clearQueryCache so it cannot cross a session', async () => {
-    const fetcher = vi.fn().mockResolvedValue({ id: 1, email: 'first@example.com' })
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue({ id: 1, email: 'first@example.com' })
 
-    const first = renderHook(() => useCachedQuery('test-user', fetcher, { ttlMs: 30_000 }))
-    await waitFor(() => expect(first.result.current.data).toEqual({ id: 1, email: 'first@example.com' }))
+    const first = renderHook(() =>
+      useCachedQuery('test-user', fetcher, { ttlMs: 30_000 }),
+    )
+    await waitFor(() =>
+      expect(first.result.current.data).toEqual({
+        id: 1,
+        email: 'first@example.com',
+      }),
+    )
     first.unmount()
 
     act(() => clearQueryCache())
 
     fetcher.mockResolvedValue({ id: 2, email: 'second@example.com' })
-    const second = renderHook(() => useCachedQuery('test-user', fetcher, { ttlMs: 30_000 }))
-    await waitFor(() => expect(second.result.current.data).toEqual({ id: 2, email: 'second@example.com' }))
+    const second = renderHook(() =>
+      useCachedQuery('test-user', fetcher, { ttlMs: 30_000 }),
+    )
+    await waitFor(() =>
+      expect(second.result.current.data).toEqual({
+        id: 2,
+        email: 'second@example.com',
+      }),
+    )
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
@@ -199,7 +253,7 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     const secondUser = { id: 2, email: 'second@example.com' }
 
     const first = renderHook(() =>
-      useCachedQuery(CACHE_KEYS.user, vi.fn().mockResolvedValue(firstUser))
+      useCachedQuery(CACHE_KEYS.user, vi.fn().mockResolvedValue(firstUser)),
     )
     await waitFor(() => expect(first.result.current.data).toEqual(firstUser))
     first.unmount()
@@ -231,11 +285,16 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
 
     // The next session reads again and sees only its own value: the late
     // response for the pre-logout read was discarded, not cached.
-    const fetcher = vi.fn().mockResolvedValue({ current_credits: 0, session: 'next' })
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue({ current_credits: 0, session: 'next' })
     const next = renderHook(() => useCachedQuery(CACHE_KEYS.credits, fetcher))
 
     await waitFor(() =>
-      expect(next.result.current.data).toEqual({ current_credits: 0, session: 'next' })
+      expect(next.result.current.data).toEqual({
+        current_credits: 0,
+        session: 'next',
+      }),
     )
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -245,20 +304,27 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     expect(CACHE_KEYS.credits).toEqual({ key: 'credits', ttlMs: 30_000 })
     // One entry for the student's tracked applications; writes invalidate it,
     // so the minute is a backstop for a change made in another tab/device.
-    expect(CACHE_KEYS.applications).toEqual({ key: 'applications', ttlMs: 60_000 })
+    expect(CACHE_KEYS.applications).toEqual({
+      key: 'applications',
+      ttlMs: 60_000,
+    })
   })
 
   it('takes a registry entry as the key and applies the registry TTL', async () => {
     const fetcher = vi.fn().mockResolvedValue({ current_credits: 60 })
 
     const first = renderHook(() => useCachedQuery(CACHE_KEYS.credits, fetcher))
-    await waitFor(() => expect(first.result.current.data).toEqual({ current_credits: 60 }))
+    await waitFor(() =>
+      expect(first.result.current.data).toEqual({ current_credits: 60 }),
+    )
     first.unmount()
 
     // CACHE_KEYS.credits carries its 30 s freshness bound; passing the entry
     // alone must be enough, with no caller-side TTL constant.
     const second = renderHook(() => useCachedQuery(CACHE_KEYS.credits, fetcher))
-    await waitFor(() => expect(second.result.current.data).toEqual({ current_credits: 60 }))
+    await waitFor(() =>
+      expect(second.result.current.data).toEqual({ current_credits: 60 }),
+    )
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
@@ -267,12 +333,16 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     const fetcher = vi.fn(() => Promise.resolve(balance))
 
     const wallet = renderHook(() => useCachedQuery(CACHE_KEYS.credits, fetcher))
-    await waitFor(() => expect(wallet.result.current.data).toEqual({ current_credits: 60 }))
+    await waitFor(() =>
+      expect(wallet.result.current.data).toEqual({ current_credits: 60 }),
+    )
 
     balance = { current_credits: 300 }
     act(() => invalidate(CACHE_KEYS.credits))
 
-    await waitFor(() => expect(wallet.result.current.data).toEqual({ current_credits: 300 }))
+    await waitFor(() =>
+      expect(wallet.result.current.data).toEqual({ current_credits: 300 }),
+    )
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
@@ -284,7 +354,7 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     // Account 1 reads and warms its entry.
     setAuthToken(tokenFor('1'))
     const first = renderHook(() =>
-      useCachedQuery(CACHE_KEYS.user, vi.fn().mockResolvedValue(firstUser))
+      useCachedQuery(CACHE_KEYS.user, vi.fn().mockResolvedValue(firstUser)),
     )
     await waitFor(() => expect(first.result.current.data).toEqual(firstUser))
     first.unmount()

@@ -18,16 +18,24 @@ import { getAuthToken } from '../utils/authToken'
  */
 export const ENDPOINTS = {
   liveTurn: { method: 'POST', path: '/api/live-interview/:sessionId/turn' },
-  liveCopilot: { method: 'POST', path: '/api/live-interview/:sessionId/copilot' },
+  liveCopilot: {
+    method: 'POST',
+    path: '/api/live-interview/:sessionId/copilot',
+  },
   googleLogin: { method: 'GET', path: '/api/auth/google/login' },
   resumePreview: { method: 'GET', path: '/api/student/resume/preview' },
-  resumeDownload: { method: 'GET', path: '/api/student/resume/preview?download=1' },
+  resumeDownload: {
+    method: 'GET',
+    path: '/api/student/resume/preview?download=1',
+  },
 }
 
 const fillPath = (template, params = {}) =>
   template.replace(/:([A-Za-z0-9_]+)/g, (token, key) => {
     const value = params[key]
-    return value === undefined || value === null ? token : encodeURIComponent(String(value))
+    return value === undefined || value === null
+      ? token
+      : encodeURIComponent(String(value))
   })
 
 /** Absolute URL for a registry entry, resolved against the configured API base. */
@@ -55,7 +63,9 @@ export const oauthRedirectUrl = (provider) => {
 
 /** Purpose-bound resume preview/download URL; empty until a token exists. */
 export const resumePreviewUrl = (token) =>
-  token ? `${endpointUrl('resumePreview')}?token=${encodeURIComponent(token)}` : ''
+  token
+    ? `${endpointUrl('resumePreview')}?token=${encodeURIComponent(token)}`
+    : ''
 
 /**
  * Download URL: Bearer-only, no token in the URL. The anchor's click handler

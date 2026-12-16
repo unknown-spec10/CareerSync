@@ -20,7 +20,8 @@ export const THEME_STORAGE_KEY = 'theme'
 const DARK_QUERY = '(prefers-color-scheme: dark)'
 
 const systemPrefersDark = () => {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+    return false
   return window.matchMedia(DARK_QUERY).matches
 }
 
@@ -39,12 +40,17 @@ export const useTheme = () => {
   const [systemDark, setSystemDark] = useState(systemPrefersDark)
 
   // The rendered scheme: an explicit override wins, otherwise the OS decides.
-  const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference
+  const theme =
+    preference === 'system' ? (systemDark ? 'dark' : 'light') : preference
 
   // Keep following the OS while no override is stored. The listener is
   // required because the system scheme can change at any time.
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    )
+      return undefined
     const media = window.matchMedia(DARK_QUERY)
     if (!media) return undefined
     const onChange = (event) => setSystemDark(event.matches)
@@ -59,7 +65,10 @@ export const useTheme = () => {
 
     const meta = document.querySelector('meta[name="color-scheme"]')
     if (meta) {
-      meta.setAttribute('content', preference === 'system' ? 'light dark' : preference)
+      meta.setAttribute(
+        'content',
+        preference === 'system' ? 'light dark' : preference,
+      )
     }
 
     try {
@@ -77,7 +86,11 @@ export const useTheme = () => {
   useEffect(() => {
     const onStorage = (event) => {
       if (event.key !== THEME_STORAGE_KEY) return
-      setPreference(event.newValue === 'light' || event.newValue === 'dark' ? event.newValue : 'system')
+      setPreference(
+        event.newValue === 'light' || event.newValue === 'dark'
+          ? event.newValue
+          : 'system',
+      )
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -90,9 +103,16 @@ export const useTheme = () => {
    * OS changes.
    */
   const toggleTheme = useCallback(() => {
-    const current = preference === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : preference
+    const current =
+      preference === 'system'
+        ? systemPrefersDark()
+          ? 'dark'
+          : 'light'
+        : preference
     const next = current === 'dark' ? 'light' : 'dark'
-    setPreference(next === (systemPrefersDark() ? 'dark' : 'light') ? 'system' : next)
+    setPreference(
+      next === (systemPrefersDark() ? 'dark' : 'light') ? 'system' : next,
+    )
   }, [preference])
 
   const setTheme = useCallback((value) => {

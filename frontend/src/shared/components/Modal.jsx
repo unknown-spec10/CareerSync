@@ -53,7 +53,11 @@ export default function Modal({
   const escapeDismiss = closeOnEscape ?? closeOnOverlayClick
   // One value drives both the native attribute and the JS fallbacks so engines
   // without `closedby` cannot dismiss a dialog this one holds open.
-  const closedBy = !escapeDismiss ? 'none' : (closeOnOverlayClick ? 'any' : 'closerequest')
+  const closedBy = !escapeDismiss
+    ? 'none'
+    : closeOnOverlayClick
+      ? 'any'
+      : 'closerequest'
   const dialogRef = useDialog({
     open: Boolean(isOpen),
     onClose,
@@ -101,7 +105,9 @@ export default function Modal({
         {children}
       </ScrollableRegion>
 
-      {footer && <div className="mt-4 border-t border-hairline pt-4">{footer}</div>}
+      {footer && (
+        <div className="mt-4 border-t border-hairline pt-4">{footer}</div>
+      )}
     </dialog>
   )
 }

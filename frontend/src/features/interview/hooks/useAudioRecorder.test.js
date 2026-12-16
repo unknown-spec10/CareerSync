@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import useAudioRecorder, { MAX_RECORD_SECONDS, MIC_PERMISSION_TIMEOUT_MS } from './useAudioRecorder'
+import useAudioRecorder, {
+  MAX_RECORD_SECONDS,
+  MIC_PERMISSION_TIMEOUT_MS,
+} from './useAudioRecorder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { post: vi.fn() },
@@ -47,7 +50,9 @@ class FakeMediaRecorder {
       throw err
     }
     this.state = 'inactive'
-    this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) })
+    this.ondataavailable?.({
+      data: new Blob(['audio'], { type: 'audio/webm' }),
+    })
     this.onstop?.()
   }
 }
@@ -77,9 +82,12 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
     let resolvePermission
     const track = new FakeTrack()
     const stream = { getTracks: () => [track] }
-    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => {
-      resolvePermission = () => resolve(stream)
-    }))
+    getUserMedia.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePermission = () => resolve(stream)
+        }),
+    )
 
     const { result } = renderHook(() => useAudioRecorder())
 
@@ -222,10 +230,12 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
       await result.current.startRecording(vi.fn(), vi.fn())
     })
 
-    expect(result.current.error).toBe('Microphone access denied or unavailable.')
+    expect(result.current.error).toBe(
+      'Microphone access denied or unavailable.',
+    )
     expect(console.error).toHaveBeenCalledWith(
       'Error starting audio recording:',
-      expect.any(Error)
+      expect.any(Error),
     )
   })
 
@@ -246,11 +256,16 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
 
     expect(outcome).toMatchObject({ success: false })
     expect(result.current.error).toBe('STT service is down')
-    expect(console.error).toHaveBeenCalledWith('STT Transcription error:', expect.anything())
+    expect(console.error).toHaveBeenCalledWith(
+      'STT Transcription error:',
+      expect.anything(),
+    )
   })
 
   it('exposes synchronous errorRef on permission denial and timeout and clears it on clearRecorder', async () => {
-    const deniedErr = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })
+    const deniedErr = Object.assign(new Error('Permission denied'), {
+      name: 'NotAllowedError',
+    })
     getUserMedia.mockRejectedValueOnce(deniedErr)
 
     const { result } = renderHook(() => useAudioRecorder())
@@ -261,8 +276,12 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
 
     expect(started).toBe(false)
     expect(result.current.status).toBe('idle')
-    expect(result.current.errorRef.current).toBe('Microphone access denied or unavailable.')
-    expect(result.current.error).toBe('Microphone access denied or unavailable.')
+    expect(result.current.errorRef.current).toBe(
+      'Microphone access denied or unavailable.',
+    )
+    expect(result.current.error).toBe(
+      'Microphone access denied or unavailable.',
+    )
 
     act(() => {
       result.current.clearRecorder()
@@ -275,7 +294,9 @@ describe('useAudioRecorder — mic start/stop guard contract', () => {
     vi.useFakeTimers()
     try {
       getUserMedia.mockResolvedValue({ getTracks: () => [new FakeTrack()] })
-      api.post.mockResolvedValueOnce({ data: { transcript: 'hash map lookup is O(1)', mock: false } })
+      api.post.mockResolvedValueOnce({
+        data: { transcript: 'hash map lookup is O(1)', mock: false },
+      })
       const onLimit = vi.fn()
 
       const { result } = renderHook(() => useAudioRecorder())

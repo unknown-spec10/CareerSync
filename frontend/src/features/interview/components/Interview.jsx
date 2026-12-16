@@ -1,5 +1,28 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Code,
+  FileText,
+  Mic,
+  MicOff,
+  PenLine,
+  Play,
+  User,
+  Bot,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -47,14 +70,19 @@ const InterviewClock = memo(function InterviewClock({
 }) {
   const subscribe = subscribeClock || noopSubscribe
   const getSnapshot = useCallback(
-    () => (subscribeClock && getRemainingSec ? getRemainingSec() : fallbackRemainingSec),
-    [subscribeClock, getRemainingSec, fallbackRemainingSec]
+    () =>
+      subscribeClock && getRemainingSec
+        ? getRemainingSec()
+        : fallbackRemainingSec,
+    [subscribeClock, getRemainingSec, fallbackRemainingSec],
   )
   const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const warn = remainingSec <= 300
   return (
     <div className="flex items-center gap-xs">
-      <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}>
+      <span
+        className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning' : 'text-ink'}`}
+      >
         {mmss(remainingSec)}
       </span>
     </div>
@@ -213,7 +241,10 @@ export default function Interview({ iv, onEnded }) {
       onEnded?.()
     } catch (err) {
       setEndError(
-        getApiError(err, 'Could not end the interview. Check your connection and try again.')
+        getApiError(
+          err,
+          'Could not end the interview. Check your connection and try again.',
+        ),
       )
     } finally {
       setEnding(false)
@@ -229,7 +260,9 @@ export default function Interview({ iv, onEnded }) {
   }
 
   const discussion = iv.mode === 'discussion'
-  const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[iv.phase]
+  const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[
+    iv.phase
+  ]
   const roleTitle = iv.session.role?.title || ''
   const showProblem = leftTab === 'problem' || split
   const showEditor = leftTab === 'editor' || split
@@ -255,7 +288,9 @@ export default function Interview({ iv, onEnded }) {
 
       <header className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-lg flex items-center justify-between gap-md">
         <div className="flex items-center gap-md min-w-0">
-          <span className="font-display text-title text-ink truncate">{iv.session.problem.title}</span>
+          <span className="font-display text-title text-ink truncate">
+            {iv.session.problem.title}
+          </span>
           <span className="inline-flex shrink-0 items-center rounded-pill border border-hairline bg-canvas px-sm py-0.5 font-body text-caption text-ink-muted">
             {discussion ? 'System design' : 'Coding'}
             {roleTitle ? ` · ${roleTitle}` : ''}
@@ -283,7 +318,11 @@ export default function Interview({ iv, onEnded }) {
             onClick={iv.toggleMic}
             className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-raised"
           >
-            {!voiceBusy && iv.micOn ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
+            {!voiceBusy && iv.micOn ? (
+              <Mic size={18} aria-hidden="true" />
+            ) : (
+              <MicOff size={18} aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
@@ -292,7 +331,11 @@ export default function Interview({ iv, onEnded }) {
             onClick={iv.toggleSpeaker}
             className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
           >
-            {iv.speakerOn ? <Volume2 size={18} aria-hidden="true" /> : <VolumeX size={18} aria-hidden="true" />}
+            {iv.speakerOn ? (
+              <Volume2 size={18} aria-hidden="true" />
+            ) : (
+              <VolumeX size={18} aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
@@ -320,18 +363,43 @@ export default function Interview({ iv, onEnded }) {
             }}
           >
             <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-sm flex items-center justify-between gap-sm">
-              <TabList aria-label="Coding workspace tabs" className="flex items-center h-full gap-xs min-w-0">
+              <TabList
+                aria-label="Coding workspace tabs"
+                className="flex items-center h-full gap-xs min-w-0"
+              >
                 {['problem', 'editor'].map((tab) => (
                   <Tab
                     key={tab}
                     value={tab}
                     selected={leftTab === tab && !split}
                     className={`h-full min-w-0 px-sm border-b-2 flex items-center gap-xs font-body text-body whitespace-nowrap transition-colors ${
-                      leftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                      leftTab === tab && !split
+                        ? 'border-primary text-ink'
+                        : 'border-transparent text-ink-muted hover:text-ink'
                     }`}
                   >
-                    {tab === 'problem' ? <FileText size={16} className="shrink-0" aria-hidden="true" /> : (discussion ? <PenLine size={16} className="shrink-0" aria-hidden="true" /> : <Code size={16} className="shrink-0" aria-hidden="true" />)}
-                    <span className="truncate">{tab === 'problem' ? 'Problem Statement' : (discussion ? 'Scratchpad' : 'Code Editor')}</span>
+                    {tab === 'problem' ? (
+                      <FileText
+                        size={16}
+                        className="shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : discussion ? (
+                      <PenLine
+                        size={16}
+                        className="shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Code size={16} className="shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      {tab === 'problem'
+                        ? 'Problem Statement'
+                        : discussion
+                          ? 'Scratchpad'
+                          : 'Code Editor'}
+                    </span>
                   </Tab>
                 ))}
               </TabList>
@@ -353,13 +421,21 @@ export default function Interview({ iv, onEnded }) {
                 </button>
                 {split && (
                   <PaneResizeControls
-                    label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
+                    label={
+                      discussion
+                        ? 'Resize problem and scratchpad panes'
+                        : 'Resize problem and editor panes'
+                    }
                     value={splitPct}
                     min={20}
                     max={80}
                     defaultValue={DEFAULT_SPLIT_PCT}
                     decreaseLabel="Narrow problem pane"
-                    resetLabel={discussion ? 'Reset problem and scratchpad split' : 'Reset problem and editor split'}
+                    resetLabel={
+                      discussion
+                        ? 'Reset problem and scratchpad split'
+                        : 'Reset problem and editor split'
+                    }
                     increaseLabel="Widen problem pane"
                     onValue={(v) => {
                       setSplitPct(v)
@@ -375,7 +451,9 @@ export default function Interview({ iv, onEnded }) {
                     className="rounded bg-surface-raised border border-control-border px-sm py-0.5 font-mono text-caption text-ink hover:border-control-border-hover focus-visible:border-primary"
                   >
                     {LANGS.map((l) => (
-                      <option key={l.value} value={l.value}>{l.label}</option>
+                      <option key={l.value} value={l.value}>
+                        {l.label}
+                      </option>
                     ))}
                   </select>
                 )}
@@ -402,7 +480,11 @@ export default function Interview({ iv, onEnded }) {
               </TabPanel>
               {split && (
                 <PaneDivider
-                  label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
+                  label={
+                    discussion
+                      ? 'Resize problem and scratchpad panes'
+                      : 'Resize problem and editor panes'
+                  }
                   value={splitPct}
                   min={20}
                   max={80}
@@ -430,7 +512,11 @@ export default function Interview({ iv, onEnded }) {
                       </div>
                     }
                   >
-                    <EditorPane language={iv.language} code={iv.codeByLang[iv.language]} onChange={iv.onCodeChange} />
+                    <EditorPane
+                      language={iv.language}
+                      code={iv.codeByLang[iv.language]}
+                      onChange={iv.onCodeChange}
+                    />
                   </Suspense>
                 )}
               </TabPanel>
@@ -448,22 +534,31 @@ export default function Interview({ iv, onEnded }) {
                 }}
               >
                 <div className="h-10 px-md border-b border-hairline bg-surface-raised flex items-center justify-between gap-md">
-                  <TabList aria-label="Execution drawer tabs" className="flex items-center h-full gap-xs">
+                  <TabList
+                    aria-label="Execution drawer tabs"
+                    className="flex items-center h-full gap-xs"
+                  >
                     {['cases', 'console'].map((tab) => (
                       <Tab
                         key={tab}
                         value={tab}
                         className={`h-full px-md border-b-2 font-body text-body transition-colors ${
-                          drawerTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                          drawerTab === tab
+                            ? 'border-primary text-ink'
+                            : 'border-transparent text-ink-muted hover:text-ink'
                         }`}
                       >
-                        <span>{tab === 'cases' ? 'Test Cases' : 'Console Output'}</span>
+                        <span>
+                          {tab === 'cases' ? 'Test Cases' : 'Console Output'}
+                        </span>
                       </Tab>
                     ))}
                   </TabList>
                   <div className="flex items-center gap-sm">
                     {iv.runResult && (
-                      <span className="font-mono text-caption text-ink-muted tabular-nums">{iv.runResult.exec_time_ms}ms</span>
+                      <span className="font-mono text-caption text-ink-muted tabular-nums">
+                        {iv.runResult.exec_time_ms}ms
+                      </span>
                     )}
                     <button
                       type="button"
@@ -485,7 +580,9 @@ export default function Interview({ iv, onEnded }) {
                       <ChevronDown
                         size={18}
                         className="transition-transform"
-                        style={{ transform: drawerOpen ? '' : 'rotate(180deg)' }}
+                        style={{
+                          transform: drawerOpen ? '' : 'rotate(180deg)',
+                        }}
                         aria-hidden="true"
                       />
                     </button>
@@ -502,7 +599,9 @@ export default function Interview({ iv, onEnded }) {
                       <TabPanel value="cases" className="flex flex-col gap-md">
                         <div className="flex flex-wrap items-center gap-sm">
                           {cases.length === 0 && (
-                            <span className="font-mono text-caption text-ink-muted">Run your code to see test results.</span>
+                            <span className="font-mono text-caption text-ink-muted">
+                              Run your code to see test results.
+                            </span>
                           )}
                           {cases.map((c) => (
                             <span
@@ -519,13 +618,17 @@ export default function Interview({ iv, onEnded }) {
                         </div>
                         {cases.some((c) => !c.passed && c.error) && (
                           <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto">
-                            {cases.filter((c) => !c.passed && c.error).map((c) => `${c.name}: ${c.error}`).join('\n')}
+                            {cases
+                              .filter((c) => !c.passed && c.error)
+                              .map((c) => `${c.name}: ${c.error}`)
+                              .join('\n')}
                           </pre>
                         )}
                       </TabPanel>
                       <TabPanel value="console">
                         <pre className="font-mono text-caption text-ink-muted bg-canvas border border-hairline rounded p-md overflow-x-auto leading-relaxed whitespace-pre-wrap">
-                          {iv.runResult?.console_output || 'Console output from your last run appears here.'}
+                          {iv.runResult?.console_output ||
+                            'Console output from your last run appears here.'}
                         </pre>
                       </TabPanel>
                     </ScrollableRegion>
@@ -558,7 +661,10 @@ export default function Interview({ iv, onEnded }) {
             }}
           >
             <div className="h-10 shrink-0 border-b border-hairline px-sm flex items-center justify-between gap-sm">
-              <TabList aria-label="Sidebar mode" className={`flex-1 min-w-0 h-full grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              <TabList
+                aria-label="Sidebar mode"
+                className={`flex-1 min-w-0 h-full grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}
+              >
                 {[
                   ['interviewer', 'Interviewer', User],
                   ...(discussion ? [] : [['assistant', 'AI Assistant', Bot]]),
@@ -567,7 +673,9 @@ export default function Interview({ iv, onEnded }) {
                     key={tab}
                     value={tab}
                     className={`h-full min-w-0 px-xs border-b-2 flex items-center justify-center gap-xs font-body text-body transition-colors ${
-                      (discussion ? 'interviewer' : sidebarTab) === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                      (discussion ? 'interviewer' : sidebarTab) === tab
+                        ? 'border-primary text-ink'
+                        : 'border-transparent text-ink-muted hover:text-ink'
                     }`}
                   >
                     <Icon size={16} className="shrink-0" aria-hidden="true" />
@@ -619,11 +727,15 @@ export default function Interview({ iv, onEnded }) {
       >
         <div className="flex flex-col gap-lg">
           <div className="flex flex-col gap-xs">
-            <h2 id="end-modal-title" className="font-display text-title-lg text-ink">
+            <h2
+              id="end-modal-title"
+              className="font-display text-title-lg text-ink"
+            >
               End interview early?
             </h2>
             <p className="font-body text-body text-ink-muted text-pretty">
-              Your transcript will be evaluated. {discussion
+              Your transcript will be evaluated.{' '}
+              {discussion
                 ? 'Your scratchpad notes go with it.'
                 : 'Your current code and transcript will be evaluated.'}
             </p>
@@ -644,7 +756,11 @@ export default function Interview({ iv, onEnded }) {
               onClick={() => void onConfirmEnd()}
               className="px-md py-sm rounded bg-error text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
             >
-              {ending ? 'Ending…' : endError ? 'Retry End & Evaluate' : 'End & Evaluate'}
+              {ending
+                ? 'Ending…'
+                : endError
+                  ? 'Retry End & Evaluate'
+                  : 'End & Evaluate'}
             </button>
           </div>
         </div>

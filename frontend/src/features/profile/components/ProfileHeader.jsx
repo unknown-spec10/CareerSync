@@ -1,5 +1,14 @@
 import { useState } from 'react'
-import { AlertTriangle, Camera, Edit2, MapPin, PlusCircle, Trash2, Upload, User } from 'lucide-react'
+import {
+  AlertTriangle,
+  Camera,
+  Edit2,
+  MapPin,
+  PlusCircle,
+  Trash2,
+  Upload,
+  User,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -154,13 +163,19 @@ export default function ProfileHeader({
           <div>
             <p className="eyebrow mb-2">Account</p>
             <h1 className="app-page-title">My Profile</h1>
-            <p className="app-page-subtitle">Manage your academic and professional identity</p>
+            <p className="app-page-subtitle">
+              Manage your academic and professional identity
+            </p>
           </div>
           <div className="relative group w-20 h-20 flex-shrink-0">
             <div className="w-full h-full rounded-pill overflow-hidden border-2 border-surface-raised shadow-soft bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
               {profile.profile_picture_url ? (
                 <img
-                  src={profile.profile_picture_url.startsWith("http") ? profile.profile_picture_url : `${api.defaults.baseURL || ""}${profile.profile_picture_url}`}
+                  src={
+                    profile.profile_picture_url.startsWith('http')
+                      ? profile.profile_picture_url
+                      : `${api.defaults.baseURL || ''}${profile.profile_picture_url}`
+                  }
                   alt="Profile Avatar"
                   className="w-full h-full object-cover"
                 />
@@ -218,7 +233,11 @@ export default function ProfileHeader({
               aria-label="Upload Resume"
               className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
             >
-              {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
+              {uploadBusy ? (
+                <Spinner className="h-4 w-4" />
+              ) : (
+                <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
               <span>Upload Resume</span>
             </FileUploadButton>
             {editing && (
@@ -235,7 +254,10 @@ export default function ProfileHeader({
           </div>
           {profile.location && (
             <div className="inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted">
-              <MapPin className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+              <MapPin
+                className="h-4 w-4 shrink-0 text-ink-subtle"
+                aria-hidden="true"
+              />
               <span>{profile.location}</span>
             </div>
           )}
@@ -254,7 +276,10 @@ export default function ProfileHeader({
             }`}
           >
             {headerBanner.tone === 'error' ? (
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <AlertTriangle
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
             ) : headerBanner.spinning ? (
               <Spinner className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             ) : null}
@@ -277,7 +302,9 @@ export default function ProfileHeader({
             <>
               <div className="flex items-center justify-between mb-2">
                 <span className="app-label">Profile Completeness</span>
-                <span className="text-title text-primary-600 dark:text-primary-400 tabular-nums">{completion}%</span>
+                <span className="text-title text-primary-600 dark:text-primary-400 tabular-nums">
+                  {completion}%
+                </span>
               </div>
               <div className="w-full bg-surface-sunken rounded-pill h-2 overflow-hidden">
                 <div
@@ -301,9 +328,14 @@ export default function ProfileHeader({
                           : 'border border-hairline bg-surface-sunken text-ink hover:border-primary-500/40 hover:text-primary-700 dark:hover:text-primary-300'
                       }`}
                     >
-                      <PlusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <PlusCircle
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span>
-                        {item.section ? `${item.label} (${item.section})` : item.label}
+                        {item.section
+                          ? `${item.label} (${item.section})`
+                          : item.label}
                       </span>
                     </button>
                   ))}

@@ -22,7 +22,8 @@ export default function StatusBanner({
   ...rest
 }) {
   const computedRole =
-    roleOverride ?? (tone === 'error' || tone === 'warning' ? 'alert' : 'status')
+    roleOverride ??
+    (tone === 'error' || tone === 'warning' ? 'alert' : 'status')
   const toneClass = TONE_CLASSES[tone] || TONE_CLASSES.info
   const baseClass = unstyled
     ? className

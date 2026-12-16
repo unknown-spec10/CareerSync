@@ -17,7 +17,7 @@ describe('PasswordInput', () => {
           onChange={handleChange}
           placeholder="Enter your password"
         />
-      </div>
+      </div>,
     )
 
     const input = screen.getByLabelText('Password')
@@ -38,10 +38,9 @@ describe('PasswordInput', () => {
 
     await user.click(hideToggle)
     expect(input).toHaveAttribute('type', 'password')
-    expect(screen.getByRole('button', { name: 'Show password' })).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
+    expect(
+      screen.getByRole('button', { name: 'Show password' }),
+    ).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('supports custom accessible toggle labels, leading icon, and extra input classes', async () => {
@@ -55,17 +54,19 @@ describe('PasswordInput', () => {
         showLabel="Show confirmation password"
         hideLabel="Hide confirmation password"
         placeholder="Confirm password"
-      />
+      />,
     )
 
     const input = screen.getByPlaceholderText('Confirm password')
     expect(input).toHaveClass('app-input', 'pr-12', 'pl-12')
     expect(screen.getByTestId('leading-icon')).toBeInTheDocument()
 
-    const show = screen.getByRole('button', { name: 'Show confirmation password' })
+    const show = screen.getByRole('button', {
+      name: 'Show confirmation password',
+    })
     await user.click(show)
     expect(
-      screen.getByRole('button', { name: 'Hide confirmation password' })
+      screen.getByRole('button', { name: 'Hide confirmation password' }),
     ).toHaveAttribute('aria-pressed', 'true')
   })
 })

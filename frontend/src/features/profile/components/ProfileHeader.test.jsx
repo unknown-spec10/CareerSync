@@ -28,19 +28,44 @@ const baseProps = {
 
 const sampleMissingItems = [
   { id: 'cgpa', label: 'Add CGPA', section: 'Education', anchor: '#education' },
-  { id: 'skills', label: 'Add 2 more skills', section: 'Skills', anchor: '#skills' },
-  { id: 'experience', label: 'Add 1 more experience', section: 'Experience', anchor: '#experience' },
-  { id: 'personal-phone', label: 'Add phone number', section: 'Personal Information', anchor: '#personal' },
+  {
+    id: 'skills',
+    label: 'Add 2 more skills',
+    section: 'Skills',
+    anchor: '#skills',
+  },
+  {
+    id: 'experience',
+    label: 'Add 1 more experience',
+    section: 'Experience',
+    anchor: '#experience',
+  },
+  {
+    id: 'personal-phone',
+    label: 'Add phone number',
+    section: 'Personal Information',
+    anchor: '#personal',
+  },
 ]
 
 describe('ProfileHeader completeness guidance', () => {
   it('displays distinct status copy at 0%, 50%, 90%, and 100%', () => {
     const { rerender } = render(
-      <ProfileHeader {...baseProps} completion={0} missingItems={sampleMissingItems} />
+      <ProfileHeader
+        {...baseProps}
+        completion={0}
+        missingItems={sampleMissingItems}
+      />,
     )
     const copy0 = screen.getByText(/get started/i).textContent
 
-    rerender(<ProfileHeader {...baseProps} completion={50} missingItems={sampleMissingItems} />)
+    rerender(
+      <ProfileHeader
+        {...baseProps}
+        completion={50}
+        missingItems={sampleMissingItems}
+      />,
+    )
     const copy50 = screen.getByText(/good progress/i).textContent
 
     rerender(
@@ -48,11 +73,13 @@ describe('ProfileHeader completeness guidance', () => {
         {...baseProps}
         completion={90}
         missingItems={sampleMissingItems.slice(0, 1)}
-      />
+      />,
     )
     const copy90 = screen.getByText(/almost there/i).textContent
 
-    rerender(<ProfileHeader {...baseProps} completion={100} missingItems={[]} />)
+    rerender(
+      <ProfileHeader {...baseProps} completion={100} missingItems={[]} />,
+    )
     const copy100 = screen.getByText(/profile complete!/i).textContent
 
     expect(new Set([copy0, copy50, copy90, copy100]).size).toBe(4)
@@ -68,20 +95,33 @@ describe('ProfileHeader completeness guidance', () => {
         completion={50}
         missingItems={sampleMissingItems}
         onJumpToSection={onJumpToSection}
-      />
+      />,
     )
 
-    expect(screen.getByRole('button', { name: 'Add CGPA (Education)' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add 2 more skills (Skills)' })).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Add 1 more experience (Experience)' })
+      screen.getByRole('button', { name: 'Add CGPA (Education)' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Add phone number (Personal Information)' })
+      screen.getByRole('button', { name: 'Add 2 more skills (Skills)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Add 1 more experience (Experience)',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: 'Add phone number (Personal Information)',
+      }),
     ).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Add CGPA (Education)' }))
-    expect(onJumpToSection).toHaveBeenCalledWith('#education', sampleMissingItems[0])
+    await user.click(
+      screen.getByRole('button', { name: 'Add CGPA (Education)' }),
+    )
+    expect(onJumpToSection).toHaveBeenCalledWith(
+      '#education',
+      sampleMissingItems[0],
+    )
   })
 
   it('displays no missing-item jump links at 100%', () => {
@@ -90,10 +130,14 @@ describe('ProfileHeader completeness guidance', () => {
         {...baseProps}
         completion={100}
         missingItems={sampleMissingItems}
-      />
+      />,
     )
 
-    expect(screen.queryByRole('button', { name: /add cgpa/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /add 2 more skills/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /add cgpa/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /add 2 more skills/i }),
+    ).not.toBeInTheDocument()
   })
 })

@@ -43,7 +43,7 @@ function renderSection() {
         />
         <Route path="/login" element={<LoginRoute />} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -64,15 +64,23 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
 
     renderSection()
 
-    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    await user.click(
+      screen.getByRole('button', { name: /^deactivate account$/i }),
+    )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: /^deactivate account$/i }))
+    await user.click(
+      within(dialog).getByRole('button', { name: /^deactivate account$/i }),
+    )
 
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
     expect(api.patch).toHaveBeenCalledWith('/api/auth/deactivate')
-    await waitFor(() => expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument(),
+    )
     // One notice: the success toast, not a failure.
-    expect(toast.success).toHaveBeenCalledWith('Account deactivated successfully')
+    expect(toast.success).toHaveBeenCalledWith(
+      'Account deactivated successfully',
+    )
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -84,18 +92,27 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
 
     renderSection()
 
-    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    await user.click(
+      screen.getByRole('button', { name: /^deactivate account$/i }),
+    )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: /^deactivate account$/i }))
+    await user.click(
+      within(dialog).getByRole('button', { name: /^deactivate account$/i }),
+    )
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot deactivate'))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Cannot deactivate'),
+    )
     expect(mocks.logout).not.toHaveBeenCalled()
     expect(screen.queryByText('LOGIN_ROUTE')).not.toBeInTheDocument()
     expect(console.warn).toHaveBeenCalledTimes(1)
     expect(console.error).not.toHaveBeenCalled()
   })
 
-  async function submitPasswordChange({ current = 'old-password', next = 'newpassword1' } = {}) {
+  async function submitPasswordChange({
+    current = 'old-password',
+    next = 'newpassword1',
+  } = {}) {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/^current password$/i), current)
     await user.type(screen.getByLabelText(/^new password$/i), next)
@@ -105,7 +122,10 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
 
   it('shows a wrong current password inline, once, without ending the session', async () => {
     api.patch.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Current password is incorrect' } },
+      response: {
+        status: 400,
+        data: { detail: 'Current password is incorrect' },
+      },
     })
 
     renderSection()
@@ -125,7 +145,10 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
 
   it('logs a server failure as an error while keeping the inline password error', async () => {
     api.patch.mockRejectedValueOnce({
-      response: { status: 500, data: { detail: 'Password service unavailable' } },
+      response: {
+        status: 500,
+        data: { detail: 'Password service unavailable' },
+      },
     })
 
     renderSection()
@@ -148,7 +171,7 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     // it alive for one more request and then bounce with no explanation.
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
     expect(
-      await screen.findByText('Password changed. Please sign in again.')
+      await screen.findByText('Password changed. Please sign in again.'),
     ).toBeInTheDocument()
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
     expect(api.patch).toHaveBeenCalledWith('/api/auth/change-password', {
@@ -158,7 +181,9 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     // No misleading "you are still signed in and changed your password" toast.
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
-    expect(screen.queryByText('Password changed successfully')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Password changed successfully'),
+    ).not.toBeInTheDocument()
   })
 })
 
@@ -176,7 +201,11 @@ describe('SecuritySection — password visibility toggles', () => {
     const user = userEvent.setup()
     renderSection()
 
-    for (const label of ['current password', 'new password', 'confirmation password']) {
+    for (const label of [
+      'current password',
+      'new password',
+      'confirmation password',
+    ]) {
       const show = screen.getByRole('button', { name: `Show ${label}` })
       expect(show).toHaveAttribute('aria-pressed', 'false')
       await user.click(show)

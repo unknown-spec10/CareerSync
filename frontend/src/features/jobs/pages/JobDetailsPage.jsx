@@ -1,8 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw
+  ArrowLeft,
+  Briefcase,
+  MapPin,
+  Clock,
+  TrendingUp,
+  Award,
+  Building2,
+  ExternalLink,
+  Check,
+  AlertCircle,
+  Loader2,
+  CheckCircle,
+  Send,
+  Mic,
+  Bookmark,
+  X,
+  RotateCcw,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -10,7 +25,11 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
-import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  invalidate,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
 
@@ -59,7 +78,9 @@ export default function JobDetailsPage() {
   // already-applied job never flashes an Apply button. A failed check does not
   // block the page: Apply still works and reports its own errors.
   const applicationsPending =
-    isStudentSession && applicationsData === undefined && applicationsError === null
+    isStudentSession &&
+    applicationsData === undefined &&
+    applicationsError === null
 
   // A successful shared read supersedes the optimistic id: the page now has
   // the server's answer, including when that answer is "not applied".
@@ -99,7 +120,9 @@ export default function JobDetailsPage() {
     setLoading(true)
     setLoadError('')
     try {
-      const response = await api.get(`/api/job/${jobId}`, { signal: controller.signal })
+      const response = await api.get(`/api/job/${jobId}`, {
+        signal: controller.signal,
+      })
       if (seq !== jobReadSeq.current) return
       setData(response.data)
       setLoading(false)
@@ -160,7 +183,7 @@ export default function JobDetailsPage() {
       (profileResponse) => {
         if (seq !== skillsReadSeq.current) return
         const skillsData = profileResponse.data?.skills || []
-        const skillNames = skillsData.map(s => {
+        const skillNames = skillsData.map((s) => {
           if (typeof s === 'object' && s !== null) {
             return (s.name || s.canonical_name || '').toLowerCase().trim()
           }
@@ -172,9 +195,11 @@ export default function JobDetailsPage() {
       (error) => {
         if (seq !== skillsReadSeq.current) return
         setCandidateSkills([])
-        setSkillsError(getApiError(error, 'Skill match is unavailable right now.'))
+        setSkillsError(
+          getApiError(error, 'Skill match is unavailable right now.'),
+        )
         setSkillsLoading(false)
-      }
+      },
     )
 
     return () => {
@@ -274,11 +299,13 @@ export default function JobDetailsPage() {
     try {
       const res = await api.patch(
         `/api/recommendations/${appDbId}/jobs/${jobId}/save`,
-        { is_saved: nextSaved }
+        { is_saved: nextSaved },
       )
       setIsSaved(Boolean(res.data?.is_saved ?? nextSaved))
       setIsDismissed(Boolean(res.data?.is_dismissed ?? false))
-      toast.success(nextSaved ? 'Job saved to your shortlist.' : 'Removed from saved jobs.')
+      toast.success(
+        nextSaved ? 'Job saved to your shortlist.' : 'Removed from saved jobs.',
+      )
     } catch (error) {
       setIsSaved(prevSaved)
       setIsDismissed(prevDismissed)
@@ -318,7 +345,7 @@ export default function JobDetailsPage() {
     try {
       const res = await api.patch(
         `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
-        { dismissed: nextDismissed }
+        { dismissed: nextDismissed },
       )
       setIsDismissed(Boolean(res.data?.is_dismissed ?? nextDismissed))
       setIsSaved(Boolean(res.data?.is_saved ?? false))
@@ -351,14 +378,27 @@ export default function JobDetailsPage() {
   if (loadError) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center px-4">
-        <div role="alert" className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm">
-          <h1 className="font-display text-title text-ink">This job could not be loaded</h1>
+        <div
+          role="alert"
+          className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm"
+        >
+          <h1 className="font-display text-title text-ink">
+            This job could not be loaded
+          </h1>
           <p className="mt-2 text-caption">{loadError}</p>
           <div className="mt-5 flex flex-wrap gap-3">
-            <button type="button" onClick={fetchJob} className="app-btn-primary app-btn-sm">
+            <button
+              type="button"
+              onClick={fetchJob}
+              className="app-btn-primary app-btn-sm"
+            >
               Retry
             </button>
-            <button type="button" onClick={() => navigate('/jobs')} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={() => navigate('/jobs')}
+              className="app-btn-secondary app-btn-sm"
+            >
               Back to jobs
             </button>
           </div>
@@ -375,9 +415,14 @@ export default function JobDetailsPage() {
         <div className="w-full max-w-md rounded-panel border border-hairline bg-surface-raised p-6 shadow-soft-sm">
           <h1 className="font-display text-title text-ink">Job not found</h1>
           <p className="mt-2 text-caption text-ink-muted">
-            This listing is no longer available — it may have expired or been rejected in moderation.
+            This listing is no longer available — it may have expired or been
+            rejected in moderation.
           </p>
-          <button type="button" onClick={() => navigate('/jobs')} className="app-btn-primary app-btn-sm mt-5">
+          <button
+            type="button"
+            onClick={() => navigate('/jobs')}
+            className="app-btn-primary app-btn-sm mt-5"
+          >
             Browse open jobs
           </button>
         </div>
@@ -394,24 +439,27 @@ export default function JobDetailsPage() {
   // matched or missing and no "n / m" count is claimed.
   const skillsReady = isStudent && !skillsLoading && !skillsError
 
-  const matchedCount = job?.required_skills?.filter(skill => {
-    const reqName = (typeof skill === 'object' && skill !== null)
-      ? (skill.name || '').toLowerCase().trim()
-      : String(skill).toLowerCase().trim()
-    return checkSkillMatch(candidateSkills, reqName)
-  }).length || 0
-  
+  const matchedCount =
+    job?.required_skills?.filter((skill) => {
+      const reqName =
+        typeof skill === 'object' && skill !== null
+          ? (skill.name || '').toLowerCase().trim()
+          : String(skill).toLowerCase().trim()
+      return checkSkillMatch(candidateSkills, reqName)
+    }).length || 0
+
   const totalCount = job?.required_skills?.length || 0
 
   const isAuthenticated = !!sessionUser
 
   return (
-    <div className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}>
+    <div
+      className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}
+    >
       <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <div
-          className="mb-8"
-        >
-          <button type="button"
+        <div className="mb-8">
+          <button
+            type="button"
             onClick={() => navigate('/jobs')}
             className="mb-4 inline-flex items-center gap-2 text-caption font-semibold text-ink-muted transition-colors hover:text-ink"
           >
@@ -424,17 +472,19 @@ export default function JobDetailsPage() {
           {/* Left Column — sticky rail on lg+ (static below lg where the layout stacks to one column) */}
           <div className="lg:col-span-1 space-y-6 lg:sticky lg:top-6 self-start">
             {/* Job Info */}
-            <div
-              className="surface-card p-6"
-            >
+            <div className="surface-card p-6">
               <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-pill flex items-center justify-center mb-4 mx-auto">
                 <Briefcase className="w-8 h-8 text-success" />
               </div>
-              <h1 className="font-display text-title-lg text-ink text-center mb-2">{job?.title}</h1>
-              
+              <h1 className="font-display text-title-lg text-ink text-center mb-2">
+                {job?.title}
+              </h1>
+
               {employer && (
                 <div className="text-center mb-4">
-                  <p className="text-body-lg text-ink-muted">{employer.company_name}</p>
+                  <p className="text-body-lg text-ink-muted">
+                    {employer.company_name}
+                  </p>
                   {employer.website && (
                     <a
                       href={employer.website}
@@ -448,13 +498,13 @@ export default function JobDetailsPage() {
                   )}
                 </div>
               )}
-              
+
               <div className="space-y-3 pt-4 border-t border-hairline">
                 <div className="flex items-center space-x-2 text-ink-muted">
                   <MapPin className="w-4 h-4" />
                   <span>{job?.location_city}</span>
                 </div>
-                
+
                 <div className="flex items-center space-x-2 text-ink-muted">
                   <Clock className="w-4 h-4" />
                   <span className="capitalize">{job?.work_type}</span>
@@ -470,9 +520,7 @@ export default function JobDetailsPage() {
             </div>
 
             {/* Requirements */}
-            <div
-              className="surface-card p-6"
-            >
+            <div className="surface-card p-6">
               <div className="flex items-center space-x-2 mb-4">
                 <Award className="w-5 h-5 text-primary-400" />
                 <h2 className="app-section-title">Requirements</h2>
@@ -481,7 +529,9 @@ export default function JobDetailsPage() {
                 {job?.min_cgpa && (
                   <div>
                     <p className="app-label">Min CGPA</p>
-                    <p className="text-lg font-semibold text-primary-600 dark:text-primary-400">{job.min_cgpa}</p>
+                    <p className="text-lg font-semibold text-primary-600 dark:text-primary-400">
+                      {job.min_cgpa}
+                    </p>
                   </div>
                 )}
                 {job?.expires_at && (
@@ -497,17 +547,19 @@ export default function JobDetailsPage() {
 
             {/* Employer Info */}
             {employer && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center space-x-2 mb-4">
                   <Building2 className="w-5 h-5 text-primary-400" />
                   <h2 className="app-section-title">About Company</h2>
                 </div>
                 <div className="space-y-2">
-                  <p className="font-semibold text-ink">{employer.company_name}</p>
+                  <p className="font-semibold text-ink">
+                    {employer.company_name}
+                  </p>
                   {employer.location_city && (
-                    <p className="text-caption text-ink-muted">Based in {employer.location_city}</p>
+                    <p className="text-caption text-ink-muted">
+                      Based in {employer.location_city}
+                    </p>
                   )}
                 </div>
               </div>
@@ -517,20 +569,18 @@ export default function JobDetailsPage() {
           {/* Right Column - Details */}
           <div className="lg:col-span-2 space-y-6">
             {/* Description */}
-            <div
-              className="surface-card p-6"
-            >
+            <div className="surface-card p-6">
               <h2 className="app-section-title mb-4">Job Description</h2>
               <div className="text-body text-ink-muted leading-relaxed">
-                <JobDescription>{job?.description || 'No description available.'}</JobDescription>
+                <JobDescription>
+                  {job?.description || 'No description available.'}
+                </JobDescription>
               </div>
             </div>
 
             {/* Required Skills */}
             {job?.required_skills && job.required_skills.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="app-section-title">Required Skills</h2>
                   {skillsReady && totalCount > 0 && (
@@ -543,45 +593,53 @@ export default function JobDetailsPage() {
                 {skillsReady && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
                     <span className="flex items-center text-success-ink font-medium">
-                      <Check className="w-4 h-4 mr-1 text-success-ink flex-shrink-0" /> Matched Skill
+                      <Check className="w-4 h-4 mr-1 text-success-ink flex-shrink-0" />{' '}
+                      Matched Skill
                     </span>
                     <span className="flex items-center text-ink-muted font-medium">
-                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" /> Missing Skill
+                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" />{' '}
+                      Missing Skill
                     </span>
                   </div>
                 )}
 
                 <div className="flex flex-wrap gap-2.5">
                   {job.required_skills.map((skill, idx) => {
-                    const skillName = (typeof skill === 'object' && skill !== null)
-                      ? (skill.name || '')
-                      : String(skill)
-                    const skillLevel = (typeof skill === 'object' && skill !== null)
-                      ? skill.level
-                      : null
-                    
+                    const skillName =
+                      typeof skill === 'object' && skill !== null
+                        ? skill.name || ''
+                        : String(skill)
+                    const skillLevel =
+                      typeof skill === 'object' && skill !== null
+                        ? skill.level
+                        : null
+
                     const reqName = skillName.toLowerCase().trim()
-                    const matched = skillsReady && checkSkillMatch(candidateSkills, reqName)
-                    
+                    const matched =
+                      skillsReady && checkSkillMatch(candidateSkills, reqName)
+
                     return (
                       <span
                         key={idx}
                         className={`inline-flex items-center px-3 py-2 border rounded-pill text-sm font-medium transition-all ${
-                          !isStudent 
-                            ? 'bg-primary-50 border-primary-100 text-primary-700 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-primary-300' 
+                          !isStudent
+                            ? 'bg-primary-50 border-primary-100 text-primary-700 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-primary-300'
                             : matched
                               ? 'bg-success/10 border-success/25 text-success-ink'
                               : 'bg-surface-sunken border-hairline text-ink-muted'
                         }`}
                       >
-                        {skillsReady && (
-                          matched 
-                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink flex-shrink-0" />
-                            : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
-                        )}
+                        {skillsReady &&
+                          (matched ? (
+                            <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink flex-shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
+                          ))}
                         <span>{skillName}</span>
                         {skillLevel && (
-                          <span className="ml-1.5 text-xs opacity-80 font-normal">({skillLevel})</span>
+                          <span className="ml-1.5 text-xs opacity-80 font-normal">
+                            ({skillLevel})
+                          </span>
                         )}
                       </span>
                     )
@@ -592,18 +650,18 @@ export default function JobDetailsPage() {
 
             {/* Optional Skills */}
             {job?.optional_skills && job.optional_skills.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <h2 className="app-section-title mb-4">Nice to Have</h2>
                 <div className="flex flex-wrap gap-2">
                   {job.optional_skills.map((skill, idx) => {
-                    const skillName = (typeof skill === 'object' && skill !== null)
-                      ? (skill.name || '')
-                      : String(skill)
-                    const skillLevel = (typeof skill === 'object' && skill !== null)
-                      ? skill.level
-                      : null
+                    const skillName =
+                      typeof skill === 'object' && skill !== null
+                        ? skill.name || ''
+                        : String(skill)
+                    const skillLevel =
+                      typeof skill === 'object' && skill !== null
+                        ? skill.level
+                        : null
                     return (
                       <span
                         key={idx}
@@ -611,7 +669,9 @@ export default function JobDetailsPage() {
                       >
                         <span>{skillName}</span>
                         {skillLevel && (
-                          <span className="ml-1.5 text-xs opacity-80 font-normal">({skillLevel})</span>
+                          <span className="ml-1.5 text-xs opacity-80 font-normal">
+                            ({skillLevel})
+                          </span>
                         )}
                       </span>
                     )
@@ -622,9 +682,7 @@ export default function JobDetailsPage() {
 
             {/* Tags */}
             {metadata?.tags && metadata.tags.length > 0 && (
-              <div
-                className="surface-card p-6"
-              >
+              <div className="surface-card p-6">
                 <h2 className="app-section-title mb-4">Tags</h2>
                 <div className="flex flex-wrap gap-2">
                   {metadata.tags.map((tag, idx) => (
@@ -647,7 +705,9 @@ export default function JobDetailsPage() {
                 className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-hairline bg-surface-sunken p-4"
               >
                 <p className="text-caption text-ink-muted">
-                  <span className="font-semibold text-ink">Skill match unavailable.</span>{' '}
+                  <span className="font-semibold text-ink">
+                    Skill match unavailable.
+                  </span>{' '}
                   {skillsError}
                 </p>
                 <button
@@ -661,10 +721,10 @@ export default function JobDetailsPage() {
             )}
 
             {/* Apply Button */}
-            <div
-            >
+            <div>
               {hasApplied ? (
-                <button type="button"
+                <button
+                  type="button"
                   disabled
                   className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
                 >
@@ -672,13 +732,18 @@ export default function JobDetailsPage() {
                   Applied for this Position
                 </button>
               ) : (
-                <button type="button"
+                <button
+                  type="button"
                   onClick={handleApply}
                   disabled={applying}
                   aria-busy={applying}
                   className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
+                  {applying ? (
+                    <Loader2 className="h-5 w-5 shrink-0 animate-spin" />
+                  ) : (
+                    <Send className="h-5 w-5 shrink-0" />
+                  )}
                   <span>Apply for this Position</span>
                 </button>
               )}
@@ -712,7 +777,10 @@ export default function JobDetailsPage() {
                   >
                     {isDismissed ? (
                       <>
-                        <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <RotateCcw
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
                         <span>Restore Recommendation</span>
                       </>
                     ) : (
@@ -729,7 +797,8 @@ export default function JobDetailsPage() {
                   pre-picks a problem whose skills match this role, and the
                   student can still choose any problem before joining. */}
               {isStudent && (
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => navigate(`/dashboard/interview?job=${jobId}`)}
                   className="app-btn-secondary mt-3 inline-flex h-11 w-full items-center justify-center gap-2"
                 >

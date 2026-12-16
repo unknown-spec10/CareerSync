@@ -33,7 +33,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={() => {}} title="Confirm Action">
         <p>BODY_CONTENT</p>
-      </Modal>
+      </Modal>,
     )
     expect(screen.getByText('Confirm Action')).toBeInTheDocument()
     expect(screen.getByText('BODY_CONTENT')).toBeInTheDocument()
@@ -43,7 +43,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={() => {}} title="Confirm Action">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     const dialog = screen.getByRole('dialog', { name: 'Confirm Action' })
     expect(dialog.tagName).toBe('DIALOG')
@@ -52,7 +52,7 @@ describe('Modal — native dialog contract', () => {
     expect(dialog).not.toHaveAttribute('role', 'dialog')
     expect(dialog).not.toHaveAttribute('aria-modal')
     expect(dialog.getAttribute('aria-labelledby')).toBe(
-      screen.getByRole('heading', { name: 'Confirm Action' }).id
+      screen.getByRole('heading', { name: 'Confirm Action' }).id,
     )
   })
 
@@ -60,7 +60,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen={false} onClose={() => {}} title="Hidden">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -69,7 +69,7 @@ describe('Modal — native dialog contract', () => {
     const { unmount } = render(
       <Modal isOpen onClose={() => {}} title="Return focus">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     const dialog = screen.getByRole('dialog')
     // jsdom has no HTMLDialogElement.close(); stubbing it on the element is how
@@ -87,7 +87,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={onClose} title="Escapable">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     await userEvent.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -98,7 +98,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={onClose} title="Closable">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -108,15 +108,20 @@ describe('Modal — native dialog contract', () => {
     const { unmount } = render(
       <Modal isOpen onClose={() => {}} title="Light">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'any')
     unmount()
 
     const strict = render(
-      <Modal isOpen onClose={() => {}} title="Sticky" closeOnOverlayClick={false}>
+      <Modal
+        isOpen
+        onClose={() => {}}
+        title="Sticky"
+        closeOnOverlayClick={false}
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     // No backdrop and no Esc: "no dismiss at all" unless the caller opts in.
     expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'none')
@@ -124,20 +129,34 @@ describe('Modal — native dialog contract', () => {
     strict.unmount()
 
     render(
-      <Modal isOpen onClose={() => {}} title="Esc only" closeOnOverlayClick={false} closeOnEscape>
+      <Modal
+        isOpen
+        onClose={() => {}}
+        title="Esc only"
+        closeOnOverlayClick={false}
+        closeOnEscape
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     // Explicit Esc-only opt-in: close requests yes, backdrop no.
-    expect(screen.getByRole('dialog')).toHaveAttribute('closedby', 'closerequest')
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'closedby',
+      'closerequest',
+    )
   })
 
   it('does not dismiss on Escape when closeOnOverlayClick is false', async () => {
     const onClose = vi.fn()
     render(
-      <Modal isOpen onClose={onClose} title="Sticky" closeOnOverlayClick={false}>
+      <Modal
+        isOpen
+        onClose={onClose}
+        title="Sticky"
+        closeOnOverlayClick={false}
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     await userEvent.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
@@ -146,9 +165,14 @@ describe('Modal — native dialog contract', () => {
 
   it('refuses the browser close request when dismissal is disabled', () => {
     render(
-      <Modal isOpen onClose={() => {}} title="Sticky" closeOnOverlayClick={false}>
+      <Modal
+        isOpen
+        onClose={() => {}}
+        title="Sticky"
+        closeOnOverlayClick={false}
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     // Browsers without `closedby` would still close on Esc/back gesture; the
     // cancel event is refused so the dialog survives there too.
@@ -160,9 +184,15 @@ describe('Modal — native dialog contract', () => {
   it('dismisses on Escape only when the caller opts into Esc-only dismissal', async () => {
     const onClose = vi.fn()
     render(
-      <Modal isOpen onClose={onClose} title="Esc only" closeOnOverlayClick={false} closeOnEscape>
+      <Modal
+        isOpen
+        onClose={onClose}
+        title="Esc only"
+        closeOnOverlayClick={false}
+        closeOnEscape
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     await userEvent.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -172,7 +202,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={() => {}} title="No lock">
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     expect(document.body.style.overflow).toBe('')
   })
@@ -182,7 +212,7 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={onClose} title="Backdrop">
         <button type="button">Inner</button>
-      </Modal>
+      </Modal>,
     )
     const dialog = screen.getByRole('dialog')
 
@@ -198,9 +228,14 @@ describe('Modal — native dialog contract', () => {
   it('does not light-dismiss when closeOnOverlayClick is false', async () => {
     const onClose = vi.fn()
     render(
-      <Modal isOpen onClose={onClose} title="Sticky" closeOnOverlayClick={false}>
+      <Modal
+        isOpen
+        onClose={onClose}
+        title="Sticky"
+        closeOnOverlayClick={false}
+      >
         <p>x</p>
-      </Modal>
+      </Modal>,
     )
     await userEvent.click(screen.getByRole('dialog'))
     expect(onClose).not.toHaveBeenCalled()
@@ -210,17 +245,25 @@ describe('Modal — native dialog contract', () => {
     render(
       <Modal isOpen onClose={() => {}} title="Long Policy">
         <p>Scrollable terms</p>
-      </Modal>
+      </Modal>,
     )
 
-    const body = screen.getByText('Scrollable terms').closest('[data-scrollable-region]')
+    const body = screen
+      .getByText('Scrollable terms')
+      .closest('[data-scrollable-region]')
     expect(body).toBeInTheDocument()
     // Non-overflowing body does not add an unnecessary Tab stop or region landmark.
     expect(body).not.toHaveAttribute('tabindex')
     expect(body).not.toHaveAttribute('role')
 
-    Object.defineProperty(body, 'clientHeight', { configurable: true, value: 300 })
-    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 900 })
+    Object.defineProperty(body, 'clientHeight', {
+      configurable: true,
+      value: 300,
+    })
+    Object.defineProperty(body, 'scrollHeight', {
+      configurable: true,
+      value: 900,
+    })
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })
@@ -229,7 +272,7 @@ describe('Modal — native dialog contract', () => {
     expect(body).toHaveAttribute('role', 'region')
     expect(body).toHaveAttribute(
       'aria-labelledby',
-      screen.getByRole('heading', { name: 'Long Policy' }).id
+      screen.getByRole('heading', { name: 'Long Policy' }).id,
     )
   })
 })
@@ -252,7 +295,7 @@ describe('Modal — deferred close event under StrictMode', () => {
         <Modal isOpen onClose={onClose} title="Job Details">
           <p>BODY_CONTENT</p>
         </Modal>
-      </StrictMode>
+      </StrictMode>,
     )
     const dialog = screen.getByRole('dialog', { name: 'Job Details' })
 
@@ -270,7 +313,7 @@ describe('Modal — deferred close event under StrictMode', () => {
         <Modal isOpen onClose={onClose} title="Backdrop">
           <button type="button">Inner</button>
         </Modal>
-      </StrictMode>
+      </StrictMode>,
     )
     const dialog = screen.getByRole('dialog', { name: 'Backdrop' })
 
@@ -293,7 +336,7 @@ describe('Modal — deferred close event under StrictMode', () => {
         <Modal isOpen onClose={() => {}} title="Escapable">
           <p>x</p>
         </Modal>
-      </StrictMode>
+      </StrictMode>,
     )
     const dialog = screen.getByRole('dialog', { name: 'Escapable' })
     const cancel = new Event('cancel', { cancelable: true })

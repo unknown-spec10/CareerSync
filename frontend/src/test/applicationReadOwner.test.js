@@ -11,12 +11,14 @@ const sourceFiles = (directory, out = []) => {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name)
     if (entry.isDirectory()) sourceFiles(full, out)
-    else if (/\.jsx?$/.test(entry.name) && !entry.name.includes('.test.')) out.push(full)
+    else if (/\.jsx?$/.test(entry.name) && !entry.name.includes('.test.'))
+      out.push(full)
   }
   return out
 }
 
-const relative = (file) => path.relative(process.cwd(), file).split(path.sep).join('/')
+const relative = (file) =>
+  path.relative(process.cwd(), file).split(path.sep).join('/')
 
 describe('one owner for the applications read', () => {
   it('names /api/student/applications/jobs only in shared/api/queries.js', () => {
@@ -26,18 +28,21 @@ describe('one owner for the applications read', () => {
     const offenders = []
     for (const file of sourceFiles(SOURCE_ROOT)) {
       if (relative(file) === OWNER) continue
-      if (fs.readFileSync(file, 'utf8').includes(APPLICATIONS_URL)) offenders.push(relative(file))
+      if (fs.readFileSync(file, 'utf8').includes(APPLICATIONS_URL))
+        offenders.push(relative(file))
     }
 
     expect(
       offenders,
       offenders.length
         ? `These files name ${APPLICATIONS_URL} directly. Import loadApplications from shared/api/queries.js instead:\n\n${offenders.join('\n')}`
-        : ''
+        : '',
     ).toEqual([])
   })
 
   it('keeps the literal in the one owner, so the scan cannot pass by deleting it', () => {
-    expect(fs.readFileSync(path.resolve(OWNER), 'utf8')).toContain(APPLICATIONS_URL)
+    expect(fs.readFileSync(path.resolve(OWNER), 'utf8')).toContain(
+      APPLICATIONS_URL,
+    )
   })
 })

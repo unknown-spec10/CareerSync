@@ -7,7 +7,8 @@ import { makeRetryable, isRequestAborted } from '../utils/apiRetry'
 // API Base URL configuration
 // In development: uses Vite proxy (/api -> http://localhost:8000/api)
 // In production: uses environment variable VITE_API_BASE_URL or VITE_API_URL
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
+export const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
 // Resolve a backend API path against the configured base URL.
 // Use this for EVERY non-axios request (raw fetch, EventSource, sendBeacon):
@@ -43,17 +44,17 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
-    
+
     // For FormData, don't set Content-Type - let browser set it with boundary
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type']
     }
-    
+
     return config
   },
   (error) => {
     return Promise.reject(error)
-  }
+  },
 )
 
 // Response interceptor for handling errors globally
@@ -85,7 +86,7 @@ api.interceptors.response.use(
         // endpoint answers 400 now; this keeps an older backend's 401 from
         // signing the user out mid-form.
         const credentialCheck = String(error.config?.url || '').includes(
-          '/api/auth/change-password'
+          '/api/auth/change-password',
         )
         if (!credentialCheck) {
           const path = `${window.location.pathname || ''}${window.location.search || ''}${window.location.hash || ''}`
@@ -93,8 +94,10 @@ api.interceptors.response.use(
           endSession()
 
           // Only redirect if not already on login/register pages
-          if (window.location.pathname !== '/login' &&
-            window.location.pathname !== '/register') {
+          if (
+            window.location.pathname !== '/login' &&
+            window.location.pathname !== '/register'
+          ) {
             window.location.href = '/login?reason=session_expired'
           }
         }
@@ -118,7 +121,7 @@ api.interceptors.response.use(
     }
 
     return Promise.reject(error)
-  }
+  },
 )
 
 // Add retry logic for network failures.
@@ -128,7 +131,7 @@ api.interceptors.response.use(
 // original error and its inline "wait N seconds" message must reach the page.
 makeRetryable(api, {
   maxRetries: 3,
-  retryableStatuses: [408, 500, 502, 503, 504]
+  retryableStatuses: [408, 500, 502, 503, 504],
 })
 
 /**

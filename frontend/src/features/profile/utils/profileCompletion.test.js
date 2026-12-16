@@ -97,8 +97,14 @@ describe('profileCompletion', () => {
   })
 
   it('derives CGPA from education[].cgpa or education[].grade', () => {
-    expect(extractEducationCgpa([{ institution: 'NIT', cgpa: '8.9' }])).toBe('8.9')
-    expect(extractEducationCgpa([{ institution: 'NIT', cgpa: '', grade: '3.8 / 4.0' }])).toBe('3.8 / 4.0')
+    expect(extractEducationCgpa([{ institution: 'NIT', cgpa: '8.9' }])).toBe(
+      '8.9',
+    )
+    expect(
+      extractEducationCgpa([
+        { institution: 'NIT', cgpa: '', grade: '3.8 / 4.0' },
+      ]),
+    ).toBe('3.8 / 4.0')
     expect(extractEducationCgpa([{ institution: 'NIT', cgpa: 9.1 }])).toBe(9.1)
     expect(extractEducationCgpa([{ institution: 'NIT' }])).toBeNull()
 

@@ -5,9 +5,15 @@ vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
   apiUrl: (p) => p,
 }))
-vi.mock('../../../shared/api/streamNamedSse', () => ({ streamNamedSse: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../../shared/api/streamNamedSse', () => ({
+  streamNamedSse: vi.fn().mockResolvedValue(undefined),
+}))
 vi.mock('../../../shared/hooks/useCachedQuery', () => ({
-  CACHE_KEYS: { credits: 'credits', user: 'user', applications: 'applications' },
+  CACHE_KEYS: {
+    credits: 'credits',
+    user: 'user',
+    applications: 'applications',
+  },
   invalidate: vi.fn(),
 }))
 const { mockUseAudioRecorder } = vi.hoisted(() => ({
@@ -43,7 +49,12 @@ function makeRecorderMock(overrides = {}) {
 const activeState = (status) => ({
   status,
   session_id: 'sess-9',
-  problem: { id: 'lru-cache', title: 'Design an LRU Cache', statement: 's', difficulty: 'medium' },
+  problem: {
+    id: 'lru-cache',
+    title: 'Design an LRU Cache',
+    statement: 's',
+    difficulty: 'medium',
+  },
   initial_code: { python: 'py', javascript: 'js', cpp: 'cpp' },
   language: 'python',
   code: 'x = 1',
@@ -84,18 +95,31 @@ describe('useLiveInterview resume/join', () => {
 
   it('join creates then starts, returning the created session id', async () => {
     api.post
-      .mockResolvedValueOnce({ data: { session_id: 'sess-42', status: 'created', mode: 'coding', execution_enabled: false } })
+      .mockResolvedValueOnce({
+        data: {
+          session_id: 'sess-42',
+          status: 'created',
+          mode: 'coding',
+          execution_enabled: false,
+        },
+      })
       .mockResolvedValueOnce({ data: {} })
     const { result } = renderHook(() => useLiveInterview())
 
     let created
     await act(async () => {
-      created = await result.current.join({ problemSlug: 'merge-intervals', language: 'cpp' })
+      created = await result.current.join({
+        problemSlug: 'merge-intervals',
+        language: 'cpp',
+      })
     })
 
     expect(created.session_id).toBe('sess-42')
     expect(api.post.mock.calls[0][0]).toBe('/api/live-interview/sessions')
-    expect(api.post.mock.calls[0][1]).toEqual({ problem_slug: 'merge-intervals', language: 'cpp' })
+    expect(api.post.mock.calls[0][1]).toEqual({
+      problem_slug: 'merge-intervals',
+      language: 'cpp',
+    })
     expect(api.post.mock.calls[1][0]).toBe('/api/live-interview/sess-42/start')
     // The charge happens at create, so the wallet's cached read is invalidated.
     expect(invalidate).toHaveBeenCalledWith('credits')
@@ -103,7 +127,9 @@ describe('useLiveInterview resume/join', () => {
 
   it('join carries the role into the create payload', async () => {
     api.post
-      .mockResolvedValueOnce({ data: { session_id: 'sess-43', status: 'created', mode: 'coding' } })
+      .mockResolvedValueOnce({
+        data: { session_id: 'sess-43', status: 'created', mode: 'coding' },
+      })
       .mockResolvedValueOnce({ data: {} })
     const { result } = renderHook(() => useLiveInterview())
 
@@ -134,7 +160,11 @@ describe('useLiveInterview resume/join', () => {
         language: 'notes',
         initial_code: {},
         code: 'requirements: retries',
-        role: { source: 'manual', title: 'Platform / DevOps Engineer', skills: ['kubernetes'] },
+        role: {
+          source: 'manual',
+          title: 'Platform / DevOps Engineer',
+          skills: ['kubernetes'],
+        },
       })
     })
 
@@ -152,7 +182,12 @@ describe('useLiveInterview resume/join', () => {
       await result.current.resumeFrom({
         ...activeState('created'),
         mode: 'coding',
-        role: { source: 'job', title: 'Backend Engineer', company: 'Acme', skills: [] },
+        role: {
+          source: 'job',
+          title: 'Backend Engineer',
+          company: 'Acme',
+          skills: [],
+        },
       })
     })
 
@@ -164,7 +199,10 @@ describe('useLiveInterview resume/join', () => {
 describe('useLiveInterview lobby state and turn pacing', () => {
   it('reports a missing applicant profile as needs-profile, not an empty bank', async () => {
     api.get.mockRejectedValueOnce({
-      response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+      response: {
+        status: 404,
+        data: { detail: 'Applicant profile not found.' },
+      },
     })
     const { result } = renderHook(() => useLiveInterview())
 
@@ -191,7 +229,10 @@ describe('useLiveInterview lobby state and turn pacing', () => {
   it('clears needs-profile once the bank loads for an existing profile', async () => {
     api.get
       .mockRejectedValueOnce({
-        response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+        response: {
+          status: 404,
+          data: { detail: 'Applicant profile not found.' },
+        },
       })
       .mockResolvedValueOnce({
         data: {
@@ -217,7 +258,10 @@ describe('useLiveInterview lobby state and turn pacing', () => {
 
   it('records readable errors when the problem or history reads fail', async () => {
     api.get.mockRejectedValueOnce({
-      response: { status: 500, data: { detail: 'Interview service unavailable' } },
+      response: {
+        status: 500,
+        data: { detail: 'Interview service unavailable' },
+      },
     })
     const { result } = renderHook(() => useLiveInterview())
 
@@ -231,7 +275,9 @@ describe('useLiveInterview lobby state and turn pacing', () => {
     await act(async () => {
       await result.current.refreshHistory()
     })
-    expect(result.current.historyError).toMatch(/could not load recent interviews/i)
+    expect(result.current.historyError).toMatch(
+      /could not load recent interviews/i,
+    )
   })
 
   it('restores a 429-rejected reply instead of leaving a phantom turn', async () => {
@@ -249,18 +295,22 @@ describe('useLiveInterview lobby state and turn pacing', () => {
           status: 429,
           data: { detail: 'Please wait 2s between interviewer turns.' },
         },
-      })
+      }),
     )
 
     await act(async () => {
       result.current.send('and then once deletes its own key')
     })
 
-    await waitFor(() => expect(result.current.notice).toContain('Please wait 2s'))
+    await waitFor(() =>
+      expect(result.current.notice).toContain('Please wait 2s'),
+    )
     expect(
       result.current.transcript.some(
-        (turn) => turn.role === 'candidate' && turn.text === 'and then once deletes its own key'
-      )
+        (turn) =>
+          turn.role === 'candidate' &&
+          turn.text === 'and then once deletes its own key',
+      ),
     ).toBe(false)
     expect(result.current.draft).toBe('and then once deletes its own key')
   })
@@ -276,11 +326,15 @@ describe('useLiveInterview lobby state and turn pacing', () => {
     api.post.mockRejectedValueOnce(networkErr)
 
     await act(async () => {
-      await expect(result.current.endInterview()).rejects.toThrow('Network Error')
+      await expect(result.current.endInterview()).rejects.toThrow(
+        'Network Error',
+      )
     })
     expect(result.current.ended).toBe(false)
 
-    api.post.mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'evaluating' } })
+    api.post.mockResolvedValueOnce({
+      data: { session_id: 'sess-9', status: 'evaluating' },
+    })
     let sid
     await act(async () => {
       sid = await result.current.endInterview()
@@ -386,7 +440,10 @@ describe('useLiveInterview clock store and hidden-tab timer pause', () => {
       // Start an in-flight copilot request so copilotBusyRef is true
       let resolveCopilot
       streamNamedSse.mockImplementationOnce(
-        () => new Promise((resolve) => { resolveCopilot = resolve })
+        () =>
+          new Promise((resolve) => {
+            resolveCopilot = resolve
+          }),
       )
       act(() => {
         void result.current.askCopilot('help with complexity')
@@ -419,7 +476,9 @@ describe('useLiveInterview clock store and hidden-tab timer pause', () => {
       })
       expect(streamNamedSse).toHaveBeenCalledTimes(2)
       expect(streamNamedSse.mock.calls[1][0]).toBe('liveTurn')
-      expect(streamNamedSse.mock.calls[1][2]).toMatchObject({ trigger: 'IDLE_TRIGGER' })
+      expect(streamNamedSse.mock.calls[1][2]).toMatchObject({
+        trigger: 'IDLE_TRIGGER',
+      })
     } finally {
       setVisibilityState('visible')
       vi.useRealTimers()
@@ -440,9 +499,11 @@ describe('useLiveInterview clock store and hidden-tab timer pause', () => {
         })
       })
 
-      streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
-        onEvent('state_sync', { phase: 'CORE_TASK', remaining_sec: 1500 })
-      })
+      streamNamedSse.mockImplementationOnce(
+        async (_name, _params, _body, { onEvent }) => {
+          onEvent('state_sync', { phase: 'CORE_TASK', remaining_sec: 1500 })
+        },
+      )
 
       await act(async () => {
         result.current.send('ready to code')
@@ -477,7 +538,10 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
   it.each([
     ['pacing', 'Please wait 2s between copilot messages.'],
     ['session cap', 'This live session has reached its copilot call limit.'],
-    ['concurrency', 'A copilot request is already in progress for this session.'],
+    [
+      'concurrency',
+      'A copilot request is already in progress for this session.',
+    ],
   ])(
     'surfaces HTTP 429 %s detail in copilotNotice, announces it, isolates interviewer notice, and rolls back prompt',
     async (_label, detail) => {
@@ -497,9 +561,11 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
       expect(result.current.announcement).toBe(detail)
       expect(result.current.notice).toBe('')
       expect(result.current.copilot).toEqual([])
-      expect(result.current.copilotDraft).toBe('Can I use collections.deque instead?')
+      expect(result.current.copilotDraft).toBe(
+        'Can I use collections.deque instead?',
+      )
       expect(result.current.copilotBusy).toBe(false)
-    }
+    },
   )
 
   it('rolls back optimistic prompt and restores draft on pre-stream SSE error frame', async () => {
@@ -509,16 +575,22 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
       await result.current.resumeFrom(activeState('active'))
     })
 
-    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
-      onEvent('error', { message: 'The assistant is unreachable right now.' })
-    })
+    streamNamedSse.mockImplementationOnce(
+      async (_name, _params, _body, { onEvent }) => {
+        onEvent('error', { message: 'The assistant is unreachable right now.' })
+      },
+    )
 
     await act(async () => {
       await result.current.askCopilot('How does heapq work?')
     })
 
-    expect(result.current.copilotNotice).toBe('The assistant is unreachable right now.')
-    expect(result.current.announcement).toBe('The assistant is unreachable right now.')
+    expect(result.current.copilotNotice).toBe(
+      'The assistant is unreachable right now.',
+    )
+    expect(result.current.announcement).toBe(
+      'The assistant is unreachable right now.',
+    )
     expect(result.current.notice).toBe('')
     expect(result.current.copilot).toEqual([])
     expect(result.current.copilotDraft).toBe('How does heapq work?')
@@ -531,21 +603,30 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
       await result.current.resumeFrom(activeState('active'))
     })
 
-    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
-      onEvent('token', { delta: 'Use a min-heap ' })
-      onEvent('token', { delta: 'with heapq.heappush.' })
-      onEvent('error', { message: 'The assistant is unreachable right now.' })
-    })
+    streamNamedSse.mockImplementationOnce(
+      async (_name, _params, _body, { onEvent }) => {
+        onEvent('token', { delta: 'Use a min-heap ' })
+        onEvent('token', { delta: 'with heapq.heappush.' })
+        onEvent('error', { message: 'The assistant is unreachable right now.' })
+      },
+    )
 
     await act(async () => {
       await result.current.askCopilot('How does heapq work?')
     })
 
-    expect(result.current.copilotNotice).toBe('The assistant is unreachable right now.')
-    expect(result.current.announcement).toBe('The assistant is unreachable right now.')
+    expect(result.current.copilotNotice).toBe(
+      'The assistant is unreachable right now.',
+    )
+    expect(result.current.announcement).toBe(
+      'The assistant is unreachable right now.',
+    )
     expect(result.current.notice).toBe('')
     expect(result.current.copilot).toHaveLength(2)
-    expect(result.current.copilot[0]).toMatchObject({ role: 'user', text: 'How does heapq work?' })
+    expect(result.current.copilot[0]).toMatchObject({
+      role: 'user',
+      text: 'How does heapq work?',
+    })
     expect(result.current.copilot[1]).toMatchObject({
       role: 'assistant',
       text: 'Use a min-heap with heapq.heappush.',
@@ -566,8 +647,12 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
       await result.current.askCopilot('Check edge cases for empty input')
     })
 
-    expect(result.current.copilotNotice).toBe('The AI assistant is unreachable right now.')
-    expect(result.current.announcement).toBe('The AI assistant is unreachable right now.')
+    expect(result.current.copilotNotice).toBe(
+      'The AI assistant is unreachable right now.',
+    )
+    expect(result.current.announcement).toBe(
+      'The AI assistant is unreachable right now.',
+    )
     expect(result.current.notice).toBe('')
     expect(result.current.copilot).toEqual([])
     expect(result.current.copilotDraft).toBe('Check edge cases for empty input')
@@ -582,7 +667,10 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
 
     let rejectStream
     streamNamedSse.mockImplementationOnce(
-      () => new Promise((_resolve, reject) => { rejectStream = reject })
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectStream = reject
+        }),
     )
 
     let pendingPromise
@@ -595,13 +683,17 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
     })
 
     await act(async () => {
-      rejectStream(makeHttpError(429, 'Please wait 2s between copilot messages.'))
+      rejectStream(
+        makeHttpError(429, 'Please wait 2s between copilot messages.'),
+      )
       await pendingPromise
     })
 
     expect(result.current.copilot).toEqual([])
     expect(result.current.copilotDraft).toBe('new prompt in progress')
-    expect(result.current.copilotNotice).toBe('Please wait 2s between copilot messages.')
+    expect(result.current.copilotNotice).toBe(
+      'Please wait 2s between copilot messages.',
+    )
   })
 
   it('clears copilotNotice on next askCopilot, resumeFrom, and reset, and ignores AbortError', async () => {
@@ -611,16 +703,22 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
       await result.current.resumeFrom(activeState('active'))
     })
 
-    streamNamedSse.mockRejectedValueOnce(makeHttpError(429, 'Please wait 2s between copilot messages.'))
+    streamNamedSse.mockRejectedValueOnce(
+      makeHttpError(429, 'Please wait 2s between copilot messages.'),
+    )
     await act(async () => {
       await result.current.askCopilot('first')
     })
-    expect(result.current.copilotNotice).toBe('Please wait 2s between copilot messages.')
+    expect(result.current.copilotNotice).toBe(
+      'Please wait 2s between copilot messages.',
+    )
 
     // Cleared at start of next askCopilot
-    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
-      onEvent('token', { delta: 'ok' })
-    })
+    streamNamedSse.mockImplementationOnce(
+      async (_name, _params, _body, { onEvent }) => {
+        onEvent('token', { delta: 'ok' })
+      },
+    )
     await act(async () => {
       await result.current.askCopilot('second')
     })
@@ -659,7 +757,10 @@ describe('useLiveInterview copilot error handling and prompt rollback', () => {
     })
     expect(result.current.copilotNotice).toBe('')
     expect(result.current.copilot).toHaveLength(1)
-    expect(result.current.copilot[0]).toMatchObject({ role: 'user', text: 'aborted prompt' })
+    expect(result.current.copilot[0]).toMatchObject({
+      role: 'user',
+      text: 'aborted prompt',
+    })
   })
 })
 
@@ -684,7 +785,9 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
     expect(result.current.listening).toBe(false)
     expect(result.current.micOn).toBe(false)
     expect(result.current.voiceStatus).toBe('idle')
-    expect(result.current.notice).toBe('Microphone access denied or unavailable.')
+    expect(result.current.notice).toBe(
+      'Microphone access denied or unavailable.',
+    )
 
     // Retrying toggleMic is not trapped and invokes startRecording again
     await act(async () => {
@@ -716,14 +819,17 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
     expect(result.current.micOn).toBe(true)
 
     await act(async () => {
-      capturedOnLimit({ success: true, text: 'I store seen values in a hash map.' })
+      capturedOnLimit({
+        success: true,
+        text: 'I store seen values in a hash map.',
+      })
       await Promise.resolve()
     })
 
     expect(result.current.listening).toBe(false)
     expect(result.current.micOn).toBe(false)
     expect(result.current.notice).toBe(
-      '55-second recording limit reached. Sending your transcribed answer.'
+      '55-second recording limit reached. Sending your transcribed answer.',
     )
     expect(streamNamedSse).toHaveBeenCalledWith(
       'liveTurn',
@@ -732,7 +838,7 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
         trigger: 'USER_MESSAGE',
         text: 'I store seen values in a hash map.',
       }),
-      expect.any(Object)
+      expect.any(Object),
     )
   })
 
@@ -754,14 +860,15 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
     await act(async () => {
       capturedOnLimit({
         success: false,
-        error: 'Voice transcription is not configured right now. Please type your response instead.',
+        error:
+          'Voice transcription is not configured right now. Please type your response instead.',
       })
     })
 
     expect(result.current.listening).toBe(false)
     expect(result.current.micOn).toBe(false)
     expect(result.current.notice).toBe(
-      'Voice transcription is not configured right now. Please type your response instead.'
+      'Voice transcription is not configured right now. Please type your response instead.',
     )
   })
 
@@ -771,7 +878,10 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
 
     let resolveStream
     streamNamedSse.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveStream = resolve })
+      () =>
+        new Promise((resolve) => {
+          resolveStream = resolve
+        }),
     )
 
     const { result } = renderHook(() => useLiveInterview())
@@ -831,7 +941,9 @@ describe('useLiveInterview fallback voice state and transcribing feedback', () =
   it('calls clearRecorder on endInterview and reset', async () => {
     const recorder = makeRecorderMock()
     mockUseAudioRecorder.mockReturnValue(recorder)
-    api.post.mockResolvedValue({ data: { session_id: 'sess-9', status: 'evaluating' } })
+    api.post.mockResolvedValue({
+      data: { session_id: 'sess-9', status: 'evaluating' },
+    })
 
     const { result } = renderHook(() => useLiveInterview())
     await act(async () => {

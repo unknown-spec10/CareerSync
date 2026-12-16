@@ -32,7 +32,10 @@ export function findButtonTags(source) {
       else if (char === '}') braces -= 1
       else if (char === '>' && braces === 0) break
     }
-    tags.push({ tag: source.slice(i, j + 1), line: source.slice(0, i).split('\n').length })
+    tags.push({
+      tag: source.slice(i, j + 1),
+      line: source.slice(0, i).split('\n').length,
+    })
     i = j + 1
   }
   return tags
@@ -46,21 +49,33 @@ const sourceFiles = (directory, out = []) => {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name)
     if (entry.isDirectory()) sourceFiles(full, out)
-    else if (entry.name.endsWith('.jsx') && !entry.name.includes('.test.')) out.push(full)
+    else if (entry.name.endsWith('.jsx') && !entry.name.includes('.test.'))
+      out.push(full)
   }
   return out
 }
 
 describe('buttons declare their type', () => {
   it('flags a button without type and accepts button/submit/reset', () => {
-    expect(buttonsMissingType('<button onClick={go}>Go</button>')).toHaveLength(1)
-    expect(buttonsMissingType('<button type="button" onClick={() => go()}>Go</button>')).toEqual([])
-    expect(buttonsMissingType('<button type="submit">Save</button>')).toEqual([])
-    expect(buttonsMissingType('<button type="reset">Clear</button>')).toEqual([])
+    expect(buttonsMissingType('<button onClick={go}>Go</button>')).toHaveLength(
+      1,
+    )
+    expect(
+      buttonsMissingType(
+        '<button type="button" onClick={() => go()}>Go</button>',
+      ),
+    ).toEqual([])
+    expect(buttonsMissingType('<button type="submit">Save</button>')).toEqual(
+      [],
+    )
+    expect(buttonsMissingType('<button type="reset">Clear</button>')).toEqual(
+      [],
+    )
   })
 
   it('still finds a missing type when the tag spans lines', () => {
-    const source = '<button\n  onClick={() => go()}\n  className="btn"\n>\n  Go\n</button>'
+    const source =
+      '<button\n  onClick={() => go()}\n  className="btn"\n>\n  Go\n</button>'
     const found = buttonsMissingType(source)
     expect(found).toHaveLength(1)
     expect(found[0].line).toBe(1)
@@ -69,16 +84,23 @@ describe('buttons declare their type', () => {
   it('has no interactive button without type', () => {
     const offenders = []
     for (const file of sourceFiles(SOURCE_ROOT)) {
-      const relative = path.relative(process.cwd(), file).split(path.sep).join('/')
-      for (const { tag, line } of buttonsMissingType(fs.readFileSync(file, 'utf8'))) {
-        offenders.push(`${relative}:${line}\n  ${tag.replace(/\s+/g, ' ').slice(0, 140)}`)
+      const relative = path
+        .relative(process.cwd(), file)
+        .split(path.sep)
+        .join('/')
+      for (const { tag, line } of buttonsMissingType(
+        fs.readFileSync(file, 'utf8'),
+      )) {
+        offenders.push(
+          `${relative}:${line}\n  ${tag.replace(/\s+/g, ' ').slice(0, 140)}`,
+        )
       }
     }
     expect(
       offenders,
       offenders.length
         ? `A <button> is missing an explicit type. Add type="button" (or type="submit" for a real submit control):\n\n${offenders.join('\n\n')}`
-        : ''
+        : '',
     ).toEqual([])
   })
 })

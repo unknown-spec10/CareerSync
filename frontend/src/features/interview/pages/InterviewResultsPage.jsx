@@ -57,13 +57,17 @@ export default function InterviewResultsPage() {
     setLearningError('')
     setLearningCreditError(false)
     try {
-      const { data } = await api.post(`/api/interview/generate-learning-path/${sessionId}`)
+      const { data } = await api.post(
+        `/api/interview/generate-learning-path/${sessionId}`,
+      )
       invalidate(CACHE_KEYS.credits)
       if (data?.path_id) setLearningPathId(data.path_id)
     } catch (err) {
       const status = err?.response?.status ?? err?.status ?? null
       setLearningCreditError(status === 402)
-      setLearningError(getApiError(err, 'Could not create your learning path yet.'))
+      setLearningError(
+        getApiError(err, 'Could not create your learning path yet.'),
+      )
     } finally {
       setLearningBusy(false)
     }
@@ -82,7 +86,10 @@ export default function InterviewResultsPage() {
         AI Guru Profile
       </Link>
       {learningPathId ? (
-        <Link to={`/dashboard/learning-path/${learningPathId}`} className="app-btn-primary app-btn-sm">
+        <Link
+          to={`/dashboard/learning-path/${learningPathId}`}
+          className="app-btn-primary app-btn-sm"
+        >
           Open Learning Path
         </Link>
       ) : (
@@ -95,16 +102,24 @@ export default function InterviewResultsPage() {
           >
             {learningBusy
               ? 'Creating…'
-              : targetRole ? `Create path for ${targetRole}` : 'Create Learning Path'}
+              : targetRole
+                ? `Create path for ${targetRole}`
+                : 'Create Learning Path'}
           </button>
-          <span className="text-caption tabular-nums text-ink-subtle">10 credits</span>
+          <span className="text-caption tabular-nums text-ink-subtle">
+            10 credits
+          </span>
         </div>
       )}
       {learningError && (
         <ErrorNotice
           className="w-full"
           message={learningError}
-          action={learningCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
+          action={
+            learningCreditError
+              ? { to: '/dashboard/upgrade', label: 'See plans' }
+              : undefined
+          }
         />
       )}
     </>

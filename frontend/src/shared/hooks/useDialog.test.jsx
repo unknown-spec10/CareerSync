@@ -31,7 +31,12 @@ function installBrowserDialog() {
 }
 
 function Harness({ onClose, lightDismiss = true, escapeDismiss = true }) {
-  const dialogRef = useDialog({ open: true, onClose, lightDismiss, escapeDismiss })
+  const dialogRef = useDialog({
+    open: true,
+    onClose,
+    lightDismiss,
+    escapeDismiss,
+  })
   return (
     <dialog ref={dialogRef} closedby="any">
       <button type="button">Inner</button>
@@ -55,7 +60,7 @@ describe('useDialog — delayed close event under StrictMode', () => {
     render(
       <StrictMode>
         <Harness onClose={onClose} />
-      </StrictMode>
+      </StrictMode>,
     )
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAttribute('open')
@@ -75,7 +80,7 @@ describe('useDialog — delayed close event under StrictMode', () => {
     render(
       <StrictMode>
         <Harness onClose={onClose} />
-      </StrictMode>
+      </StrictMode>,
     )
     const dialog = screen.getByRole('dialog')
 

@@ -45,7 +45,8 @@ export function useScorecard({ enabled, jobId, resumeToken }) {
         setError('')
       } catch (err) {
         // An aborted/retired request is not a failure of the current job.
-        if (generation !== generationRef.current || controller.signal.aborted) return
+        if (generation !== generationRef.current || controller.signal.aborted)
+          return
         // A 404 here means "no parsed resume to grade yet"; anything else is a
         // real failure. Either way, say so instead of silently hiding the grader.
         setError(getApiError(err, 'Unable to load your ATS scorecard'))
@@ -54,7 +55,7 @@ export function useScorecard({ enabled, jobId, resumeToken }) {
         if (generation === generationRef.current) setLoading(false)
       }
     },
-    [jobId]
+    [jobId],
   )
 
   useEffect(() => {

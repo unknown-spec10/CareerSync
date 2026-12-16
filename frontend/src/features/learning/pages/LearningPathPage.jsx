@@ -116,7 +116,9 @@ const LearningPathPage = () => {
     savingTitleRef.current = true
     setSavingTitle(true)
     try {
-      const response = await api.patch(`/api/learning-paths/${pathId}`, { title: cleaned })
+      const response = await api.patch(`/api/learning-paths/${pathId}`, {
+        title: cleaned,
+      })
       setLearningPath(response.data)
       setIsEditingTitle(false)
       toast.success('Learning path title updated.')
@@ -141,9 +143,12 @@ const LearningPathPage = () => {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center px-4 text-ink font-body">
         <div className="w-full max-w-md rounded-panel border border-hairline bg-surface-raised p-6 shadow-soft-sm">
-          <h1 className="font-display text-title text-ink">Learning path not found</h1>
+          <h1 className="font-display text-title text-ink">
+            Learning path not found
+          </h1>
           <p className="mt-2 text-caption text-ink-muted">
-            This learning path is no longer available — it may have been deleted.
+            This learning path is no longer available — it may have been
+            deleted.
           </p>
           <button
             type="button"
@@ -165,14 +170,23 @@ const LearningPathPage = () => {
           className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm"
         >
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-5 w-5 shrink-0"
+              aria-hidden="true"
+            />
             <div>
-              <h1 className="font-display text-title text-ink">This learning path could not be loaded</h1>
+              <h1 className="font-display text-title text-ink">
+                This learning path could not be loaded
+              </h1>
               <p className="mt-2 text-caption">{loadError}</p>
             </div>
           </div>
           <div className="mt-5 flex flex-wrap gap-3">
-            <button type="button" onClick={fetchLearningPath} className="app-btn-primary app-btn-sm">
+            <button
+              type="button"
+              onClick={fetchLearningPath}
+              className="app-btn-primary app-btn-sm"
+            >
               Retry
             </button>
             <button
@@ -189,9 +203,12 @@ const LearningPathPage = () => {
   }
 
   const TEMPLATE_FALLBACK_SOURCES = new Set(['template_fallback', 'template'])
-  const isTemplateFallback = TEMPLATE_FALLBACK_SOURCES.has(learningPath?.generation_source)
+  const isTemplateFallback = TEMPLATE_FALLBACK_SOURCES.has(
+    learningPath?.generation_source,
+  )
 
-  const { displayItems, skillGapEntries, hasGeneratedStages } = buildLearningPathItems(learningPath)
+  const { displayItems, skillGapEntries, hasGeneratedStages } =
+    buildLearningPathItems(learningPath)
   const displayTitle = getLearningPathTitle(learningPath, {
     fallback: 'Learning Pathway',
     useSkillGaps: false,
@@ -202,12 +219,17 @@ const LearningPathPage = () => {
     : []
   const completedSet = new Set(completedList)
   const totalItemsCount = displayItems.length
-  const completedItemsCount = displayItems.filter((item) => completedSet.has(item.key)).length
-  const computedPercent = totalItemsCount > 0
-    ? Math.round((completedItemsCount / totalItemsCount) * 100)
-    : Math.round(learningPath?.progress_percentage || 0)
+  const completedItemsCount = displayItems.filter((item) =>
+    completedSet.has(item.key),
+  ).length
+  const computedPercent =
+    totalItemsCount > 0
+      ? Math.round((completedItemsCount / totalItemsCount) * 100)
+      : Math.round(learningPath?.progress_percentage || 0)
   const statusMeta = getPathStatusMeta(learningPath?.status)
-  const firstUncheckedKey = displayItems.find((item) => !completedSet.has(item.key))?.key
+  const firstUncheckedKey = displayItems.find(
+    (item) => !completedSet.has(item.key),
+  )?.key
 
   const handleToggleItem = async (item) => {
     if (pendingItemsRef.current.has(item.key)) return
@@ -223,36 +245,47 @@ const LearningPathPage = () => {
 
     const validKeys = new Set(displayItems.map((entry) => entry.key))
     const doneCount = nextCompleted.filter((key) => validKeys.has(key)).length
-    const nextProgress = totalItemsCount === 0
-      ? 0
-      : doneCount >= totalItemsCount
-        ? 100
-        : Math.round((doneCount / totalItemsCount) * 1000) / 10
-    const nextStatus = totalItemsCount === 0 || doneCount === 0
-      ? 'active'
-      : doneCount >= totalItemsCount
-        ? 'completed'
-        : 'in_progress'
+    const nextProgress =
+      totalItemsCount === 0
+        ? 0
+        : doneCount >= totalItemsCount
+          ? 100
+          : Math.round((doneCount / totalItemsCount) * 1000) / 10
+    const nextStatus =
+      totalItemsCount === 0 || doneCount === 0
+        ? 'active'
+        : doneCount >= totalItemsCount
+          ? 'completed'
+          : 'in_progress'
 
     pendingItemsRef.current.add(item.key)
     setPendingItems(new Set(pendingItemsRef.current))
-    setLearningPath((current) => (current ? {
-      ...current,
-      completed_items: nextCompleted,
-      progress_percentage: nextProgress,
-      status: nextStatus,
-    } : current))
+    setLearningPath((current) =>
+      current
+        ? {
+            ...current,
+            completed_items: nextCompleted,
+            progress_percentage: nextProgress,
+            status: nextStatus,
+          }
+        : current,
+    )
 
     try {
-      const response = await api.patch(`/api/learning-paths/${pathId}/progress`, {
-        item_key: item.key,
-        completed: nextChecked,
-      })
+      const response = await api.patch(
+        `/api/learning-paths/${pathId}/progress`,
+        {
+          item_key: item.key,
+          completed: nextChecked,
+        },
+      )
       setLearningPath(response.data)
     } catch (error) {
       console.error('Error updating learning path progress:', error)
       setLearningPath(previousPath)
-      toast.error(getApiError(error, 'Failed to save progress. Please try again.'))
+      toast.error(
+        getApiError(error, 'Failed to save progress. Please try again.'),
+      )
     } finally {
       pendingItemsRef.current.delete(item.key)
       setPendingItems(new Set(pendingItemsRef.current))
@@ -275,7 +308,10 @@ const LearningPathPage = () => {
           <p className="eyebrow mb-1.5">Learning</p>
 
           {isEditingTitle ? (
-            <form onSubmit={handleSaveTitle} className="mb-2 flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={handleSaveTitle}
+              className="mb-2 flex flex-wrap items-center gap-2"
+            >
               <input
                 type="text"
                 value={titleDraft}
@@ -313,7 +349,11 @@ const LearningPathPage = () => {
           ) : (
             <div className="mb-2 flex items-center gap-2.5">
               <h1 className="app-page-title flex items-center gap-3">
-                <BookOpen className="shrink-0 text-primary-600 dark:text-primary-400" size={28} aria-hidden="true" />
+                <BookOpen
+                  className="shrink-0 text-primary-600 dark:text-primary-400"
+                  size={28}
+                  aria-hidden="true"
+                />
                 <span>{displayTitle}</span>
               </h1>
               <button
@@ -329,7 +369,8 @@ const LearningPathPage = () => {
           )}
 
           <p className="app-page-subtitle">
-            Follow this structured learning path to build skills and close knowledge gaps
+            Follow this structured learning path to build skills and close
+            knowledge gaps
           </p>
 
           {/* Compact Raised Progress Summary Bar */}
@@ -339,14 +380,19 @@ const LearningPathPage = () => {
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-caption font-semibold ${statusMeta.badgeClass}`}
                 >
-                  <span className={`h-1.5 w-1.5 rounded-pill ${statusMeta.dotClass}`} aria-hidden="true" />
+                  <span
+                    className={`h-1.5 w-1.5 rounded-pill ${statusMeta.dotClass}`}
+                    aria-hidden="true"
+                  />
                   {statusMeta.label}
                 </span>
                 <div className="flex items-center gap-3 text-caption font-medium tabular-nums">
                   <span className="text-ink-muted">
                     {completedItemsCount} of {totalItemsCount} items completed
                   </span>
-                  <span className="font-semibold text-success-ink">{computedPercent}%</span>
+                  <span className="font-semibold text-success-ink">
+                    {computedPercent}%
+                  </span>
                 </div>
               </div>
               <div
@@ -376,8 +422,8 @@ const LearningPathPage = () => {
               Template used — AI generation unavailable.
             </p>
             <p className="mt-1 text-ink-muted">
-              This path follows a generic template. The stages below are the ones saved with your
-              path.
+              This path follows a generic template. The stages below are the
+              ones saved with your path.
             </p>
           </div>
         )}
@@ -386,7 +432,9 @@ const LearningPathPage = () => {
         <section className="surface-card p-6 md:p-8 mb-8">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
             <h2 className="app-section-title">
-              {isTemplateFallback ? 'Learning Journey' : 'Your Personalized Learning Journey'}
+              {isTemplateFallback
+                ? 'Learning Journey'
+                : 'Your Personalized Learning Journey'}
             </h2>
             {totalItemsCount > 0 && (
               <span className="text-caption font-medium text-ink-muted tabular-nums">
@@ -412,15 +460,16 @@ const LearningPathPage = () => {
                 const isCompleted = completedSet.has(item.key)
                 const isUpNext = !isCompleted && item.key === firstUncheckedKey
                 const stepNum = String(idx + 1).padStart(2, '0')
-                const kindLabel = item.type === 'milestone'
-                  ? (item.week || 'Milestone')
-                  : item.type === 'course'
-                    ? 'Learn'
-                    : item.type === 'project'
-                      ? 'Build'
-                      : item.type === 'practice'
-                        ? 'Practice'
-                        : 'Review'
+                const kindLabel =
+                  item.type === 'milestone'
+                    ? item.week || 'Milestone'
+                    : item.type === 'course'
+                      ? 'Learn'
+                      : item.type === 'project'
+                        ? 'Build'
+                        : item.type === 'practice'
+                          ? 'Practice'
+                          : 'Review'
 
                 const badgeClasses = isCompleted
                   ? 'bg-success/15 text-success-ink border border-success/25'
@@ -429,7 +478,10 @@ const LearningPathPage = () => {
                     : 'bg-surface-sunken border border-hairline text-ink-muted'
 
                 return (
-                  <li key={item.key} className="relative flex items-start gap-3 md:gap-4">
+                  <li
+                    key={item.key}
+                    className="relative flex items-start gap-3 md:gap-4"
+                  >
                     {!isLast && (
                       <span
                         aria-hidden="true"
@@ -454,7 +506,9 @@ const LearningPathPage = () => {
                       {stepNum}
                     </span>
 
-                    <div className={`min-w-0 flex-1 pt-0.5 ${isLast ? '' : 'pb-8'}`}>
+                    <div
+                      className={`min-w-0 flex-1 pt-0.5 ${isLast ? '' : 'pb-8'}`}
+                    >
                       <div className="mb-1 flex flex-wrap items-center gap-2">
                         <span className="rounded-pill bg-surface-sunken px-2.5 py-0.5 text-caption font-medium text-ink-muted">
                           {kindLabel}
@@ -483,13 +537,17 @@ const LearningPathPage = () => {
                       )}
                       {item.whyRecommended && (
                         <p className="mt-3 rounded-card border border-hairline bg-surface-sunken px-3.5 py-2.5 text-caption text-ink-muted">
-                          <span className="font-semibold text-ink">Why recommended: </span>
+                          <span className="font-semibold text-ink">
+                            Why recommended:{' '}
+                          </span>
                           {item.whyRecommended}
                         </p>
                       )}
                       {item.whatItAchieves && (
                         <p className="mt-2 rounded-card border border-hairline bg-surface-sunken px-3.5 py-2.5 text-caption text-ink-muted">
-                          <span className="font-semibold text-ink">What it achieves: </span>
+                          <span className="font-semibold text-ink">
+                            What it achieves:{' '}
+                          </span>
                           {item.whatItAchieves}
                         </p>
                       )}
@@ -503,7 +561,7 @@ const LearningPathPage = () => {
                             className="relative group/thumb block w-full cursor-pointer overflow-hidden rounded-card border border-hairline shadow-soft-xs"
                             onClick={() => setActiveLightboxVideo(item)}
                           >
-                            {(item.thumbnail_url || item.thumbnail) ? (
+                            {item.thumbnail_url || item.thumbnail ? (
                               <img
                                 src={item.thumbnail_url || item.thumbnail}
                                 alt={item.title}
@@ -523,14 +581,19 @@ const LearningPathPage = () => {
                             )}
                             <div className="absolute inset-0 flex items-center justify-center bg-black/40 transition-colors group-hover/thumb:bg-black/50">
                               <div className="rounded-pill bg-surface-overlay p-3 text-primary-600 shadow-soft transition-transform group-hover/thumb:scale-110 dark:text-primary-400">
-                                <Video size={24} className="fill-current" aria-hidden="true" />
+                                <Video
+                                  size={24}
+                                  className="fill-current"
+                                  aria-hidden="true"
+                                />
                               </div>
                             </div>
                           </button>
                         </div>
                       )}
 
-                      {item.type === 'milestone' ? null : item.type === 'course' ? (
+                      {item.type === 'milestone' ? null : item.type ===
+                        'course' ? (
                         item.video_id ? (
                           <button
                             type="button"
@@ -558,7 +621,9 @@ const LearningPathPage = () => {
                           rel="noopener noreferrer"
                           className="app-btn-secondary app-btn-sm mt-4 inline-flex items-center gap-2"
                         >
-                          {item.type === 'project' ? 'View Project' : 'Solve Problem'}
+                          {item.type === 'project'
+                            ? 'View Project'
+                            : 'Solve Problem'}
                           <ExternalLink size={14} aria-hidden="true" />
                         </a>
                       ) : null}
@@ -570,10 +635,13 @@ const LearningPathPage = () => {
           ) : (
             <div className="rounded-panel border border-dashed border-hairline-strong bg-surface-sunken px-6 py-16 text-center">
               <BookOpen className="mx-auto mb-4 text-ink-subtle" size={32} />
-              <h3 className="text-title text-ink mb-2">Your learning path is ready</h3>
+              <h3 className="text-title text-ink mb-2">
+                Your learning path is ready
+              </h3>
               <p className="mx-auto max-w-2xl text-body text-ink-muted">
-                The path was generated, but no course, project, or practice items were returned yet.
-                Use the focus areas below to continue manually.
+                The path was generated, but no course, project, or practice
+                items were returned yet. Use the focus areas below to continue
+                manually.
               </p>
             </div>
           )}
@@ -588,9 +656,14 @@ const LearningPathPage = () => {
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {skillGapEntries.map(([skill, level]) => (
-                <div key={skill} className="rounded-card border border-hairline bg-surface-sunken p-4 text-center">
+                <div
+                  key={skill}
+                  className="rounded-card border border-hairline bg-surface-sunken p-4 text-center"
+                >
                   <p className="text-ink font-semibold capitalize">{skill}</p>
-                  <p className="text-caption text-warning-ink mt-1 capitalize">{level}</p>
+                  <p className="text-caption text-warning-ink mt-1 capitalize">
+                    {level}
+                  </p>
                 </div>
               ))}
             </div>
@@ -600,26 +673,57 @@ const LearningPathPage = () => {
         {/* Progress Tips */}
         <div className="rounded-panel border border-success/20 bg-success/10 p-6 md:p-8">
           <h3 className="mb-4 flex items-center gap-2 text-title text-ink">
-            <BookOpen size={20} className="text-success-ink" aria-hidden="true" />
+            <BookOpen
+              size={20}
+              className="text-success-ink"
+              aria-hidden="true"
+            />
             Learning Tips
           </h3>
           <ul className="space-y-3 text-body text-ink-muted">
             <li className="flex items-start">
-              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
-              <span>Follow the pathway in order. Each step builds on the previous one</span>
+              <ArrowRight
+                size={16}
+                className="mr-3 mt-1 shrink-0 text-success-ink"
+                aria-hidden="true"
+              />
+              <span>
+                Follow the pathway in order. Each step builds on the previous
+                one
+              </span>
             </li>
             <li className="flex items-start">
-              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
-              <span>Complete courses first, then build projects to apply what you&apos;ve learned</span>
+              <ArrowRight
+                size={16}
+                className="mr-3 mt-1 shrink-0 text-success-ink"
+                aria-hidden="true"
+              />
+              <span>
+                Complete courses first, then build projects to apply what
+                you&apos;ve learned
+              </span>
             </li>
             <li className="flex items-start">
-              <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
-              <span>Use practice problems to test your knowledge and identify weak areas</span>
+              <ArrowRight
+                size={16}
+                className="mr-3 mt-1 shrink-0 text-success-ink"
+                aria-hidden="true"
+              />
+              <span>
+                Use practice problems to test your knowledge and identify weak
+                areas
+              </span>
             </li>
             {!hasGeneratedStages && (
               <li className="flex items-start">
-                <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
-                <span>Spend 2-4 weeks on each module before moving to the next</span>
+                <ArrowRight
+                  size={16}
+                  className="mr-3 mt-1 shrink-0 text-success-ink"
+                  aria-hidden="true"
+                />
+                <span>
+                  Spend 2-4 weeks on each module before moving to the next
+                </span>
               </li>
             )}
           </ul>
@@ -643,7 +747,11 @@ const LearningPathPage = () => {
                 aria-busy={completing}
                 className="app-btn-secondary flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Check size={18} className="shrink-0 text-success-ink" aria-hidden="true" />
+                <Check
+                  size={18}
+                  className="shrink-0 text-success-ink"
+                  aria-hidden="true"
+                />
                 <span>Mark Finished</span>
               </button>
             )}

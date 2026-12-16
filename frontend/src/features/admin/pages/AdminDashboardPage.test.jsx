@@ -15,7 +15,12 @@ const overview = {
   applicants_total: 18,
   uploads_total: 27,
   jobs_by_status: { pending: 3, approved: 12, rejected: 2 },
-  credit_totals: { accounts: 18, current_credits: 900, total_earned: 1500, total_spent: 600 },
+  credit_totals: {
+    accounts: 18,
+    current_credits: 900,
+    total_earned: 1500,
+    total_spent: 600,
+  },
   latest_audits: [
     {
       id: 9,
@@ -56,9 +61,12 @@ const configEntries = {
 
 function mockHappyPath() {
   api.get.mockImplementation((url) => {
-    if (url === '/api/admin/overview') return Promise.resolve({ data: overview })
-    if (url === '/api/admin/audit-logs') return Promise.resolve({ data: auditPage })
-    if (url === '/api/admin/config') return Promise.resolve({ data: configEntries })
+    if (url === '/api/admin/overview')
+      return Promise.resolve({ data: overview })
+    if (url === '/api/admin/audit-logs')
+      return Promise.resolve({ data: auditPage })
+    if (url === '/api/admin/config')
+      return Promise.resolve({ data: configEntries })
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
 }
@@ -67,7 +75,7 @@ const renderPage = () =>
   render(
     <MemoryRouter>
       <AdminDashboardPage />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('AdminDashboardPage', () => {
@@ -106,7 +114,7 @@ describe('AdminDashboardPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
     expect(await screen.findByText('credit_config')).toBeInTheDocument()
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/admin/config')
+      api.get.mock.calls.filter(([url]) => url === '/api/admin/config'),
     ).toHaveLength(1)
 
     // Leaving and re-entering the tab is not a second read: the panel holds
@@ -115,22 +123,28 @@ describe('AdminDashboardPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
     expect(screen.getByText('credit_config')).toBeInTheDocument()
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/admin/config')
+      api.get.mock.calls.filter(([url]) => url === '/api/admin/config'),
     ).toHaveLength(1)
   })
 
   it('shows the pending-jobs attention strip linking to the moderation queue', async () => {
     renderPage()
 
-    expect(await screen.findByText(/3 job requests awaiting moderation/i)).toBeInTheDocument()
-    const queueLink = screen.getByRole('link', { name: /open moderation queue/i })
+    expect(
+      await screen.findByText(/3 job requests awaiting moderation/i),
+    ).toBeInTheDocument()
+    const queueLink = screen.getByRole('link', {
+      name: /open moderation queue/i,
+    })
     expect(queueLink).toHaveAttribute('href', '/admin/jobs')
   })
 
   it('lists recent activity and switches between the full audit log and read-only config tabs', async () => {
     renderPage()
 
-    expect(await screen.findByText('admin_user_active_update')).toBeInTheDocument()
+    expect(
+      await screen.findByText('admin_user_active_update'),
+    ).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
     expect(await screen.findByText('credit_config')).toBeInTheDocument()
@@ -144,8 +158,10 @@ describe('AdminDashboardPage', () => {
 
   it('pages the audit log with skip/limit', async () => {
     api.get.mockImplementation((url, config) => {
-      if (url === '/api/admin/overview') return Promise.resolve({ data: overview })
-      if (url === '/api/admin/config') return Promise.resolve({ data: configEntries })
+      if (url === '/api/admin/overview')
+        return Promise.resolve({ data: overview })
+      if (url === '/api/admin/config')
+        return Promise.resolve({ data: configEntries })
       if (url === '/api/admin/audit-logs') {
         if (config?.params?.skip === 20) {
           return Promise.resolve({
@@ -189,10 +205,17 @@ describe('AdminDashboardPage', () => {
   it('surfaces the overview failure once, inline with a retry (no duplicate toast)', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview') {
-        return Promise.reject({ response: { status: 500, data: { detail: 'Admin overview request failed' } } })
+        return Promise.reject({
+          response: {
+            status: 500,
+            data: { detail: 'Admin overview request failed' },
+          },
+        })
       }
-      if (url === '/api/admin/audit-logs') return Promise.resolve({ data: { logs: [], total: 0 } })
-      if (url === '/api/admin/config') return Promise.resolve({ data: { config: [] } })
+      if (url === '/api/admin/audit-logs')
+        return Promise.resolve({ data: { logs: [], total: 0 } })
+      if (url === '/api/admin/config')
+        return Promise.resolve({ data: { config: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -204,7 +227,9 @@ describe('AdminDashboardPage', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
     // Single channel: the banner is the only report of this failure — the same
     // message must not also be raised as a toast.
-    expect(screen.queryByRole('region', { name: /notifications/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /notifications/i }),
+    ).not.toBeInTheDocument()
     // A failed overview must not render misleading zero stat cards.
     expect(screen.queryByText('Total users')).not.toBeInTheDocument()
   })
@@ -213,26 +238,39 @@ describe('AdminDashboardPage', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview' || url === '/api/admin/audit-logs') {
         return Promise.reject({
-          response: { status: 500, data: { detail: 'Upstream admin API unavailable' } },
+          response: {
+            status: 500,
+            data: { detail: 'Upstream admin API unavailable' },
+          },
         })
       }
-      if (url === '/api/admin/config') return Promise.resolve({ data: { config: [] } })
+      if (url === '/api/admin/config')
+        return Promise.resolve({ data: { config: [] } })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderPage()
 
     expect(await screen.findAllByRole('alert')).toHaveLength(2)
-    expect(screen.getAllByText('Upstream admin API unavailable')).toHaveLength(1)
-    expect(screen.getByText('The audit log could not be loaded. Refresh to try again.')).toBeInTheDocument()
+    expect(screen.getAllByText('Upstream admin API unavailable')).toHaveLength(
+      1,
+    )
+    expect(
+      screen.getByText(
+        'The audit log could not be loaded. Refresh to try again.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('keeps a loaded audit log and the moderation strip when only the overview fails', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/overview') {
-        return Promise.reject({ response: { status: 500, data: { detail: 'Overview offline' } } })
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Overview offline' } },
+        })
       }
-      if (url === '/api/admin/audit-logs') return Promise.resolve({ data: auditPage })
+      if (url === '/api/admin/audit-logs')
+        return Promise.resolve({ data: auditPage })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -246,13 +284,16 @@ describe('AdminDashboardPage', () => {
     expect(screen.getByText('{"new_status":"approved"}')).toBeInTheDocument()
     // The moderation strip stays reachable but never claims a clear/zero queue
     // from a payload that failed to load.
-    expect(screen.getByText('Moderation queue status unavailable')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /open moderation queue/i })).toHaveAttribute(
-      'href',
-      '/admin/jobs'
-    )
+    expect(
+      screen.getByText('Moderation queue status unavailable'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /open moderation queue/i }),
+    ).toHaveAttribute('href', '/admin/jobs')
     expect(screen.queryByText('Total users')).not.toBeInTheDocument()
-    expect(screen.queryByText('Moderation queue is clear')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Moderation queue is clear'),
+    ).not.toBeInTheDocument()
   })
 
   it('never writes to the configuration API from the read-only Configuration tab', async () => {
@@ -262,9 +303,10 @@ describe('AdminDashboardPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
     expect(await screen.findByText('credit_config')).toBeInTheDocument()
 
-    const configWrites = [...api.post.mock.calls, ...api.patch.mock.calls].filter(([url]) =>
-      String(url).includes('/api/admin/config')
-    )
+    const configWrites = [
+      ...api.post.mock.calls,
+      ...api.patch.mock.calls,
+    ].filter(([url]) => String(url).includes('/api/admin/config'))
     expect(configWrites).toEqual([])
   })
 })

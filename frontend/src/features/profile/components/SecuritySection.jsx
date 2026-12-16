@@ -28,7 +28,11 @@ export default function SecuritySection({ accountActive, toast }) {
   // a toast (one failure, one channel).
   const [passwordError, setPasswordError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
-  const [passwords, setPasswords] = useState({ current: '', new: '', confirm: '' })
+  const [passwords, setPasswords] = useState({
+    current: '',
+    new: '',
+    confirm: '',
+  })
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
 
@@ -59,7 +63,7 @@ export default function SecuritySection({ accountActive, toast }) {
           new: newPasswordRef,
           confirm: confirmPasswordRef,
         },
-        nextErrors
+        nextErrors,
       )
       return
     }
@@ -125,16 +129,24 @@ export default function SecuritySection({ accountActive, toast }) {
             <div className="flex items-center justify-between">
               <div>
                 <p className="app-label">Account Status</p>
-                <p className={`text-title mt-1 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`}>
+                <p
+                  className={`text-title mt-1 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`}
+                >
                   {accountActive ? 'Active' : 'Deactivated'}
                 </p>
               </div>
-              <CheckCircle className={`w-8 h-8 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`} />
+              <CheckCircle
+                className={`w-8 h-8 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`}
+              />
             </div>
           </div>
 
           {/* Change Password */}
-          <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
+          <form
+            onSubmit={handleChangePassword}
+            noValidate
+            className="p-6 rounded-card border border-hairline"
+          >
             <h4 className="font-bold text-ink mb-6">Change Password</h4>
             <div className="space-y-4">
               <PasswordInput
@@ -145,7 +157,8 @@ export default function SecuritySection({ accountActive, toast }) {
                 value={passwords.current}
                 onChange={(e) => {
                   setPasswords({ ...passwords, current: e.target.value })
-                  if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
+                  if (fieldErrors.current)
+                    setFieldErrors((prev) => ({ ...prev, current: '' }))
                 }}
                 error={fieldErrors.current}
                 className={`${fieldClass} pr-10`}
@@ -161,7 +174,8 @@ export default function SecuritySection({ accountActive, toast }) {
                 value={passwords.new}
                 onChange={(e) => {
                   setPasswords({ ...passwords, new: e.target.value })
-                  if (fieldErrors.new) setFieldErrors((prev) => ({ ...prev, new: '' }))
+                  if (fieldErrors.new)
+                    setFieldErrors((prev) => ({ ...prev, new: '' }))
                 }}
                 error={fieldErrors.new}
                 className={`${fieldClass} pr-10`}
@@ -177,7 +191,8 @@ export default function SecuritySection({ accountActive, toast }) {
                 value={passwords.confirm}
                 onChange={(e) => {
                   setPasswords({ ...passwords, confirm: e.target.value })
-                  if (fieldErrors.confirm) setFieldErrors((prev) => ({ ...prev, confirm: '' }))
+                  if (fieldErrors.confirm)
+                    setFieldErrors((prev) => ({ ...prev, confirm: '' }))
                 }}
                 error={fieldErrors.confirm}
                 className={`${fieldClass} pr-10`}
@@ -208,7 +223,8 @@ export default function SecuritySection({ accountActive, toast }) {
           {/* Danger Zone */}
           <div className="p-6 rounded-card border border-error/25 bg-error/5">
             <h4 className="font-bold text-error-ink mb-4">Danger Zone</h4>
-            <button type="button"
+            <button
+              type="button"
               onClick={() => setDeactivateDialogOpen(true)}
               disabled={!accountActive}
               className={

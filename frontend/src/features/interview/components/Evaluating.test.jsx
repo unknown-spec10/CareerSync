@@ -48,7 +48,9 @@ describe('Evaluating sequential polling', () => {
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(onReady).not.toHaveBeenCalled()
 
-    api.get.mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-1' } })
+    api.get.mockResolvedValueOnce({
+      data: { status: 'READY', session_id: 'sess-1' },
+    })
     await act(async () => {
       first.resolve({ data: { status: 'PENDING' } })
     })
@@ -61,7 +63,9 @@ describe('Evaluating sequential polling', () => {
       await vi.advanceTimersByTimeAsync(1)
     })
     expect(api.get).toHaveBeenCalledTimes(2)
-    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+    expect(onReady).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'READY' }),
+    )
   })
 
   it('includes Back to Interview Prep link during active PENDING polling', async () => {
@@ -71,23 +75,29 @@ describe('Evaluating sequential polling', () => {
     render(
       <MemoryRouter>
         <Evaluating sid="sess-pending" onReady={vi.fn()} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
-    const backLink = screen.getByRole('link', { name: /Back to Interview Prep/i })
+    const backLink = screen.getByRole('link', {
+      name: /Back to Interview Prep/i,
+    })
     expect(backLink).toHaveAttribute('href', '/dashboard/interview')
   })
 
   it('stops polling immediately on NOT_ENDED and shows Resume interview and Back to Interview Prep without Retry Evaluation', async () => {
     api.get.mockResolvedValueOnce({
-      data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-active' },
+      data: {
+        status: 'NOT_ENDED',
+        session_status: 'active',
+        session_id: 'sess-active',
+      },
     })
     const onReady = vi.fn()
 
     render(
       <MemoryRouter>
         <Evaluating sid="sess-active" onReady={onReady} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await act(async () => {
@@ -95,15 +105,15 @@ describe('Evaluating sequential polling', () => {
     })
 
     expect(screen.getByText(/Interview still in progress/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview/sess-active'
-    )
-    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview'
-    )
-    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Resume interview/i }),
+    ).toHaveAttribute('href', '/dashboard/interview/sess-active')
+    expect(
+      screen.getByRole('link', { name: /Back to Interview Prep/i }),
+    ).toHaveAttribute('href', '/dashboard/interview')
+    expect(
+      screen.queryByRole('button', { name: /Retry Evaluation/i }),
+    ).not.toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
@@ -120,7 +130,7 @@ describe('Evaluating sequential polling', () => {
     render(
       <MemoryRouter>
         <Evaluating sid="sess-abandoned" onReady={vi.fn()} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await act(async () => {
@@ -128,11 +138,12 @@ describe('Evaluating sequential polling', () => {
     })
 
     expect(screen.getByText(/Interview abandoned/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview'
-    )
+    expect(
+      screen.queryByRole('button', { name: /Retry Evaluation/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Back to Interview Prep/i }),
+    ).toHaveAttribute('href', '/dashboard/interview')
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
@@ -142,13 +153,17 @@ describe('Evaluating sequential polling', () => {
 
   it('shows Retry Evaluation and Back to Interview Prep on ERROR', async () => {
     api.get.mockResolvedValueOnce({
-      data: { status: 'ERROR', session_id: 'sess-err', message: 'Grading provider failed.' },
+      data: {
+        status: 'ERROR',
+        session_id: 'sess-err',
+        message: 'Grading provider failed.',
+      },
     })
 
     render(
       <MemoryRouter>
         <Evaluating sid="sess-err" onReady={vi.fn()} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await act(async () => {
@@ -157,23 +172,28 @@ describe('Evaluating sequential polling', () => {
 
     expect(screen.getByText(/Evaluation failed/i)).toBeInTheDocument()
     expect(screen.getByText(/Grading provider failed/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Retry Evaluation/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview'
-    )
+    expect(
+      screen.getByRole('button', { name: /Retry Evaluation/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Back to Interview Prep/i }),
+    ).toHaveAttribute('href', '/dashboard/interview')
   })
 
   it('surfaces a failed poll inline while continuing to retry', async () => {
     api.get
-      .mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Debrief poll failed' } } })
-      .mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-err' } })
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { detail: 'Debrief poll failed' } },
+      })
+      .mockResolvedValueOnce({
+        data: { status: 'READY', session_id: 'sess-err' },
+      })
     const onReady = vi.fn()
 
     render(
       <MemoryRouter>
         <Evaluating sid="sess-err" onReady={onReady} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await act(async () => {
@@ -187,28 +207,33 @@ describe('Evaluating sequential polling', () => {
       await vi.advanceTimersByTimeAsync(2500)
     })
     expect(api.get).toHaveBeenCalledTimes(2)
-    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+    expect(onReady).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'READY' }),
+    )
   })
 
   it('stops polling after 180 seconds of PENDING responses and allows Check again recovery', async () => {
-    api.get.mockResolvedValue({ data: { status: 'PENDING', session_id: 'sess-slow' } })
+    api.get.mockResolvedValue({
+      data: { status: 'PENDING', session_id: 'sess-slow' },
+    })
     const onReady = vi.fn()
 
     render(
       <MemoryRouter>
         <Evaluating sid="sess-slow" onReady={onReady} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(180_000)
     })
 
-    expect(screen.getByText(/Evaluation is taking longer than expected/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview'
-    )
+    expect(
+      screen.getByText(/Evaluation is taking longer than expected/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Back to Interview Prep/i }),
+    ).toHaveAttribute('href', '/dashboard/interview')
     const callsAtTimeout = api.get.mock.calls.length
 
     // Polling stays stopped after timeout.
@@ -218,12 +243,16 @@ describe('Evaluating sequential polling', () => {
     expect(api.get).toHaveBeenCalledTimes(callsAtTimeout)
 
     // Clicking Check again resumes polling and resolves READY.
-    api.get.mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-slow' } })
+    api.get.mockResolvedValueOnce({
+      data: { status: 'READY', session_id: 'sess-slow' },
+    })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Check again/i }))
       await Promise.resolve()
     })
     expect(api.get).toHaveBeenCalledTimes(callsAtTimeout + 1)
-    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+    expect(onReady).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'READY' }),
+    )
   })
 })

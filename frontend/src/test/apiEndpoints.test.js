@@ -12,10 +12,16 @@ import { scanApiContract } from '../../scripts/audit-ui-feedback.mjs'
 
 const EXPECTED = {
   liveTurn: { method: 'POST', path: '/api/live-interview/:sessionId/turn' },
-  liveCopilot: { method: 'POST', path: '/api/live-interview/:sessionId/copilot' },
+  liveCopilot: {
+    method: 'POST',
+    path: '/api/live-interview/:sessionId/copilot',
+  },
   googleLogin: { method: 'GET', path: '/api/auth/google/login' },
   resumePreview: { method: 'GET', path: '/api/student/resume/preview' },
-  resumeDownload: { method: 'GET', path: '/api/student/resume/preview?download=1' },
+  resumeDownload: {
+    method: 'GET',
+    path: '/api/student/resume/preview?download=1',
+  },
 }
 
 const source = (relative) => readFileSync(path.resolve(relative), 'utf8')
@@ -31,30 +37,47 @@ describe('non-axios endpoint registry', () => {
   })
 
   it('builds the SSE URLs from the registry, encoding path params', () => {
-    expect(endpointUrl('liveTurn', { sessionId: 'sess/9' }))
-      .toBe('/api/live-interview/sess%2F9/turn')
-    expect(endpointUrl('liveCopilot', { sessionId: 'sess 1' }))
-      .toBe('/api/live-interview/sess%201/copilot')
+    expect(endpointUrl('liveTurn', { sessionId: 'sess/9' })).toBe(
+      '/api/live-interview/sess%2F9/turn',
+    )
+    expect(endpointUrl('liveCopilot', { sessionId: 'sess 1' })).toBe(
+      '/api/live-interview/sess%201/copilot',
+    )
   })
 
   it('builds the OAuth and preview URLs from the same entries', () => {
-    expect(oauthRedirectUrl('student'))
-      .toBe(`${window.location.origin}/api/auth/google/login?role=student`)
+    expect(oauthRedirectUrl('student')).toBe(
+      `${window.location.origin}/api/auth/google/login?role=student`,
+    )
 
-    expect(resumePreviewUrl('tok en')).toBe('/api/student/resume/preview?token=tok%20en')
+    expect(resumePreviewUrl('tok en')).toBe(
+      '/api/student/resume/preview?token=tok%20en',
+    )
     expect(resumePreviewUrl('')).toBe('')
     expect(resumeDownloadUrl()).toBe('/api/student/resume/preview?download=1')
   })
 
   it('keeps every non-axios call site building its URL from the registry', () => {
     const sites = [
-      ['src/features/interview/hooks/useLiveInterview.js', /\/api\/live-interview\/[^'"`]*\/(?:turn|copilot)/],
-      ['src/features/interview/pages/InterviewResultsPage.jsx', /\/api\/interview\/feedback/],
-      ['src/features/profile/hooks/usePreviewToken.js', /\/api\/student\/resume\/preview['"`]/],
+      [
+        'src/features/interview/hooks/useLiveInterview.js',
+        /\/api\/live-interview\/[^'"`]*\/(?:turn|copilot)/,
+      ],
+      [
+        'src/features/interview/pages/InterviewResultsPage.jsx',
+        /\/api\/interview\/feedback/,
+      ],
+      [
+        'src/features/profile/hooks/usePreviewToken.js',
+        /\/api\/student\/resume\/preview['"`]/,
+      ],
       ['src/features/auth/pages/LoginPage.jsx', /\/api\/auth\/google\/login/],
     ]
     for (const [file, inlinePath] of sites) {
-      expect(source(file), `${file} must not inline the endpoint path`).not.toMatch(inlinePath)
+      expect(
+        source(file),
+        `${file} must not inline the endpoint path`,
+      ).not.toMatch(inlinePath)
     }
 
     // No raw transport may resolve a path itself; both must go through the registry.
@@ -63,7 +86,10 @@ describe('non-axios endpoint registry', () => {
       'src/features/interview/pages/InterviewResultsPage.jsx',
     ]
     for (const file of transports) {
-      expect(source(file), `${file} must use endpointUrl from the endpoint registry`).not.toMatch(/fetch\(\s*apiUrl\(/)
+      expect(
+        source(file),
+        `${file} must use endpointUrl from the endpoint registry`,
+      ).not.toMatch(/fetch\(\s*apiUrl\(/)
     }
   })
 

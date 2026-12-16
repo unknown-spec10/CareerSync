@@ -15,7 +15,7 @@ const DEFAULT_RETRY_CONFIG = {
   maxDelay: 10000, // 10 seconds
   backoffMultiplier: 2,
   retryableStatuses: [408, 429, 500, 502, 503, 504],
-  retryableErrors: ['ECONNABORTED', 'ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT']
+  retryableErrors: ['ECONNABORTED', 'ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT'],
 }
 
 const IDEMPOTENT_METHODS = ['get', 'head', 'options']
@@ -29,9 +29,12 @@ const IDEMPOTENT_METHODS = ['get', 'head', 'options']
  */
 export const isRequestAborted = (error) => {
   if (!error) return false
-  if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return true
-  return error.config?.signal?.aborted === true ||
+  if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError')
+    return true
+  return (
+    error.config?.signal?.aborted === true ||
     error.response?.config?.signal?.aborted === true
+  )
 }
 
 export const isHandledClientError = (error) => {
@@ -63,7 +66,8 @@ export const mayRetryRequest = (config = {}, error) => {
  * Calculate exponential backoff delay
  */
 const calculateDelay = (attempt, config) => {
-  const delay = config.initialDelay * Math.pow(config.backoffMultiplier, attempt)
+  const delay =
+    config.initialDelay * Math.pow(config.backoffMultiplier, attempt)
   return Math.min(delay, config.maxDelay)
 }
 
@@ -91,7 +95,7 @@ const isRetryable = (error, config) => {
 /**
  * Wait for specified duration
  */
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * Retry a request with exponential backoff
@@ -116,8 +120,8 @@ export const retryRequest = async (requestFn, config = {}) => {
         const delay = calculateDelay(attempt, retryConfig)
         console.warn(
           `Request failed (attempt ${attempt + 1}/${retryConfig.maxRetries + 1}). ` +
-          `Retrying in ${delay}ms...`,
-          error.message
+            `Retrying in ${delay}ms...`,
+          error.message,
         )
         await wait(delay)
         continue
@@ -138,8 +142,8 @@ export const retryRequest = async (requestFn, config = {}) => {
 export const makeRetryable = (axiosInstance, config = {}) => {
   // Intercept requests and add retry logic
   axiosInstance.interceptors.response.use(
-    response => response,
-    async error => {
+    (response) => response,
+    async (error) => {
       const originalRequest = error.config
 
       // Avoid infinite retry loops
@@ -148,16 +152,25 @@ export const makeRetryable = (axiosInstance, config = {}) => {
       }
 
       // Check if retryable
-      if (isRetryable(error, { ...DEFAULT_RETRY_CONFIG, ...config }) && mayRetryRequest(originalRequest, error)) {
+      if (
+        isRetryable(error, { ...DEFAULT_RETRY_CONFIG, ...config }) &&
+        mayRetryRequest(originalRequest, error)
+      ) {
         originalRequest._retry = true
         originalRequest._retryCount = (originalRequest._retryCount || 0) + 1
 
-        if (originalRequest._retryCount <= (config.maxRetries || DEFAULT_RETRY_CONFIG.maxRetries)) {
-          const delay = calculateDelay(originalRequest._retryCount - 1, { ...DEFAULT_RETRY_CONFIG, ...config })
-          
+        if (
+          originalRequest._retryCount <=
+          (config.maxRetries || DEFAULT_RETRY_CONFIG.maxRetries)
+        ) {
+          const delay = calculateDelay(originalRequest._retryCount - 1, {
+            ...DEFAULT_RETRY_CONFIG,
+            ...config,
+          })
+
           console.warn(
             `Request failed (attempt ${originalRequest._retryCount}). ` +
-            `Retrying in ${delay}ms...`
+              `Retrying in ${delay}ms...`,
           )
 
           await wait(delay)
@@ -166,7 +179,7 @@ export const makeRetryable = (axiosInstance, config = {}) => {
       }
 
       return Promise.reject(error)
-    }
+    },
   )
 
   return axiosInstance

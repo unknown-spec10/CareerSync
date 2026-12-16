@@ -70,7 +70,7 @@ export const secureStorage = {
    * Clear all secure storage items
    */
   clear: () => {
-    Object.keys(sessionStorage).forEach(key => {
+    Object.keys(sessionStorage).forEach((key) => {
       if (key.startsWith(STORAGE_KEY_PREFIX)) {
         sessionStorage.removeItem(key)
       }
@@ -106,7 +106,7 @@ export const secureStorage = {
       // silent-ok: one-time legacy migration; failure only means signing in again
       console.error('Migration error:', err)
     }
-  }
+  },
 }
 
 // Auto-clear on tab close (sessionStorage handles this automatically)

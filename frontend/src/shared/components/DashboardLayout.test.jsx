@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
-import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
+import {
+  invalidate,
+  clearQueryCache,
+  CACHE_KEYS,
+} from '../hooks/useCachedQuery'
 import { logout } from '../utils/logout'
 
 vi.mock('../api/api', () => ({
@@ -18,7 +22,12 @@ import api from '../api/api'
 
 const enc = (value) => btoa(JSON.stringify(value))
 
-const STUDENT = { id: 5, email: 'sam@example.com', role: 'student', name: 'Sam Scholar' }
+const STUDENT = {
+  id: 5,
+  email: 'sam@example.com',
+  role: 'student',
+  name: 'Sam Scholar',
+}
 
 function seedSession(user) {
   sessionStorage.setItem('_secure_user', enc(user))
@@ -41,8 +50,20 @@ function mockServer({ credits, me = STUDENT, creditsFailures = 0 }) {
     if (url === '/api/credits/transactions') {
       return Promise.resolve({
         data: [
-          { id: 1, transaction_type: 'spend', activity_type: 'full_interview', amount: -10, created_at: '2026-12-12T10:00:00Z' },
-          { id: 2, transaction_type: 'refill', activity_type: 'weekly_refill', amount: 45, created_at: '2026-12-10T09:00:00Z' },
+          {
+            id: 1,
+            transaction_type: 'spend',
+            activity_type: 'full_interview',
+            amount: -10,
+            created_at: '2026-12-12T10:00:00Z',
+          },
+          {
+            id: 2,
+            transaction_type: 'refill',
+            activity_type: 'weekly_refill',
+            amount: 45,
+            created_at: '2026-12-10T09:00:00Z',
+          },
         ],
       })
     }
@@ -59,13 +80,14 @@ function renderLayout() {
       <DashboardLayout>
         <div>Page body</div>
       </DashboardLayout>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
 const creditsCalls = () =>
   api.get.mock.calls.filter(([url]) => url === '/api/credits/balance').length
-const meCalls = () => api.get.mock.calls.filter(([url]) => url === '/api/auth/me').length
+const meCalls = () =>
+  api.get.mock.calls.filter(([url]) => url === '/api/auth/me').length
 
 describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   beforeEach(() => {
@@ -97,7 +119,9 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     await act(async () => wallet.click())
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('10 credits per live mock · 10 credits per learning path')
+    expect(dialog).toHaveTextContent(
+      '10 credits per live mock · 10 credits per learning path',
+    )
     // Retired per-question pricing must not reappear anywhere.
     expect(dialog).not.toHaveTextContent(/deep career analyses/i)
     expect(dialog).not.toHaveTextContent(/question count/i)
@@ -116,7 +140,9 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('No credits yet')
     expect(dialog).not.toHaveTextContent('Could not load your credit balance')
-    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^retry$/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('surfaces a failed balance read with a working Retry', async () => {
@@ -141,7 +167,14 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('opens the credits drawer from the wallet with balance and recent activity', async () => {
-    mockServer({ credits: { current_credits: 90, weekly_limit: 60, next_refill_days: 2, next_refill_hours: 4 } })
+    mockServer({
+      credits: {
+        current_credits: 90,
+        weekly_limit: 60,
+        next_refill_days: 2,
+        next_refill_hours: 4,
+      },
+    })
     renderLayout()
 
     const wallet = await screen.findByRole('button', { name: /ai credits/i })
@@ -159,7 +192,9 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('offers a plan link to a free student without promising a purchase', async () => {
-    mockServer({ credits: { current_credits: 60, weekly_limit: 60, is_premium: false } })
+    mockServer({
+      credits: { current_credits: 60, weekly_limit: 60, is_premium: false },
+    })
     renderLayout()
 
     const link = await screen.findByRole('link', { name: /see plans/i })
@@ -169,12 +204,16 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('does not offer an upgrade to a student already on Pro', async () => {
-    mockServer({ credits: { current_credits: 300, weekly_limit: 300, is_premium: true } })
+    mockServer({
+      credits: { current_credits: 300, weekly_limit: 300, is_premium: true },
+    })
     renderLayout()
 
     await screen.findByText('available · 300/week')
     await waitFor(() =>
-      expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('link', { name: /see plans/i }),
+      ).not.toBeInTheDocument(),
     )
   })
 
@@ -210,7 +249,9 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     mockServer({ credits: { current_credits: 300, weekly_limit: 300 } })
     act(() => invalidate('credits'))
 
-    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('available · 300/week')).toBeInTheDocument(),
+    )
     // The stale value never disappears while the revalidation is in flight.
     expect(screen.queryByText('available · 100/week')).not.toBeInTheDocument()
   })
@@ -241,15 +282,27 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     // token, the session mirror and both server-state caches.
     logout()
 
-    const secondUser = { id: 9, email: 'nine@example.com', role: 'student', name: 'Nine Rivers' }
+    const secondUser = {
+      id: 9,
+      email: 'nine@example.com',
+      role: 'student',
+      name: 'Nine Rivers',
+    }
     seedSession(secondUser)
-    mockServer({ credits: { current_credits: 300, weekly_limit: 300 }, me: secondUser })
+    mockServer({
+      credits: { current_credits: 300, weekly_limit: 300 },
+      me: secondUser,
+    })
 
     renderLayout()
 
-    await waitFor(() => expect(screen.getByText('Nine Rivers')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('Nine Rivers')).toBeInTheDocument(),
+    )
     expect(screen.queryByText('Sam Scholar')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('available · 300/week')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('available · 300/week')).toBeInTheDocument(),
+    )
     // Exactly one read of each resource for the new session: the layout no
     // longer detects a mismatch and re-reads /api/auth/me (F7).
     expect(meCalls()).toBe(2)
@@ -261,7 +314,9 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
       if (url === '/api/credits/balance') {
-        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 100 } })
+        return Promise.resolve({
+          data: { current_credits: 60, weekly_limit: 100 },
+        })
       }
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({ data: { applications } })
@@ -273,7 +328,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     // The pipeline notification is derived from the shared read, not from a
     // layout-private snapshot.
     expect(
-      await screen.findByText(/tracking 1 active job application/i)
+      await screen.findByText(/tracking 1 active job application/i),
     ).toBeInTheDocument()
 
     // A status write on My Applications applied elsewhere; the server now
@@ -285,7 +340,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     act(() => invalidate(CACHE_KEYS.applications))
 
     expect(
-      await screen.findByText(/tracking 2 active job applications/i)
+      await screen.findByText(/tracking 2 active job applications/i),
     ).toBeInTheDocument()
     // The bell also picks up the newly interviewed application without any
     // extra endpoint of its own.
@@ -293,7 +348,10 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('does not request the student wallet for an admin session', async () => {
-    mockServer({ credits: { current_credits: 60, weekly_limit: 100 }, me: { id: 9, role: 'admin' } })
+    mockServer({
+      credits: { current_credits: 60, weekly_limit: 100 },
+      me: { id: 9, role: 'admin' },
+    })
     seedSession({ id: 9, email: 'admin@example.com', role: 'admin' })
     renderLayout()
 
@@ -310,39 +368,74 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
 
     // Expanded state: profile link starts with visible name and role, wallet preserves AI Credits text
     const profileLink = screen.getByRole('link', { name: /sam scholar/i })
-    expect(profileLink).toHaveAccessibleName('Sam Scholar student , Profile settings')
+    expect(profileLink).toHaveAccessibleName(
+      'Sam Scholar student , Profile settings',
+    )
     expect(profileLink).not.toHaveAttribute('aria-label')
 
     const walletButton = screen.getByRole('button', { name: /ai credits/i })
-    expect(walletButton).toHaveAccessibleName(/^AI Credits 42\s*available · 60\/week$/)
+    expect(walletButton).toHaveAccessibleName(
+      /^AI Credits 42\s*available · 60\/week$/,
+    )
     expect(walletButton).not.toHaveAttribute('aria-label')
 
-    expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
-    expect(screen.getByRole('link', { name: /^recommended jobs$/i })).toHaveAccessibleName('Recommended Jobs')
-    expect(screen.getByRole('button', { name: /^dark theme$/i })).toHaveAccessibleName('Dark Theme')
-    expect(screen.getByRole('button', { name: /^logout$/i })).toHaveAccessibleName('Logout')
+    expect(
+      screen.getByRole('link', { name: /^dashboard$/i }),
+    ).toHaveAccessibleName('Dashboard')
+    expect(
+      screen.getByRole('link', { name: /^recommended jobs$/i }),
+    ).toHaveAccessibleName('Recommended Jobs')
+    expect(
+      screen.getByRole('button', { name: /^dark theme$/i }),
+    ).toHaveAccessibleName('Dark Theme')
+    expect(
+      screen.getByRole('button', { name: /^logout$/i }),
+    ).toHaveAccessibleName('Logout')
 
     // Collapse the sidebar and verify non-duplicated accessible names
-    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    const collapseButton = screen.getByRole('button', {
+      name: /^collapse sidebar$/i,
+    })
     await act(async () => collapseButton.click())
 
-    expect(screen.getByRole('button', { name: /^expand sidebar$/i })).toHaveAccessibleName('Expand sidebar')
-    expect(screen.getByRole('link', { name: /^profile settings$/i })).toHaveAccessibleName('Profile settings')
-    expect(screen.getByRole('button', { name: /ai credits/i })).toHaveAccessibleName('AI Credits 42')
-    expect(screen.getByRole('link', { name: /^dashboard$/i })).toHaveAccessibleName('Dashboard')
-    expect(screen.getByRole('link', { name: /^recommended jobs$/i })).toHaveAccessibleName('Recommended Jobs')
-    expect(screen.getByRole('button', { name: /^dark theme$/i })).toHaveAccessibleName('Dark Theme')
-    expect(screen.getByRole('button', { name: /^logout$/i })).toHaveAccessibleName('Logout')
+    expect(
+      screen.getByRole('button', { name: /^expand sidebar$/i }),
+    ).toHaveAccessibleName('Expand sidebar')
+    expect(
+      screen.getByRole('link', { name: /^profile settings$/i }),
+    ).toHaveAccessibleName('Profile settings')
+    expect(
+      screen.getByRole('button', { name: /ai credits/i }),
+    ).toHaveAccessibleName('AI Credits 42')
+    expect(
+      screen.getByRole('link', { name: /^dashboard$/i }),
+    ).toHaveAccessibleName('Dashboard')
+    expect(
+      screen.getByRole('link', { name: /^recommended jobs$/i }),
+    ).toHaveAccessibleName('Recommended Jobs')
+    expect(
+      screen.getByRole('button', { name: /^dark theme$/i }),
+    ).toHaveAccessibleName('Dark Theme')
+    expect(
+      screen.getByRole('button', { name: /^logout$/i }),
+    ).toHaveAccessibleName('Logout')
   })
 
   it('uses fallback user name in expanded profile link accessible name when user.name is missing', async () => {
     const namelessStudent = { id: 5, email: 'sam@example.com', role: 'student' }
     seedSession(namelessStudent)
-    mockServer({ credits: { current_credits: 42, weekly_limit: 60 }, me: namelessStudent })
+    mockServer({
+      credits: { current_credits: 42, weekly_limit: 60 },
+      me: namelessStudent,
+    })
     renderLayout()
 
-    const profileLink = await screen.findByRole('link', { name: /sam@example.com/i })
-    expect(profileLink).toHaveAccessibleName('sam@example.com student , Profile settings')
+    const profileLink = await screen.findByRole('link', {
+      name: /sam@example.com/i,
+    })
+    expect(profileLink).toHaveAccessibleName(
+      'sam@example.com student , Profile settings',
+    )
   })
 
   it('exposes unread notification count on the header bell and clears it on open', async () => {
@@ -350,20 +443,29 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     renderLayout()
 
     // Student with loaded credits gets the Quota Available notice only = 1 unread
-    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+    const bell = await screen.findByRole('button', {
+      name: 'Notifications (1 unread)',
+    })
     expect(bell).toHaveAttribute('aria-expanded', 'false')
 
     await act(async () => bell.click())
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Notifications' }),
+    ).toBeInTheDocument()
   })
 
   it('labels the header bell as Notifications when there are no unread items', async () => {
-    mockServer({ credits: { current_credits: 60, weekly_limit: 100 }, me: { id: 9, role: 'admin' } })
+    mockServer({
+      credits: { current_credits: 60, weekly_limit: 100 },
+      me: { id: 9, role: 'admin' },
+    })
     seedSession({ id: 9, email: 'admin@example.com', role: 'admin' })
     renderLayout()
 
     await waitFor(() => expect(meCalls()).toBe(1))
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Notifications' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -378,7 +480,7 @@ function renderLayoutWithPath(initialPath = '/student/dashboard') {
       <DashboardLayout>
         <LocationProbe />
       </DashboardLayout>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -392,14 +494,22 @@ function mockStudentServer({
     if (url === '/api/auth/me') return Promise.resolve({ data: me })
     if (url === '/api/credits/balance') {
       if (creditsStatus === 404) {
-        return Promise.reject({ response: { status: 404, data: { detail: 'No applicant profile' } } })
+        return Promise.reject({
+          response: { status: 404, data: { detail: 'No applicant profile' } },
+        })
       }
       if (creditsStatus >= 500) {
-        return Promise.reject({ response: { status: creditsStatus, data: { detail: 'Wallet service offline' } } })
+        return Promise.reject({
+          response: {
+            status: creditsStatus,
+            data: { detail: 'Wallet service offline' },
+          },
+        })
       }
       return Promise.resolve({ data: credits })
     }
-    if (url === '/api/credits/transactions') return Promise.resolve({ data: [] })
+    if (url === '/api/credits/transactions')
+      return Promise.resolve({ data: [] })
     if (url === '/api/student/applications/jobs') {
       return Promise.resolve({ data: { applications } })
     }
@@ -427,20 +537,38 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     mockStudentServer({
       credits: { current_credits: 10, weekly_limit: 100 },
       applications: [
-        { id: 1, job_id: 11, status: 'applied', job_title: 'Frontend Engineer' },
-        { id: 2, job_id: 12, status: 'interviewing', job_title: 'Systems Engineer' },
+        {
+          id: 1,
+          job_id: 11,
+          status: 'applied',
+          job_title: 'Frontend Engineer',
+        },
+        {
+          id: 2,
+          job_id: 12,
+          status: 'interviewing',
+          job_title: 'Systems Engineer',
+        },
       ],
     })
     renderLayoutWithPath()
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const warningRow = within(panel).getByRole('button', { name: /low credits warning/i })
-    const infoRow = within(panel).getByRole('button', { name: /application pipeline active/i })
-    const interviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
+    const warningRow = within(panel).getByRole('button', {
+      name: /low credits warning/i,
+    })
+    const infoRow = within(panel).getByRole('button', {
+      name: /application pipeline active/i,
+    })
+    const interviewRow = within(panel).getByRole('button', {
+      name: /interview scheduled/i,
+    })
 
     const warningDot = warningRow.querySelector('span[aria-hidden="true"]')
     const infoDot = infoRow.querySelector('span[aria-hidden="true"]')
@@ -454,7 +582,13 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(interviewDot.className).not.toMatch(/\btext-/)
 
     // Static fake timestamps must never appear.
-    for (const fakeTime of ['Just now', '1h ago', '2h ago', '3h ago', '1d ago']) {
+    for (const fakeTime of [
+      'Just now',
+      '1h ago',
+      '2h ago',
+      '3h ago',
+      '1d ago',
+    ]) {
       expect(within(panel).queryByText(fakeTime)).not.toBeInTheDocument()
     }
   })
@@ -467,11 +601,15 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     renderLayoutWithPath()
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const quotaRow = within(panel).getByRole('button', { name: /quota available/i })
+    const quotaRow = within(panel).getByRole('button', {
+      name: /quota available/i,
+    })
     const successDot = quotaRow.querySelector('span[aria-hidden="true"]')
     expect(successDot).toHaveClass('bg-success')
 
@@ -491,16 +629,22 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     renderLayoutWithPath('/student/dashboard')
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const pipelineRow = within(panel).getByRole('button', { name: /application pipeline active/i })
+    const pipelineRow = within(panel).getByRole('button', {
+      name: /application pipeline active/i,
+    })
     await act(async () => pipelineRow.click())
 
     expect(panel).toHaveAttribute('hidden')
     expect(bell).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/applications')
+    expect(screen.getByTestId('current-path')).toHaveTextContent(
+      '/student/applications',
+    )
   })
 
   it('shows the welcome alert only for onboarding students and navigates to /student/dashboard on click', async () => {
@@ -508,30 +652,43 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     renderLayoutWithPath('/jobs')
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const welcomeRow = within(panel).getByRole('button', { name: /welcome to careersync/i })
+    const welcomeRow = within(panel).getByRole('button', {
+      name: /welcome to careersync/i,
+    })
     expect(welcomeRow).toBeInTheDocument()
 
     await act(async () => welcomeRow.click())
     expect(panel).toHaveAttribute('hidden')
     expect(bell).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/dashboard')
+    expect(screen.getByTestId('current-path')).toHaveTextContent(
+      '/student/dashboard',
+    )
   })
 
   it('hides the welcome alert for returning students and when credits fail to load', async () => {
     // Returning student with loaded credits
-    mockStudentServer({ credits: { current_credits: 60, weekly_limit: 60 }, applications: [] })
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [],
+    })
     const first = renderLayoutWithPath()
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    expect(within(panel).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
+    expect(
+      within(panel).queryByText(/welcome to careersync/i),
+    ).not.toBeInTheDocument()
     first.unmount()
 
     // Credits read fails with 500 — must NOT show onboarding welcome prompt
@@ -542,10 +699,14 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     const wallet = await screen.findByRole('button', { name: /ai credits/i })
     await waitFor(() => expect(wallet).toHaveTextContent('Unavailable'))
 
-    const bellAfterError = screen.getByRole('button', { name: /notifications/i })
+    const bellAfterError = screen.getByRole('button', {
+      name: /notifications/i,
+    })
     await act(async () => bellAfterError.click())
     const panelAfterError = document.getElementById('notifications-panel')
-    expect(within(panelAfterError).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
+    expect(
+      within(panelAfterError).queryByText(/welcome to careersync/i),
+    ).not.toBeInTheDocument()
   })
 
   it('persists seen state across remounts and re-badges only when notifications change', async () => {
@@ -553,7 +714,9 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
       if (url === '/api/credits/balance') {
-        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+        return Promise.resolve({
+          data: { current_credits: 60, weekly_limit: 60 },
+        })
       }
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({ data: { applications } })
@@ -563,12 +726,16 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     const first = renderLayoutWithPath()
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
 
     // Opening the bell marks the current fingerprint seen in localStorage.
     await act(async () => bell.click())
     expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
-    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBeTruthy()
+    expect(
+      localStorage.getItem(`notifications-seen:${STUDENT.id}`),
+    ).toBeTruthy()
     first.unmount()
 
     // Remounting with the same notifications keeps the unread dot hidden.
@@ -580,11 +747,18 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     // A new application changes the fingerprint and restores the unread dot.
     applications = [
       ...applications,
-      { id: 2, job_id: 12, status: 'interviewing', job_title: 'Platform Engineer' },
+      {
+        id: 2,
+        job_id: 12,
+        status: 'interviewing',
+        job_title: 'Platform Engineer',
+      },
     ]
     act(() => invalidate(CACHE_KEYS.applications))
 
-    await waitFor(() => expect(secondBell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(secondBell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
 
     // Clicking "Mark read" also persists the new fingerprint across remounts.
     await act(async () => secondBell.click())
@@ -595,7 +769,11 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     renderLayoutWithPath()
     await screen.findByText(/tracking 2 active job applications/i)
-    expect(screen.getByRole('button', { name: /notifications/i }).querySelector('.bg-error')).not.toBeInTheDocument()
+    expect(
+      screen
+        .getByRole('button', { name: /notifications/i })
+        .querySelector('.bg-error'),
+    ).not.toBeInTheDocument()
   })
 
   it('falls back to in-memory seen state when localStorage throws', async () => {
@@ -607,12 +785,14 @@ describe('DashboardLayout — notifications and fallbacks', () => {
       }
       return origGetItem.call(this, key)
     })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
-      if (String(key).startsWith('notifications-seen:')) {
-        throw new Error('Storage disabled')
-      }
-      return origSetItem.call(this, key, value)
-    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(
+      function (key, value) {
+        if (String(key).startsWith('notifications-seen:')) {
+          throw new Error('Storage disabled')
+        }
+        return origSetItem.call(this, key, value)
+      },
+    )
 
     mockStudentServer({
       credits: { current_credits: 60, weekly_limit: 60 },
@@ -621,18 +801,27 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     renderLayoutWithPath()
 
     const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(bell.querySelector('.bg-error')).toBeInTheDocument(),
+    )
     await act(async () => bell.click())
     expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
   })
 
   it('uses email or Account fallback instead of hardcoded Alex Chen in the sidebar', async () => {
-    const emailOnlyUser = { id: 21, email: 'student@careersync.dev', role: 'student', name: '' }
+    const emailOnlyUser = {
+      id: 21,
+      email: 'student@careersync.dev',
+      role: 'student',
+      name: '',
+    }
     seedSession(emailOnlyUser)
     mockStudentServer({ me: emailOnlyUser })
     const first = renderLayoutWithPath()
 
-    expect(await screen.findByText('student@careersync.dev')).toBeInTheDocument()
+    expect(
+      await screen.findByText('student@careersync.dev'),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Alex Chen')).not.toBeInTheDocument()
     first.unmount()
 
@@ -660,8 +849,14 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(document.activeElement).toBe(main)
 
     // Once content overflows, main enters the Tab order for keyboard scrolling.
-    Object.defineProperty(main, 'clientHeight', { configurable: true, value: 600 })
-    Object.defineProperty(main, 'scrollHeight', { configurable: true, value: 1400 })
+    Object.defineProperty(main, 'clientHeight', {
+      configurable: true,
+      value: 600,
+    })
+    Object.defineProperty(main, 'scrollHeight', {
+      configurable: true,
+      value: 1400,
+    })
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })

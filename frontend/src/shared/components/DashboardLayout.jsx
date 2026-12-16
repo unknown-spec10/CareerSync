@@ -1,9 +1,23 @@
 import { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Sparkles, BookOpen, Briefcase, LogOut,
-  Menu, X, Bell, Sun, Moon, Coins, ChevronRight, ChevronLeft, Shield,
-  ShieldCheck, Users, ClipboardList
+  LayoutDashboard,
+  Sparkles,
+  BookOpen,
+  Briefcase,
+  LogOut,
+  Menu,
+  X,
+  Bell,
+  Sun,
+  Moon,
+  Coins,
+  ChevronRight,
+  ChevronLeft,
+  Shield,
+  ShieldCheck,
+  Users,
+  ClipboardList,
 } from 'lucide-react'
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
@@ -28,7 +42,11 @@ const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 // unknown-path fallback differs here: the header shows the last path segment
 // rather than the document title's "Not found".
 function headerTitleFor(pathname) {
-  return routeTitleFor(pathname) || pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || 'Dashboard'
+  return (
+    routeTitleFor(pathname) ||
+    pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') ||
+    'Dashboard'
+  )
 }
 
 const NOTIFICATION_DOT_COLORS = {
@@ -84,11 +102,7 @@ export default function DashboardLayout({ children }) {
     error: creditsError,
     loading: creditsLoading,
     refetch: refetchCredits,
-  } = useCachedQuery(
-    CACHE_KEYS.credits,
-    loadCredits,
-    { enabled: isStudent }
-  )
+  } = useCachedQuery(CACHE_KEYS.credits, loadCredits, { enabled: isStudent })
   // Rendering below treats "no balance yet" as null (wallet hidden).
   const credits = cachedCredits ?? null
   // The bell's application count/stage notifications come from the same entry
@@ -99,11 +113,11 @@ export default function DashboardLayout({ children }) {
   const { data: applicationsData, error: applicationsError } = useCachedQuery(
     CACHE_KEYS.applications,
     loadApplications,
-    { enabled: isStudent }
+    { enabled: isStudent },
   )
 
   const toggleCollapse = () => {
-    setCollapsed(prev => {
+    setCollapsed((prev) => {
       const next = !prev
       localStorage.setItem('sidebar-collapsed', String(next))
       return next
@@ -176,7 +190,8 @@ export default function DashboardLayout({ children }) {
       if (document.visibilityState === 'visible') refetchCredits()
     }
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
   }, [isStudent, refetchCredits])
 
   // Primitive inputs for the bell. Depend on values, never objects: a cached
@@ -189,10 +204,14 @@ export default function DashboardLayout({ children }) {
 
   // A failed shared read still lets the rest of the bell derive (the welcome
   // and wallet items do not depend on the application list).
-  const applicationsLoaded = applicationsData !== undefined || applicationsError !== null
+  const applicationsLoaded =
+    applicationsData !== undefined || applicationsError !== null
   // Stable identity: a fresh `[]` per render would re-run the derivation
   // effect forever once the list is empty.
-  const applicationsList = useMemo(() => applicationsData ?? [], [applicationsData])
+  const applicationsList = useMemo(
+    () => applicationsData ?? [],
+    [applicationsData],
+  )
 
   const readSeenFingerprint = (uid) => {
     if (!uid) return null
@@ -239,7 +258,12 @@ export default function DashboardLayout({ children }) {
 
     // Welcome notification: only for onboarding students with no applicant
     // wallet yet (404 -> null) and no tracked applications; never on server error.
-    if (!creditsLoaded && !hasCreditsError && !creditsLoading && apps.length === 0) {
+    if (
+      !creditsLoaded &&
+      !hasCreditsError &&
+      !creditsLoading &&
+      apps.length === 0
+    ) {
       list.push({
         id: 'welcome',
         title: 'Welcome to CareerSync',
@@ -280,7 +304,9 @@ export default function DashboardLayout({ children }) {
         action: 'applications',
       })
 
-      const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
+      const interviewing = apps.find(
+        (a) => a.status?.toLowerCase() === 'interviewing',
+      )
       if (interviewing) {
         list.push({
           id: 'interviewing-status',
@@ -295,7 +321,9 @@ export default function DashboardLayout({ children }) {
     const fingerprint = notificationFingerprint(list)
     notificationFingerprintRef.current = fingerprint
     setNotifications(list)
-    setHasNewNotifications(list.length > 0 && fingerprint !== readSeenFingerprint(userId))
+    setHasNewNotifications(
+      list.length > 0 && fingerprint !== readSeenFingerprint(userId),
+    )
   }, [
     userId,
     isStudent,
@@ -372,21 +400,39 @@ export default function DashboardLayout({ children }) {
         return [
           {
             label: 'Overview',
-            links: [{ to: '/student/dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+            links: [
+              {
+                to: '/student/dashboard',
+                label: 'Dashboard',
+                icon: LayoutDashboard,
+              },
+            ],
           },
           {
             label: 'Job search',
             links: [
               { to: '/jobs', label: 'Recommended Jobs', icon: Briefcase },
-              { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
+              {
+                to: '/student/applications',
+                label: 'My Applications',
+                icon: ClipboardList,
+              },
             ],
           },
           {
             label: 'Practice',
             links: [
-              { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
+              {
+                to: '/dashboard/interview',
+                label: 'Interview Prep',
+                icon: Sparkles,
+              },
               { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
-              { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
+              {
+                to: '/dashboard/learning-paths',
+                label: 'Learning Paths',
+                icon: BookOpen,
+              },
             ],
           },
         ]
@@ -395,7 +441,11 @@ export default function DashboardLayout({ children }) {
           {
             label: null,
             links: [
-              { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              {
+                to: '/admin/dashboard',
+                label: 'Dashboard',
+                icon: LayoutDashboard,
+              },
               { to: '/admin/users', label: 'Users', icon: Users },
               { to: '/admin/jobs', label: 'Jobs', icon: ShieldCheck },
             ],
@@ -407,35 +457,52 @@ export default function DashboardLayout({ children }) {
   }
 
   const navGroups = getNavGroups()
-  const isNavLinkActive = (link) => (
-    (location.pathname + location.search) === link.to
-    || (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1]))
-    || (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
-  )
+  const isNavLinkActive = (link) =>
+    location.pathname + location.search === link.to ||
+    (link.to.includes('?tab=') &&
+      location.pathname === link.to.split('?')[0] &&
+      location.search.includes(link.to.split('?')[1])) ||
+    (!link.to.includes('?tab=') &&
+      (location.pathname === link.to ||
+        (link.to !== '/student/dashboard' &&
+          location.pathname.startsWith(link.to))))
 
   // Dynamic styling variables for credit wallet
   const currentCredits = credits?.current_credits ?? 0
   const limitCredits = credits?.weekly_limit ?? 100
   const rawPct = limitCredits > 0 ? (currentCredits / limitCredits) * 100 : 0
   const creditPct = Math.min(Math.max(rawPct, 0), 100)
-  const walletColor = creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
+  const walletColor =
+    creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
   const notificationBellLabel = hasNewNotifications
-    ? (notifications.length > 0
+    ? notifications.length > 0
       ? `Notifications (${notifications.length} unread)`
-      : 'Notifications (unread)')
+      : 'Notifications (unread)'
     : 'Notifications'
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
-      
       {/* --- DESKTOP SIDEBAR --- */}
-      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
-        
+      <aside
+        aria-label="Dashboard sidebar"
+        className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}
+      >
         {/* Brand Header */}
-        <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
+        <div
+          className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}
+        >
           <div className="flex items-center gap-2 flex-1 min-w-0">
-            <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="h-7 w-7 object-contain shrink-0" />
-            <span title="CareerSync AI" className={`font-display text-title font-bold tracking-[-0.02em] text-ink whitespace-nowrap transition-all duration-300 origin-left overflow-hidden ${collapsed ? 'max-w-0 opacity-0 scale-x-0 pointer-events-none' : 'opacity-100 scale-x-100'}`}>
+            <img
+              src="/logo-64.png"
+              alt="CareerSync Logo"
+              width="64"
+              height="64"
+              className="h-7 w-7 object-contain shrink-0"
+            />
+            <span
+              title="CareerSync AI"
+              className={`font-display text-title font-bold tracking-[-0.02em] text-ink whitespace-nowrap transition-all duration-300 origin-left overflow-hidden ${collapsed ? 'max-w-0 opacity-0 scale-x-0 pointer-events-none' : 'opacity-100 scale-x-100'}`}
+            >
               CareerSync AI
             </span>
           </div>
@@ -444,11 +511,18 @@ export default function DashboardLayout({ children }) {
             onClick={toggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
- className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
+            className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
           >
-            {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
+            {collapsed ? (
+              <ChevronRight aria-hidden="true" className="w-5 h-5" />
+            ) : (
+              <ChevronLeft aria-hidden="true" className="w-5 h-5" />
+            )}
             {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div
+                aria-hidden="true"
+                className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50"
+              >
                 Expand Sidebar
               </div>
             )}
@@ -456,52 +530,77 @@ export default function DashboardLayout({ children }) {
         </div>
 
         {/* User Card — for students this is the way into Profile settings. */}
-        {user && (() => {
-          const cardClass = `flex items-center mb-md bg-surface-sunken rounded-card border border-hairline transition-colors duration-200 ${collapsed ? 'justify-center p-2' : 'p-sm'}`
-          const cardBody = (
-            <>
-              {user.profile_picture_url ? (
-                <img
-                  src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  width="40"
-                  height="40"
-                  className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
-                />
-              ) : (
-                <div aria-hidden="true" className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0">
-                  {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+        {user &&
+          (() => {
+            const cardClass = `flex items-center mb-md bg-surface-sunken rounded-card border border-hairline transition-colors duration-200 ${collapsed ? 'justify-center p-2' : 'p-sm'}`
+            const cardBody = (
+              <>
+                {user.profile_picture_url ? (
+                  <img
+                    src={
+                      user.profile_picture_url.startsWith('http')
+                        ? user.profile_picture_url
+                        : `${api.defaults.baseURL || ''}${user.profile_picture_url}`
+                    }
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    width="40"
+                    height="40"
+                    className="w-10 h-10 rounded-card object-cover shadow-soft-xs shrink-0"
+                  />
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    className="w-10 h-10 rounded-card bg-primary-600 text-white dark:bg-primary-500 flex items-center justify-center font-display font-bold uppercase shadow-soft-xs shrink-0"
+                  >
+                    {user.name
+                      ? user.name[0]
+                      : user.email
+                        ? user.email[0]
+                        : 'U'}
+                  </div>
+                )}
+                <div
+                  className={`min-w-0 transition-all duration-300 overflow-hidden ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-sm'}`}
+                >
+                  <p className="font-body text-caption font-semibold text-ink truncate">
+                    {user.name || user.email || 'Account'}
+                  </p>
+                  <p className="text-overline text-ink-subtle truncate">
+                    {user.role}
+                  </p>
                 </div>
-              )}
-              <div className={`min-w-0 transition-all duration-300 overflow-hidden ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-sm'}`}>
-                <p className="font-body text-caption font-semibold text-ink truncate">{user.name || user.email || 'Account'}</p>
-                <p className="text-overline text-ink-subtle truncate">{user.role}</p>
-              </div>
-            </>
-          )
-          return user.role === 'student' ? (
-            <Link
-              to="/student/profile"
-              aria-label={collapsed ? 'Profile settings' : undefined}
-              title={collapsed ? 'Profile settings' : undefined}
-              className={`${cardClass} hover:border-hairline-strong`}
-            >
-              {cardBody}
-              {!collapsed && <span className="sr-only">, Profile settings</span>}
-            </Link>
-          ) : (
-            <div className={cardClass}>{cardBody}</div>
-          )
-        })()}
+              </>
+            )
+            return user.role === 'student' ? (
+              <Link
+                to="/student/profile"
+                aria-label={collapsed ? 'Profile settings' : undefined}
+                title={collapsed ? 'Profile settings' : undefined}
+                className={`${cardClass} hover:border-hairline-strong`}
+              >
+                {cardBody}
+                {!collapsed && (
+                  <span className="sr-only">, Profile settings</span>
+                )}
+              </Link>
+            ) : (
+              <div className={cardClass}>{cardBody}</div>
+            )
+          })()}
 
         {/* Navigation links, grouped by intent */}
-        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
+        <nav
+          aria-label="Primary navigation"
+          className="flex-1 overflow-y-auto no-scrollbar min-h-0"
+        >
           {navGroups.map((group, groupIndex) => (
             <div
               key={group.label || `group-${groupIndex}`}
-              className={groupIndex > 0 ? 'mt-2 border-t border-hairline pt-2' : ''}
+              className={
+                groupIndex > 0 ? 'mt-2 border-t border-hairline pt-2' : ''
+              }
             >
               {group.label && !collapsed && (
                 <p className="mb-0.5 px-md text-overline uppercase tracking-[0.12em] text-ink-subtle">
@@ -524,11 +623,16 @@ export default function DashboardLayout({ children }) {
                       } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
                     >
                       <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                      <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
+                      <span
+                        className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}
+                      >
                         {link.label}
                       </span>
                       {collapsed && (
-                        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                        <div
+                          aria-hidden="true"
+                          className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50"
+                        >
                           {link.label}
                         </div>
                       )}
@@ -550,8 +654,17 @@ export default function DashboardLayout({ children }) {
               className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
             >
               <div className="flex justify-between items-center mb-xs w-full">
-                <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
-                <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
+                <span
+                  className={
+                    collapsed ? 'sr-only' : 'text-overline text-ink-subtle'
+                  }
+                >
+                  AI Credits
+                </span>
+                <Coins
+                  aria-hidden="true"
+                  className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`}
+                />
               </div>
               {credits ? (
                 collapsed ? (
@@ -561,24 +674,42 @@ export default function DashboardLayout({ children }) {
                 ) : (
                   <>
                     <div className="flex items-baseline gap-1.5 mb-xs">
-                      <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                      <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
+                      <span className="font-display text-title font-bold tabular-nums text-ink">
+                        {currentCredits}
+                      </span>
+                      <span className="font-body text-[11px] text-ink-subtle">
+                        available · {limitCredits}/week
+                      </span>
                     </div>
                     <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                      <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
+                      <div
+                        className={`${walletColor} h-1.5 rounded-pill`}
+                        style={{ width: `${creditPct}%` }}
+                      />
                     </div>
                   </>
                 )
               ) : (
-                <p className={`text-caption font-semibold ${creditsError ? 'text-error-ink' : 'text-ink-subtle'} ${collapsed ? 'text-center text-[10px]' : ''}`}>
-                  {creditsError ? 'Unavailable' : creditsLoading ? 'Loading…' : 'No credits yet'}
+                <p
+                  className={`text-caption font-semibold ${creditsError ? 'text-error-ink' : 'text-ink-subtle'} ${collapsed ? 'text-center text-[10px]' : ''}`}
+                >
+                  {creditsError
+                    ? 'Unavailable'
+                    : creditsLoading
+                      ? 'Loading…'
+                      : 'No credits yet'}
                 </p>
               )}
             </button>
 
             {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
+              <div
+                aria-hidden="true"
+                className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50"
+              >
+                {credits
+                  ? `${currentCredits} available · ${limitCredits}/week`
+                  : 'AI credits'}
               </div>
             )}
           </div>
@@ -586,44 +717,58 @@ export default function DashboardLayout({ children }) {
 
         {/* Footer actions */}
         <div className="pt-md border-t border-hairline space-y-1">
-          <button type="button"
+          <button
+            type="button"
             onClick={toggleTheme}
- className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
             {theme === 'light' ? (
               <>
                 <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                <span
+                  className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}
+                >
                   Dark Theme
                 </span>
               </>
             ) : (
               <>
                 <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                <span
+                  className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}
+                >
                   Light Theme
                 </span>
               </>
             )}
-            
+
             {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div
+                aria-hidden="true"
+                className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50"
+              >
                 {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
               </div>
             )}
           </button>
-          
-          <button type="button"
+
+          <button
+            type="button"
             onClick={handleLogout}
- className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
           >
             <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
-            <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+            <span
+              className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}
+            >
               Logout
             </span>
-            
+
             {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+              <div
+                aria-hidden="true"
+                className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50"
+              >
                 Logout
               </div>
             )}
@@ -633,20 +778,19 @@ export default function DashboardLayout({ children }) {
 
       {/* --- MAIN PORT --- */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-canvas">
-        
         {/* --- TOP HEADER --- */}
         {/* sticky top-0 pins the header above the scrolling main portal;
             solid opaque bg + z-30 keep page content from showing through
             behind it. Notification dropdown (z-50) still floats above. */}
         <header className="sticky top-0 bg-canvas border-b border-hairline h-16 flex-shrink-0 flex items-center px-margin-desktop z-30 shadow-soft-xs transition-all duration-300">
           <div className="w-full max-w-container-max mx-auto flex justify-between items-center">
-            
             {/* Left Header - Mobile menu trigger */}
             <div className="flex min-w-0 flex-1 items-center gap-md">
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
- className="md:hidden p-sm rounded-pill text-ink-muted hover:bg-surface-sunken hover:text-ink active:scale-95 transition-all"
+                className="md:hidden p-sm rounded-pill text-ink-muted hover:bg-surface-sunken hover:text-ink active:scale-95 transition-all"
               >
                 <Menu className="w-6 h-6" />
               </button>
@@ -657,7 +801,6 @@ export default function DashboardLayout({ children }) {
 
             {/* Right Header Controls */}
             <div className="flex shrink-0 items-center gap-md">
-              
               {/* Plan entry point. The demo has no checkout, so this must not
                   promise a purchase, and a student already on Pro has nothing
                   to upgrade to — the drawer's "Change plan" is their path. */}
@@ -674,28 +817,41 @@ export default function DashboardLayout({ children }) {
               <button
                 type="button"
                 onClick={toggleTheme}
-                aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
- className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 md:hidden"
+                aria-label={
+                  theme === 'light'
+                    ? 'Switch to dark theme'
+                    : 'Switch to light theme'
+                }
+                className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 md:hidden"
               >
-                {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+                {theme === 'light' ? (
+                  <Moon className="w-5 h-5" />
+                ) : (
+                  <Sun className="w-5 h-5" />
+                )}
               </button>
 
               {/* Dynamic Notification Bell */}
               <div className="relative">
                 <button
                   type="button"
-                  popovertarget={supportsPopover ? 'notifications-panel' : undefined}
+                  popovertarget={
+                    supportsPopover ? 'notifications-panel' : undefined
+                  }
                   aria-label={notificationBellLabel}
                   aria-expanded={notificationsOpen}
                   onClick={() => {
                     markNotificationsSeen()
                     if (!supportsPopover) setNotificationsOpen((open) => !open)
                   }}
- className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
+                  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
                   <Bell aria-hidden="true" className="w-5 h-5" />
                   {hasNewNotifications && (
-                    <span aria-hidden="true" className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"></span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-error border-2 border-canvas rounded-pill"
+                    ></span>
                   )}
                 </button>
 
@@ -708,54 +864,66 @@ export default function DashboardLayout({ children }) {
                   hidden={!supportsPopover && !notificationsOpen}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
-                      <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
-                        <span className="font-body text-caption font-semibold text-ink">Notifications</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNotifications([])
-                            markNotificationsSeen()
-                          }}
-                          className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
-                        >
-                          Mark read
-                        </button>
-                      </div>
-                      
-                      {notifications.length === 0 ? (
-                        <div className="p-4 text-center text-caption text-ink-muted">No new notifications.</div>
-                      ) : (
-                        <div className="space-y-1">
-                          {notifications.map((notif) => {
-                            const dotColor = NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info
+                  <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
+                    <span className="font-body text-caption font-semibold text-ink">
+                      Notifications
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifications([])
+                        markNotificationsSeen()
+                      }}
+                      className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
+                    >
+                      Mark read
+                    </button>
+                  </div>
 
-                            return (
-                              <button
-                                key={notif.id}
-                                type="button"
-                                onClick={() => handleNotificationClick(notif)}
-                                className="w-full text-left p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer group"
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}
-                                />
-                                <span className="flex-1 min-w-0">
-                                  <span className="block font-body text-caption font-semibold text-ink truncate">{notif.title}</span>
-                                  <span className="block text-[11px] text-ink-muted leading-tight mt-0.5">{notif.body}</span>
-                                  {notif.time && (
-                                    <span className="text-[9px] text-ink-subtle block mt-1">{notif.time}</span>
-                                  )}
+                  {notifications.length === 0 ? (
+                    <div className="p-4 text-center text-caption text-ink-muted">
+                      No new notifications.
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {notifications.map((notif) => {
+                        const dotColor =
+                          NOTIFICATION_DOT_COLORS[notif.type] ||
+                          NOTIFICATION_DOT_COLORS.info
+
+                        return (
+                          <button
+                            key={notif.id}
+                            type="button"
+                            onClick={() => handleNotificationClick(notif)}
+                            className="w-full text-left p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer group"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}
+                            />
+                            <span className="flex-1 min-w-0">
+                              <span className="block font-body text-caption font-semibold text-ink truncate">
+                                {notif.title}
+                              </span>
+                              <span className="block text-[11px] text-ink-muted leading-tight mt-0.5">
+                                {notif.body}
+                              </span>
+                              {notif.time && (
+                                <span className="text-[9px] text-ink-subtle block mt-1">
+                                  {notif.time}
                                 </span>
-                                <ChevronRight
-                                  aria-hidden="true"
-                                  className="w-4 h-4 text-ink-subtle group-hover:text-ink-muted mt-0.5 shrink-0 transition-colors"
-                                />
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
+                              )}
+                            </span>
+                            <ChevronRight
+                              aria-hidden="true"
+                              className="w-4 h-4 text-ink-subtle group-hover:text-ink-muted mt-0.5 shrink-0 transition-colors"
+                            />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -763,13 +931,27 @@ export default function DashboardLayout({ children }) {
               {user && (
                 <button
                   type="button"
-                  aria-label={user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'}
+                  aria-label={
+                    user.role === 'admin'
+                      ? 'Open admin dashboard'
+                      : 'Open profile settings'
+                  }
                   className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
-                  onClick={() => navigate(user.role === 'admin' ? '/admin/dashboard' : '/student/profile')}
+                  onClick={() =>
+                    navigate(
+                      user.role === 'admin'
+                        ? '/admin/dashboard'
+                        : '/student/profile',
+                    )
+                  }
                 >
                   {user.profile_picture_url ? (
                     <img
-                      src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
+                      src={
+                        user.profile_picture_url.startsWith('http')
+                          ? user.profile_picture_url
+                          : `${api.defaults.baseURL || ''}${user.profile_picture_url}`
+                      }
                       alt="User Avatar"
                       loading="lazy"
                       decoding="async"
@@ -779,13 +961,16 @@ export default function DashboardLayout({ children }) {
                     />
                   ) : (
                     <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
-                      {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+                      {user.name
+                        ? user.name[0]
+                        : user.email
+                          ? user.email[0]
+                          : 'U'}
                     </div>
                   )}
                 </button>
               )}
             </div>
-
           </div>
         </header>
 
@@ -795,9 +980,7 @@ export default function DashboardLayout({ children }) {
           id="main-content"
           className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
         >
-          <div className="max-w-container-max mx-auto h-full">
-            {children}
-          </div>
+          <div className="max-w-container-max mx-auto h-full">{children}</div>
         </ScrollableRegion>
       </div>
 
@@ -810,112 +993,137 @@ export default function DashboardLayout({ children }) {
           closedby="any"
         >
           <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
-              <div className="flex justify-between items-center mb-xl">
-                <div className="flex items-center">
-                  <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="h-7 w-7 object-contain mr-sm" />
-                  <span className="font-display text-title font-bold tracking-[-0.02em] text-ink">
-                    CareerSync AI
+            <div className="flex justify-between items-center mb-xl">
+              <div className="flex items-center">
+                <img
+                  src="/logo-64.png"
+                  alt="CareerSync Logo"
+                  width="64"
+                  height="64"
+                  className="h-7 w-7 object-contain mr-sm"
+                />
+                <span className="font-display text-title font-bold tracking-[-0.02em] text-ink">
+                  CareerSync AI
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="p-xs text-ink-muted hover:text-ink rounded-pill hover:bg-surface-sunken"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Nav links, grouped by intent */}
+            <nav
+              aria-label="Mobile navigation"
+              className="flex-1 overflow-y-auto no-scrollbar min-h-0"
+            >
+              {navGroups.map((group, groupIndex) => (
+                <div
+                  key={group.label || `m-group-${groupIndex}`}
+                  className={
+                    groupIndex > 0 ? 'mt-3 border-t border-hairline pt-3' : ''
+                  }
+                >
+                  {group.label && (
+                    <p className="mb-1 px-md text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                      {group.label}
+                    </p>
+                  )}
+                  <div className="space-y-0.5">
+                    {group.links.map((link) => {
+                      const Icon = link.icon
+                      const active = isNavLinkActive(link)
+                      return (
+                        <Link
+                          key={link.to}
+                          to={link.to}
+                          onClick={() => setMobileMenuOpen(false)}
+                          aria-current={active ? 'page' : undefined}
+                          className={`flex items-center gap-md px-md py-2.5 rounded-card transition-colors duration-200 ${
+                            active
+                              ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
+                              : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                          }`}
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                          <span className="font-body text-sm">
+                            {link.label}
+                          </span>
+                        </Link>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+
+            {/* Wallet (Mobile) — opens the same credits drawer */}
+            {user?.role === 'student' && credits && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  setCreditsOpen(true)
+                }}
+                aria-haspopup="dialog"
+                className="w-full rounded-card p-md mb-sm mt-md border border-hairline bg-surface-raised text-left"
+              >
+                <div className="flex justify-between items-center mb-xs">
+                  <span className="text-overline text-ink-subtle">Credits</span>
+                  <Coins className="h-4 w-4 text-primary-600 dark:text-primary-400" />
+                </div>
+                <div className="flex items-baseline gap-1.5 mb-xs">
+                  <span className="font-display text-title font-bold tabular-nums text-ink">
+                    {currentCredits}
+                  </span>
+                  <span className="font-body text-[11px] text-ink-subtle">
+                    available · {limitCredits}/week
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  aria-label="Close navigation menu"
- className="p-xs text-ink-muted hover:text-ink rounded-pill hover:bg-surface-sunken"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Nav links, grouped by intent */}
-              <nav aria-label="Mobile navigation" className="flex-1 overflow-y-auto no-scrollbar min-h-0">
-                {navGroups.map((group, groupIndex) => (
+                <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
                   <div
-                    key={group.label || `m-group-${groupIndex}`}
-                    className={groupIndex > 0 ? 'mt-3 border-t border-hairline pt-3' : ''}
-                  >
-                    {group.label && (
-                      <p className="mb-1 px-md text-overline uppercase tracking-[0.12em] text-ink-subtle">
-                        {group.label}
-                      </p>
-                    )}
-                    <div className="space-y-0.5">
-                      {group.links.map((link) => {
-                        const Icon = link.icon
-                        const active = isNavLinkActive(link)
-                        return (
-                          <Link
-                            key={link.to}
-                            to={link.to}
-                            onClick={() => setMobileMenuOpen(false)}
-                            aria-current={active ? 'page' : undefined}
-                            className={`flex items-center gap-md px-md py-2.5 rounded-card transition-colors duration-200 ${
-                              active
-                                ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
-                                : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                            }`}
-                          >
-                            <Icon className="w-5 h-5 shrink-0" />
-                            <span className="font-body text-sm">{link.label}</span>
-                          </Link>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </nav>
+                    className={`${walletColor} h-1.5 rounded-pill`}
+                    style={{ width: `${creditPct}%` }}
+                  />
+                </div>
+              </button>
+            )}
 
-              {/* Wallet (Mobile) — opens the same credits drawer */}
-              {user?.role === 'student' && credits && (
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setCreditsOpen(true) }}
-                  aria-haspopup="dialog"
-                  className="w-full rounded-card p-md mb-sm mt-md border border-hairline bg-surface-raised text-left"
-                >
-                  <div className="flex justify-between items-center mb-xs">
-                    <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                  </div>
-                  <div className="flex items-baseline gap-1.5 mb-xs">
-                    <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                    <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
-                  </div>
-                  <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                    <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                  </div>
-                </button>
-              )}
-
-              {/* Footer (Mobile) */}
-              <div className="pt-md border-t border-hairline space-y-1">
-                <button type="button"
-                  onClick={toggleTheme}
- className="w-full flex items-center gap-md px-md py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card text-left"
-                >
-                  {theme === 'light' ? (
-                    <>
-                      <Moon className="w-5 h-5" />
-                      <span className="font-body text-sm">Dark Theme</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-5 h-5" />
-                      <span className="font-body text-sm">Light Theme</span>
-                    </>
-                  )}
-                </button>
-                <button type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false)
-                    handleLogout()
-                  }}
- className="w-full flex items-center gap-md px-md py-2.5 text-error-ink rounded-card text-left hover:bg-error/10"
-                >
-                  <LogOut className="w-5 h-5 shrink-0" />
-                  <span className="font-body text-sm font-semibold">Logout</span>
-                </button>
-              </div>
+            {/* Footer (Mobile) */}
+            <div className="pt-md border-t border-hairline space-y-1">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="w-full flex items-center gap-md px-md py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card text-left"
+              >
+                {theme === 'light' ? (
+                  <>
+                    <Moon className="w-5 h-5" />
+                    <span className="font-body text-sm">Dark Theme</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="w-5 h-5" />
+                    <span className="font-body text-sm">Light Theme</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  handleLogout()
+                }}
+                className="w-full flex items-center gap-md px-md py-2.5 text-error-ink rounded-card text-left hover:bg-error/10"
+              >
+                <LogOut className="w-5 h-5 shrink-0" />
+                <span className="font-body text-sm font-semibold">Logout</span>
+              </button>
+            </div>
           </div>
         </dialog>
       )}
@@ -932,7 +1140,6 @@ export default function DashboardLayout({ children }) {
           />
         </Suspense>
       )}
-
     </div>
   )
 }

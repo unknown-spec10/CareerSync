@@ -17,7 +17,10 @@
 // stays inside the lazy workspace route's own chunk and loads on demand.
 const VENDOR_CHUNKS = [
   [/[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, 'vendor-react'],
-  [/[\\/]node_modules[\\/](?:react-router|react-router-dom|@remix-run[\\/][^\\/]+)[\\/]/, 'vendor-router'],
+  [
+    /[\\/]node_modules[\\/](?:react-router|react-router-dom|@remix-run[\\/][^\\/]+)[\\/]/,
+    'vendor-router',
+  ],
   [/[\\/]node_modules[\\/]axios[\\/]/, 'vendor-axios'],
 ]
 

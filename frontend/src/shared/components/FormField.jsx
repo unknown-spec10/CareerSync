@@ -25,14 +25,15 @@ const FormField = forwardRef(function FormField(
     children,
     ...rest
   },
-  ref
+  ref,
 ) {
   const generatedId = useId()
   const fieldId = id || generatedId
   const hintId = hint ? `${fieldId}-hint` : undefined
   const errorId = error ? `${fieldId}-error` : undefined
 
-  const describedBy = [ariaDescribedBy, hintId, errorId].filter(Boolean).join(' ') || undefined
+  const describedBy =
+    [ariaDescribedBy, hintId, errorId].filter(Boolean).join(' ') || undefined
   const hasError = Boolean(error)
 
   const baseControlClass = className || DEFAULT_CONTROL_CLASS[as] || 'app-input'
@@ -47,7 +48,8 @@ const FormField = forwardRef(function FormField(
     ? 'sr-only'
     : labelClassName || 'app-label mb-2 block'
 
-  const ControlTag = as === 'textarea' ? 'textarea' : as === 'select' ? 'select' : 'input'
+  const ControlTag =
+    as === 'textarea' ? 'textarea' : as === 'select' ? 'select' : 'input'
 
   const controlProps = {
     ref,
@@ -59,7 +61,11 @@ const FormField = forwardRef(function FormField(
   }
 
   const controlElement =
-    as === 'select' ? <ControlTag {...controlProps}>{children}</ControlTag> : <ControlTag {...controlProps} />
+    as === 'select' ? (
+      <ControlTag {...controlProps}>{children}</ControlTag>
+    ) : (
+      <ControlTag {...controlProps} />
+    )
 
   return (
     <div className={wrapperClassName || undefined}>
@@ -89,7 +95,10 @@ const FormField = forwardRef(function FormField(
         controlElement
       )}
       {hint && (
-        <p id={hintId} className={hintClassName || 'mt-1 text-caption text-ink-subtle'}>
+        <p
+          id={hintId}
+          className={hintClassName || 'mt-1 text-caption text-ink-subtle'}
+        >
           {hint}
         </p>
       )}

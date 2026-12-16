@@ -1,6 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Sparkles, Sun, Moon } from 'lucide-react'
+import {
+  Mail,
+  Lock,
+  AlertTriangle,
+  CheckCircle,
+  ArrowRight,
+  Sparkles,
+  Sun,
+  Moon,
+} from 'lucide-react'
 import api from '../../../shared/api/api'
 import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { loadCurrentUser } from '../../../shared/api/queries'
@@ -13,9 +22,15 @@ import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
-import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/utils/navigation'
+import {
+  getDashboardPath,
+  consumePostLoginRedirect,
+} from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
-import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
 
 // Refusal codes are defined once in `backend/app/routers/auth/refusals.py` and
@@ -56,11 +71,16 @@ export default function LoginPage() {
   // list it honestly instead of suppressing the dependency.
   const toastSuccess = toast.success
   const [formData, setFormData] = useState({
-    username: typeof window !== 'undefined' ? (localStorage.getItem('remembered_email') || '') : '',
-    password: ''
+    username:
+      typeof window !== 'undefined'
+        ? localStorage.getItem('remembered_email') || ''
+        : '',
+    password: '',
   })
   const [rememberMe, setRememberMe] = useState(
-    () => typeof window !== 'undefined' && !!localStorage.getItem('remembered_email')
+    () =>
+      typeof window !== 'undefined' &&
+      !!localStorage.getItem('remembered_email'),
   )
   const [error, setError] = useState('')
   const [sessionExpired, setSessionExpired] = useState(false)
@@ -76,9 +96,13 @@ export default function LoginPage() {
   // The same shared `user` entry the dashboard layout renders. `enabled: false`
   // keeps the login page from reading /api/auth/me before a session exists; the
   // post-login paths below refresh the entry once the token is stored.
-  const { refetch: refetchUser } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser, {
-    enabled: false,
-  })
+  const { refetch: refetchUser } = useCachedQuery(
+    CACHE_KEYS.user,
+    loadCurrentUser,
+    {
+      enabled: false,
+    },
+  )
 
   // Exchange codes are single-use, so remember which one has already been
   // sent. React 18 StrictMode invokes mount effects twice, and this effect
@@ -109,39 +133,45 @@ export default function LoginPage() {
    * issued after the boundary. Callers that read from the cache verify the id
    * against the token's subject before calling this.
    */
-  const commitLogin = useCallback((user, { replace = false, refreshUser = true } = {}) => {
-    secureStorage.setItem('user', user)
-    secureStorage.setItem('login_time', Date.now())
+  const commitLogin = useCallback(
+    (user, { replace = false, refreshUser = true } = {}) => {
+      secureStorage.setItem('user', user)
+      secureStorage.setItem('login_time', Date.now())
 
-    // Refresh the shared `user` entry so the layout adopts this request instead
-    // of starting its own. The login response's `user` only carries the session
-    // and redirect payload (no phone, avatar or is_active), so the entry is
-    // refreshed from /api/auth/me rather than seeded with that partial object.
-    if (refreshUser) refetchUser()
+      // Refresh the shared `user` entry so the layout adopts this request instead
+      // of starting its own. The login response's `user` only carries the session
+      // and redirect payload (no phone, avatar or is_active), so the entry is
+      // refreshed from /api/auth/me rather than seeded with that partial object.
+      if (refreshUser) refetchUser()
 
-    // Navigate back to the preserved safe return URL when allowed for this
-    // role, otherwise fall back to the role's dashboard (or no-portal screen).
-    const postLoginRedirect = consumePostLoginRedirect(user.role)
-    if (postLoginRedirect) {
-      navigate(postLoginRedirect, { replace: true })
-    } else {
-      // An unsupported role (e.g. employer) has no portal: `getDashboardPath`
-      // sends it to the explicit no-portal screen; the fallback covers any
-      // other role so it can never be routed into a student-only page.
-      navigate(getDashboardPath(user.role, '/no-portal'), { replace })
-    }
-    toastSuccess('Login successful!')
-  }, [navigate, refetchUser, toastSuccess])
+      // Navigate back to the preserved safe return URL when allowed for this
+      // role, otherwise fall back to the role's dashboard (or no-portal screen).
+      const postLoginRedirect = consumePostLoginRedirect(user.role)
+      if (postLoginRedirect) {
+        navigate(postLoginRedirect, { replace: true })
+      } else {
+        // An unsupported role (e.g. employer) has no portal: `getDashboardPath`
+        // sends it to the explicit no-portal screen; the fallback covers any
+        // other role so it can never be routed into a student-only page.
+        navigate(getDashboardPath(user.role, '/no-portal'), { replace })
+      }
+      toastSuccess('Login successful!')
+    },
+    [navigate, refetchUser, toastSuccess],
+  )
 
   /**
    * Shared post-login success path, used by the password flow and the Google
    * OAuth exchange flow: cross the session boundary, then commit the identity
    * the server returned with the credential.
    */
-  const completeLogin = useCallback((accessToken, user, options = {}) => {
-    openSession(accessToken)
-    commitLogin(user, options)
-  }, [openSession, commitLogin])
+  const completeLogin = useCallback(
+    (accessToken, user, options = {}) => {
+      openSession(accessToken)
+      commitLogin(user, options)
+    },
+    [openSession, commitLogin],
+  )
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -162,9 +192,13 @@ export default function LoginPage() {
           // the HttpOnly cookie planted by the backend on the Google login
           // redirect. Send it here and only here — making the whole axios
           // instance credentialed would attach cookies to every API call.
-          const response = await api.post('/api/auth/google/exchange', { code: exchangeCode }, {
-            withCredentials: true,
-          })
+          const response = await api.post(
+            '/api/auth/google/exchange',
+            { code: exchangeCode },
+            {
+              withCredentials: true,
+            },
+          )
           const { access_token, user } = response.data
 
           // Drop the single-use code from the URL before redirecting, so a
@@ -174,19 +208,25 @@ export default function LoginPage() {
         } catch (err) {
           console.error('Failed to complete Google sign-in:', err)
           // The inline banner is the single channel for this failure.
-          const message = getApiError(err, 'Google sign-in failed. Please try again.')
+          const message = getApiError(
+            err,
+            'Google sign-in failed. Please try again.',
+          )
           setError(message)
           // Same JSON `code` contract as the password login. A Google address
           // is normally verified, but an older/edge refusal still gets the
           // verification action when it names an address we can prefill.
           const emailForVerification = sanitizeEmail(
-            localStorage.getItem('remembered_email') || ''
+            localStorage.getItem('remembered_email') || '',
           )
           setUnverifiedEmail(
-            isEmailNotVerified(err.response?.data?.code, err.response?.status, message) &&
-              emailForVerification
+            isEmailNotVerified(
+              err.response?.data?.code,
+              err.response?.status,
+              message,
+            ) && emailForVerification
               ? emailForVerification
-              : ''
+              : '',
           )
           // The code is single-use and already spent — strip it from the URL
           // so reloading the page does not retry a dead code.
@@ -207,11 +247,14 @@ export default function LoginPage() {
       const callbackCode = params.get('code') || ''
       // The form is prefilled from `remembered_email` at mount, so that is the
       // only address a redirect (no form interaction yet) can honestly name.
-      const emailForVerification = sanitizeEmail(localStorage.getItem('remembered_email') || '')
+      const emailForVerification = sanitizeEmail(
+        localStorage.getItem('remembered_email') || '',
+      )
       setUnverifiedEmail(
-        isEmailNotVerified(callbackCode, null, decodedError) && emailForVerification
+        isEmailNotVerified(callbackCode, null, decodedError) &&
+          emailForVerification
           ? emailForVerification
-          : ''
+          : '',
       )
       // Clear error query param from URL
       navigate('/login', { replace: true })
@@ -245,8 +288,8 @@ export default function LoginPage() {
 
       const response = await api.post('/api/auth/login', formBody, {
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded'
-        }
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
       })
 
       const { access_token, user } = response.data
@@ -275,7 +318,7 @@ export default function LoginPage() {
       const unverified = isEmailNotVerified(
         err.response?.data?.code,
         err.response?.status,
-        errorMsg
+        errorMsg,
       )
       setUnverifiedEmail(unverified ? sanitizeEmail(formData.username) : '')
     } finally {
@@ -285,61 +328,85 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-canvas text-ink transition-colors duration-200">
-      
       {/* Left visual panel */}
       <div className="hidden md:flex md:w-1/2 lg:w-3/5 bg-primary-950 relative overflow-hidden flex-col justify-between p-12 border-r border-hairline">
         {/* Background Grid Pattern */}
         <div className="absolute inset-0 bg-grid-pattern opacity-10 pointer-events-none" />
-        
+
         {/* Logo and Brand */}
         <Link
           to="/"
           className="z-10 inline-flex items-center space-x-3 w-fit hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 rounded-md"
         >
-          <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-10 h-10 object-contain" />
-          <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">CareerSync AI</span>
+          <img
+            src="/logo-64.png"
+            alt="CareerSync Logo"
+            width="64"
+            height="64"
+            className="w-10 h-10 object-contain"
+          />
+          <span className="font-display text-title-lg font-bold tracking-[-0.02em] text-white">
+            CareerSync AI
+          </span>
         </Link>
 
         {/* Feature Highlights */}
         <div className="z-10 max-w-lg my-auto space-y-8">
           <div>
             <h1 className="font-display text-4xl lg:text-5xl font-extrabold text-white leading-[1.05] tracking-[-0.03em] mb-4">
-              Align Your Talent.<br />
+              Align Your Talent.
+              <br />
               <span className="text-primary-300">Sync Your Future.</span>
             </h1>
             <p className="text-white/70 text-body-lg">
-              Parse your resume, match against approved job listings, and practise interviews with structured feedback.
+              Parse your resume, match against approved job listings, and
+              practise interviews with structured feedback.
             </p>
           </div>
 
           <div className="space-y-4">
- <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
+            <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
               <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">Smart Resume Parser</h4>
-                <p className="text-white/70 text-caption">Convert raw resumes into structured talent insights, matching exact skills and credentials.</p>
+                <h4 className="font-display font-bold text-white text-base">
+                  Smart Resume Parser
+                </h4>
+                <p className="text-white/70 text-caption">
+                  Convert raw resumes into structured talent insights, matching
+                  exact skills and credentials.
+                </p>
               </div>
             </div>
 
- <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
+            <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
               <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">High-Fidelity AI Interviews</h4>
-                <p className="text-white/70 text-caption">Practice in a real-time conversational session with semantic performance tracking.</p>
+                <h4 className="font-display font-bold text-white text-base">
+                  High-Fidelity AI Interviews
+                </h4>
+                <p className="text-white/70 text-caption">
+                  Practice in a real-time conversational session with semantic
+                  performance tracking.
+                </p>
               </div>
             </div>
 
- <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
+            <div className="flex gap-4 p-4 bg-primary-900/40 border border-white/10 rounded-card backdrop-blur-sm hover:border-white/20 transition-colors">
               <div className="p-3 bg-primary-500/10 border border-primary-500/20 text-primary-300 rounded-card h-fit shrink-0">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">Intelligent Pathways & Matching</h4>
-                <p className="text-white/70 text-caption">Generate visual skill roadmaps and evaluate applicant suitability scores for role profiles.</p>
+                <h4 className="font-display font-bold text-white text-base">
+                  Intelligent Pathways & Matching
+                </h4>
+                <p className="text-white/70 text-caption">
+                  Generate visual skill roadmaps and evaluate applicant
+                  suitability scores for role profiles.
+                </p>
               </div>
             </div>
           </div>
@@ -351,21 +418,26 @@ export default function LoginPage() {
             <Sparkles className="w-4 h-4 text-primary-400" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
-          <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>
+          <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">
+            Demo build
+          </span>
         </div>
       </div>
 
       {/* Right form panel */}
       <div className="w-full md:w-1/2 lg:w-2/5 flex flex-col justify-center p-8 sm:p-12 md:p-16 relative bg-canvas transition-colors duration-200">
-        
         {/* Floating Theme Toggle (Local fallback for auth pages) */}
         <button
           onClick={toggleTheme}
           type="button"
- className="absolute top-6 right-6 p-2.5 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-ink hover:border-hairline-strong transition-all cursor-pointer z-50 shadow-soft-xs"
+          className="absolute top-6 right-6 p-2.5 rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-ink hover:border-hairline-strong transition-all cursor-pointer z-50 shadow-soft-xs"
           aria-label="Toggle Theme"
         >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+          {theme === 'light' ? (
+            <Moon className="w-4 h-4" />
+          ) : (
+            <Sun className="w-4 h-4" />
+          )}
         </button>
 
         <div className="w-full max-w-md mx-auto">
@@ -374,14 +446,24 @@ export default function LoginPage() {
             to="/"
             className="inline-flex md:hidden items-center space-x-3 mb-8 hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded-md"
           >
-            <img src="/logo-64.png" alt="CareerSync Logo" width="64" height="64" className="w-8 h-8 object-contain" />
-            <span className="font-display text-title font-bold text-ink tracking-[-0.02em]">CareerSync AI</span>
+            <img
+              src="/logo-64.png"
+              alt="CareerSync Logo"
+              width="64"
+              height="64"
+              className="w-8 h-8 object-contain"
+            />
+            <span className="font-display text-title font-bold text-ink tracking-[-0.02em]">
+              CareerSync AI
+            </span>
           </Link>
 
           <div className="mb-8">
             <p className="eyebrow mb-2">Student Portal</p>
             <h2 className="app-page-title mb-2">Sign In</h2>
-            <p className="text-body text-ink-muted">Enter your credentials to access your CareerSync portal.</p>
+            <p className="text-body text-ink-muted">
+              Enter your credentials to access your CareerSync portal.
+            </p>
           </div>
 
           {message && (
@@ -399,8 +481,14 @@ export default function LoginPage() {
               role="alert"
               className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
-              <span>Your session expired. Sign in again to return to where you left off.</span>
+              <AlertTriangle
+                className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink"
+                aria-hidden="true"
+              />
+              <span>
+                Your session expired. Sign in again to return to where you left
+                off.
+              </span>
             </div>
           )}
 
@@ -409,7 +497,10 @@ export default function LoginPage() {
               role="alert"
               className="mb-6 p-4 bg-error/10 border border-error/20 rounded-card flex items-start space-x-3 text-error-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink" aria-hidden="true" />
+              <AlertTriangle
+                className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink"
+                aria-hidden="true"
+              />
               <div>
                 <span>{error}</span>
                 {unverifiedEmail && (
@@ -435,7 +526,9 @@ export default function LoginPage() {
               startIcon={<Mail className="w-5 h-5" />}
               className="app-input pl-12"
               value={formData.username}
-              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, username: e.target.value })
+              }
             />
 
             <PasswordInput
@@ -447,21 +540,25 @@ export default function LoginPage() {
               leadingIcon={<Lock className="w-5 h-5" />}
               className="pl-12"
               value={formData.password}
-              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, password: e.target.value })
+              }
             />
 
             <div className="flex items-center justify-between">
               <label className="flex items-center cursor-pointer">
-                <input 
+                <input
                   type="checkbox"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
-                  className="app-checkbox" 
+                  className="app-checkbox"
                 />
-                <span className="ml-2.5 text-caption text-ink-muted select-none">Remember me</span>
+                <span className="ml-2.5 text-caption text-ink-muted select-none">
+                  Remember me
+                </span>
               </label>
-              <Link 
-                to="/forgot-password" 
+              <Link
+                to="/forgot-password"
                 className="text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline transition-colors"
               >
                 Forgot password?
@@ -489,7 +586,9 @@ export default function LoginPage() {
                 <div className="w-full border-t border-hairline"></div>
               </div>
               <div className="relative flex justify-center text-caption">
-                <span className="px-4 bg-canvas text-ink-subtle font-medium transition-colors">Or continue with</span>
+                <span className="px-4 bg-canvas text-ink-subtle font-medium transition-colors">
+                  Or continue with
+                </span>
               </div>
             </div>
 
@@ -503,7 +602,11 @@ export default function LoginPage() {
               {loading ? (
                 <Spinner className="h-5 w-5" />
               ) : (
-                <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <svg
+                  className="h-5 w-5 shrink-0"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
                   <path
                     fill="#EA4335"
                     d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.57 0-6.477-2.907-6.477-6.477s2.907-6.477 6.477-6.477c1.77 0 3.35.686 4.5 1.8l3.15-3.15C19.23 1.943 15.96 0 12.24 0 5.48 0 0 5.48 0 12.24s5.48 12.24 12.24 12.24c6.8 0 12.24-5.44 12.24-12.24 0-.783-.069-1.543-.195-2.285H12.24z"
@@ -520,20 +623,19 @@ export default function LoginPage() {
                 <div className="w-full border-t border-hairline"></div>
               </div>
               <div className="relative flex justify-center text-caption">
-                <span className="px-4 bg-canvas text-ink-subtle transition-colors">New to CareerSync?</span>
+                <span className="px-4 bg-canvas text-ink-subtle transition-colors">
+                  New to CareerSync?
+                </span>
               </div>
             </div>
 
-            <Link 
-              to="/register"
-              className="app-btn-secondary w-full"
-            >
+            <Link to="/register" className="app-btn-secondary w-full">
               Create an Account
             </Link>
 
             <div className="text-center mt-4">
-              <a 
-                href="mailto:support@careersync.com" 
+              <a
+                href="mailto:support@careersync.com"
                 className="text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center space-x-1 transition-colors"
               >
                 <span>Need help? Contact Support</span>

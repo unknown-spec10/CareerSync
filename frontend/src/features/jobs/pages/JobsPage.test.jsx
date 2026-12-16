@@ -1,6 +1,13 @@
 import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react'
+import {
+  render,
+  screen,
+  waitFor,
+  within,
+  act,
+  fireEvent,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import JobsPage from './JobsPage'
@@ -52,10 +59,34 @@ const recommendation = {
   job,
   match_score: 0.87,
   match_factors: [
-    { key: 'skills', label: 'Skills Match', score: 82, tier: 'Strong', reason: 'Matches React on your profile.' },
-    { key: 'location', label: 'Location Fit', score: 100, tier: 'Exact', reason: 'Remote role matches your location preference.' },
-    { key: 'experience', label: 'Experience Fit', score: 90, tier: 'Strong', reason: 'Your experience aligns with the 3+ years requirement.' },
-    { key: 'academic', label: 'Academic Fit', score: 100, tier: 'Met', reason: 'Meets the CGPA 6.8+ requirement.' },
+    {
+      key: 'skills',
+      label: 'Skills Match',
+      score: 82,
+      tier: 'Strong',
+      reason: 'Matches React on your profile.',
+    },
+    {
+      key: 'location',
+      label: 'Location Fit',
+      score: 100,
+      tier: 'Exact',
+      reason: 'Remote role matches your location preference.',
+    },
+    {
+      key: 'experience',
+      label: 'Experience Fit',
+      score: 90,
+      tier: 'Strong',
+      reason: 'Your experience aligns with the 3+ years requirement.',
+    },
+    {
+      key: 'academic',
+      label: 'Academic Fit',
+      score: 100,
+      tier: 'Met',
+      reason: 'Meets the CGPA 6.8+ requirement.',
+    },
   ],
   experience_met: true,
   academic_met: true,
@@ -67,12 +98,17 @@ const enc = (v) => btoa(JSON.stringify(v))
 
 const deferred = () => {
   let resolve
-  const promise = new Promise((res) => { resolve = res })
+  const promise = new Promise((res) => {
+    resolve = res
+  })
   return { promise, resolve }
 }
 
 function seedStudentSession() {
-  sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+  sessionStorage.setItem(
+    '_secure_user',
+    enc({ id: 5, email: 's@x.com', role: 'student' }),
+  )
   sessionStorage.setItem('_secure_token', enc('tok'))
   sessionStorage.setItem('_secure_db_applicant_id', enc(7))
   sessionStorage.setItem('_secure_login_time', enc(Date.now()))
@@ -82,7 +118,7 @@ const renderJobs = () =>
   render(
     <MemoryRouter>
       <JobsPage />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('JobsPage — job listing & application contract', () => {
@@ -104,14 +140,18 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
       }
       if (url.startsWith('/api/recommendations/')) {
         // Students see jobs through the recommendation pipeline
-        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+        return Promise.resolve({
+          data: { recommended: [recommendation], more_matches: [] },
+        })
       }
       if (url.startsWith('/api/jobs')) {
         return Promise.resolve({ data: { jobs: [job], total: 1 } })
@@ -134,8 +174,12 @@ describe('JobsPage — job listing & application contract', () => {
 
     expect(await screen.findByText('React Developer')).toBeInTheDocument()
     expect(screen.getByText('Acme Corp')).toBeInTheDocument()
-    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
-    expect(recCall[0]).toMatch(/^\/api\/recommendations\/7\?purpose=browse&t=\d+$/)
+    const recCall = api.get.mock.calls.find(([url]) =>
+      url.startsWith('/api/recommendations/'),
+    )
+    expect(recCall[0]).toMatch(
+      /^\/api\/recommendations\/7\?purpose=browse&t=\d+$/,
+    )
   })
 
   it('batches the combined recommended + more_matches list in groups of 21 behind See more', async () => {
@@ -166,7 +210,9 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
@@ -196,9 +242,13 @@ describe('JobsPage — job listing & application contract', () => {
     const cards = screen.getAllByText(/Batch Job \d+/)
     expect(cards[0]).toHaveTextContent('Batch Job 1')
 
-    await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^see more$/i }),
+    )
     expect(await screen.findByText('Batch Job 110')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^see more$/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^see more$/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('confirms a successful application honestly, without claiming a recruiter share', async () => {
@@ -206,12 +256,16 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
 
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /easy apply/i }),
+    )
 
     // There is no employer portal and no notification: the only true statement
     // is that the application now exists and is trackable.
     expect(
-      await screen.findByText('Application submitted. Track it in My Applications.')
+      await screen.findByText(
+        'Application submitted. Track it in My Applications.',
+      ),
     ).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/recruiter|shared with/i)
   })
@@ -245,14 +299,18 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
       }
       if (url.startsWith('/api/recommendations/')) {
         if (url.includes('more_offset=1')) {
-          return Promise.resolve({ data: { more_matches: [recExtra], more_total: 2, more_offset: 1 } })
+          return Promise.resolve({
+            data: { more_matches: [recExtra], more_total: 2, more_offset: 1 },
+          })
         }
         return Promise.resolve({
           data: {
@@ -274,9 +332,13 @@ describe('JobsPage — job listing & application contract', () => {
     expect(screen.getByText('Vue Developer')).toBeInTheDocument()
     expect(screen.queryByText('Svelte Developer')).not.toBeInTheDocument()
 
-    await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^see more$/i }),
+    )
     expect(await screen.findByText('Svelte Developer')).toBeInTheDocument()
-    const pageCall = api.get.mock.calls.find(([url]) => url.includes('more_offset=1'))
+    const pageCall = api.get.mock.calls.find(([url]) =>
+      url.includes('more_offset=1'),
+    )
     expect(pageCall[0]).toContain('purpose=browse')
   })
 
@@ -288,7 +350,11 @@ describe('JobsPage — job listing & application contract', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
-          data: { applications: applied ? [{ id: 1, job_id: 11, status: 'applied' }] : [] },
+          data: {
+            applications: applied
+              ? [{ id: 1, job_id: 11, status: 'applied' }]
+              : [],
+          },
         })
       }
       return baseGet(url)
@@ -304,7 +370,9 @@ describe('JobsPage — job listing & application contract', () => {
     await userEvent.click(applyBtn)
 
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+      })
     })
     // Applied state replaces the Easy Apply affordance
     await waitFor(() => {
@@ -312,7 +380,9 @@ describe('JobsPage — job listing & application contract', () => {
     })
     // The write invalidated the shared entry: one mount read, one re-read.
     expect(
-      api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')
+      api.get.mock.calls.filter(
+        ([url]) => url === '/api/student/applications/jobs',
+      ),
     ).toHaveLength(2)
   })
 
@@ -329,7 +399,9 @@ describe('JobsPage — job listing & application contract', () => {
       fireEvent.click(button)
     })
 
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+    expect(
+      api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply'),
+    ).toHaveLength(1)
 
     await act(async () => {
       apply.resolve({ data: { status: 'ok' } })
@@ -358,21 +430,32 @@ describe('JobsPage — job listing & application contract', () => {
       return baseGet(url)
     })
     api.post.mockRejectedValueOnce({
-      response: { status: 409, data: { detail: 'You have already applied to this job' } },
+      response: {
+        status: 409,
+        data: { detail: 'You have already applied to this job' },
+      },
     })
     renderJobs()
 
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /easy apply/i }),
+    )
 
     // The rejection is still reported honestly…
-    expect(await screen.findByText('You have already applied to this job')).toBeInTheDocument()
+    expect(
+      await screen.findByText('You have already applied to this job'),
+    ).toBeInTheDocument()
     // …and the shared list was re-read, so the badge flips.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
-    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /easy apply/i }),
+    ).not.toBeInTheDocument()
     // No second POST for a request the server will only answer 409 again.
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+    expect(
+      api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply'),
+    ).toHaveLength(1)
   })
 
   it('keeps the badge applied when a successful apply is followed by a failed re-read', async () => {
@@ -384,9 +467,13 @@ describe('JobsPage — job listing & application contract', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         applicationsReads += 1
-        if (applicationsReads === 1) return Promise.resolve({ data: { applications: [] } })
+        if (applicationsReads === 1)
+          return Promise.resolve({ data: { applications: [] } })
         return Promise.reject({
-          response: { status: 500, data: { detail: 'Applications service is down' } },
+          response: {
+            status: 500,
+            data: { detail: 'Applications service is down' },
+          },
         })
       }
       return baseGet(url)
@@ -394,13 +481,19 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
 
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /easy apply/i }),
+    )
 
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /^applied$/i })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /easy apply/i }),
+    ).not.toBeInTheDocument()
     // The failed re-read is still reported on the page, not hidden behind the badge.
-    expect(await screen.findByText('Applications service is down')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Applications service is down'),
+    ).toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
   })
 
@@ -413,7 +506,8 @@ describe('JobsPage — job listing & application contract', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         applicationsReads += 1
-        if (applicationsReads === 1) return Promise.resolve({ data: { applications: [] } })
+        if (applicationsReads === 1)
+          return Promise.resolve({ data: { applications: [] } })
         if (applicationsReads === 2) {
           return Promise.reject({ response: { status: 500, data: {} } })
         }
@@ -423,12 +517,17 @@ describe('JobsPage — job listing & application contract', () => {
       return baseGet(url)
     })
     api.post.mockRejectedValueOnce({
-      response: { status: 409, data: { detail: 'You have already applied to this job' } },
+      response: {
+        status: 409,
+        data: { detail: 'You have already applied to this job' },
+      },
     })
     renderJobs()
 
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /easy apply/i }),
+    )
 
     // 409 + failed re-read: the badge flips optimistically.
     await waitFor(() => expect(screen.getByText('Applied')).toBeInTheDocument())
@@ -437,7 +536,9 @@ describe('JobsPage — job listing & application contract', () => {
 
     // The successful read is the authority: it reconciles the optimistic state.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /easy apply/i }),
+      ).toBeInTheDocument()
     })
     expect(screen.queryByText('Applied')).not.toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(3)
@@ -463,13 +564,17 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [recA, recB], more_matches: [], total: 2 } })
+        return Promise.resolve({
+          data: { recommended: [recA, recB], more_matches: [], total: 2 },
+        })
       }
       if (url.startsWith('/api/jobs')) {
         return Promise.resolve({ data: { jobs: [job, jobB], total: 2 } })
@@ -479,19 +584,25 @@ describe('JobsPage — job listing & application contract', () => {
     let resolveA
     api.post.mockImplementation((url) => {
       if (url === '/api/jobs/11/apply') {
-        return new Promise((resolve) => { resolveA = resolve })
+        return new Promise((resolve) => {
+          resolveA = resolve
+        })
       }
       return Promise.resolve({ data: {} })
     })
 
     renderJobs()
 
-    const applyButtons = await screen.findAllByRole('button', { name: /easy apply/i })
+    const applyButtons = await screen.findAllByRole('button', {
+      name: /easy apply/i,
+    })
     expect(applyButtons).toHaveLength(2)
 
     await userEvent.click(applyButtons[0])
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/11/apply', {
+        job_id: 11,
+      })
     })
     // A's request is pending: A disabled, B still independently usable.
     expect(applyButtons[0]).toBeDisabled()
@@ -499,13 +610,17 @@ describe('JobsPage — job listing & application contract', () => {
 
     await userEvent.click(applyButtons[1])
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', { job_id: 12 })
+      expect(api.post).toHaveBeenCalledWith('/api/jobs/12/apply', {
+        job_id: 12,
+      })
     })
     expect(applyButtons[0]).toBeDisabled()
 
     // Applying to B must not re-enable A, and clicking A again is a no-op.
     await userEvent.click(applyButtons[0])
-    expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
+    expect(
+      api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply'),
+    ).toHaveLength(1)
 
     await act(async () => {
       resolveA({ data: { status: 'ok' } })
@@ -531,7 +646,9 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
@@ -540,12 +657,18 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({
           data: {
             job: noSkillJob,
-            employer: { company_name: 'Acme Corp', website: 'https://acme.example.com', location_city: 'Kolkata' },
+            employer: {
+              company_name: 'Acme Corp',
+              website: 'https://acme.example.com',
+              location_city: 'Kolkata',
+            },
           },
         })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [rec], more_matches: [], total: 1 } })
+        return Promise.resolve({
+          data: { recommended: [rec], more_matches: [], total: 1 },
+        })
       }
       if (url.startsWith('/api/jobs')) {
         return Promise.resolve({ data: { jobs: [noSkillJob], total: 1 } })
@@ -553,17 +676,28 @@ describe('JobsPage — job listing & application contract', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     let resolvePost
-    api.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve }))
+    api.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        }),
+    )
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /^quick view$/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^quick view$/i }),
+    )
 
-    const rerun = await screen.findByRole('button', { name: /re-run recommendations/i })
+    const rerun = await screen.findByRole('button', {
+      name: /re-run recommendations/i,
+    })
     await userEvent.click(rerun)
 
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/applicant/7/generate-recommendations')
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/applicant/7/generate-recommendations',
+      )
     })
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(rerun).toBeDisabled()
@@ -589,7 +723,11 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({
             data: {
               job,
-              employer: { company_name: 'Acme Corp', website: 'https://acme.example.com', location_city: 'Kolkata' },
+              employer: {
+                company_name: 'Acme Corp',
+                website: 'https://acme.example.com',
+                location_city: 'Kolkata',
+              },
             },
           })
         }
@@ -601,17 +739,23 @@ describe('JobsPage — job listing & application contract', () => {
           <MemoryRouter>
             <JobsPage />
           </MemoryRouter>
-        </StrictMode>
+        </StrictMode>,
       )
 
       await screen.findByText('React Developer')
-      await userEvent.click(await screen.findByRole('button', { name: /^quick view$/i }))
+      await userEvent.click(
+        await screen.findByRole('button', { name: /^quick view$/i }),
+      )
 
-      const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+      const dialog = await screen.findByRole('dialog', {
+        name: 'React Developer',
+      })
       // Hold past the 74–364 ms window in which the stale close event arrived.
       await new Promise((resolve) => setTimeout(resolve, 500))
 
-      expect(screen.getByRole('dialog', { name: 'React Developer' })).toBe(dialog)
+      expect(screen.getByRole('dialog', { name: 'React Developer' })).toBe(
+        dialog,
+      )
       expect(dialog).toBeVisible()
       expect(within(dialog).getByText('About This Role')).toBeInTheDocument()
     } finally {
@@ -627,7 +771,9 @@ describe('JobsPage — job listing & application contract', () => {
             recommended: [recommendation],
             more_matches: [],
             cooldown_active: true,
-            cooldown_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            cooldown_expires_at: new Date(
+              Date.now() + 60 * 60 * 1000,
+            ).toISOString(),
             bypass_cost: 5,
           },
         })
@@ -639,22 +785,35 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { applications: [] } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockRejectedValueOnce({
-      response: { status: 402, data: { detail: 'No credits left for a bypass' } },
+      response: {
+        status: 402,
+        data: { detail: 'No credits left for a bypass' },
+      },
     })
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /refresh matches/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /refresh matches/i }),
+    )
 
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText(/free once every 24 hours/i)).toBeInTheDocument()
-    expect(dialog.textContent).not.toMatch(/multi-tiered matching pipelines|instant recomputation/i)
-    await userEvent.click(within(dialog).getByRole('button', { name: /spend 5 credits/i }))
+    expect(
+      within(dialog).getByText(/free once every 24 hours/i),
+    ).toBeInTheDocument()
+    expect(dialog.textContent).not.toMatch(
+      /multi-tiered matching pipelines|instant recomputation/i,
+    )
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: /spend 5 credits/i }),
+    )
 
     // The failure is reported inside the dialog, not by a toast that expires
     // unseen behind the top layer. A failed paid run never closes the dialog.
@@ -665,7 +824,7 @@ describe('JobsPage — job listing & application contract', () => {
     expect(link).toHaveAttribute('href', '/dashboard/upgrade')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(api.post).toHaveBeenCalledWith(
-      '/api/applicant/7/generate-recommendations?bypass_cooldown=true'
+      '/api/applicant/7/generate-recommendations?bypass_cooldown=true',
     )
     await userEvent.click(link)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -679,7 +838,9 @@ describe('JobsPage — job listing & application contract', () => {
             recommended: [recommendation],
             more_matches: [],
             cooldown_active: true,
-            cooldown_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            cooldown_expires_at: new Date(
+              Date.now() + 60 * 60 * 1000,
+            ).toISOString(),
             bypass_cost: 5,
           },
         })
@@ -691,14 +852,18 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { applications: [] } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderJobs()
     await screen.findByText('React Developer')
-    await userEvent.click(await screen.findByRole('button', { name: /refresh matches/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /refresh matches/i }),
+    )
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Insufficient Credits')).toBeInTheDocument()
@@ -721,21 +886,30 @@ describe('JobsPage — job listing & application contract', () => {
     })
     renderJobs()
 
-    expect(await screen.findByText(/unable to fetch recommendations right now/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/unable to fetch recommendations right now/i),
+    ).toBeInTheDocument()
     expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
   })
 
   it('blocks applications from non-students at the handler level (role guard)', async () => {
     // The Easy Apply button is rendered for all sessions, but handleApply
     // enforces the student role client-side; the backend enforces it for real.
-    sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'e@x.com', role: 'employer' }))
+    sessionStorage.setItem(
+      '_secure_user',
+      enc({ id: 9, email: 'e@x.com', role: 'employer' }),
+    )
     renderJobs()
 
     const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
     await userEvent.click(applyBtn)
 
-    expect(await screen.findByText('Only students can apply to jobs.')).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+    expect(
+      await screen.findByText('Only students can apply to jobs.'),
+    ).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/api/jobs/11/apply', {
+      job_id: 11,
+    })
   })
 
   it('never calls the student-only applications read when an anonymous visitor retries a failed listing', async () => {
@@ -756,17 +930,21 @@ describe('JobsPage — job listing & application contract', () => {
     })
     renderJobs()
 
-    expect(await screen.findByText(/unable to fetch jobs right now/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/unable to fetch jobs right now/i),
+    ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
 
     // Retry re-issues the public listing…
     await waitFor(() => {
-      const publicReads = api.get.mock.calls.filter(([url]) => url.startsWith('/api/jobs'))
+      const publicReads = api.get.mock.calls.filter(([url]) =>
+        url.startsWith('/api/jobs'),
+      )
       expect(publicReads.length).toBeGreaterThanOrEqual(2)
     })
     // …and never the student-only applications read.
     expect(api.get.mock.calls.map(([url]) => url)).not.toContain(
-      '/api/student/applications/jobs'
+      '/api/student/applications/jobs',
     )
     // No credential was created or torn down by the retry.
     expect(sessionStorage.getItem('_secure_token')).toBeNull()
@@ -828,12 +1006,18 @@ describe('JobsPage — job listing & application contract', () => {
     // old second button row (exactly one button — the reset icon — remains
     // inside the sticky bar).
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
-    expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText(/skills \(react, python\)/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/filters update automatically/i),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByPlaceholderText(/skills \(react, python\)/i),
+    ).not.toBeInTheDocument()
     expect(within(toolbar).getAllByRole('button')).toHaveLength(1)
 
     // Single keyword input covers titles, companies, and skills.
-    expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toBeInTheDocument()
+    expect(
+      screen.getByPlaceholderText(/keyword, title, company, or skills/i),
+    ).toBeInTheDocument()
     // Compact location / work-type / sort controls stay in the same row.
     expect(screen.getByPlaceholderText(/^location$/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/work type filter/i)).toBeInTheDocument()
@@ -855,7 +1039,15 @@ describe('JobsPage — job listing & application contract', () => {
 
   it('matches a keyword against ex-title and ex-skill content identically to the old split fields (union)', async () => {
     const mkRec = (id, title, company, description, skills) => ({
-      job: { id, title, company, location_city: 'Kolkata', work_type: 'remote', description, required_skills: skills.map((name) => ({ name })) },
+      job: {
+        id,
+        title,
+        company,
+        location_city: 'Kolkata',
+        work_type: 'remote',
+        description,
+        required_skills: skills.map((name) => ({ name })),
+      },
       match_score: 0.8,
       match_factors: [],
       experience_met: false,
@@ -871,7 +1063,9 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
@@ -885,7 +1079,9 @@ describe('JobsPage — job listing & application contract', () => {
               // Skill-only job: keyword "kubernetes" appears ONLY in
               // required_skills, never in title/company/description
               // (old `skills` field match).
-              mkRec(2, 'Backend Engineer', 'Beta Ltd', 'Systems work.', ['Kubernetes']),
+              mkRec(2, 'Backend Engineer', 'Beta Ltd', 'Systems work.', [
+                'Kubernetes',
+              ]),
             ],
             more_matches: [],
             total: 2,
@@ -907,26 +1103,40 @@ describe('JobsPage — job listing & application contract', () => {
     // Ex-`q` behavior: title hit narrows to the React job.
     await userEvent.clear(keyword)
     await userEvent.type(keyword, 'react')
-    expect(await screen.findByText('React Developer', {}, { timeout: 3000 })).toBeInTheDocument()
-    await waitFor(() => {
-      expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
-    }, { timeout: 3000 })
+    expect(
+      await screen.findByText('React Developer', {}, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    await waitFor(
+      () => {
+        expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
     // Compact active-filter indication: count badge on the reset icon.
-    expect(await screen.findByTestId('filter-count-badge')).toHaveTextContent('1')
+    expect(await screen.findByTestId('filter-count-badge')).toHaveTextContent(
+      '1',
+    )
 
     // Ex-`skills` behavior: a keyword present ONLY in required_skills still
     // matches (union) — the old split Skills field would have matched it.
     await userEvent.clear(keyword)
     await userEvent.type(keyword, 'kubernetes')
-    expect(await screen.findByText('Backend Engineer', {}, { timeout: 3000 })).toBeInTheDocument()
-    await waitFor(() => {
-      expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
-    }, { timeout: 3000 })
+    expect(
+      await screen.findByText('Backend Engineer', {}, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    await waitFor(
+      () => {
+        expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
     expect(screen.getByTestId('filter-count-badge')).toHaveTextContent('1')
 
     // Reset clears the keyword and restores both jobs.
     await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
-    expect(await screen.findByText('React Developer', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(
+      await screen.findByText('React Developer', {}, { timeout: 3000 }),
+    ).toBeInTheDocument()
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
     expect(screen.queryByTestId('filter-count-badge')).not.toBeInTheDocument()
   })
@@ -953,25 +1163,37 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByText('React Developer')
 
     // Every card exposes a direct anchor link to /job/:jobId for students too.
-    const cardLink = screen.getByRole('link', { name: /view full job details/i })
+    const cardLink = screen.getByRole('link', {
+      name: /view full job details/i,
+    })
     expect(cardLink).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    const dialog = await screen.findByRole('dialog', {
+      name: 'React Developer',
+    })
     expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
 
-    const websiteLink = within(dialog).getByRole('link', { name: /company website/i })
+    const websiteLink = within(dialog).getByRole('link', {
+      name: /company website/i,
+    })
     expect(websiteLink).toHaveAttribute('href', 'https://acme.example.com')
     expect(websiteLink).toHaveAttribute('target', '_blank')
 
-    const interviewLink = within(dialog).getByRole('link', { name: /practice interview for this role/i })
+    const interviewLink = within(dialog).getByRole('link', {
+      name: /practice interview for this role/i,
+    })
     expect(interviewLink).toHaveAttribute('href', '/dashboard/interview?job=11')
 
-    const bodyFullPageLink = within(dialog).getByRole('link', { name: /view full job page/i })
+    const bodyFullPageLink = within(dialog).getByRole('link', {
+      name: /view full job page/i,
+    })
     expect(bodyFullPageLink).toHaveAttribute('href', '/job/11')
 
-    const footerFullPageLink = within(dialog).getByRole('link', { name: /^full job page$/i })
+    const footerFullPageLink = within(dialog).getByRole('link', {
+      name: /^full job page$/i,
+    })
     expect(footerFullPageLink).toHaveAttribute('href', '/job/11')
   })
 
@@ -982,7 +1204,11 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({
           data: {
             job: { ...job, company: undefined },
-            employer: { company_name: 'Acme Corp', website: null, location_city: 'Kolkata' },
+            employer: {
+              company_name: 'Acme Corp',
+              website: null,
+              location_city: 'Kolkata',
+            },
           },
         })
       }
@@ -995,16 +1221,30 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     await screen.findByText('React Developer')
 
-    expect(screen.getByRole('link', { name: /view full job details/i })).toHaveAttribute('href', '/job/11')
+    expect(
+      screen.getByRole('link', { name: /view full job details/i }),
+    ).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
-    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    const dialog = await screen.findByRole('dialog', {
+      name: 'React Developer',
+    })
 
     expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
-    expect(within(dialog).queryByRole('link', { name: /company website/i })).not.toBeInTheDocument()
-    expect(within(dialog).queryByRole('link', { name: /practice interview for this role/i })).not.toBeInTheDocument()
-    expect(within(dialog).getByRole('link', { name: /view full job page/i })).toHaveAttribute('href', '/job/11')
-    expect(within(dialog).getByRole('link', { name: /^full job page$/i })).toHaveAttribute('href', '/job/11')
+    expect(
+      within(dialog).queryByRole('link', { name: /company website/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole('link', {
+        name: /practice interview for this role/i,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('link', { name: /view full job page/i }),
+    ).toHaveAttribute('href', '/job/11')
+    expect(
+      within(dialog).getByRole('link', { name: /^full job page$/i }),
+    ).toHaveAttribute('href', '/job/11')
     expect(within(dialog).getByText('Key Skills')).toBeInTheDocument()
     expect(within(dialog).getByText('React')).toBeInTheDocument()
   })
@@ -1022,9 +1262,13 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByText('React Developer')
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    const dialog = await screen.findByRole('dialog', {
+      name: 'React Developer',
+    })
     expect(within(dialog).getByText('Acme Corp')).toBeInTheDocument()
-    expect(within(dialog).getByRole('link', { name: /view full job page/i })).toHaveAttribute('href', '/job/11')
+    expect(
+      within(dialog).getByRole('link', { name: /view full job page/i }),
+    ).toHaveAttribute('href', '/job/11')
   })
 
   it('does not re-render unchanged JobCard rows while typing before the debounce delay', async () => {
@@ -1039,7 +1283,9 @@ describe('JobsPage — job listing & application contract', () => {
         required_skills: skills.map((name) => ({ name })),
       },
       match_score: 0.85,
-      scoring_breakdown: { skills_breakdown: { matched_skills: [], partial_matches: [] } },
+      scoring_breakdown: {
+        skills_breakdown: { matched_skills: [], partial_matches: [] },
+      },
     })
 
     api.get.mockImplementation((url) => {
@@ -1064,8 +1310,17 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({
           data: {
             recommended: [
-              mkRec(1, 'React Developer', 'Acme Corp', 'Build **React** UIs.', ['React', 'TypeScript']),
-              mkRec(2, 'Backend Engineer', 'Beta Ltd', 'Build **Go** services.', ['Kubernetes']),
+              mkRec(1, 'React Developer', 'Acme Corp', 'Build **React** UIs.', [
+                'React',
+                'TypeScript',
+              ]),
+              mkRec(
+                2,
+                'Backend Engineer',
+                'Beta Ltd',
+                'Build **Go** services.',
+                ['Kubernetes'],
+              ),
             ],
             more_matches: [],
             total: 2,
@@ -1101,9 +1356,12 @@ describe('JobsPage — job listing & application contract', () => {
     expect(skillMatchSpy).not.toHaveBeenCalled()
 
     // After the debounce delay, recommendations filter to the matching job.
-    await waitFor(() => {
-      expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
-    }, { timeout: 3000 })
+    await waitFor(
+      () => {
+        expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
     expect(screen.getByText('React Developer')).toBeInTheDocument()
   })
 
@@ -1125,7 +1383,9 @@ describe('JobsPage — job listing & application contract', () => {
     const baseGet = api.get.getMockImplementation()
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [detailedRec], more_matches: [] } })
+        return Promise.resolve({
+          data: { recommended: [detailedRec], more_matches: [] },
+        })
       }
       if (url === '/api/job/11') {
         return Promise.resolve({ data: { job: detailedJob } })
@@ -1137,7 +1397,9 @@ describe('JobsPage — job listing & application contract', () => {
 
     // Plain-language header subtitle, no engineering jargon.
     expect(
-      await screen.findByText('Personalized job matches ranked by your skills, experience, and preferences.')
+      await screen.findByText(
+        'Personalized job matches ranked by your skills, experience, and preferences.',
+      ),
     ).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/algorithmic suitability/i)
 
@@ -1148,11 +1410,15 @@ describe('JobsPage — job listing & application contract', () => {
     expect(cgpaChip.className).toContain('text-success-ink')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
-    const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
+    const dialog = await screen.findByRole('dialog', {
+      name: 'React Developer',
+    })
 
     expect(within(dialog).getByText('Skills Match')).toBeInTheDocument()
     expect(within(dialog).getByText('82% · Strong')).toBeInTheDocument()
-    expect(within(dialog).getByText('Matches React on your profile.')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Matches React on your profile.'),
+    ).toBeInTheDocument()
     expect(within(dialog).getByText('Location Fit')).toBeInTheDocument()
     expect(within(dialog).getByText('100% · Exact')).toBeInTheDocument()
     expect(within(dialog).getByText('Experience Fit')).toBeInTheDocument()
@@ -1162,13 +1428,18 @@ describe('JobsPage — job listing & application contract', () => {
     expect(within(dialog).getAllByRole('progressbar')).toHaveLength(4)
 
     // No raw ML debug keys or 0-1 decimals appear in the modal.
-    expect(dialog.textContent).not.toMatch(/tfidf|doc similarity|semantic understanding|0\.82/i)
+    expect(dialog.textContent).not.toMatch(
+      /tfidf|doc similarity|semantic understanding|0\.82/i,
+    )
   })
 
   describe('needsResume fallback and inline resume upload', () => {
     function seedNewStudentWithoutResume() {
       sessionStorage.clear()
-      sessionStorage.setItem('_secure_user', enc({ id: 5, email: 'new@x.com', role: 'student' }))
+      sessionStorage.setItem(
+        '_secure_user',
+        enc({ id: 5, email: 'new@x.com', role: 'student' }),
+      )
       sessionStorage.setItem('_secure_token', enc('tok'))
       sessionStorage.setItem('_secure_login_time', enc(Date.now()))
     }
@@ -1181,7 +1452,13 @@ describe('JobsPage — job listing & application contract', () => {
         }
         if (url === '/api/student/applicant') {
           return Promise.reject({
-            response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+            response: {
+              status: 404,
+              data: {
+                detail:
+                  'Applicant profile not found. Please upload your resume.',
+              },
+            },
           })
         }
         if (url === '/api/student/profile') {
@@ -1201,21 +1478,35 @@ describe('JobsPage — job listing & application contract', () => {
       // Public job listing loads without any error banner.
       expect(await screen.findByText('React Developer')).toBeInTheDocument()
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /^retry$/i }),
+      ).not.toBeInTheDocument()
 
       // Header switches to public student copy with Learning Paths only.
-      expect(screen.getByRole('heading', { name: 'Browse Open Roles' })).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /learning paths/i })).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /refresh matches/i })).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Browse Open Roles' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('link', { name: /learning paths/i }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /refresh matches/i }),
+      ).not.toBeInTheDocument()
 
       // Inline onboarding banner renders with Upload Resume button.
-      const banner = screen.getByRole('region', { name: /resume upload prompt/i })
-      expect(within(banner).getByRole('button', { name: /upload resume/i })).toBeInTheDocument()
+      const banner = screen.getByRole('region', {
+        name: /resume upload prompt/i,
+      })
+      expect(
+        within(banner).getByRole('button', { name: /upload resume/i }),
+      ).toBeInTheDocument()
 
       // Sort defaults to recent and omits Sort: Relevance.
       const sortSelect = screen.getByLabelText(/sort jobs/i)
       expect(sortSelect).toHaveValue('recent')
-      expect(within(sortSelect).queryByRole('option', { name: /relevance/i })).not.toBeInTheDocument()
+      expect(
+        within(sortSelect).queryByRole('option', { name: /relevance/i }),
+      ).not.toBeInTheDocument()
 
       // GET /api/jobs was requested with sort=recent.
       const jobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
@@ -1229,7 +1520,9 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({ data: { applications: [] } })
         }
         if (url === '/api/student/applicant') {
-          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'No applicant' } },
+          })
         }
         if (url === '/api/student/profile') {
           return Promise.resolve({ data: { skills: [], personal_info: {} } })
@@ -1250,21 +1543,35 @@ describe('JobsPage — job listing & application contract', () => {
       await screen.findByText('React Developer')
 
       // 1. Clicking Upload Resume in the banner opens the modal.
-      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
-      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole('button', { name: /upload resume/i }),
+      )
+      expect(
+        await screen.findByRole('dialog', { name: 'Upload Resume' }),
+      ).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: /close/i }))
 
       // 2. Clicking Easy Apply on a card opens the upload modal instead of POST /apply.
       await userEvent.click(screen.getByRole('button', { name: /easy apply/i }))
-      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      expect(
+        await screen.findByRole('dialog', { name: 'Upload Resume' }),
+      ).toBeInTheDocument()
       expect(api.post).not.toHaveBeenCalled()
       await userEvent.click(screen.getByRole('button', { name: /close/i }))
 
       // 3. Clicking Apply Now inside the job details modal also opens the upload modal.
-      await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
-      const detailsDialog = await screen.findByRole('dialog', { name: 'React Developer' })
-      await userEvent.click(within(detailsDialog).getByRole('button', { name: /apply now/i }))
-      expect(await screen.findByRole('dialog', { name: 'Upload Resume' })).toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole('button', { name: /^quick view$/i }),
+      )
+      const detailsDialog = await screen.findByRole('dialog', {
+        name: 'React Developer',
+      })
+      await userEvent.click(
+        within(detailsDialog).getByRole('button', { name: /apply now/i }),
+      )
+      expect(
+        await screen.findByRole('dialog', { name: 'Upload Resume' }),
+      ).toBeInTheDocument()
       expect(api.post).not.toHaveBeenCalled()
     })
 
@@ -1280,7 +1587,9 @@ describe('JobsPage — job listing & application contract', () => {
       const personalizedRec = {
         job: personalizedJob,
         match_score: 0.94,
-        scoring_breakdown: { skills_breakdown: { matched_skills: ['React'], partial_matches: [] } },
+        scoring_breakdown: {
+          skills_breakdown: { matched_skills: ['React'], partial_matches: [] },
+        },
       }
 
       api.get.mockImplementation((url) => {
@@ -1289,7 +1598,9 @@ describe('JobsPage — job listing & application contract', () => {
         }
         if (url === '/api/student/applicant') {
           if (!hasResume) {
-            return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+            return Promise.reject({
+              response: { status: 404, data: { detail: 'No applicant' } },
+            })
           }
           return Promise.resolve({ data: { id: 42, location_city: 'kolkata' } })
         }
@@ -1301,7 +1612,10 @@ describe('JobsPage — job listing & application contract', () => {
             data: {
               applicant_id: 'app_1234',
               skills: [{ name: 'React' }],
-              personal_info: { name: 'New Student', location: 'Kolkata, India' },
+              personal_info: {
+                name: 'New Student',
+                location: 'Kolkata, India',
+              },
             },
           })
         }
@@ -1312,14 +1626,22 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({ data: { jobs: [job], total: 1 } })
         }
         if (url.startsWith('/api/recommendations/42')) {
-          return Promise.resolve({ data: { recommended: [personalizedRec], more_matches: [], total: 1 } })
+          return Promise.resolve({
+            data: {
+              recommended: [personalizedRec],
+              more_matches: [],
+              total: 1,
+            },
+          })
         }
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
 
       api.post.mockImplementation((url) => {
         if (url === '/api/upload/resume') {
-          return Promise.resolve({ data: { ok: true, applicant_id: 'app_1234' } })
+          return Promise.resolve({
+            data: { ok: true, applicant_id: 'app_1234' },
+          })
         }
         if (url === '/parse/app_1234') {
           hasResume = true
@@ -1332,24 +1654,44 @@ describe('JobsPage — job listing & application contract', () => {
 
       // Starts in needsResume public browse mode.
       expect(await screen.findByText('React Developer')).toBeInTheDocument()
-      expect(screen.getByRole('region', { name: /resume upload prompt/i })).toBeInTheDocument()
+      expect(
+        screen.getByRole('region', { name: /resume upload prompt/i }),
+      ).toBeInTheDocument()
 
       // Open upload modal, select a PDF, and submit.
-      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
-      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+      await userEvent.click(
+        screen.getByRole('button', { name: /upload resume/i }),
+      )
+      const uploadDialog = await screen.findByRole('dialog', {
+        name: 'Upload Resume',
+      })
       const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
-      const file = new File(['resume content'], 'resume.pdf', { type: 'application/pdf' })
+      const file = new File(['resume content'], 'resume.pdf', {
+        type: 'application/pdf',
+      })
       await userEvent.upload(fileInput, file)
-      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+      await userEvent.click(
+        within(uploadDialog).getByRole('button', { name: /upload & process/i }),
+      )
 
       // Modal closes, banner disappears, and personalized recommendations appear automatically.
-      expect(await screen.findByText('Personalized Staff Engineer')).toBeInTheDocument()
+      expect(
+        await screen.findByText('Personalized Staff Engineer'),
+      ).toBeInTheDocument()
       await waitFor(() => {
-        expect(screen.queryByRole('dialog', { name: 'Upload Resume' })).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('dialog', { name: 'Upload Resume' }),
+        ).not.toBeInTheDocument()
       })
-      expect(screen.queryByRole('region', { name: /resume upload prompt/i })).not.toBeInTheDocument()
-      expect(screen.getByRole('heading', { name: 'Recommended Match Roles' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /refresh matches/i })).toBeInTheDocument()
+      expect(
+        screen.queryByRole('region', { name: /resume upload prompt/i }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Recommended Match Roles' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /refresh matches/i }),
+      ).toBeInTheDocument()
     })
 
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
@@ -1359,7 +1701,9 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({ data: { applications: [] } })
         }
         if (url === '/api/student/applicant') {
-          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'No applicant' } },
+          })
         }
         if (url === '/api/student/profile') {
           return Promise.resolve({ data: { skills: [], personal_info: {} } })
@@ -1379,20 +1723,32 @@ describe('JobsPage — job listing & application contract', () => {
       renderJobs()
 
       // Zero active filters -> honest empty state with no filter mention or Clear All Filters button.
-      expect(await screen.findByText('No open jobs available right now')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
-      expect(screen.queryByText(/adjusting your filters/i)).not.toBeInTheDocument()
+      expect(
+        await screen.findByText('No open jobs available right now'),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /clear all filters/i }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(/adjusting your filters/i),
+      ).not.toBeInTheDocument()
 
       // Activate a filter -> shows Clear All Filters and clicking it resets filters.
       const keyword = screen.getByLabelText(/keyword search/i)
       await userEvent.type(keyword, 'rust')
-      const clearBtn = await screen.findByRole('button', { name: /clear all filters/i }, { timeout: 3000 })
+      const clearBtn = await screen.findByRole(
+        'button',
+        { name: /clear all filters/i },
+        { timeout: 3000 },
+      )
       expect(screen.getByText(/adjusting your filters/i)).toBeInTheDocument()
 
       await userEvent.click(clearBtn)
       expect(keyword).toHaveValue('')
       await waitFor(() => {
-        expect(screen.queryByRole('button', { name: /clear all filters/i })).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: /clear all filters/i }),
+        ).not.toBeInTheDocument()
       })
     })
 
@@ -1406,9 +1762,16 @@ describe('JobsPage — job listing & application contract', () => {
         if (url === '/api/student/applicant') {
           applicantAttempts += 1
           if (applicantAttempts === 1) {
-            return Promise.reject({ response: { status: 500, data: { detail: 'Applicant service unavailable' } } })
+            return Promise.reject({
+              response: {
+                status: 500,
+                data: { detail: 'Applicant service unavailable' },
+              },
+            })
           }
-          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'No applicant' } },
+          })
         }
         if (url === '/api/student/profile') {
           return Promise.resolve({ data: { skills: [], personal_info: {} } })
@@ -1417,7 +1780,12 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({ data: { current_credits: 50 } })
         }
         if (url === '/api/jobs') {
-          return Promise.reject({ response: { status: 500, data: { detail: 'Jobs service unavailable' } } })
+          return Promise.reject({
+            response: {
+              status: 500,
+              data: { detail: 'Jobs service unavailable' },
+            },
+          })
         }
         return Promise.reject(new Error(`unexpected GET ${url}`))
       })
@@ -1425,26 +1793,40 @@ describe('JobsPage — job listing & application contract', () => {
       renderJobs()
 
       // 500 on /api/student/applicant surfaces ErrorNotice with Retry.
-      expect(await screen.findByText('Applicant service unavailable')).toBeInTheDocument()
+      expect(
+        await screen.findByText('Applicant service unavailable'),
+      ).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
 
       // After retry returns 404 -> falls back to /api/jobs, whose 500 also surfaces ErrorNotice with Retry.
-      expect(await screen.findByText('Jobs service unavailable')).toBeInTheDocument()
+      expect(
+        await screen.findByText('Jobs service unavailable'),
+      ).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: /^retry$/i }))
       await waitFor(() => {
-        expect(api.get.mock.calls.filter(([url]) => url === '/api/jobs').length).toBeGreaterThanOrEqual(2)
+        expect(
+          api.get.mock.calls.filter(([url]) => url === '/api/jobs').length,
+        ).toBeGreaterThanOrEqual(2)
       })
     })
   })
 
   it('saves and unsaves a job optimistically, updates Saved count, and filters via Saved tab', async () => {
     api.patch.mockResolvedValueOnce({
-      data: { job_id: 11, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+      data: {
+        job_id: 11,
+        is_saved: true,
+        status: 'recommended',
+        is_dismissed: false,
+        saved_count: 1,
+      },
     })
     renderJobs()
 
     expect(await screen.findByText('React Developer')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: /saved \(0\)/i }),
+    ).toBeInTheDocument()
 
     const saveBtn = screen.getByRole('button', { name: /^save job$/i })
     await userEvent.click(saveBtn)
@@ -1452,16 +1834,22 @@ describe('JobsPage — job listing & application contract', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/recommendations/7/jobs/11/save',
-        { is_saved: true }
+        { is_saved: true },
       )
     })
-    expect(screen.getByRole('tab', { name: /saved \(1\)/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /remove from saved jobs/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('tab', { name: /saved \(1\)/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /remove from saved jobs/i }),
+    ).toHaveAttribute('aria-pressed', 'true')
 
     // Switching to Saved tab queries with saved_only=true
     await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
     await waitFor(() => {
-      const savedCall = api.get.mock.calls.find(([url]) => url.includes('saved_only=true'))
+      const savedCall = api.get.mock.calls.find(([url]) =>
+        url.includes('saved_only=true'),
+      )
       expect(savedCall).toBeTruthy()
     })
   })
@@ -1469,32 +1857,49 @@ describe('JobsPage — job listing & application contract', () => {
   it('dismisses a job optimistically and restores it when Undo is clicked in the toast', async () => {
     api.patch
       .mockResolvedValueOnce({
-        data: { job_id: 11, is_saved: false, status: 'dismissed', is_dismissed: true, saved_count: 0 },
+        data: {
+          job_id: 11,
+          is_saved: false,
+          status: 'dismissed',
+          is_dismissed: true,
+          saved_count: 0,
+        },
       })
       .mockResolvedValueOnce({
-        data: { job_id: 11, is_saved: false, status: 'recommended', is_dismissed: false, saved_count: 0 },
+        data: {
+          job_id: 11,
+          is_saved: false,
+          status: 'recommended',
+          is_dismissed: false,
+          saved_count: 0,
+        },
       })
 
     renderJobs()
     expect(await screen.findByText('React Developer')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: /dismiss recommendation/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /dismiss recommendation/i }),
+    )
 
     await waitFor(() => {
       expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
     })
     expect(api.patch).toHaveBeenCalledWith(
       '/api/recommendations/7/jobs/11/dismiss',
-      { dismissed: true }
+      { dismissed: true },
     )
 
-    const undoBtn = await screen.findByRole('button', { name: /^undo$/i, hidden: true })
+    const undoBtn = await screen.findByRole('button', {
+      name: /^undo$/i,
+      hidden: true,
+    })
     await userEvent.click(undoBtn)
 
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         '/api/recommendations/7/jobs/11/dismiss',
-        { dismissed: false }
+        { dismissed: false },
       )
     })
     expect(await screen.findByText('React Developer')).toBeInTheDocument()
@@ -1511,8 +1916,13 @@ describe('JobsPage — job listing & application contract', () => {
     await userEvent.click(screen.getByRole('button', { name: /^save job$/i }))
 
     expect(await screen.findByText('Save failed')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+    expect(
+      screen.getByRole('tab', { name: /saved \(0\)/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^save job$/i })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 
   it('sorts merged recommended and more_matches across the 20-item boundary for Sort: Recent and Sort: A-Z', async () => {
@@ -1550,14 +1960,14 @@ describe('JobsPage — job listing & application contract', () => {
         num,
         `Middle Role ${String(num).padStart(2, '0')}`,
         0.95 - i * 0.005,
-        `2026-01-${day}T10:00:00Z`
+        `2026-01-${day}T10:00:00Z`,
       )
     })
 
     // 4 more_matches items (indices 21-24) with newer dates and earlier alphabetical titles
     const more = [
       mkRec(101, 'Alpha Newer Role', 0.65, '2026-05-20T10:00:00Z'),
-      mkRec(102, 'Beta Newest Role', 0.60, '2026-06-01T10:00:00Z'),
+      mkRec(102, 'Beta Newest Role', 0.6, '2026-06-01T10:00:00Z'),
       mkRec(103, 'Charlie NullDate Tie', 0.72, null),
       mkRec(104, 'Delta Older Role', 0.55, '2026-01-05T10:00:00Z'),
     ]
@@ -1570,7 +1980,9 @@ describe('JobsPage — job listing & application contract', () => {
         return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
       }
       if (url === '/api/student/profile') {
-        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+        return Promise.resolve({
+          data: { personal_info: { location: 'Kolkata, India' } },
+        })
       }
       if (url === '/api/credits/balance') {
         return Promise.resolve({ data: { current_credits: 50 } })
@@ -1598,7 +2010,9 @@ describe('JobsPage — job listing & application contract', () => {
     // Switch to Sort: Recent -> newest jobs from more_matches must bubble to the top
     await userEvent.selectOptions(sortSelect, 'recent')
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent)
       expect(headings.slice(0, 3)).toEqual([
         'Beta Newest Role',
         'Alpha Newer Role',
@@ -1608,9 +2022,13 @@ describe('JobsPage — job listing & application contract', () => {
 
     // Click "See more" to reveal all 24 items and verify null/invalid dates fall to the end
     // ordered by match_score descending (0.89 > 0.85 > 0.72).
-    await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^see more$/i }),
+    )
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent)
       expect(headings).toHaveLength(24)
       expect(headings.slice(-3)).toEqual([
         'Zeta NullDate 19',
@@ -1622,7 +2040,9 @@ describe('JobsPage — job listing & application contract', () => {
     // Switch to Sort: A-Z -> Alpha..Delta from more_matches must precede Middle Role 01..18
     await userEvent.selectOptions(sortSelect, 'title')
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent)
       expect(headings.slice(0, 5)).toEqual([
         'Alpha Newer Role',
         'Beta Newest Role',

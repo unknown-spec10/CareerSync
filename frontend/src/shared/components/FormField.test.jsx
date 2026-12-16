@@ -6,7 +6,9 @@ import { focusFirstInvalidField } from '../utils/formA11y'
 
 describe('FormField', () => {
   it('generates a stable id with useId() and associates <label htmlFor> when id is omitted', () => {
-    render(<FormField label="Email Address" type="email" autoComplete="email" />)
+    render(
+      <FormField label="Email Address" type="email" autoComplete="email" />,
+    )
 
     const input = screen.getByLabelText('Email Address')
     expect(input).toBeInTheDocument()
@@ -34,12 +36,15 @@ describe('FormField', () => {
         type="password"
         hint="Must be at least 8 characters"
         error="Password must be at least 8 characters"
-      />
+      />,
     )
 
     const input = screen.getByLabelText('New Password')
     expect(input).toHaveAttribute('aria-invalid', 'true')
-    expect(input).toHaveAttribute('aria-describedby', 'new-password-hint new-password-error')
+    expect(input).toHaveAttribute(
+      'aria-describedby',
+      'new-password-hint new-password-error',
+    )
     expect(input.className).toContain('border-error')
 
     const hint = screen.getByText('Must be at least 8 characters')
@@ -66,7 +71,7 @@ describe('FormField', () => {
         <FormField as="select" id="role" label="Role">
           <option value="student">Student</option>
         </FormField>
-      </>
+      </>,
     )
 
     expect(inputRef.current).toBe(screen.getByLabelText('Secret'))

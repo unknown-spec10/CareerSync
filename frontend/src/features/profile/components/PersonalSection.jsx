@@ -19,7 +19,9 @@ export default function PersonalSection({ profile, editing, onChange }) {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label htmlFor="personal-full-name" className="app-label block mb-2">Full Name</label>
+          <label htmlFor="personal-full-name" className="app-label block mb-2">
+            Full Name
+          </label>
           <input
             id="personal-full-name"
             type="text"
@@ -30,7 +32,9 @@ export default function PersonalSection({ profile, editing, onChange }) {
           />
         </div>
         <div>
-          <label htmlFor="personal-email" className="app-label block mb-2">Email Address</label>
+          <label htmlFor="personal-email" className="app-label block mb-2">
+            Email Address
+          </label>
           <input
             id="personal-email"
             type="email"
@@ -40,7 +44,9 @@ export default function PersonalSection({ profile, editing, onChange }) {
           />
         </div>
         <div>
-          <label htmlFor="personal-phone" className="app-label block mb-2">Phone Number</label>
+          <label htmlFor="personal-phone" className="app-label block mb-2">
+            Phone Number
+          </label>
           <input
             id="personal-phone"
             type="tel"
@@ -52,7 +58,9 @@ export default function PersonalSection({ profile, editing, onChange }) {
           />
         </div>
         <div>
-          <label htmlFor="personal-location" className="app-label block mb-2">Location</label>
+          <label htmlFor="personal-location" className="app-label block mb-2">
+            Location
+          </label>
           <input
             id="personal-location"
             type="text"

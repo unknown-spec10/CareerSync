@@ -48,7 +48,11 @@ export default function ErrorNotice({
             </Link>
           )}
           {onRetry && (
-            <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm shrink-0">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="app-btn-secondary app-btn-sm shrink-0"
+            >
               {retryLabel}
             </button>
           )}

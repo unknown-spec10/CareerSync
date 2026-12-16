@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../api/api', () => ({
-  default: { defaults: { headers: { common: { Authorization: 'Bearer stale' } } } },
+  default: {
+    defaults: { headers: { common: { Authorization: 'Bearer stale' } } },
+  },
   clearApiReadCache: mocks.clearApiReadCache,
 }))
 
@@ -33,7 +35,8 @@ const { default: api } = await import('../api/api')
 const { default: secureStorage } = await import('./secureStorage')
 const { clearAuthToken } = await import('./authToken')
 const { logout } = await import('./logout')
-const { useCachedQuery, clearQueryCache, CACHE_KEYS } = await import('../hooks/useCachedQuery')
+const { useCachedQuery, clearQueryCache, CACHE_KEYS } =
+  await import('../hooks/useCachedQuery')
 
 describe('logout — clears every surface that authenticates a request', () => {
   beforeEach(() => {
@@ -63,13 +66,18 @@ describe('logout — clears every surface that authenticates a request', () => {
   })
 
   it('empties the shared query cache so no account data survives the sign-out', async () => {
-    const fetcher = vi.fn().mockResolvedValue({ id: 1, email: 'first@example.com' })
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue({ id: 1, email: 'first@example.com' })
 
     // The registry entry carries the key and its TTL, so neither is re-declared
     // here (a rename or a TTL change must not need a test edit).
     const first = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
     await waitFor(() =>
-      expect(first.result.current.data).toEqual({ id: 1, email: 'first@example.com' })
+      expect(first.result.current.data).toEqual({
+        id: 1,
+        email: 'first@example.com',
+      }),
     )
     first.unmount()
 
@@ -79,7 +87,10 @@ describe('logout — clears every surface that authenticates a request', () => {
     const second = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
 
     await waitFor(() =>
-      expect(second.result.current.data).toEqual({ id: 2, email: 'second@example.com' })
+      expect(second.result.current.data).toEqual({
+        id: 2,
+        email: 'second@example.com',
+      }),
     )
     // A warm entry would have skipped the read (and painted the old account).
     expect(fetcher).toHaveBeenCalledTimes(2)

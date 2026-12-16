@@ -68,7 +68,9 @@ function makeLobbyIv(overrides = {}) {
     problemsError: '',
     historyError: '',
     refreshActive: vi.fn().mockResolvedValue({ status: 'none' }),
-    loadProblems: vi.fn().mockResolvedValue({ ranked, recommended_mode: 'coding' }),
+    loadProblems: vi
+      .fn()
+      .mockResolvedValue({ ranked, recommended_mode: 'coding' }),
     refreshHistory: vi.fn().mockResolvedValue(undefined),
     join: vi.fn().mockResolvedValue({ session_id: 'new-session' }),
     testVoice: vi.fn(),
@@ -160,7 +162,7 @@ describe('Lobby MicMeter state isolation and quantization', () => {
     const utils = render(
       <MemoryRouter>
         <Lobby iv={iv} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
     await act(async () => {
       await Promise.resolve()
@@ -203,8 +205,12 @@ describe('Lobby MicMeter state isolation and quantization', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('Mic active — say something')
-    expect(screen.getByRole('button', { name: 'Stop Test' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Mic active — say something',
+    )
+    expect(
+      screen.getByRole('button', { name: 'Stop Test' }),
+    ).toBeInTheDocument()
 
     // Drive 60 frames with oscillating amplitudes across the full 0..8 bar range
     for (let frame = 0; frame < 60; frame++) {
@@ -300,11 +306,15 @@ describe('Lobby MicMeter state isolation and quantization', () => {
       await Promise.resolve()
     })
     const unsupportedMsg = screen.getByRole('alert')
-    expect(unsupportedMsg).toHaveTextContent('Voice not supported in this browser')
+    expect(unsupportedMsg).toHaveTextContent(
+      'Voice not supported in this browser',
+    )
     expect(unsupportedMsg).not.toHaveAttribute('aria-live')
 
     // 2. Permission denied
-    const getUserMedia = vi.fn().mockRejectedValueOnce(new Error('NotAllowedError'))
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('NotAllowedError'))
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       writable: true,

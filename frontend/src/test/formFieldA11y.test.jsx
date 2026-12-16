@@ -73,31 +73,36 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
       <>
         <InterviewerPanel iv={baseInterview} />
         <CopilotPanel iv={baseInterview} />
-      </>
+      </>,
     )
 
     const interviewInput = screen.getByLabelText('Interview response')
     expect(interviewInput.tagName).toBe('INPUT')
-    expect(document.querySelector(`label[for="${interviewInput.id}"]`)).toHaveTextContent(
-      'Interview response'
-    )
+    expect(
+      document.querySelector(`label[for="${interviewInput.id}"]`),
+    ).toHaveTextContent('Interview response')
 
     const copilotInput = screen.getByLabelText('Prompt for AI Assistant')
     expect(copilotInput.tagName).toBe('INPUT')
-    expect(document.querySelector(`label[for="${copilotInput.id}"]`)).toHaveTextContent(
-      'Prompt for AI Assistant'
-    )
+    expect(
+      document.querySelector(`label[for="${copilotInput.id}"]`),
+    ).toHaveTextContent('Prompt for AI Assistant')
   })
 
   it('renders persistent visible labels in FilterBar when inputs contain text', () => {
     render(
       <FilterBar
-        filters={{ q: 'React', location: 'Bengaluru', work_type: 'remote', sort: 'recent' }}
+        filters={{
+          q: 'React',
+          location: 'Bengaluru',
+          work_type: 'remote',
+          sort: 'recent',
+        }}
         updateFilter={vi.fn()}
         resetFilters={vi.fn()}
         activeFilterCount={3}
         showApplicantFeatures
-      />
+      />,
     )
 
     const keywordInput = screen.getByLabelText('Keyword search')
@@ -105,25 +110,36 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     expect(keywordInput).toHaveValue('React')
     expect(locationInput).toHaveValue('Bengaluru')
 
-    const keywordLabel = document.querySelector(`label[for="${keywordInput.id}"]`)
-    const locationLabel = document.querySelector(`label[for="${locationInput.id}"]`)
+    const keywordLabel = document.querySelector(
+      `label[for="${keywordInput.id}"]`,
+    )
+    const locationLabel = document.querySelector(
+      `label[for="${locationInput.id}"]`,
+    )
     expect(keywordLabel).not.toHaveClass('sr-only')
     expect(locationLabel).not.toHaveClass('sr-only')
   })
 
   it('renders a persistent visible label for location and omits jee_rank in StudentDashboard upload modal', async () => {
     const user = userEvent.setup()
-    sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+    sessionStorage.setItem(
+      '_secure_user',
+      enc({ id: 5, email: 's@x.com', role: 'student' }),
+    )
     sessionStorage.setItem('_secure_token', enc('tok'))
     sessionStorage.setItem('_secure_db_applicant_id', enc(7))
     sessionStorage.setItem('_secure_login_time', enc(Date.now()))
 
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
-        return Promise.resolve({ data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar' } })
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar' },
+        })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [], more_matches: [], total: 0 } })
+        return Promise.resolve({
+          data: { recommended: [], more_matches: [], total: 0 },
+        })
       }
       if (url === '/api/live-interview/history') {
         return Promise.resolve({ data: [] })
@@ -136,19 +152,23 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
         <Routes>
           <Route path="/student/dashboard" element={<StudentDashboard />} />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await screen.findByText(/Welcome back/)
     await user.click(screen.getByRole('button', { name: /upload new resume/i }))
 
     const locationInput = await screen.findByLabelText('Preferred Location')
-    expect(screen.queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText('JEE Rank (Optional)'),
+    ).not.toBeInTheDocument()
 
     await user.type(locationInput, 'Mumbai')
 
     expect(locationInput).toHaveValue('Mumbai')
-    expect(document.querySelector(`label[for="${locationInput.id}"]`)).not.toHaveClass('sr-only')
+    expect(
+      document.querySelector(`label[for="${locationInput.id}"]`),
+    ).not.toHaveClass('sr-only')
   })
 
   it('exposes exact WCAG 1.3.5 autoComplete tokens across all 12 authentication inputs', async () => {
@@ -160,10 +180,16 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
         <Routes>
           <Route path="/login" element={<LoginPage />} />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(screen.getByLabelText('Email Address')).toHaveAttribute('autocomplete', 'email')
-    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'current-password')
+    expect(screen.getByLabelText('Email Address')).toHaveAttribute(
+      'autocomplete',
+      'email',
+    )
+    expect(screen.getByLabelText('Password')).toHaveAttribute(
+      'autocomplete',
+      'current-password',
+    )
     unmountLogin()
 
     // 2. RegisterPage (4 signup inputs + 1 verification code input = 5 inputs)
@@ -171,12 +197,24 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     const { unmount: unmountRegister } = render(
       <MemoryRouter initialEntries={['/register']}>
         <RegisterPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(screen.getByLabelText('Full Name')).toHaveAttribute('autocomplete', 'name')
-    expect(screen.getByLabelText('Email Address')).toHaveAttribute('autocomplete', 'email')
-    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'new-password')
-    expect(screen.getByLabelText(/Phone/i)).toHaveAttribute('autocomplete', 'tel')
+    expect(screen.getByLabelText('Full Name')).toHaveAttribute(
+      'autocomplete',
+      'name',
+    )
+    expect(screen.getByLabelText('Email Address')).toHaveAttribute(
+      'autocomplete',
+      'email',
+    )
+    expect(screen.getByLabelText('Password')).toHaveAttribute(
+      'autocomplete',
+      'new-password',
+    )
+    expect(screen.getByLabelText(/Phone/i)).toHaveAttribute(
+      'autocomplete',
+      'tel',
+    )
 
     await user.type(screen.getByLabelText('Full Name'), 'Jane Smith')
     await user.type(screen.getByLabelText('Email Address'), 'jane@example.com')
@@ -191,31 +229,52 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     const { unmount: unmountForgot } = render(
       <MemoryRouter initialEntries={['/forgot-password']}>
         <ForgotPasswordPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(screen.getByLabelText('Email Address')).toHaveAttribute('autocomplete', 'email')
+    expect(screen.getByLabelText('Email Address')).toHaveAttribute(
+      'autocomplete',
+      'email',
+    )
     unmountForgot()
 
     // 4. ResetPasswordPage (2 new password inputs + email + code)
     const { unmount: unmountReset } = render(
       <MemoryRouter initialEntries={['/reset-password']}>
         <ResetPasswordPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(screen.getByLabelText('Email Address')).toHaveAttribute('autocomplete', 'email')
-    expect(screen.getByLabelText('6-Digit Reset Code')).toHaveAttribute('autocomplete', 'one-time-code')
-    expect(screen.getByLabelText('New Password')).toHaveAttribute('autocomplete', 'new-password')
-    expect(screen.getByLabelText('Confirm New Password')).toHaveAttribute('autocomplete', 'new-password')
+    expect(screen.getByLabelText('Email Address')).toHaveAttribute(
+      'autocomplete',
+      'email',
+    )
+    expect(screen.getByLabelText('6-Digit Reset Code')).toHaveAttribute(
+      'autocomplete',
+      'one-time-code',
+    )
+    expect(screen.getByLabelText('New Password')).toHaveAttribute(
+      'autocomplete',
+      'new-password',
+    )
+    expect(screen.getByLabelText('Confirm New Password')).toHaveAttribute(
+      'autocomplete',
+      'new-password',
+    )
     unmountReset()
 
     // 5. VerifyCodePage (2 inputs)
     render(
       <MemoryRouter initialEntries={['/verify-code']}>
         <VerifyCodePage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
-    expect(screen.getByLabelText('Email Address')).toHaveAttribute('autocomplete', 'email')
-    expect(screen.getByLabelText('Verification Code')).toHaveAttribute('autocomplete', 'one-time-code')
+    expect(screen.getByLabelText('Email Address')).toHaveAttribute(
+      'autocomplete',
+      'email',
+    )
+    expect(screen.getByLabelText('Verification Code')).toHaveAttribute(
+      'autocomplete',
+      'one-time-code',
+    )
   })
 
   it('shows persistent inline error and focuses invalid email in ForgotPasswordPage without a toast', async () => {
@@ -223,7 +282,7 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     render(
       <MemoryRouter initialEntries={['/forgot-password']}>
         <ForgotPasswordPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const emailInput = screen.getByLabelText('Email Address')
@@ -240,16 +299,26 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
   it('links hint + inline errors, focuses first invalid field, and skips validation toasts in ResetPasswordPage', async () => {
     const user = userEvent.setup()
     render(
-      <MemoryRouter initialEntries={[{ pathname: '/reset-password', state: { email: 'student@example.com' } }]}>
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: '/reset-password',
+            state: { email: 'student@example.com' },
+          },
+        ]}
+      >
         <ResetPasswordPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const codeInput = screen.getByLabelText('6-Digit Reset Code')
     const newPasswordInput = screen.getByLabelText('New Password')
     const confirmPasswordInput = screen.getByLabelText('Confirm New Password')
 
-    expect(newPasswordInput).toHaveAttribute('aria-describedby', 'newPassword-hint')
+    expect(newPasswordInput).toHaveAttribute(
+      'aria-describedby',
+      'newPassword-hint',
+    )
 
     await user.type(codeInput, '123')
     await user.type(newPasswordInput, '1234')
@@ -261,10 +330,16 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     expect(codeInput).toHaveFocus()
 
     expect(newPasswordInput).toHaveAttribute('aria-invalid', 'true')
-    expect(newPasswordInput).toHaveAttribute('aria-describedby', 'newPassword-hint newPassword-error')
+    expect(newPasswordInput).toHaveAttribute(
+      'aria-describedby',
+      'newPassword-hint newPassword-error',
+    )
 
     expect(confirmPasswordInput).toHaveAttribute('aria-invalid', 'true')
-    expect(confirmPasswordInput).toHaveAttribute('aria-describedby', 'confirmPassword-error')
+    expect(confirmPasswordInput).toHaveAttribute(
+      'aria-describedby',
+      'confirmPassword-error',
+    )
 
     const alerts = screen.getAllByRole('alert')
     expect(alerts).toHaveLength(3)
@@ -279,7 +354,7 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     render(
       <MemoryRouter initialEntries={['/student/profile']}>
         <SecuritySection accountActive toast={toast} />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     const newPwd = screen.getByLabelText('New Password')
@@ -294,21 +369,38 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     expect(newPwd).toHaveAttribute('aria-describedby', 'new-password-error')
     expect(newPwd).toHaveFocus()
     expect(confirmPwd).toHaveAttribute('aria-invalid', 'true')
-    expect(confirmPwd).toHaveAttribute('aria-describedby', 'confirm-password-error')
-    expect(screen.getByText('Password must be at least 8 characters')).toBeInTheDocument()
+    expect(confirmPwd).toHaveAttribute(
+      'aria-describedby',
+      'confirm-password-error',
+    )
+    expect(
+      screen.getByText('Password must be at least 8 characters'),
+    ).toBeInTheDocument()
     expect(screen.getByText('New passwords do not match')).toBeInTheDocument()
   })
 
   it('links audit hint and persistent inline validation errors in AdminUsersPage credit adjustment form', async () => {
     const user = userEvent.setup()
-    sessionStorage.setItem('_secure_user', enc({ id: 3, email: 'admin@example.com', role: 'admin' }))
+    sessionStorage.setItem(
+      '_secure_user',
+      enc({ id: 3, email: 'admin@example.com', role: 'admin' }),
+    )
     sessionStorage.setItem('_secure_login_time', enc(Date.now()))
 
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
         return Promise.resolve({
           data: {
-            users: [{ id: 5, email: 'alice@example.com', name: 'Alice Doe', role: 'student', is_active: true, applicant_id: 7 }],
+            users: [
+              {
+                id: 5,
+                email: 'alice@example.com',
+                name: 'Alice Doe',
+                role: 'student',
+                is_active: true,
+                applicant_id: 7,
+              },
+            ],
             total: 1,
           },
         })
@@ -322,32 +414,55 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     render(
       <MemoryRouter>
         <AdminUsersPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     )
 
     await screen.findByText('Alice Doe')
-    await user.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await user.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
-      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+      expect(
+        within(drawer).getByRole('button', { name: /apply adjustment/i }),
+      ).toBeEnabled()
     })
 
     const amountInput = within(drawer).getByLabelText(/^amount$/i)
     const reasonInput = within(drawer).getByLabelText(/reason/i)
-    expect(reasonInput).toHaveAttribute('aria-describedby', 'adjust-reason-hint')
+    expect(reasonInput).toHaveAttribute(
+      'aria-describedby',
+      'adjust-reason-hint',
+    )
 
     await user.type(amountInput, '0')
     await user.type(reasonInput, 'short')
-    await user.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await user.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     expect(amountInput).toHaveAttribute('aria-invalid', 'true')
-    expect(amountInput).toHaveAttribute('aria-describedby', 'adjust-amount-error')
+    expect(amountInput).toHaveAttribute(
+      'aria-describedby',
+      'adjust-amount-error',
+    )
     expect(amountInput).toHaveFocus()
 
     expect(reasonInput).toHaveAttribute('aria-invalid', 'true')
-    expect(reasonInput).toHaveAttribute('aria-describedby', 'adjust-reason-hint adjust-reason-error')
-    expect(within(drawer).getByText('Enter a non-zero whole number of credits.')).toBeInTheDocument()
-    expect(within(drawer).getByText('Add a reason of at least 10 characters for the audit trail.')).toBeInTheDocument()
+    expect(reasonInput).toHaveAttribute(
+      'aria-describedby',
+      'adjust-reason-hint adjust-reason-error',
+    )
+    expect(
+      within(drawer).getByText('Enter a non-zero whole number of credits.'),
+    ).toBeInTheDocument()
+    expect(
+      within(drawer).getByText(
+        'Add a reason of at least 10 characters for the audit trail.',
+      ),
+    ).toBeInTheDocument()
   })
 })

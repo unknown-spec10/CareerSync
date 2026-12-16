@@ -36,7 +36,8 @@ function hasOpenEditorWidget(editor) {
 
 const EDITOR_OPTIONS = {
   ariaLabel: EDITOR_ARIA_LABEL,
-  fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontFamily:
+    "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
   fontSize: 13,
   lineHeight: 20,
   minimap: { enabled: false },
@@ -82,7 +83,12 @@ export function defineTheme(monacoInstance) {
   })
 }
 
-const EditorPane = memo(function EditorPane({ language, code, onChange, onStatusChange }) {
+const EditorPane = memo(function EditorPane({
+  language,
+  code,
+  onChange,
+  onStatusChange,
+}) {
   const editorRef = useRef(null)
   const tabToggleRef = useRef(null)
   const disposablesRef = useRef([])
@@ -135,13 +141,19 @@ const EditorPane = memo(function EditorPane({ language, code, onChange, onStatus
     editorRef.current = editor
 
     const tabFocusOptionId = monacoApi.editor?.EditorOption?.tabFocusMode
-    if (tabFocusOptionId !== undefined && typeof editor.getOption === 'function') {
+    if (
+      tabFocusOptionId !== undefined &&
+      typeof editor.getOption === 'function'
+    ) {
       const current = Boolean(editor.getOption(tabFocusOptionId))
       tabFocusModeRef.current = current
       setTabFocusMode(current)
     }
 
-    if (typeof editor.onDidChangeConfiguration === 'function' && tabFocusOptionId !== undefined) {
+    if (
+      typeof editor.onDidChangeConfiguration === 'function' &&
+      tabFocusOptionId !== undefined
+    ) {
       const configDisposable = editor.onDidChangeConfiguration((event) => {
         if (!event.hasChanged(tabFocusOptionId)) return
         const next = Boolean(editor.getOption(tabFocusOptionId))

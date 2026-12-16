@@ -98,8 +98,12 @@ export default function DatePicker({
       nextMonth = minParts.month
     }
     setView({ year: nextYear, month: nextMonth })
-    const currentParts = parseIsoDate(focusedIso) || parseIsoDate(selectedIso || today)
-    const day = Math.min(currentParts?.day || 1, daysInMonth(nextYear, nextMonth))
+    const currentParts =
+      parseIsoDate(focusedIso) || parseIsoDate(selectedIso || today)
+    const day = Math.min(
+      currentParts?.day || 1,
+      daysInMonth(nextYear, nextMonth),
+    )
     let candidate = toIsoDate(nextYear, nextMonth, day)
     if (minIso && candidate && candidate < minIso) candidate = minIso
     if (candidate) setFocusedIso(candidate)
@@ -141,8 +145,10 @@ export default function DatePicker({
     else if (event.key === 'ArrowRight') nextIso = addDaysToIso(iso, 1)
     else if (event.key === 'ArrowUp') nextIso = addDaysToIso(iso, -7)
     else if (event.key === 'ArrowDown') nextIso = addDaysToIso(iso, 7)
-    else if (event.key === 'Home') nextIso = addDaysToIso(iso, -weekdayOfIso(iso))
-    else if (event.key === 'End') nextIso = addDaysToIso(iso, 6 - weekdayOfIso(iso))
+    else if (event.key === 'Home')
+      nextIso = addDaysToIso(iso, -weekdayOfIso(iso))
+    else if (event.key === 'End')
+      nextIso = addDaysToIso(iso, 6 - weekdayOfIso(iso))
     else if (event.key === 'PageUp') nextIso = shiftIsoMonths(iso, -1)
     else if (event.key === 'PageDown') nextIso = shiftIsoMonths(iso, 1)
     else return
@@ -154,7 +160,7 @@ export default function DatePicker({
     setView((prev) =>
       prev.year === nextParts.year && prev.month === nextParts.month
         ? prev
-        : { year: nextParts.year, month: nextParts.month }
+        : { year: nextParts.year, month: nextParts.month },
     )
     setFocusedIso(nextIso)
     focusDayOnRenderRef.current = true
@@ -169,8 +175,11 @@ export default function DatePicker({
   }
 
   const currentMonthIndex = view.year * 12 + view.month - 1
-  const minMonthIndex = minParts ? minParts.year * 12 + minParts.month - 1 : null
-  const prevDisabled = minMonthIndex !== null && currentMonthIndex <= minMonthIndex
+  const minMonthIndex = minParts
+    ? minParts.year * 12 + minParts.month - 1
+    : null
+  const prevDisabled =
+    minMonthIndex !== null && currentMonthIndex <= minMonthIndex
   const todayDisabled = Boolean(minIso && today < minIso)
 
   const currentYear = Number(today.slice(0, 4))
@@ -212,7 +221,10 @@ export default function DatePicker({
           <span className="sr-only">{label}: </span>
           {displayValue || placeholder}
         </span>
-        <CalendarDays className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+        <CalendarDays
+          className="h-4 w-4 shrink-0 text-ink-subtle"
+          aria-hidden="true"
+        />
       </button>
 
       {open && (
@@ -237,7 +249,9 @@ export default function DatePicker({
               <select
                 aria-label="Month"
                 value={view.month}
-                onChange={(event) => goToMonth(view.year, Number(event.target.value))}
+                onChange={(event) =>
+                  goToMonth(view.year, Number(event.target.value))
+                }
                 className="app-input-sm min-w-0 flex-1"
               >
                 {MONTH_OPTIONS.map((monthName, index) => {
@@ -260,7 +274,9 @@ export default function DatePicker({
               <select
                 aria-label="Year"
                 value={view.year}
-                onChange={(event) => goToMonth(Number(event.target.value), view.month)}
+                onChange={(event) =>
+                  goToMonth(Number(event.target.value), view.month)
+                }
                 className="app-input-sm w-[5.25rem] shrink-0"
               >
                 {years.map((year) => (

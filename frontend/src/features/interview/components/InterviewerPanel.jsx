@@ -5,15 +5,23 @@ import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
-const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
+const STATUS_LABEL = {
+  listening: 'Listening...',
+  thinking: 'Thinking...',
+  speaking: 'Speaking...',
+}
 
 const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
   if (turn.role === 'interviewer') {
     return (
       <div className="flex flex-col gap-xs">
         <div className="flex items-center justify-between gap-sm">
-          <span className="font-body text-caption text-ink-muted">Interviewer</span>
-          <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+          <span className="font-body text-caption text-ink-muted">
+            Interviewer
+          </span>
+          <span className="font-mono text-caption text-ink-muted tabular-nums">
+            {turn.ts}
+          </span>
         </div>
         <div className="bg-surface-raised border border-hairline rounded p-md">
           <Markdown text={turn.text} />
@@ -25,7 +33,9 @@ const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
   return (
     <div className="flex flex-col gap-xs items-end">
       <div className="flex items-center justify-between gap-sm w-full">
-        <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+        <span className="font-mono text-caption text-ink-muted tabular-nums">
+          {turn.ts}
+        </span>
         <span className="font-body text-caption text-ink-muted">You</span>
       </div>
       <div className="bg-surface-raised border border-hairline rounded p-md max-w-[90%]">
@@ -48,19 +58,55 @@ export default function InterviewerPanel({ iv }) {
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
 
-  const micButton = voiceStatus === 'starting'
-    ? { label: 'Requesting mic…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
-    : voiceStatus === 'transcribing'
-      ? { label: 'Transcribing…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
-      : voiceStatus === 'recording' || iv.listening
-        ? { label: 'Listening… tap to stop', Icon: Activity, spin: false, cls: 'border-interactive-purple/60 text-interactive-purple' }
-        : iv.presence === 'thinking'
-          ? { label: 'Click to Interrupt', Icon: Hand, spin: false, cls: 'border-warning/60 text-warning-ink' }
-          : iv.presence === 'speaking'
-            ? { label: 'Interrupt', Icon: Hand, spin: false, cls: 'border-warning/60 text-warning-ink' }
-            : iv.micOn
-              ? { label: 'Tap to Talk', Icon: Mic, spin: false, cls: 'border-interactive-purple/60 text-interactive-purple' }
-              : { label: 'Enable Mic — or type below', Icon: Mic, spin: false, cls: '' }
+  const micButton =
+    voiceStatus === 'starting'
+      ? {
+          label: 'Requesting mic…',
+          Icon: Loader2,
+          spin: true,
+          cls: 'text-ink-muted opacity-70 cursor-not-allowed',
+        }
+      : voiceStatus === 'transcribing'
+        ? {
+            label: 'Transcribing…',
+            Icon: Loader2,
+            spin: true,
+            cls: 'text-ink-muted opacity-70 cursor-not-allowed',
+          }
+        : voiceStatus === 'recording' || iv.listening
+          ? {
+              label: 'Listening… tap to stop',
+              Icon: Activity,
+              spin: false,
+              cls: 'border-interactive-purple/60 text-interactive-purple',
+            }
+          : iv.presence === 'thinking'
+            ? {
+                label: 'Click to Interrupt',
+                Icon: Hand,
+                spin: false,
+                cls: 'border-warning/60 text-warning-ink',
+              }
+            : iv.presence === 'speaking'
+              ? {
+                  label: 'Interrupt',
+                  Icon: Hand,
+                  spin: false,
+                  cls: 'border-warning/60 text-warning-ink',
+                }
+              : iv.micOn
+                ? {
+                    label: 'Tap to Talk',
+                    Icon: Mic,
+                    spin: false,
+                    cls: 'border-interactive-purple/60 text-interactive-purple',
+                  }
+                : {
+                    label: 'Enable Mic — or type below',
+                    Icon: Mic,
+                    spin: false,
+                    cls: '',
+                  }
   const MicIcon = micButton.Icon
 
   return (
@@ -81,16 +127,24 @@ export default function InterviewerPanel({ iv }) {
                   : 'bg-ink-subtle'
           }`}
         />
-        <span role="status" className="font-body text-caption text-ink-muted">{STATUS_LABEL[iv.presence]}</span>
+        <span role="status" className="font-body text-caption text-ink-muted">
+          {STATUS_LABEL[iv.presence]}
+        </span>
         {iv.presence === 'thinking' && (
-          <span className="ml-auto inline-flex items-center gap-[3px]" aria-hidden="true">
+          <span
+            className="ml-auto inline-flex items-center gap-[3px]"
+            aria-hidden="true"
+          >
             <span className="w-1 h-1 rounded-full bg-primary typing-dot" />
             <span className="w-1 h-1 rounded-full bg-primary typing-dot" />
             <span className="w-1 h-1 rounded-full bg-primary typing-dot" />
           </span>
         )}
         {iv.presence === 'speaking' && (
-          <span className="ml-auto inline-flex items-center gap-[3px] h-4" aria-hidden="true">
+          <span
+            className="ml-auto inline-flex items-center gap-[3px] h-4"
+            aria-hidden="true"
+          >
             <span className="w-0.5 h-2 bg-primary rounded-full wave-bar" />
             <span className="w-0.5 h-3.5 bg-primary rounded-full wave-bar" />
             <span className="w-0.5 h-2.5 bg-primary rounded-full wave-bar" />
@@ -127,12 +181,18 @@ export default function InterviewerPanel({ iv }) {
           queued and flushed by the hook as soon as the turn completes. */}
       <div className="shrink-0 border-t border-hairline bg-surface-raised p-md flex flex-col gap-sm">
         {iv.queuedCount > 0 && (
-          <p role="status" className="font-body text-caption text-interactive-purple px-xs">
+          <p
+            role="status"
+            className="font-body text-caption text-interactive-purple px-xs"
+          >
             {iv.queuedCount} queued — sends next
           </p>
         )}
         {iv.interim && (
-          <p role="status" className="font-body text-body text-ink-muted italic truncate px-xs">
+          <p
+            role="status"
+            className="font-body text-body text-ink-muted italic truncate px-xs"
+          >
             “{iv.interim}”
           </p>
         )}
@@ -144,18 +204,24 @@ export default function InterviewerPanel({ iv }) {
           onClick={iv.toggleMic}
           disabled={voiceBusy}
           aria-busy={voiceBusy}
-          aria-pressed={!voiceBusy && (voiceStatus === 'recording' || iv.listening)}
+          aria-pressed={
+            !voiceBusy && (voiceStatus === 'recording' || iv.listening)
+          }
           className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded bg-canvas border border-hairline font-body text-body transition-colors ${micButton.cls}`}
         >
-          <MicIcon size={18} className={micButton.spin ? 'animate-spin shrink-0' : 'shrink-0'} aria-hidden="true" />
+          <MicIcon
+            size={18}
+            className={micButton.spin ? 'animate-spin shrink-0' : 'shrink-0'}
+            aria-hidden="true"
+          />
           <span>{micButton.label}</span>
         </button>
         <form
           className="flex items-center gap-xs"
           onSubmit={(e) => {
-            e.preventDefault();
-            iv.send(iv.draft);
-            iv.setDraft('');
+            e.preventDefault()
+            iv.send(iv.draft)
+            iv.setDraft('')
           }}
         >
           <FormField
@@ -165,10 +231,12 @@ export default function InterviewerPanel({ iv }) {
             type="text"
             value={iv.draft}
             onChange={(e) => {
-              iv.setDraft(e.target.value);
-              iv.activity();
+              iv.setDraft(e.target.value)
+              iv.activity()
             }}
-            placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
+            placeholder={
+              streaming ? 'Type to queue a reply…' : 'Type your response...'
+            }
             className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
           />
           <button

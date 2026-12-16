@@ -1,7 +1,4 @@
-import {
-  Search,
-  FilterX
-} from 'lucide-react'
+import { Search, FilterX } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 
 // Compact single-row filter toolbar for the jobs listing.
@@ -25,7 +22,7 @@ export default function FilterBar({
   resetFilters,
   activeFilterCount,
   showApplicantFeatures,
-  savedCount = 0
+  savedCount = 0,
 }) {
   const isSavedTab = Boolean(filters.saved_only)
 
@@ -161,7 +158,11 @@ export default function FilterBar({
           type="button"
           onClick={resetFilters}
           disabled={activeFilterCount === 0}
-          title={activeFilterCount > 0 ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}` : 'No active filters'}
+          title={
+            activeFilterCount > 0
+              ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}`
+              : 'No active filters'
+          }
           aria-label="Reset filters"
           className="relative col-span-1 inline-flex h-9 w-9 items-center justify-center justify-self-end rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >

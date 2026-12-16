@@ -8,7 +8,8 @@ const BREAKDOWN_LABELS = {
   contact_info: 'Contact Info (10%)',
 }
 
-const scoreColor = (value) => (value >= 80 ? '#10b981' : value >= 60 ? '#f59e0b' : '#ef4444')
+const scoreColor = (value) =>
+  value >= 80 ? '#10b981' : value >= 60 ? '#f59e0b' : '#ef4444'
 
 /**
  * ATS grader. Renders nothing until there is a scorecard, but a failure is
@@ -28,9 +29,15 @@ export default function ScorecardSection({
   return (
     <>
       {error && !scorecard && !loading && (
-        <div role="alert" className="mb-8 flex flex-col gap-3 rounded-card border border-warning/25 bg-warning/10 p-4 text-caption text-warning-ink sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="alert"
+          className="mb-8 flex flex-col gap-3 rounded-card border border-warning/25 bg-warning/10 p-4 text-caption text-warning-ink sm:flex-row sm:items-center sm:justify-between"
+        >
           <span className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
             <span>{error}</span>
           </span>
           <button
@@ -55,13 +62,18 @@ export default function ScorecardSection({
                 <Award className="w-5 h-5 text-warning" aria-hidden="true" />
                 ATS Resume Grader
               </h4>
-              <p className="text-caption text-ink-muted mt-1">Checks your resume&apos;s keywords, structure, and ATS readability.</p>
+              <p className="text-caption text-ink-muted mt-1">
+                Checks your resume&apos;s keywords, structure, and ATS
+                readability.
+              </p>
             </div>
             {/* Selector. The option labels are long job titles, so the select
                 must not size itself to its widest option — that is what made
                 the whole profile page scroll sideways. */}
             <div className="flex min-w-0 items-center gap-2">
-              <label htmlFor="scoring-mode" className="app-label shrink-0">Scoring Mode:</label>
+              <label htmlFor="scoring-mode" className="app-label shrink-0">
+                Scoring Mode:
+              </label>
               <select
                 id="scoring-mode"
                 value={selectedJobId}
@@ -71,7 +83,8 @@ export default function ScorecardSection({
                 <option value="">General Scan (Market Demand)</option>
                 {recommendations.map((rec) => (
                   <option key={rec.id} value={rec.job?.id || rec.job_id}>
-                    Job Specific: {rec.job?.title || rec.title} ({rec.job?.company || rec.company})
+                    Job Specific: {rec.job?.title || rec.title} (
+                    {rec.job?.company || rec.company})
                   </option>
                 ))}
               </select>
@@ -107,7 +120,10 @@ export default function ScorecardSection({
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={2 * Math.PI * 56}
-                      strokeDashoffset={2 * Math.PI * 56 - (scorecard.total / 100) * 2 * Math.PI * 56}
+                      strokeDashoffset={
+                        2 * Math.PI * 56 -
+                        (scorecard.total / 100) * 2 * Math.PI * 56
+                      }
                       style={{ stroke: scoreColor(scorecard.total) }}
                     />
                   </svg>
@@ -125,7 +141,10 @@ export default function ScorecardSection({
                   </div>
                 </div>
                 <p className="text-caption text-ink-muted mt-4 leading-normal max-w-[200px]">
-                  Matched against <strong className="text-ink">{scorecard.target_job_title || 'General Market Demand'}</strong>
+                  Matched against{' '}
+                  <strong className="text-ink">
+                    {scorecard.target_job_title || 'General Market Demand'}
+                  </strong>
                 </p>
               </div>
 
@@ -133,23 +152,27 @@ export default function ScorecardSection({
               <div className="lg:col-span-8 space-y-4">
                 {/* Progress bars */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
-                  {Object.entries(scorecard.breakdown || {}).map(([key, val]) => (
-                    <div key={key}>
-                      <div className="flex justify-between text-caption font-semibold mb-1">
-                        <span className="text-ink-muted">{BREAKDOWN_LABELS[key] || key}</span>
-                        <span className="font-mono text-ink">{val}%</span>
+                  {Object.entries(scorecard.breakdown || {}).map(
+                    ([key, val]) => (
+                      <div key={key}>
+                        <div className="flex justify-between text-caption font-semibold mb-1">
+                          <span className="text-ink-muted">
+                            {BREAKDOWN_LABELS[key] || key}
+                          </span>
+                          <span className="font-mono text-ink">{val}%</span>
+                        </div>
+                        <div className="w-full bg-surface-raised rounded-pill h-1.5 overflow-hidden">
+                          <div
+                            className="h-full rounded-pill transition-all duration-500"
+                            style={{
+                              width: `${val}%`,
+                              backgroundColor: scoreColor(val),
+                            }}
+                          />
+                        </div>
                       </div>
-                      <div className="w-full bg-surface-raised rounded-pill h-1.5 overflow-hidden">
-                        <div
-                          className="h-full rounded-pill transition-all duration-500"
-                          style={{
-                            width: `${val}%`,
-                            backgroundColor: scoreColor(val),
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    ),
+                  )}
                 </div>
 
                 {/* Top Actionable Suggestions */}
@@ -161,7 +184,9 @@ export default function ScorecardSection({
                     </h5>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                       {scorecard.suggestions.map((sugg, idx) => {
-                        const isPositive = sugg.toLowerCase().includes('excellent') || sugg.toLowerCase().includes('great job')
+                        const isPositive =
+                          sugg.toLowerCase().includes('excellent') ||
+                          sugg.toLowerCase().includes('great job')
                         return (
                           <div
                             key={`sugg-${sugg.slice(0, 30)}-${idx}`}

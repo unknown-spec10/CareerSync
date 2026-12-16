@@ -68,11 +68,13 @@ function mockHappyPath() {
         const match = [alice, bob, adminUser].filter(
           (user) =>
             user.email.toLowerCase().includes(search.toLowerCase()) ||
-            user.name.toLowerCase().includes(search.toLowerCase())
+            user.name.toLowerCase().includes(search.toLowerCase()),
         )
         return Promise.resolve({ data: { users: match, total: match.length } })
       }
-      return Promise.resolve({ data: { users: [alice, bob, adminUser], total: 3 } })
+      return Promise.resolve({
+        data: { users: [alice, bob, adminUser], total: 3 },
+      })
     }
     if (url === '/api/admin/credits/transactions') {
       const matchesAlice = config?.params?.applicant_id === 7
@@ -92,7 +94,7 @@ const renderPage = () =>
   render(
     <MemoryRouter>
       <AdminUsersPage />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('AdminUsersPage', () => {
@@ -128,7 +130,9 @@ describe('AdminUsersPage', () => {
     renderPage()
     await screen.findByText('Alice Doe')
 
-    const search = screen.getByRole('searchbox', { name: /search users by email or name/i })
+    const search = screen.getByRole('searchbox', {
+      name: /search users by email or name/i,
+    })
     await userEvent.type(search, 'alice')
 
     await waitFor(
@@ -137,7 +141,7 @@ describe('AdminUsersPage', () => {
           params: { skip: 0, limit: 20, search: 'alice' },
         })
       },
-      { timeout: 3000 }
+      { timeout: 3000 },
     )
 
     await waitFor(() => {
@@ -151,18 +155,26 @@ describe('AdminUsersPage', () => {
     await screen.findByText('Alice Doe')
 
     await userEvent.click(
-      screen.getByRole('button', { name: /deactivate alice@example.com/i })
+      screen.getByRole('button', { name: /deactivate alice@example.com/i }),
     )
 
-    const dialog = await screen.findByRole('dialog', { name: /deactivate user/i })
+    const dialog = await screen.findByRole('dialog', {
+      name: /deactivate user/i,
+    })
     expect(within(dialog).getByText(/alice@example.com/i)).toBeInTheDocument()
 
-    await userEvent.click(within(dialog).getByRole('button', { name: /^deactivate$/i }))
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: /^deactivate$/i }),
+    )
 
     await waitFor(() => {
-      expect(api.patch).toHaveBeenCalledWith('/api/admin/users/5', { is_active: false })
+      expect(api.patch).toHaveBeenCalledWith('/api/admin/users/5', {
+        is_active: false,
+      })
     })
-    expect(await screen.findByText(/alice@example.com deactivated/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/alice@example.com deactivated/i),
+    ).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
@@ -172,7 +184,10 @@ describe('AdminUsersPage', () => {
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
         return Promise.reject({
-          response: { status: 500, data: { detail: 'User directory is unavailable' } },
+          response: {
+            status: 500,
+            data: { detail: 'User directory is unavailable' },
+          },
         })
       }
       return Promise.resolve({ data: { transactions: [], total: 0 } })
@@ -193,10 +208,15 @@ describe('AdminUsersPage', () => {
       name: /deactivate admin@example.com/i,
     })
     expect(selfDeactivateBtn).toBeDisabled()
-    expect(selfDeactivateBtn).toHaveAttribute('title', 'Cannot deactivate your own account')
+    expect(selfDeactivateBtn).toHaveAttribute(
+      'title',
+      'Cannot deactivate your own account',
+    )
 
     await userEvent.click(selfDeactivateBtn)
-    expect(screen.queryByRole('dialog', { name: /deactivate user/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: /deactivate user/i }),
+    ).not.toBeInTheDocument()
     expect(api.patch).not.toHaveBeenCalled()
   })
 
@@ -220,15 +240,21 @@ describe('AdminUsersPage', () => {
     renderPage()
     await screen.findByText('Alice Doe')
 
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
       params: { skip: 0, limit: 100, applicant_id: 7 },
     })
 
     await waitFor(() => {
-      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent('60')
+      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent(
+        '60',
+      )
     })
     expect(within(drawer).getByTestId('balance-after')).toHaveTextContent('60')
     expect(within(drawer).getByText('Welcome bonus')).toBeInTheDocument()
@@ -236,9 +262,11 @@ describe('AdminUsersPage', () => {
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
     await userEvent.type(
       within(drawer).getByLabelText(/reason/i),
-      'Goodwill credit for user'
+      'Goodwill credit for user',
     )
-    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await userEvent.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/admin/credits/adjust', {
@@ -249,8 +277,12 @@ describe('AdminUsersPage', () => {
     })
 
     await waitFor(() => {
-      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent('60')
-      expect(within(drawer).getByTestId('balance-after')).toHaveTextContent('85')
+      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent(
+        '60',
+      )
+      expect(within(drawer).getByTestId('balance-after')).toHaveTextContent(
+        '85',
+      )
     })
     expect(within(drawer).getAllByText('+25').length).toBeGreaterThan(0)
   })
@@ -259,27 +291,39 @@ describe('AdminUsersPage', () => {
     const aliceWithoutApplicant = { ...alice, applicant_id: null }
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
-        return Promise.resolve({ data: { users: [aliceWithoutApplicant], total: 1 } })
+        return Promise.resolve({
+          data: { users: [aliceWithoutApplicant], total: 1 },
+        })
       }
       if (url === '/api/admin/credits/transactions') {
-        return Promise.resolve({ data: { transactions: [], total: 0, current_credits: null } })
+        return Promise.resolve({
+          data: { transactions: [], total: 0, current_credits: null },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
       params: { skip: 0, limit: 100, user_id: 5 },
     })
     expect(
-      await within(drawer).findByText(/no applicant profile was found/i)
+      await within(drawer).findByText(/no applicant profile was found/i),
     ).toBeInTheDocument()
-    expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeDisabled()
-    expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('Not resolved')
+    expect(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    ).toBeDisabled()
+    expect(within(drawer).getByLabelText('Applicant id')).toHaveValue(
+      'Not resolved',
+    )
   })
 
   it('preserves user.applicant_id even if mocked transaction rows carry a different applicant_id', async () => {
@@ -308,16 +352,25 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
       expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
     })
 
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '10')
-    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Exact applicant target check')
-    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await userEvent.type(
+      within(drawer).getByLabelText(/reason/i),
+      'Exact applicant target check',
+    )
+    await userEvent.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/admin/credits/adjust', {
@@ -334,22 +387,32 @@ describe('AdminUsersPage', () => {
         return Promise.resolve({ data: { users: [alice], total: 1 } })
       }
       if (url === '/api/admin/credits/transactions') {
-        return Promise.resolve({ data: { transactions: [], total: 0, current_credits: 60 } })
+        return Promise.resolve({
+          data: { transactions: [], total: 0, current_credits: 60 },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
-      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent('60')
+      expect(within(drawer).getByTestId('balance-before')).toHaveTextContent(
+        '60',
+      )
     })
     expect(within(drawer).getByTestId('balance-after')).toHaveTextContent('60')
     expect(
-      within(drawer).getByText(/no credit transactions recorded for this user yet/i)
+      within(drawer).getByText(
+        /no credit transactions recorded for this user yet/i,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -406,15 +469,21 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     const refundBadge = await within(drawer).findByText('Refund')
     expect(refundBadge).toHaveClass('bg-primary-500/10')
     expect(within(drawer).getByText('Credit Refund')).toBeInTheDocument()
     expect(within(drawer).getByText('Learning Path')).toBeInTheDocument()
     expect(within(drawer).getByText('Adjustment')).toBeInTheDocument()
-    expect(within(drawer).queryByText('learning_path_generation')).not.toBeInTheDocument()
+    expect(
+      within(drawer).queryByText('learning_path_generation'),
+    ).not.toBeInTheDocument()
   })
 
   it('grants a first balance using the applicant id resolved from the user id', async () => {
@@ -432,23 +501,40 @@ describe('AdminUsersPage', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockResolvedValueOnce({
-      data: { applicant_id: 7, current_credits: 85, transaction: creditTransaction },
+      data: {
+        applicant_id: 7,
+        current_credits: 85,
+        transaction: creditTransaction,
+      },
     })
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
-      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+      expect(
+        within(drawer).getByRole('button', { name: /apply adjustment/i }),
+      ).toBeEnabled()
     })
     expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
-    expect(within(drawer).queryByText(/no applicant profile was found/i)).toBeNull()
+    expect(
+      within(drawer).queryByText(/no applicant profile was found/i),
+    ).toBeNull()
 
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
-    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'First balance grant')
-    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await userEvent.type(
+      within(drawer).getByLabelText(/reason/i),
+      'First balance grant',
+    )
+    await userEvent.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/admin/credits/adjust', {
@@ -462,15 +548,26 @@ describe('AdminUsersPage', () => {
   it('reports an invalid credit adjustment inline and keeps the drawer open', async () => {
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
-      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+      expect(
+        within(drawer).getByRole('button', { name: /apply adjustment/i }),
+      ).toBeEnabled()
     })
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '0')
-    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Goodwill credit for user')
-    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await userEvent.type(
+      within(drawer).getByLabelText(/reason/i),
+      'Goodwill credit for user',
+    )
+    await userEvent.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     // The toast popover is deferred while the native drawer dialog is open, so
     // the validation message has to be inside that dialog.
@@ -488,15 +585,26 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /manage alice@example.com/i }),
+    )
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', {
+      name: /manage alice@example.com/i,
+    })
     await waitFor(() => {
-      expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
+      expect(
+        within(drawer).getByRole('button', { name: /apply adjustment/i }),
+      ).toBeEnabled()
     })
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
-    await userEvent.type(within(drawer).getByLabelText(/reason/i), 'Goodwill credit for user')
-    await userEvent.click(within(drawer).getByRole('button', { name: /apply adjustment/i }))
+    await userEvent.type(
+      within(drawer).getByLabelText(/reason/i),
+      'Goodwill credit for user',
+    )
+    await userEvent.click(
+      within(drawer).getByRole('button', { name: /apply adjustment/i }),
+    )
 
     const alert = await within(drawer).findByRole('alert')
     expect(alert).toHaveTextContent('Credit ledger is locked')

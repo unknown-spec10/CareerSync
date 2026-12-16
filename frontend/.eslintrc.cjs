@@ -1,9 +1,9 @@
 module.exports = {
   root: true,
-  env: { 
-    browser: true, 
-    node: true, 
-    es2020: true 
+  env: {
+    browser: true,
+    node: true,
+    es2020: true,
   },
   extends: [
     'eslint:recommended',
@@ -17,11 +17,14 @@ module.exports = {
   settings: { react: { version: '18.2' } },
   plugins: ['react-refresh'],
   rules: {
-    'no-unused-vars': ['error', {
-      argsIgnorePattern: '^_',
-      varsIgnorePattern: '^_',
-      caughtErrors: 'none',
-    }],
+    'no-unused-vars': [
+      'error',
+      {
+        argsIgnorePattern: '^_',
+        varsIgnorePattern: '^_',
+        caughtErrors: 'none',
+      },
+    ],
     'no-undef': 'error',
     'no-useless-escape': 'off',
     'react/react-in-jsx-scope': 'off',
@@ -44,14 +47,19 @@ module.exports = {
     // docs_wiki/LIGHT_THEME_AUDIT.md. Non-standard shades (slate-150, …)
     // are defined in tailwind.config.js and remapped by the index.css
     // dark blanket — do not reintroduce raw surface steps.
-    'no-restricted-syntax': ['error',
+    'no-restricted-syntax': [
+      'error',
       {
-        selector: 'Literal[value=/bg-white([\\s\\x2f]|$)|bg-(gray|slate)-50([\\s\\x2f]|$)/]',
-        message: 'Hardcoded surface color banned — use bg-surface-container-lowest (cards) or bg-surface-muted (washes/wells).',
+        selector:
+          'Literal[value=/bg-white([\\s\\x2f]|$)|bg-(gray|slate)-50([\\s\\x2f]|$)/]',
+        message:
+          'Hardcoded surface color banned — use bg-surface-container-lowest (cards) or bg-surface-muted (washes/wells).',
       },
       {
-        selector: 'TemplateElement[value.raw=/bg-white([\\s\\x2f]|$)|bg-(gray|slate)-50([\\s\\x2f]|$)/]',
-        message: 'Hardcoded surface color banned — use bg-surface-container-lowest (cards) or bg-surface-muted (washes/wells).',
+        selector:
+          'TemplateElement[value.raw=/bg-white([\\s\\x2f]|$)|bg-(gray|slate)-50([\\s\\x2f]|$)/]',
+        message:
+          'Hardcoded surface color banned — use bg-surface-container-lowest (cards) or bg-surface-muted (washes/wells).',
       },
     ],
   },

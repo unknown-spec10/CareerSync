@@ -8,7 +8,11 @@
 // from utterance boundary events (best-effort; empty on browsers that
 // don't fire them).
 
-const cleanText = (text) => String(text || '').replace(/[*_`#\-]/g, ' ').replace(/\s+/g, ' ').trim()
+const cleanText = (text) =>
+  String(text || '')
+    .replace(/[*_`#\-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 export class SpeechSynthesisTTS {
   constructor() {
@@ -83,7 +87,11 @@ export class SpeechSynthesisTTS {
       this.pump()
     }
     utterance.onboundary = (event) => {
-      if (generation === this.generation && this.current && typeof event.charIndex === 'number') {
+      if (
+        generation === this.generation &&
+        this.current &&
+        typeof event.charIndex === 'number'
+      ) {
         this.current.charIndex = event.charIndex
       }
     }

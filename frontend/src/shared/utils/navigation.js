@@ -30,7 +30,11 @@ const hasControlChar = (value) => {
 }
 
 const parseRelativePath = (path) => {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) {
+  if (
+    typeof path !== 'string' ||
+    !path.startsWith('/') ||
+    path.startsWith('//')
+  ) {
     return null
   }
   if (path.includes('\\') || hasControlChar(path)) {
@@ -55,7 +59,9 @@ export const isSafeReturnPath = (path) => {
   if (!parsed) return false
 
   const { pathname } = parsed
-  if (AUTH_LOOP_PATHS.some((authPath) => matchesPathPrefix(pathname, authPath))) {
+  if (
+    AUTH_LOOP_PATHS.some((authPath) => matchesPathPrefix(pathname, authPath))
+  ) {
     return false
   }
   return true

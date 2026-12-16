@@ -13,7 +13,9 @@ const read = (file) => fs.readFileSync(path.resolve(file), 'utf8')
 
 function pngInfo(file) {
   const bytes = fs.readFileSync(path.resolve(file))
-  expect(bytes.subarray(1, 4).toString('ascii'), `${file} is not a PNG`).toBe('PNG')
+  expect(bytes.subarray(1, 4).toString('ascii'), `${file} is not a PNG`).toBe(
+    'PNG',
+  )
   return {
     width: bytes.readUInt32BE(16),
     height: bytes.readUInt32BE(20),
@@ -24,7 +26,8 @@ function pngInfo(file) {
 const imageTags = (source) => source.match(/<img[\s\S]*?\/>/g) ?? []
 
 describe('vendor chunks outlive the application code', () => {
-  const moduleId = (...parts) => path.join(process.cwd(), 'node_modules', ...parts)
+  const moduleId = (...parts) =>
+    path.join(process.cwd(), 'node_modules', ...parts)
 
   it('is wired into the Vite build', () => {
     const config = read('vite.config.mjs')
@@ -32,7 +35,10 @@ describe('vendor chunks outlive the application code', () => {
     // Merge tiny side-effect-free shared chunks (e.g. per-icon Lucide modules
     // and small helpers) so lazy routes avoid micro-chunk request waterfalls.
     const match = config.match(/experimentalMinChunkSize:\s*([\d_]+)/)
-    expect(match, 'vite.config.mjs must configure experimentalMinChunkSize').not.toBeNull()
+    expect(
+      match,
+      'vite.config.mjs must configure experimentalMinChunkSize',
+    ).not.toBeNull()
     expect(Number(match[1].replace(/_/g, ''))).toBeGreaterThanOrEqual(1024)
   })
 
@@ -40,39 +46,64 @@ describe('vendor chunks outlive the application code', () => {
     // Returning users keep these hashes across a deploy; a single entry chunk
     // would re-download them every time the app code changes.
     expect(vendorChunkFor(moduleId('react', 'index.js'))).toBe('vendor-react')
-    expect(vendorChunkFor(moduleId('react-dom', 'client.js'))).toBe('vendor-react')
-    expect(vendorChunkFor(moduleId('scheduler', 'index.js'))).toBe('vendor-react')
-    expect(vendorChunkFor(moduleId('react-router-dom', 'dist', 'index.js'))).toBe('vendor-router')
-    expect(vendorChunkFor(moduleId('@remix-run', 'router', 'dist', 'router.js'))).toBe('vendor-router')
+    expect(vendorChunkFor(moduleId('react-dom', 'client.js'))).toBe(
+      'vendor-react',
+    )
+    expect(vendorChunkFor(moduleId('scheduler', 'index.js'))).toBe(
+      'vendor-react',
+    )
+    expect(
+      vendorChunkFor(moduleId('react-router-dom', 'dist', 'index.js')),
+    ).toBe('vendor-router')
+    expect(
+      vendorChunkFor(moduleId('@remix-run', 'router', 'dist', 'router.js')),
+    ).toBe('vendor-router')
     expect(vendorChunkFor(moduleId('axios', 'index.js'))).toBe('vendor-axios')
   })
 
   it('leaves app code and per-icon Lucide chunks alone', () => {
     expect(vendorChunkFor(path.resolve('src/app/App.jsx'))).toBeUndefined()
-    expect(vendorChunkFor(moduleId('lucide-react', 'dist', 'esm', 'icons', 'x.js'))).toBeUndefined()
+    expect(
+      vendorChunkFor(moduleId('lucide-react', 'dist', 'esm', 'icons', 'x.js')),
+    ).toBeUndefined()
     // The entry imports MotionConfig from framer-motion, so a manual chunk of
     // the package would make the whole runtime eager. It must stay in the
     // shared `proxy` chunk that only the lazy pages import.
-    expect(vendorChunkFor(moduleId('framer-motion', 'dist', 'es', 'index.mjs'))).toBeUndefined()
+    expect(
+      vendorChunkFor(moduleId('framer-motion', 'dist', 'es', 'index.mjs')),
+    ).toBeUndefined()
   })
 })
 
 describe('the brand icon ships at the size it is drawn', () => {
   it('ships a 64 px logo and a 128 px touch icon', () => {
-    expect(pngInfo('public/logo-64.png')).toMatchObject({ width: 64, height: 64 })
-    expect(pngInfo('public/logo-128.png')).toMatchObject({ width: 128, height: 128 })
+    expect(pngInfo('public/logo-64.png')).toMatchObject({
+      width: 64,
+      height: 64,
+    })
+    expect(pngInfo('public/logo-128.png')).toMatchObject({
+      width: 128,
+      height: 128,
+    })
     // The original was 1024x1024 / 56,168 B and every use draws it at 28-40 px.
     for (const file of fs.readdirSync(path.resolve('public'))) {
       if (!/^logo.*\.png$/.test(file)) continue
       const info = pngInfo(path.join('public', file))
-      expect(info.width, `${file} is wider than the largest rendered icon`).toBeLessThanOrEqual(128)
-      expect(info.bytes, `${file} is too heavy for a 128 px icon`).toBeLessThan(20_000)
+      expect(
+        info.width,
+        `${file} is wider than the largest rendered icon`,
+      ).toBeLessThanOrEqual(128)
+      expect(info.bytes, `${file} is too heavy for a 128 px icon`).toBeLessThan(
+        20_000,
+      )
     }
   })
 
   it('points the favicon at the 64 px file and declares its size', () => {
     const html = read('index.html')
-    expect(html).toMatch(/<link rel="icon"[^>]*sizes="64x64"[^>]*href="\/logo-64\.png"/)
+    expect(html).toMatch(
+      /<link rel="icon"[^>]*sizes="64x64"[^>]*href="\/logo-64\.png"/,
+    )
     expect(html).toContain('href="/logo-128.png"')
     expect(html).not.toContain('href="/logo.png"')
   })
@@ -81,9 +112,13 @@ describe('the brand icon ships at the size it is drawn', () => {
     const offenders = []
     for (const file of walk(path.resolve('src'))) {
       if (file.endsWith('.test.js') || file.endsWith('.test.jsx')) continue
-      if (read(file).includes('"/logo.png"')) offenders.push(path.relative(process.cwd(), file))
+      if (read(file).includes('"/logo.png"'))
+        offenders.push(path.relative(process.cwd(), file))
     }
-    expect(offenders, `Inline brand marks must use /logo-64.png:\n\n${offenders.join('\n')}`).toEqual([])
+    expect(
+      offenders,
+      `Inline brand marks must use /logo-64.png:\n\n${offenders.join('\n')}`,
+    ).toEqual([])
   })
 })
 
@@ -108,7 +143,10 @@ describe('below-the-fold media is deferred', () => {
   it.each(FILES)('%s defers every non-brand image', (file) => {
     const tags = imageTags(read(file))
     const deferred = tags.filter((tag) => !tag.includes('src="/logo-64.png"'))
-    expect(deferred.length, `${file} no longer renders a thumbnail or avatar`).toBeGreaterThan(0)
+    expect(
+      deferred.length,
+      `${file} no longer renders a thumbnail or avatar`,
+    ).toBeGreaterThan(0)
 
     for (const tag of deferred) {
       expect(tag, `${file}: ${tag}`).toContain('loading="lazy"')
@@ -119,7 +157,9 @@ describe('below-the-fold media is deferred', () => {
   })
 
   it.each(FILES)('%s keeps the above-the-fold brand logo eager', (file) => {
-    const brands = imageTags(read(file)).filter((tag) => tag.includes('src="/logo-64.png"'))
+    const brands = imageTags(read(file)).filter((tag) =>
+      tag.includes('src="/logo-64.png"'),
+    )
     for (const tag of brands) {
       expect(tag, `${file}: ${tag}`).not.toContain('loading="lazy"')
       expect(tag, `${file}: ${tag}`).toMatch(/width="\d+"/)
@@ -133,7 +173,9 @@ describe('hashed assets keep the immutable cache', () => {
     const nginx = read('nginx.conf')
     expect(nginx).toMatch(/location \^~ \/assets\/ \{/)
     // `^~` only matters while this block still promises the one-year cache.
-    expect(nginx).toMatch(/location \^~ \/assets\/ \{[\s\S]*?max-age=31536000, immutable/)
+    expect(nginx).toMatch(
+      /location \^~ \/assets\/ \{[\s\S]*?max-age=31536000, immutable/,
+    )
   })
 
   it('compresses small assets down to 256 bytes or lower', () => {
@@ -155,20 +197,35 @@ describe('inline theme guard and strict CSP stay in sync', () => {
 
   it('allowlists the exact inline script SHA-256 hash in all three nginx CSP blocks without unsafe-inline', () => {
     const html = read('index.html')
-    const inlineScripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
-    expect(inlineScripts, 'index.html must contain exactly one inline theme script').toHaveLength(1)
+    const inlineScripts = [
+      ...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g),
+    ]
+    expect(
+      inlineScripts,
+      'index.html must contain exactly one inline theme script',
+    ).toHaveLength(1)
 
     const scriptBody = inlineScripts[0][1]
     expect(scriptBody.length).toBeGreaterThan(0)
     const expectedHash = `'sha256-${crypto.createHash('sha256').update(scriptBody, 'utf8').digest('base64')}'`
 
     const nginx = read('nginx.conf')
-    const cspHeaders = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/g)]
-    expect(cspHeaders, 'nginx.conf must declare all three CSP header blocks').toHaveLength(3)
+    const cspHeaders = [
+      ...nginx.matchAll(
+        /add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/g,
+      ),
+    ]
+    expect(
+      cspHeaders,
+      'nginx.conf must declare all three CSP header blocks',
+    ).toHaveLength(3)
 
     for (const [, policy] of cspHeaders) {
       const scriptSrcMatch = policy.match(/(?:^|;\s*)script-src\s+([^;]+)/)
-      expect(scriptSrcMatch, `missing script-src directive in CSP: ${policy}`).not.toBeNull()
+      expect(
+        scriptSrcMatch,
+        `missing script-src directive in CSP: ${policy}`,
+      ).not.toBeNull()
       const scriptSrc = scriptSrcMatch[1]
       expect(scriptSrc).toContain(expectedHash)
       expect(scriptSrc).not.toContain("'unsafe-inline'")

@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import api from '../../../shared/api/api'
 import { loadCurrentUser } from '../../../shared/api/queries'
 import { getApiError } from '../../../shared/utils/apiError'
-import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { extractEducationCgpa } from '../utils/profileCompletion'
 
 const EMPTY_PROFILE = {
@@ -47,7 +56,10 @@ const toProfile = (user, resumeData) => {
     jee_rank: user.jee_rank || fallback.jee_rank,
     cgpa: user.cgpa || fallback.cgpa || null,
     location: user.location || fallback.location,
-    skills: Array.isArray(user.skills) && user.skills.length > 0 ? user.skills : fallback.skills,
+    skills:
+      Array.isArray(user.skills) && user.skills.length > 0
+        ? user.skills
+        : fallback.skills,
     profile_picture_url: user.profile_picture_url || '',
   }
 }
@@ -59,9 +71,12 @@ const toProfile = (user, resumeData) => {
  */
 export const hasParsedResumeData = (data) => {
   if (!data) return false
-  const hasSummary = typeof data.summary === 'string' && data.summary.trim().length > 0
-  const hasEducation = Array.isArray(data.education) && data.education.length > 0
-  const hasExperience = Array.isArray(data.experience) && data.experience.length > 0
+  const hasSummary =
+    typeof data.summary === 'string' && data.summary.trim().length > 0
+  const hasEducation =
+    Array.isArray(data.education) && data.education.length > 0
+  const hasExperience =
+    Array.isArray(data.experience) && data.experience.length > 0
   const hasSkills = Array.isArray(data.skills) && data.skills.length > 0
   return hasSummary || hasEducation || hasExperience || hasSkills
 }
@@ -171,7 +186,9 @@ export function useProfileOverview({ editing = false }) {
   const refreshRecommendations = useCallback(async (applicantKey) => {
     if (!applicantKey) return
     try {
-      const recRes = await api.get(`/api/recommendations/${applicantKey}?more_limit=0`)
+      const recRes = await api.get(
+        `/api/recommendations/${applicantKey}?more_limit=0`,
+      )
       // `recommended` is the top slice; `more_matches` is paged on demand.
       setRecommendations(recRes.data.recommended || [])
     } catch (err) {
@@ -192,7 +209,9 @@ export function useProfileOverview({ editing = false }) {
       // the page would claim there is no data. The page-level alert is the
       // existing channel, and its Retry reloads every section.
       if (!reportError) throw err
-      setResumeError(getApiError(err, 'Your profile details could not be loaded.'))
+      setResumeError(
+        getApiError(err, 'Your profile details could not be loaded.'),
+      )
       return null
     } finally {
       setLoadingResumeData(false)

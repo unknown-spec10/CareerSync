@@ -17,7 +17,8 @@ const HANDLED_MIC_START_ERRORS = new Set([
   'AbortError',
 ])
 const isHandledMicStartError = (err) =>
-  err?.message === 'MIC_PERMISSION_TIMEOUT' || HANDLED_MIC_START_ERRORS.has(err?.name)
+  err?.message === 'MIC_PERMISSION_TIMEOUT' ||
+  HANDLED_MIC_START_ERRORS.has(err?.name)
 
 export default function useAudioRecorder() {
   // 'idle' | 'starting' | 'recording' | 'transcribing'
@@ -54,7 +55,8 @@ export default function useAudioRecorder() {
 
   // Check browser SpeechRecognition support on mount
   useEffect(() => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition
     setIsSpeechSupported(!!SpeechRecognition)
   }, [])
 
@@ -71,7 +73,7 @@ export default function useAudioRecorder() {
   // Stop active microphone streams
   const stopStream = useCallback(() => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop())
+      streamRef.current.getTracks().forEach((track) => track.stop())
       streamRef.current = null
     }
     setMicStream(null)
@@ -115,177 +117,187 @@ export default function useAudioRecorder() {
    *   the handler is expected to call stopRecording() (same as a manual stop).
    * @returns {Promise<boolean>} whether a recording actually started
    */
-  const startRecording = useCallback(async (onLiveTextChange, onLimit) => {
-    // Re-entrancy guard: while the permission prompt is open `status` is
-    // 'starting' and a second click would open a second stream. The second
-    // call is a no-op.
-    if (startingRef.current || stoppingRef.current) return false
-    const existing = mediaRecorderRef.current
-    if (existing && existing.state !== 'inactive') return false
-    if (status !== 'idle') return false
+  const startRecording = useCallback(
+    async (onLiveTextChange, onLimit) => {
+      // Re-entrancy guard: while the permission prompt is open `status` is
+      // 'starting' and a second click would open a second stream. The second
+      // call is a no-op.
+      if (startingRef.current || stoppingRef.current) return false
+      const existing = mediaRecorderRef.current
+      if (existing && existing.state !== 'inactive') return false
+      if (status !== 'idle') return false
 
-    startingRef.current = true
-    const captureId = captureIdRef.current + 1
-    captureIdRef.current = captureId
-    const isCurrent = () => captureIdRef.current === captureId
+      startingRef.current = true
+      const captureId = captureIdRef.current + 1
+      captureIdRef.current = captureId
+      const isCurrent = () => captureIdRef.current === captureId
 
-    setStatus('starting')
-    errorRef.current = null
-    setError(null)
-    setRecordLimitHit(false)
-    limitFiredRef.current = false
-    limitCbRef.current = onLimit || null
-    cleanupTimer()
-    audioChunksRef.current = []
+      setStatus('starting')
+      errorRef.current = null
+      setError(null)
+      setRecordLimitHit(false)
+      limitFiredRef.current = false
+      limitCbRef.current = onLimit || null
+      cleanupTimer()
+      audioChunksRef.current = []
 
-    // Release anything left over from a previous take before asking for a new
-    // mic stream, so a stale recorder/stream can never keep recording.
-    releaseRecorder()
-    stopRecognition()
-    stopStream()
+      // Release anything left over from a previous take before asking for a new
+      // mic stream, so a stale recorder/stream can never keep recording.
+      releaseRecorder()
+      stopRecognition()
+      stopStream()
 
-    let started = false
-    try {
-      // 1. Setup MediaRecorder for background Groq Whisper capture. Bound the
-      // permission window: an unanswered browser prompt must not leave the
-      // answer controls disabled forever.
-      let permissionTimer = null
-      const permissionTimeout = new Promise((_, reject) => {
-        permissionTimer = setTimeout(
-          () => reject(new Error('MIC_PERMISSION_TIMEOUT')),
-          MIC_PERMISSION_TIMEOUT_MS
-        )
-      })
-      const stream = await Promise.race([
-        navigator.mediaDevices.getUserMedia({ audio: true }),
-        permissionTimeout,
-      ]).finally(() => {
-        if (permissionTimer) clearTimeout(permissionTimer)
-      })
+      let started = false
+      try {
+        // 1. Setup MediaRecorder for background Groq Whisper capture. Bound the
+        // permission window: an unanswered browser prompt must not leave the
+        // answer controls disabled forever.
+        let permissionTimer = null
+        const permissionTimeout = new Promise((_, reject) => {
+          permissionTimer = setTimeout(
+            () => reject(new Error('MIC_PERMISSION_TIMEOUT')),
+            MIC_PERMISSION_TIMEOUT_MS,
+          )
+        })
+        const stream = await Promise.race([
+          navigator.mediaDevices.getUserMedia({ audio: true }),
+          permissionTimeout,
+        ]).finally(() => {
+          if (permissionTimer) clearTimeout(permissionTimer)
+        })
 
-      // clearRecorder()/unmount may have run while the permission prompt was
-      // open: release the stream we just obtained instead of recording into a
-      // hook that is no longer listening.
-      if (!isCurrent() || !startingRef.current) {
-        stream.getTracks().forEach(track => track.stop())
-        return false
-      }
-
-      streamRef.current = stream
-      setMicStream(stream)
-
-      let options = {}
-      if (MediaRecorder.isTypeSupported('audio/webm')) {
-        options = { mimeType: 'audio/webm' }
-      } else if (MediaRecorder.isTypeSupported('audio/ogg')) {
-        options = { mimeType: 'audio/ogg' }
-      } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
-        options = { mimeType: 'audio/mp4' }
-      }
-
-      const mediaRecorder = new MediaRecorder(stream, options)
-      mediaRecorderRef.current = mediaRecorder
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (!isCurrent()) return
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data)
+        // clearRecorder()/unmount may have run while the permission prompt was
+        // open: release the stream we just obtained instead of recording into a
+        // hook that is no longer listening.
+        if (!isCurrent() || !startingRef.current) {
+          stream.getTracks().forEach((track) => track.stop())
+          return false
         }
-      }
 
-      mediaRecorder.onstart = () => {
-        if (!isCurrent()) return
-        setStatus('recording')
-        setRecordStartedAt(Date.now())
-        timerRef.current = setInterval(() => {
-          if (!isCurrent()) {
-            clearInterval(timerRef.current)
-            timerRef.current = null
-            return
-          }
-          recordTimeRef.current += 1
-          if (recordTimeRef.current >= MAX_RECORD_SECONDS && !limitFiredRef.current) {
-            // Auto-stop at the cap so a long answer never hits the 60s axios
-            // timeout mid-upload with only a generic error.
-            //
-            // The stop must go through the hook's own latest stopRecording
-            // (`stopRef` is refreshed every render). Calling the callback passed
-            // at start time used to reuse a `stopRecording` from an older render
-            // whose `status` was still 'idle', so it bailed with "Not recording"
-            // and the cap silently never fired.
-            limitFiredRef.current = true
-            setRecordLimitHit(true)
-            Promise.resolve(stopRef.current?.()).then((result) => {
-              limitCbRef.current?.(result)
-            }).catch(() => {
-              // stopRecording() never rejects; keep the cap path quiet anyway.
-            })
-          }
-        }, 1000)
-      }
+        streamRef.current = stream
+        setMicStream(stream)
 
-      // 2. Setup browser-native SpeechRecognition for live feedback
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-      if (SpeechRecognition && onLiveTextChange) {
-        const recognition = new SpeechRecognition()
-        recognition.continuous = true
-        recognition.interimResults = true
-        recognition.lang = 'en-US'
+        let options = {}
+        if (MediaRecorder.isTypeSupported('audio/webm')) {
+          options = { mimeType: 'audio/webm' }
+        } else if (MediaRecorder.isTypeSupported('audio/ogg')) {
+          options = { mimeType: 'audio/ogg' }
+        } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+          options = { mimeType: 'audio/mp4' }
+        }
 
-        recognition.onresult = (event) => {
+        const mediaRecorder = new MediaRecorder(stream, options)
+        mediaRecorderRef.current = mediaRecorder
+
+        mediaRecorder.ondataavailable = (event) => {
           if (!isCurrent()) return
-          const transcript = Array.from(event.results)
-            .map(result => result[0].transcript)
-            .join('')
-          onLiveTextChange(transcript)
+          if (event.data && event.data.size > 0) {
+            audioChunksRef.current.push(event.data)
+          }
         }
 
-        recognition.onerror = (e) => {
-          console.error('Speech recognition runtime error:', e)
+        mediaRecorder.onstart = () => {
+          if (!isCurrent()) return
+          setStatus('recording')
+          setRecordStartedAt(Date.now())
+          timerRef.current = setInterval(() => {
+            if (!isCurrent()) {
+              clearInterval(timerRef.current)
+              timerRef.current = null
+              return
+            }
+            recordTimeRef.current += 1
+            if (
+              recordTimeRef.current >= MAX_RECORD_SECONDS &&
+              !limitFiredRef.current
+            ) {
+              // Auto-stop at the cap so a long answer never hits the 60s axios
+              // timeout mid-upload with only a generic error.
+              //
+              // The stop must go through the hook's own latest stopRecording
+              // (`stopRef` is refreshed every render). Calling the callback passed
+              // at start time used to reuse a `stopRecording` from an older render
+              // whose `status` was still 'idle', so it bailed with "Not recording"
+              // and the cap silently never fired.
+              limitFiredRef.current = true
+              setRecordLimitHit(true)
+              Promise.resolve(stopRef.current?.())
+                .then((result) => {
+                  limitCbRef.current?.(result)
+                })
+                .catch(() => {
+                  // stopRecording() never rejects; keep the cap path quiet anyway.
+                })
+            }
+          }, 1000)
         }
 
-        recognition.start()
-        recognitionRef.current = recognition
-      }
+        // 2. Setup browser-native SpeechRecognition for live feedback
+        const SpeechRecognition =
+          window.SpeechRecognition || window.webkitSpeechRecognition
+        if (SpeechRecognition && onLiveTextChange) {
+          const recognition = new SpeechRecognition()
+          recognition.continuous = true
+          recognition.interimResults = true
+          recognition.lang = 'en-US'
 
-      mediaRecorder.start(250) // collect audio chunks in intervals
-      started = true
-    } catch (err) {
-      if (isHandledMicStartError(err)) {
-        // silent-ok: the recorder card owns this message; warning keeps a trace
-        // without reporting a handled permission answer as a failure.
-        console.warn('Microphone start was declined or timed out:', err)
-      } else {
-        console.error('Error starting audio recording:', err)
-      }
-      if (err?.message === 'MIC_PERMISSION_TIMEOUT') {
-        // Invalidate a late permission grant so it cannot start a recorder
-        // after the UI has already recovered.
-        captureIdRef.current += 1
-        startingRef.current = false
-        setStatus('idle')
-        const timeoutMsg = 'Microphone permission timed out. Check your browser permissions and try again.'
-        errorRef.current = timeoutMsg
-        setError(timeoutMsg)
-        stopStream()
-      } else if (isCurrent()) {
-        // Inline surface: the page renders `error` inside the recorder card.
-        const deniedMsg = 'Microphone access denied or unavailable.'
-        errorRef.current = deniedMsg
-        setError(deniedMsg)
-        stopStream()
-      }
-    } finally {
-      if (isCurrent()) {
-        startingRef.current = false
-        if (!started) {
-          setStatus(prev => (prev === 'starting' ? 'idle' : prev))
+          recognition.onresult = (event) => {
+            if (!isCurrent()) return
+            const transcript = Array.from(event.results)
+              .map((result) => result[0].transcript)
+              .join('')
+            onLiveTextChange(transcript)
+          }
+
+          recognition.onerror = (e) => {
+            console.error('Speech recognition runtime error:', e)
+          }
+
+          recognition.start()
+          recognitionRef.current = recognition
+        }
+
+        mediaRecorder.start(250) // collect audio chunks in intervals
+        started = true
+      } catch (err) {
+        if (isHandledMicStartError(err)) {
+          // silent-ok: the recorder card owns this message; warning keeps a trace
+          // without reporting a handled permission answer as a failure.
+          console.warn('Microphone start was declined or timed out:', err)
+        } else {
+          console.error('Error starting audio recording:', err)
+        }
+        if (err?.message === 'MIC_PERMISSION_TIMEOUT') {
+          // Invalidate a late permission grant so it cannot start a recorder
+          // after the UI has already recovered.
+          captureIdRef.current += 1
+          startingRef.current = false
+          setStatus('idle')
+          const timeoutMsg =
+            'Microphone permission timed out. Check your browser permissions and try again.'
+          errorRef.current = timeoutMsg
+          setError(timeoutMsg)
+          stopStream()
+        } else if (isCurrent()) {
+          // Inline surface: the page renders `error` inside the recorder card.
+          const deniedMsg = 'Microphone access denied or unavailable.'
+          errorRef.current = deniedMsg
+          setError(deniedMsg)
+          stopStream()
+        }
+      } finally {
+        if (isCurrent()) {
+          startingRef.current = false
+          if (!started) {
+            setStatus((prev) => (prev === 'starting' ? 'idle' : prev))
+          }
         }
       }
-    }
 
-    return started
-  }, [status, cleanupTimer, stopStream, stopRecognition, releaseRecorder])
+      return started
+    },
+    [status, cleanupTimer, stopStream, stopRecognition, releaseRecorder],
+  )
 
   /**
    * Stop recording.
@@ -299,7 +311,11 @@ export default function useAudioRecorder() {
     const mediaRecorder = mediaRecorderRef.current
 
     if (stoppingRef.current) return Promise.resolve(null)
-    if (!mediaRecorder || mediaRecorder.state === 'inactive' || status !== 'recording') {
+    if (
+      !mediaRecorder ||
+      mediaRecorder.state === 'inactive' ||
+      status !== 'recording'
+    ) {
       return Promise.resolve(null)
     }
 
@@ -335,10 +351,17 @@ export default function useAudioRecorder() {
             },
           })
 
-          resolve({ success: true, text: res.data.transcript, mock: !!res.data.mock })
+          resolve({
+            success: true,
+            text: res.data.transcript,
+            mock: !!res.data.mock,
+          })
         } catch (err) {
           console.error('STT Transcription error:', err)
-          const errMsg = getApiError(err, err.message || 'Transcription failed.')
+          const errMsg = getApiError(
+            err,
+            err.message || 'Transcription failed.',
+          )
           // Inline surface: the page renders `error` inside the recorder card.
           errorRef.current = errMsg
           setError(errMsg)
@@ -364,7 +387,8 @@ export default function useAudioRecorder() {
         resolve({
           success: false,
           stopFailed: true,
-          error: 'The recording could not be stopped cleanly. Please try again.',
+          error:
+            'The recording could not be stopped cleanly. Please try again.',
         })
       }
     })
@@ -398,7 +422,7 @@ export default function useAudioRecorder() {
       releaseRecorder()
       stopRecognition()
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop())
+        streamRef.current.getTracks().forEach((track) => track.stop())
         streamRef.current = null
       }
     }

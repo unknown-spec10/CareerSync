@@ -42,7 +42,11 @@ export default function useLiveInterview() {
   const [presence, setPresence] = useState('listening')
   const [transcript, setTranscript] = useState([])
   const [copilot, setCopilot] = useState([])
-  const [codeByLang, setCodeByLang] = useState({ python: '', javascript: '', cpp: '' })
+  const [codeByLang, setCodeByLang] = useState({
+    python: '',
+    javascript: '',
+    cpp: '',
+  })
   const [language, setLanguage] = useState('python')
   const [runResult, setRunResult] = useState(null)
   const [running, setRunning] = useState(false)
@@ -136,12 +140,15 @@ export default function useLiveInterview() {
       deadlineMsRef.current = anchorDeadline ? Date.now() + next * 1000 : null
       notifyClock()
     },
-    [notifyClock]
+    [notifyClock],
   )
 
   const reconcileClock = useCallback(() => {
     if (deadlineMsRef.current == null) return
-    const next = Math.max(0, Math.round((deadlineMsRef.current - Date.now()) / 1000))
+    const next = Math.max(
+      0,
+      Math.round((deadlineMsRef.current - Date.now()) / 1000),
+    )
     if (next !== remainingRef.current) {
       remainingRef.current = next
       notifyClock()
@@ -170,14 +177,18 @@ export default function useLiveInterview() {
     if (!ttsRef.current) {
       ttsRef.current = new SpeechSynthesisTTS()
       ttsRef.current.onSpeakingChange = (speaking) => {
-        if (!streamingRef.current) setPresence(speaking ? 'speaking' : 'listening')
+        if (!streamingRef.current)
+          setPresence(speaking ? 'speaking' : 'listening')
       }
       ttsRef.current.setMuted(!speakerOnRef.current)
     }
     return ttsRef.current
   }, [])
 
-  const isSpeaking = useCallback(() => ttsRef.current?.isSpeaking() ?? false, [])
+  const isSpeaking = useCallback(
+    () => ttsRef.current?.isSpeaking() ?? false,
+    [],
+  )
 
   const bargeIn = useCallback(() => {
     const wasSpeaking = isSpeaking()
@@ -191,8 +202,15 @@ export default function useLiveInterview() {
     streamingRef.current = false
     // Only annotate when cutting off a *completed* turn's playback — a
     // mid-stream cut has no stored interviewer row to annotate yet.
-    if (wasSpeaking && lastCompletedTurnIdRef.current && playingTurnIdRef.current === lastCompletedTurnIdRef.current) {
-      pendingBargeInRef.current = { interrupted_turn_id: lastCompletedTurnIdRef.current, heard_text: heard }
+    if (
+      wasSpeaking &&
+      lastCompletedTurnIdRef.current &&
+      playingTurnIdRef.current === lastCompletedTurnIdRef.current
+    ) {
+      pendingBargeInRef.current = {
+        interrupted_turn_id: lastCompletedTurnIdRef.current,
+        heard_text: heard,
+      }
     }
     playingTurnIdRef.current = null
     return true
@@ -212,11 +230,16 @@ export default function useLiveInterview() {
       const ac = new AbortController()
       turnAbortRef.current = ac
       const candidateId = text ? ++idRef.current : null
-      if (text) setTranscript((t) => [...t, { id: candidateId, role: 'candidate', text, ts: clock() }])
+      if (text)
+        setTranscript((t) => [
+          ...t,
+          { id: candidateId, role: 'candidate', text, ts: clock() },
+        ])
       let iviewId = 0
       let acc = ''
 
-      const bargeInPayload = trigger === 'USER_MESSAGE' ? pendingBargeInRef.current : null
+      const bargeInPayload =
+        trigger === 'USER_MESSAGE' ? pendingBargeInRef.current : null
       if (bargeInPayload) pendingBargeInRef.current = null
 
       try {
@@ -243,24 +266,35 @@ export default function useLiveInterview() {
                 if (iviewId === 0) {
                   iviewId = ++idRef.current
                   const id = iviewId
-                  setTranscript((t) => [...t, { id, role: 'interviewer', text: acc, ts: clock() }])
+                  setTranscript((t) => [
+                    ...t,
+                    { id, role: 'interviewer', text: acc, ts: clock() },
+                  ])
                 } else {
                   const id = iviewId
                   const text2 = acc
-                  setTranscript((t) => t.map((x) => (x.id === id ? { ...x, text: text2 } : x)))
+                  setTranscript((t) =>
+                    t.map((x) => (x.id === id ? { ...x, text: text2 } : x)),
+                  )
                 }
               } else if (event === 'sentence') {
                 tts.speakSentence(data.text || '')
               } else if (event === 'turn_complete') {
-                lastCompletedTurnIdRef.current = String(data.turn_id ?? '') || null
+                lastCompletedTurnIdRef.current =
+                  String(data.turn_id ?? '') || null
                 playingTurnIdRef.current = lastCompletedTurnIdRef.current
                 if (!speakerOnRef.current) setAnnouncement(acc)
               } else if (event === 'error') {
-                notify(String(data.message ?? 'Connection hiccup — try saying that again.'))
+                notify(
+                  String(
+                    data.message ??
+                      'Connection hiccup — try saying that again.',
+                  ),
+                )
                 setPresence('listening')
               }
             },
-          }
+          },
         )
       } catch (err) {
         if (err?.name !== 'AbortError') {
@@ -289,7 +323,7 @@ export default function useLiveInterview() {
         }
       }
     },
-    [bargeIn, clock, ensureTTS, isSpeaking, notify, setClockRemaining]
+    [bargeIn, clock, ensureTTS, isSpeaking, notify, setClockRemaining],
   )
 
   const runTurnRef = useRef(runTurn)
@@ -301,47 +335,56 @@ export default function useLiveInterview() {
     void runTurnRef.current('USER_MESSAGE', '')
   }, [])
 
-  const loadProblems = useCallback(async ({ jobId = null, roleTitle = '', roleSkills = [] } = {}) => {
-    try {
-      // Role precedence is the server's: a job id wins over the manual role,
-      // and with neither the applicant's resume target_role is used. A hidden
-      // job answers 404 and lands in the catch below, leaving the previous
-      // selection intact.
-      const params = new URLSearchParams()
-      if (jobId) {
-        params.set('job_id', jobId)
-      } else if (roleTitle) {
-        params.set('role_title', roleTitle)
-        if (roleSkills.length) params.set('role_skills', roleSkills.join(','))
+  const loadProblems = useCallback(
+    async ({ jobId = null, roleTitle = '', roleSkills = [] } = {}) => {
+      try {
+        // Role precedence is the server's: a job id wins over the manual role,
+        // and with neither the applicant's resume target_role is used. A hidden
+        // job answers 404 and lands in the catch below, leaving the previous
+        // selection intact.
+        const params = new URLSearchParams()
+        if (jobId) {
+          params.set('job_id', jobId)
+        } else if (roleTitle) {
+          params.set('role_title', roleTitle)
+          if (roleSkills.length) params.set('role_skills', roleSkills.join(','))
+        }
+        const query = params.toString()
+        const { data } = await api.get(
+          `${LIVE_BASE}/problems${query ? `?${query}` : ''}`,
+        )
+        setProblems(data.problems || [])
+        setRanked(data.ranked || [])
+        setRoles(data.roles || [])
+        setRole(data.role || null)
+        setRecommendedMode(data.recommended_mode || 'coding')
+        setExecutionEnabled(!!data.execution_enabled)
+        setSuggestedSlug(data.suggested_slug || null)
+        setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
+        setNeedsProfile(false)
+        setProblemsError('')
+        return data
+      } catch (err) {
+        // Only the "no Applicants row yet" 404 is a setup state; a hidden job
+        // is also a 404 and must not be reported as a missing profile.
+        const detail = getApiError(err, '')
+        const missingProfile =
+          err?.response?.status === 404 &&
+          /applicant profile not found/i.test(detail)
+        setNeedsProfile(missingProfile)
+        setProblemsError(
+          missingProfile
+            ? ''
+            : getApiError(
+                err,
+                'Could not load interview problems. Please try again.',
+              ),
+        )
+        return null
       }
-      const query = params.toString()
-      const { data } = await api.get(`${LIVE_BASE}/problems${query ? `?${query}` : ''}`)
-      setProblems(data.problems || [])
-      setRanked(data.ranked || [])
-      setRoles(data.roles || [])
-      setRole(data.role || null)
-      setRecommendedMode(data.recommended_mode || 'coding')
-      setExecutionEnabled(!!data.execution_enabled)
-      setSuggestedSlug(data.suggested_slug || null)
-      setSuggestionSource(data.suggested_for_job ? 'job' : 'resume')
-      setNeedsProfile(false)
-      setProblemsError('')
-      return data
-    } catch (err) {
-      // Only the "no Applicants row yet" 404 is a setup state; a hidden job
-      // is also a 404 and must not be reported as a missing profile.
-      const detail = getApiError(err, '')
-      const missingProfile =
-        err?.response?.status === 404 && /applicant profile not found/i.test(detail)
-      setNeedsProfile(missingProfile)
-      setProblemsError(
-        missingProfile
-          ? ''
-          : getApiError(err, 'Could not load interview problems. Please try again.')
-      )
-      return null
-    }
-  }, [])
+    },
+    [],
+  )
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -351,7 +394,9 @@ export default function useLiveInterview() {
       return data
     } catch (err) {
       setHistory([])
-      setHistoryError(getApiError(err, 'Could not load recent interviews. Please try again.'))
+      setHistoryError(
+        getApiError(err, 'Could not load recent interviews. Please try again.'),
+      )
       return []
     }
   }, [])
@@ -397,7 +442,7 @@ export default function useLiveInterview() {
       await api.post(`${LIVE_BASE}/${created.session_id}/start`)
       return created
     },
-    []
+    [],
   )
 
   const resumeFrom = useCallback(
@@ -415,11 +460,13 @@ export default function useLiveInterview() {
       sessionRef.current = state.session_id
       durationRef.current = state.duration_sec
       setClockRemaining(state.remaining_sec, true)
-      languageRef.current = sessionMode === 'discussion' ? 'notes' : state.language
+      languageRef.current =
+        sessionMode === 'discussion' ? 'notes' : state.language
       // The Notepad's current_code is '' until the first snapshot lands;
       // falling back to '' would blank the starter code on every fresh
       // join/resume (found by real run). Only a non-empty snapshot wins.
-      const resumedCode = state.code || (state.initial_code || {})[state.language] || ''
+      const resumedCode =
+        state.code || (state.initial_code || {})[state.language] || ''
       codeRef.current = resumedCode
       lastSnapshotRef.current = resumedCode
       dirtyRef.current = false
@@ -435,12 +482,14 @@ export default function useLiveInterview() {
         mode: sessionMode,
         role: state.role || null,
       })
-      setExecutionEnabled(!!state.execution_enabled && sessionMode !== 'discussion')
+      setExecutionEnabled(
+        !!state.execution_enabled && sessionMode !== 'discussion',
+      )
       setLanguage(sessionMode === 'discussion' ? 'notes' : state.language)
       setCodeByLang(
         sessionMode === 'discussion'
           ? { notes: resumedCode }
-          : { ...(state.initial_code || {}), [state.language]: resumedCode }
+          : { ...(state.initial_code || {}), [state.language]: resumedCode },
       )
       setPhase(state.phase)
       setPresence('listening')
@@ -448,10 +497,15 @@ export default function useLiveInterview() {
       setCopilotNotice('')
       setAnnouncement('')
       setTranscript(
-        (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
+        (state.transcript || []).map((t) => ({
+          id: ++idRef.current,
+          role: t.role,
+          text: t.text,
+          ts: t.ts,
+        })),
       )
     },
-    [setClockRemaining]
+    [setClockRemaining],
   )
 
   const send = useCallback(
@@ -467,7 +521,7 @@ export default function useLiveInterview() {
       }
       void runTurn('USER_MESSAGE', trimmed)
     },
-    [activity, notify, runTurn]
+    [activity, notify, runTurn],
   )
 
   const autoSendFinal = useCallback(
@@ -482,10 +536,14 @@ export default function useLiveInterview() {
       }
       void runTurnRef.current('USER_MESSAGE', trimmed)
     },
-    [activity]
+    [activity],
   )
 
-  const voiceStatus = sttSupported ? (listening ? 'recording' : 'idle') : groqRecorder.status
+  const voiceStatus = sttSupported
+    ? listening
+      ? 'recording'
+      : 'idle'
+    : groqRecorder.status
 
   useEffect(() => {
     if (sttSupported) return
@@ -516,7 +574,11 @@ export default function useLiveInterview() {
 
   const startGroqListening = useCallback(async () => {
     const recorder = groqRecorderRef.current
-    if (!recorder || recorder.status === 'starting' || recorder.status === 'transcribing') {
+    if (
+      !recorder ||
+      recorder.status === 'starting' ||
+      recorder.status === 'transcribing'
+    ) {
       return false
     }
     const started = await recorder.startRecording(
@@ -526,18 +588,22 @@ export default function useLiveInterview() {
         setMicOn(false)
         if (result?.success && result.text?.trim()) {
           autoSendFinal(result.text)
-          notify('55-second recording limit reached. Sending your transcribed answer.')
+          notify(
+            '55-second recording limit reached. Sending your transcribed answer.',
+          )
         } else if (result?.error) {
           notify(result.error)
         } else {
           notify('55-second recording limit reached.')
         }
-      }
+      },
     )
     if (!started) {
       setListening(false)
       setMicOn(false)
-      const errMsg = groqRecorderRef.current?.errorRef?.current || groqRecorderRef.current?.error
+      const errMsg =
+        groqRecorderRef.current?.errorRef?.current ||
+        groqRecorderRef.current?.error
       if (errMsg) notify(errMsg)
       return false
     }
@@ -583,7 +649,10 @@ export default function useLiveInterview() {
 
   const toggleMic = useCallback(() => {
     const recorderStatus = groqRecorderRef.current?.status
-    if (!sttSupported && (recorderStatus === 'starting' || recorderStatus === 'transcribing')) {
+    if (
+      !sttSupported &&
+      (recorderStatus === 'starting' || recorderStatus === 'transcribing')
+    ) {
       return
     }
     if (streamingRef.current || isSpeaking()) {
@@ -601,7 +670,14 @@ export default function useLiveInterview() {
       return
     }
     startVoiceInput()
-  }, [interrupt, isSpeaking, startVoiceInput, stopGroqListening, stopListening, sttSupported])
+  }, [
+    interrupt,
+    isSpeaking,
+    startVoiceInput,
+    stopGroqListening,
+    stopListening,
+    sttSupported,
+  ])
 
   const toggleSpeaker = useCallback(() => {
     setSpeakerOn((s) => {
@@ -638,7 +714,13 @@ export default function useLiveInterview() {
         passed: 0,
         failed: 1,
         exec_time_ms: 0,
-        cases: [{ name: 'execution', passed: false, error: 'Code runner unavailable.' }],
+        cases: [
+          {
+            name: 'execution',
+            passed: false,
+            error: 'Code runner unavailable.',
+          },
+        ],
         console_output: getApiError(err, String(err)),
         should_trigger_interviewer: false,
       })
@@ -648,66 +730,87 @@ export default function useLiveInterview() {
     }
   }, [activity])
 
-  const askCopilot = useCallback(async (prompt) => {
-    const sid = sessionRef.current
-    const trimmed = (prompt || '').trim()
-    // Discussion sessions have no assistant server-side; never open the stream.
-    if (!sid || !trimmed || copilotBusyRef.current || modeRef.current === 'discussion') return
-    copilotBusyRef.current = true
-    setCopilotBusy(true)
-    setCopilotNotice('')
-    const userMsgId = ++idRef.current
-    setCopilot((t) => [...t, { id: userMsgId, role: 'user', text: trimmed }])
-    const ac = new AbortController()
-    copilotAbortRef.current = ac
-    let acc = ''
-    let msgId = 0
-    let rolledBack = false
-    const rollbackIfPreStream = () => {
-      if (msgId !== 0 || rolledBack) return
-      rolledBack = true
-      setCopilot((t) => t.filter((m) => m.id !== userMsgId))
-      setCopilotDraft((current) => (current ? current : trimmed))
-    }
-    try {
-      await streamNamedSse(
-        'liveCopilot',
-        { sessionId: sid },
-        { prompt: trimmed, current_code: codeRef.current },
-        {
-          signal: ac.signal,
-          onEvent: (event, data) => {
-            if (event === 'token') {
-              acc += data.delta || ''
-              if (msgId === 0) {
-                msgId = ++idRef.current
-                const id = msgId
-                const text = acc
-                setCopilot((t) => [...t, { id, role: 'assistant', text, prompt: trimmed }])
-              } else {
-                const id = msgId
-                const text = acc
-                setCopilot((t) => t.map((m) => (m.id === id ? { ...m, text } : m)))
-              }
-            } else if (event === 'error') {
-              rollbackIfPreStream()
-              notifyCopilot(String(data.message ?? 'The AI assistant is unreachable right now.'))
-            }
-          },
-        }
+  const askCopilot = useCallback(
+    async (prompt) => {
+      const sid = sessionRef.current
+      const trimmed = (prompt || '').trim()
+      // Discussion sessions have no assistant server-side; never open the stream.
+      if (
+        !sid ||
+        !trimmed ||
+        copilotBusyRef.current ||
+        modeRef.current === 'discussion'
       )
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        rollbackIfPreStream()
-        notifyCopilot(getApiError(err, 'The AI assistant is unreachable right now.'))
+        return
+      copilotBusyRef.current = true
+      setCopilotBusy(true)
+      setCopilotNotice('')
+      const userMsgId = ++idRef.current
+      setCopilot((t) => [...t, { id: userMsgId, role: 'user', text: trimmed }])
+      const ac = new AbortController()
+      copilotAbortRef.current = ac
+      let acc = ''
+      let msgId = 0
+      let rolledBack = false
+      const rollbackIfPreStream = () => {
+        if (msgId !== 0 || rolledBack) return
+        rolledBack = true
+        setCopilot((t) => t.filter((m) => m.id !== userMsgId))
+        setCopilotDraft((current) => (current ? current : trimmed))
       }
-    } finally {
-      copilotBusyRef.current = false
-      copilotAbortRef.current = null
-      setCopilotBusy(false)
-      lastActivityRef.current = Date.now()
-    }
-  }, [notifyCopilot])
+      try {
+        await streamNamedSse(
+          'liveCopilot',
+          { sessionId: sid },
+          { prompt: trimmed, current_code: codeRef.current },
+          {
+            signal: ac.signal,
+            onEvent: (event, data) => {
+              if (event === 'token') {
+                acc += data.delta || ''
+                if (msgId === 0) {
+                  msgId = ++idRef.current
+                  const id = msgId
+                  const text = acc
+                  setCopilot((t) => [
+                    ...t,
+                    { id, role: 'assistant', text, prompt: trimmed },
+                  ])
+                } else {
+                  const id = msgId
+                  const text = acc
+                  setCopilot((t) =>
+                    t.map((m) => (m.id === id ? { ...m, text } : m)),
+                  )
+                }
+              } else if (event === 'error') {
+                rollbackIfPreStream()
+                notifyCopilot(
+                  String(
+                    data.message ??
+                      'The AI assistant is unreachable right now.',
+                  ),
+                )
+              }
+            },
+          },
+        )
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          rollbackIfPreStream()
+          notifyCopilot(
+            getApiError(err, 'The AI assistant is unreachable right now.'),
+          )
+        }
+      } finally {
+        copilotBusyRef.current = false
+        copilotAbortRef.current = null
+        setCopilotBusy(false)
+        lastActivityRef.current = Date.now()
+      }
+    },
+    [notifyCopilot],
+  )
 
   const copySnippet = useCallback(
     async (prompt, text) => {
@@ -733,7 +836,7 @@ export default function useLiveInterview() {
           .catch(() => {})
       }
     },
-    [clock]
+    [clock],
   )
 
   const onCodeChange = useCallback(
@@ -743,7 +846,7 @@ export default function useLiveInterview() {
       dirtyRef.current = true
       activity()
     },
-    [activity]
+    [activity],
   )
 
   const selectLanguage = useCallback(
@@ -756,7 +859,7 @@ export default function useLiveInterview() {
       })
       activity()
     },
-    [activity]
+    [activity],
   )
 
   const endInterview = useCallback(async () => {
@@ -778,7 +881,9 @@ export default function useLiveInterview() {
     const sid = sessionRef.current
     if (sid) {
       try {
-        await api.post(`${LIVE_BASE}/${sid}/end`, { final_code: codeRef.current })
+        await api.post(`${LIVE_BASE}/${sid}/end`, {
+          final_code: codeRef.current,
+        })
       } catch (err) {
         endedRef.current = false
         setEnded(false)
@@ -831,7 +936,13 @@ export default function useLiveInterview() {
 
     const checkIdle = () => {
       const sid = sessionRef.current
-      if (!sid || endedRef.current || streamingRef.current || copilotBusyRef.current) return
+      if (
+        !sid ||
+        endedRef.current ||
+        streamingRef.current ||
+        copilotBusyRef.current
+      )
+        return
       if (IDLE_DISABLED_PHASES.includes(phaseRef.current)) return
       if (Date.now() - lastActivityRef.current < IDLE_MS) return
       void runTurnRef.current('IDLE_TRIGGER', '')
@@ -870,7 +981,14 @@ export default function useLiveInterview() {
       dirtyRef.current = false
       void api
         .post(`${LIVE_BASE}/${sid}/events`, {
-          events: [{ type: 'CODE_SNAPSHOT', code, language: lang, diff_summary: summary }],
+          events: [
+            {
+              type: 'CODE_SNAPSHOT',
+              code,
+              language: lang,
+              diff_summary: summary,
+            },
+          ],
         })
         .catch(() => {})
     }, SNAPSHOT_MS)

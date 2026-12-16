@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowDown,
+  Gift,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react'
 import ErrorNotice from './ErrorNotice'
 import Modal from './Modal'
 import api from '../api/api'
 import { getApiError } from '../utils/apiError'
-import { creditActivityLabel, creditAmount, isCreditDebit } from '../utils/credits'
+import {
+  creditActivityLabel,
+  creditAmount,
+  isCreditDebit,
+} from '../utils/credits'
 
 const PREVIEW_ROWS = 4
 
@@ -36,11 +46,12 @@ export default function CreditsDrawer({
   const isReady = Boolean(credits) && !creditsError
   // `useCachedQuery` stores the thrown Error, not a string.
   const creditsErrorMessage = creditsError
-    ? (creditsError.message || String(creditsError))
+    ? creditsError.message || String(creditsError)
     : ''
 
   useEffect(() => {
-    if (!isOpen || !isReady || transactions !== null || historyError) return undefined
+    if (!isOpen || !isReady || transactions !== null || historyError)
+      return undefined
     let alive = true
     api
       .get('/api/credits/transactions')
@@ -48,7 +59,10 @@ export default function CreditsDrawer({
         if (alive) setTransactions(Array.isArray(data) ? data : [])
       })
       .catch((err) => {
-        if (alive) setHistoryError(getApiError(err, 'Could not load your credit history.'))
+        if (alive)
+          setHistoryError(
+            getApiError(err, 'Could not load your credit history.'),
+          )
       })
     return () => {
       alive = false
@@ -67,8 +81,16 @@ export default function CreditsDrawer({
   const refillHours = credits?.next_refill_hours
   const hasRefill = Number.isFinite(refillDays) || Number.isFinite(refillHours)
   const carriesOver = weeklyLimit > 0 && balance > weeklyLimit
-  const fillPercent = weeklyLimit > 0 ? Math.min(100, Math.max(0, (balance / weeklyLimit) * 100)) : 0
-  const barTone = fillPercent >= 50 ? 'bg-success' : fillPercent >= 25 ? 'bg-warning' : 'bg-error'
+  const fillPercent =
+    weeklyLimit > 0
+      ? Math.min(100, Math.max(0, (balance / weeklyLimit) * 100))
+      : 0
+  const barTone =
+    fillPercent >= 50
+      ? 'bg-success'
+      : fillPercent >= 25
+        ? 'bg-warning'
+        : 'bg-error'
 
   const dailyUsed = credits?.usage_today?.credits
   const dailyLimit = credits?.limits?.max_daily_credits
@@ -78,7 +100,11 @@ export default function CreditsDrawer({
     ? Math.min(100, Math.max(0, (dailyUsedSafe / dailyLimit) * 100))
     : 0
   const dailyBarTone =
-    dailyPercent >= 100 ? 'bg-error' : dailyPercent >= 75 ? 'bg-warning' : 'bg-primary'
+    dailyPercent >= 100
+      ? 'bg-error'
+      : dailyPercent >= 75
+        ? 'bg-warning'
+        : 'bg-primary'
 
   // Only quote prices the backend actually returns; never invent a cost.
   const costs = [
@@ -93,16 +119,28 @@ export default function CreditsDrawer({
   const renderBody = () => {
     if (creditsError) {
       return (
-        <div role="alert" className="flex flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink">
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink"
+        >
           <span className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
             <span className="min-w-0">
-              <span className="block font-semibold">Could not load your credit balance</span>
+              <span className="block font-semibold">
+                Could not load your credit balance
+              </span>
               <span className="mt-1 block">{creditsErrorMessage}</span>
             </span>
           </span>
           {onRetry && (
-            <button type="button" onClick={onRetry} className="app-btn-secondary app-btn-sm self-start">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="app-btn-secondary app-btn-sm self-start"
+            >
               Retry
             </button>
           )}
@@ -125,9 +163,14 @@ export default function CreditsDrawer({
         <div className="rounded-card border border-hairline bg-surface-sunken p-4">
           <p className="text-caption font-semibold text-ink">No credits yet</p>
           <p className="mt-1 text-caption text-ink-muted">
-            Upload a resume to set up your profile and receive your weekly credits.
+            Upload a resume to set up your profile and receive your weekly
+            credits.
           </p>
-          <Link to="/student/profile" onClick={onClose} className="app-btn-secondary app-btn-sm mt-3">
+          <Link
+            to="/student/profile"
+            onClick={onClose}
+            className="app-btn-secondary app-btn-sm mt-3"
+          >
             Go to profile
           </Link>
         </div>
@@ -138,24 +181,38 @@ export default function CreditsDrawer({
       <>
         <div>
           <div className="flex items-baseline gap-2">
-            <span className="font-display text-display-lg font-bold tabular-nums text-ink">{balance}</span>
-            <span className="text-caption text-ink-muted">credits available</span>
+            <span className="font-display text-display-lg font-bold tabular-nums text-ink">
+              {balance}
+            </span>
+            <span className="text-caption text-ink-muted">
+              credits available
+            </span>
           </div>
           <p className="mt-1 text-caption text-ink-subtle">
-            {weeklyLimit > 0 ? `${weeklyLimit} per week` : 'Weekly allowance unavailable'}
-            {hasRefill ? ` · next refill in ${refillDays ?? 0}d ${refillHours ?? 0}h` : ''}
+            {weeklyLimit > 0
+              ? `${weeklyLimit} per week`
+              : 'Weekly allowance unavailable'}
+            {hasRefill
+              ? ` · next refill in ${refillDays ?? 0}d ${refillHours ?? 0}h`
+              : ''}
           </p>
           {weeklyLimit > 0 && (
             <div className="mt-3 h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
-              <div className={`h-full rounded-pill ${barTone}`} style={{ width: `${fillPercent}%` }} />
+              <div
+                className={`h-full rounded-pill ${barTone}`}
+                style={{ width: `${fillPercent}%` }}
+              />
             </div>
           )}
           {costs.length > 0 && (
-            <p className="mt-2 text-caption text-ink-subtle">{costs.join(' · ')}</p>
+            <p className="mt-2 text-caption text-ink-subtle">
+              {costs.join(' · ')}
+            </p>
           )}
           {carriesOver && (
             <p className="mt-2 text-caption text-ink-subtle">
-              Above the weekly allowance — this includes credits carried over from earlier weeks.
+              Above the weekly allowance — this includes credits carried over
+              from earlier weeks.
             </p>
           )}
           {hasDailyLimit && (
@@ -183,7 +240,11 @@ export default function CreditsDrawer({
               {isPremium ? 'Practice Pro (demo)' : 'Free Student'}
             </p>
           </div>
-          <Link to="/dashboard/upgrade" onClick={onClose} className="app-btn-secondary app-btn-sm shrink-0">
+          <Link
+            to="/dashboard/upgrade"
+            onClick={onClose}
+            className="app-btn-secondary app-btn-sm shrink-0"
+          >
             Change plan
           </Link>
         </div>
@@ -210,11 +271,17 @@ export default function CreditsDrawer({
             <div role="status" className="flex flex-col gap-3">
               <span className="sr-only">Loading recent credit activity...</span>
               {[0, 1, 2].map((row) => (
-                <div key={row} aria-hidden="true" className="h-9 animate-pulse rounded-card bg-surface-sunken" />
+                <div
+                  key={row}
+                  aria-hidden="true"
+                  className="h-9 animate-pulse rounded-card bg-surface-sunken"
+                />
               ))}
             </div>
           ) : transactions.length === 0 ? (
-            <p className="text-caption text-ink-muted">No credit activity yet.</p>
+            <p className="text-caption text-ink-muted">
+              No credit activity yet.
+            </p>
           ) : (
             <ul className="divide-y divide-hairline">
               {transactions.slice(0, PREVIEW_ROWS).map((tx, index) => {
@@ -250,7 +317,10 @@ export default function CreditsDrawer({
                         </p>
                         {createdAt && (
                           <p className="truncate text-[11px] text-ink-subtle">
-                            {createdAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                            {createdAt.toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
                           </p>
                         )}
                       </div>

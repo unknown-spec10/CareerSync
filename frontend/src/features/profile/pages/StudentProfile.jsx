@@ -10,7 +10,10 @@ import {
   extractEducationCgpa,
   getProfileCompletionBreakdown,
 } from '../utils/profileCompletion'
-import { hasParsedResumeData, useProfileOverview } from '../hooks/useProfileOverview'
+import {
+  hasParsedResumeData,
+  useProfileOverview,
+} from '../hooks/useProfileOverview'
 import { useResumeUpload } from '../hooks/useResumeUpload'
 import { useScorecard } from '../hooks/useScorecard'
 import { usePreviewToken } from '../hooks/usePreviewToken'
@@ -26,8 +29,8 @@ import SecuritySection from '../components/SecuritySection'
 const extractSkillNames = (skillsList) =>
   Array.isArray(skillsList)
     ? skillsList
-      .map((skill) => (typeof skill === 'string' ? skill : skill?.name))
-      .filter(Boolean)
+        .map((skill) => (typeof skill === 'string' ? skill : skill?.name))
+        .filter(Boolean)
     : []
 
 /**
@@ -79,19 +82,22 @@ export default function StudentProfile() {
   const { loading, loadingResumeData, error } = overview
 
   const autoEditRequested =
-    searchParams.get('setup') === 'manual' || searchParams.get('edit') === 'true'
+    searchParams.get('setup') === 'manual' ||
+    searchParams.get('edit') === 'true'
 
   const serverSkills = useMemo(() => {
     const parsedSkills = extractSkillNames(resumeData?.skills)
-    return parsedSkills.length > 0 ? parsedSkills : extractSkillNames(profile.skills)
+    return parsedSkills.length > 0
+      ? parsedSkills
+      : extractSkillNames(profile.skills)
   }, [resumeData?.skills, profile.skills])
   const serverEducation = useMemo(
     () => (Array.isArray(resumeData?.education) ? resumeData.education : []),
-    [resumeData?.education]
+    [resumeData?.education],
   )
   const serverExperience = useMemo(
     () => (Array.isArray(resumeData?.experience) ? resumeData.experience : []),
-    [resumeData?.experience]
+    [resumeData?.experience],
   )
 
   const startEditing = useCallback(() => {
@@ -124,11 +130,16 @@ export default function StudentProfile() {
       }
       return data
     },
-    [refreshResume]
+    [refreshResume],
   )
 
   useEffect(() => {
-    if (!autoEditRequested || initialEditAppliedRef.current || loading || loadingResumeData) {
+    if (
+      !autoEditRequested ||
+      initialEditAppliedRef.current ||
+      loading ||
+      loadingResumeData
+    ) {
       return
     }
     initialEditAppliedRef.current = true
@@ -146,7 +157,7 @@ export default function StudentProfile() {
 
   const hasManualEdits = Boolean(
     resumeData?.llm_provenance?.manual_edit ||
-    resumeData?.llm_provenance?.source === 'manual'
+    resumeData?.llm_provenance?.source === 'manual',
   )
 
   // One hook backs two upload surfaces. Only the surface that started the
@@ -170,7 +181,8 @@ export default function StudentProfile() {
   }
 
   const uploadFromHeader = (input) => startResumeUpload('header', input)
-  const uploadFromResume = (input, options) => startResumeUpload('resume', input, options)
+  const uploadFromResume = (input, options) =>
+    startResumeUpload('resume', input, options)
 
   const confirmReplaceWithUpload = () => {
     if (!pendingUpload) return
@@ -191,7 +203,8 @@ export default function StudentProfile() {
   })
 
   const isResumeHash = location.hash === '#resume'
-  const showBackToDashboard = isResumeHash || location.state?.from === '/student/dashboard'
+  const showBackToDashboard =
+    isResumeHash || location.state?.from === '/student/dashboard'
 
   useEffect(() => {
     scrolledForHashRef.current = false
@@ -199,7 +212,13 @@ export default function StudentProfile() {
   }, [location.hash, location.key])
 
   useEffect(() => {
-    if (!isResumeHash || loading || loadingResumeData || scrolledForHashRef.current) return
+    if (
+      !isResumeHash ||
+      loading ||
+      loadingResumeData ||
+      scrolledForHashRef.current
+    )
+      return
     const resumeSection = document.getElementById('resume')
     if (!resumeSection) return
     scrolledForHashRef.current = true
@@ -230,7 +249,13 @@ export default function StudentProfile() {
       focusedHeadingRef.current = true
       scorecardHeadingRef.current.focus({ preventScroll: true })
     }
-  }, [isResumeHash, loading, loadingResumeData, scorecard.loading, scorecard.data])
+  }, [
+    isResumeHash,
+    loading,
+    loadingResumeData,
+    scorecard.loading,
+    scorecard.data,
+  ])
 
   const preview = usePreviewToken({
     enabled: hasParsedResume && hasResumeFile,
@@ -247,9 +272,12 @@ export default function StudentProfile() {
     },
   }
 
-  const activeSkills = editing && draftSections ? draftSections.skills : serverSkills
-  const activeEducation = editing && draftSections ? draftSections.education : serverEducation
-  const activeExperience = editing && draftSections ? draftSections.experience : serverExperience
+  const activeSkills =
+    editing && draftSections ? draftSections.skills : serverSkills
+  const activeEducation =
+    editing && draftSections ? draftSections.education : serverEducation
+  const activeExperience =
+    editing && draftSections ? draftSections.experience : serverExperience
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault()
@@ -285,7 +313,10 @@ export default function StudentProfile() {
       }
 
       const savedData = response?.data
-      if (savedData && (savedData.applicant_id || Array.isArray(savedData.skills))) {
+      if (
+        savedData &&
+        (savedData.applicant_id || Array.isArray(savedData.skills))
+      ) {
         overview.setResumeData(savedData)
       } else {
         try {
@@ -303,7 +334,10 @@ export default function StudentProfile() {
         skills: activeSkills,
       }))
 
-      if (savedData?.applicant_id && typeof savedData.applicant_id === 'string') {
+      if (
+        savedData?.applicant_id &&
+        typeof savedData.applicant_id === 'string'
+      ) {
         overview.refreshRecommendations(savedData.applicant_id)
       }
     } catch (err) {
@@ -368,7 +402,9 @@ export default function StudentProfile() {
 
   const handleAddSkill = (skillName) => {
     updateDraftSection('skills', (list) => {
-      const exists = list.some((s) => s.toLowerCase() === skillName.toLowerCase())
+      const exists = list.some(
+        (s) => s.toLowerCase() === skillName.toLowerCase(),
+      )
       return exists ? list : [...list, skillName]
     })
   }
@@ -395,7 +431,9 @@ export default function StudentProfile() {
           role="alert"
           className="w-full max-w-md rounded-panel border border-error/25 bg-error/10 p-6 text-error-ink shadow-soft-sm"
         >
-          <h1 className="font-display text-title text-ink">Your profile could not be loaded</h1>
+          <h1 className="font-display text-title text-ink">
+            Your profile could not be loaded
+          </h1>
           <p className="mt-2 text-caption">{error}</p>
           <div className="mt-5 flex flex-wrap gap-3">
             <button
@@ -422,7 +460,11 @@ export default function StudentProfile() {
   }
 
   const mergedPersonalInfo = {
-    name: profile.full_name || resumeData?.personal_info?.name || resumeData?.display_name || '',
+    name:
+      profile.full_name ||
+      resumeData?.personal_info?.name ||
+      resumeData?.display_name ||
+      '',
     email: profile.email || resumeData?.personal_info?.email || '',
     phone: profile.phone || resumeData?.personal_info?.phone || '',
     location: profile.location || resumeData?.personal_info?.location || '',
@@ -430,18 +472,21 @@ export default function StudentProfile() {
   const derivedCgpa =
     extractEducationCgpa(activeEducation) ??
     (activeEducation.length === 0 ? profile.cgpa : null)
-  const { percentage: profileCompletion, missingItems } = getProfileCompletionBreakdown({
-    personal_info: mergedPersonalInfo,
-    skills: activeSkills,
-    education: activeEducation,
-    experience: activeExperience,
-    cgpa: derivedCgpa,
-  })
+  const { percentage: profileCompletion, missingItems } =
+    getProfileCompletionBreakdown({
+      personal_info: mergedPersonalInfo,
+      skills: activeSkills,
+      education: activeEducation,
+      experience: activeExperience,
+      cgpa: derivedCgpa,
+    })
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
       {/* Main Content */}
-      <div className={`max-w-7xl mx-auto px-6 pt-6 ${editing ? 'pb-28' : 'pb-12'}`}>
+      <div
+        className={`max-w-7xl mx-auto px-6 pt-6 ${editing ? 'pb-28' : 'pb-12'}`}
+      >
         <ProfileHeader
           profile={profile}
           editing={editing}
@@ -452,7 +497,9 @@ export default function StudentProfile() {
           parsingResume={resumeUpload.parsing}
           parseStatus={parseStatus}
           onResumeUpload={uploadFromHeader}
-          statusMessage={uploadSurface === 'header' ? resumeUpload.data.statusMessage : ''}
+          statusMessage={
+            uploadSurface === 'header' ? resumeUpload.data.statusMessage : ''
+          }
           statusType={resumeUpload.data.statusType}
           hasActiveUploadStatus={hasActiveUploadStatus}
           completion={profileCompletion}
@@ -461,7 +508,10 @@ export default function StudentProfile() {
           completionLoading={loading || loadingResumeData}
           onProfilePictureChange={(url) => {
             clearStatus()
-            overview.setProfile((prev) => ({ ...prev, profile_picture_url: url }))
+            overview.setProfile((prev) => ({
+              ...prev,
+              profile_picture_url: url,
+            }))
           }}
           toast={toast}
         />
@@ -484,28 +534,36 @@ export default function StudentProfile() {
             <EducationSection
               education={activeEducation}
               editing={editing}
-              onAdd={(entry) => updateDraftSection('education', (list) => [...list, entry])}
+              onAdd={(entry) =>
+                updateDraftSection('education', (list) => [...list, entry])
+              }
               onUpdate={(idx, entry) =>
                 updateDraftSection('education', (list) =>
-                  list.map((item, i) => (i === idx ? entry : item))
+                  list.map((item, i) => (i === idx ? entry : item)),
                 )
               }
               onDelete={(idx) =>
-                updateDraftSection('education', (list) => list.filter((_, i) => i !== idx))
+                updateDraftSection('education', (list) =>
+                  list.filter((_, i) => i !== idx),
+                )
               }
             />
 
             <ExperienceSection
               experience={activeExperience}
               editing={editing}
-              onAdd={(entry) => updateDraftSection('experience', (list) => [...list, entry])}
+              onAdd={(entry) =>
+                updateDraftSection('experience', (list) => [...list, entry])
+              }
               onUpdate={(idx, entry) =>
                 updateDraftSection('experience', (list) =>
-                  list.map((item, i) => (i === idx ? entry : item))
+                  list.map((item, i) => (i === idx ? entry : item)),
                 )
               }
               onDelete={(idx) =>
-                updateDraftSection('experience', (list) => list.filter((_, i) => i !== idx))
+                updateDraftSection('experience', (list) =>
+                  list.filter((_, i) => i !== idx),
+                )
               }
             />
 
@@ -517,7 +575,11 @@ export default function StudentProfile() {
               uploading={resumeUpload.uploading}
               parsing={resumeUpload.parsing}
               parseStatus={parseStatus}
-              statusMessage={uploadSurface === 'resume' ? resumeUpload.data.statusMessage : ''}
+              statusMessage={
+                uploadSurface === 'resume'
+                  ? resumeUpload.data.statusMessage
+                  : ''
+              }
               statusType={resumeUpload.data.statusType}
               hasActiveUploadStatus={hasActiveUploadStatus}
               onUpload={uploadFromResume}
@@ -544,7 +606,9 @@ export default function StudentProfile() {
 
         {/* Footer */}
         <footer className="mt-16 pt-8 border-t border-hairline text-center text-caption text-ink-subtle">
-          <p>© 2026 CareerSync AI. Empowering students with intelligent guidance.</p>
+          <p>
+            © 2026 CareerSync AI. Empowering students with intelligent guidance.
+          </p>
         </footer>
       </div>
 
@@ -561,7 +625,9 @@ export default function StudentProfile() {
                 aria-hidden="true"
               />
               <span className="text-body text-ink-muted">
-                {savingProfile ? 'Saving profile changes…' : 'Editing profile · Unsaved changes'}
+                {savingProfile
+                  ? 'Saving profile changes…'
+                  : 'Editing profile · Unsaved changes'}
               </span>
             </div>
             <div className="flex items-center gap-3">

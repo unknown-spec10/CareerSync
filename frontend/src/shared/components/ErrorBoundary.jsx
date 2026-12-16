@@ -40,7 +40,7 @@ class ErrorBoundary extends React.Component {
     // Log error details to console (in production, send to error tracking service)
     console.error('ErrorBoundary caught an error:', error, errorInfo)
 
-    this.setState(prevState => ({
+    this.setState((prevState) => ({
       error,
       errorInfo,
       errorCount: prevState.errorCount + 1,
@@ -60,7 +60,7 @@ class ErrorBoundary extends React.Component {
       errorInfo: null,
       reportStatus: null,
     })
-    
+
     if (this.props.onReset) {
       this.props.onReset()
     }
@@ -78,10 +78,11 @@ class ErrorBoundary extends React.Component {
         componentStack: this.state.errorInfo?.componentStack,
         timestamp: new Date().toISOString(),
         url: typeof window !== 'undefined' ? window.location.href : undefined,
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+        userAgent:
+          typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
       },
       null,
-      2
+      2,
     )
   }
 
@@ -101,7 +102,10 @@ class ErrorBoundary extends React.Component {
     document.body.appendChild(area)
     area.select()
     try {
-      return typeof document.execCommand === 'function' && document.execCommand('copy')
+      return (
+        typeof document.execCommand === 'function' &&
+        document.execCommand('copy')
+      )
     } finally {
       document.body.removeChild(area)
     }
@@ -154,7 +158,8 @@ class ErrorBoundary extends React.Component {
                   Oops! Something went wrong
                 </h1>
                 <p className="app-page-subtitle">
-                  Don&apos;t worry, we&apos;re here to help you get back on track.
+                  Don&apos;t worry, we&apos;re here to help you get back on
+                  track.
                 </p>
               </div>
             </div>
@@ -229,25 +234,28 @@ class ErrorBoundary extends React.Component {
               </p>
 
               {/* Stack Trace (Development Only) */}
-              {process.env.NODE_ENV === 'development' && this.state.error?.stack && (
-                <details className="rounded-card border border-hairline bg-surface-sunken p-4">
-                  <summary className="cursor-pointer font-semibold text-ink-muted hover:text-ink">
-                    Show Technical Details
-                  </summary>
-                  <pre className="mt-3 max-h-64 overflow-auto font-mono text-xs text-ink-muted">
-                    {this.state.error.stack}
-                  </pre>
-                  {this.state.errorInfo?.componentStack && (
-                    <pre className="mt-3 max-h-64 overflow-auto border-t border-hairline pt-3 font-mono text-xs text-ink-muted">
-                      {this.state.errorInfo.componentStack}
+              {process.env.NODE_ENV === 'development' &&
+                this.state.error?.stack && (
+                  <details className="rounded-card border border-hairline bg-surface-sunken p-4">
+                    <summary className="cursor-pointer font-semibold text-ink-muted hover:text-ink">
+                      Show Technical Details
+                    </summary>
+                    <pre className="mt-3 max-h-64 overflow-auto font-mono text-xs text-ink-muted">
+                      {this.state.error.stack}
                     </pre>
-                  )}
-                </details>
-              )}
+                    {this.state.errorInfo?.componentStack && (
+                      <pre className="mt-3 max-h-64 overflow-auto border-t border-hairline pt-3 font-mono text-xs text-ink-muted">
+                        {this.state.errorInfo.componentStack}
+                      </pre>
+                    )}
+                  </details>
+                )}
 
               {/* Help Text */}
               <div className="border-t border-hairline pt-4 text-caption text-ink-muted">
-                <p className="mb-2 font-semibold text-ink-muted">If this problem persists, try:</p>
+                <p className="mb-2 font-semibold text-ink-muted">
+                  If this problem persists, try:
+                </p>
                 <ul className="ml-2 list-inside list-disc space-y-1">
                   <li>Clearing your browser cache and cookies</li>
                   <li>Using a different browser</li>

@@ -18,7 +18,12 @@ import { useEffect, useRef } from 'react'
  * semantics; both must be honoured by the JavaScript fallbacks, otherwise a
  * dialog that asked for no dismissal would still close in those engines.
  */
-export const useDialog = ({ open = true, onClose, lightDismiss = true, escapeDismiss = true }) => {
+export const useDialog = ({
+  open = true,
+  onClose,
+  lightDismiss = true,
+  escapeDismiss = true,
+}) => {
   const dialogRef = useRef(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -89,7 +94,10 @@ export const useDialog = ({ open = true, onClose, lightDismiss = true, escapeDis
     if (!open || !lightDismiss) return undefined
     const dialog = dialogRef.current
     if (!dialog) return undefined
-    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
+    if (
+      typeof HTMLDialogElement !== 'undefined' &&
+      'closedBy' in HTMLDialogElement.prototype
+    ) {
       return undefined
     }
 

@@ -139,9 +139,13 @@ export default function ExperienceSection({
                 <div className="min-w-0">
                   <h4 className="font-bold text-ink">{exp.title}</h4>
                   <p className="text-caption text-ink">{exp.company}</p>
-                  {dates && <p className="text-caption text-ink-muted">{dates}</p>}
+                  {dates && (
+                    <p className="text-caption text-ink-muted">{dates}</p>
+                  )}
                   {exp.description && (
-                    <p className="text-caption text-ink-muted mt-2">{exp.description}</p>
+                    <p className="text-caption text-ink-muted mt-2">
+                      {exp.description}
+                    </p>
                   )}
                 </div>
                 {editing && (
@@ -173,7 +177,9 @@ export default function ExperienceSection({
         </div>
       ) : (
         !formOpen && (
-          <p className="text-body text-ink-muted text-center py-8">No experience records yet</p>
+          <p className="text-body text-ink-muted text-center py-8">
+            No experience records yet
+          </p>
         )
       )}
 
@@ -225,20 +231,27 @@ export default function ExperienceSection({
               onStartChange={(value) =>
                 setDraft((prev) => ({ ...prev, start_date: value }))
               }
-              onEndChange={(value) => setDraft((prev) => ({ ...prev, end_date: value }))}
+              onEndChange={(value) =>
+                setDraft((prev) => ({ ...prev, end_date: value }))
+              }
               onEndPresentChange={(checked) =>
                 setDraft((prev) => ({ ...prev, end_present: checked }))
               }
             />
             <div className="md:col-span-2">
-              <label htmlFor="exp-description" className="app-label block mb-1.5">
+              <label
+                htmlFor="exp-description"
+                className="app-label block mb-1.5"
+              >
                 Description
               </label>
               <textarea
                 id="exp-description"
                 rows={3}
                 value={draft.description}
-                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, description: e.target.value }))
+                }
                 placeholder="Highlight your impact, tools, and measurable outcomes"
                 className="app-input"
               />
@@ -250,7 +263,11 @@ export default function ExperienceSection({
             </p>
           )}
           <div className="flex items-center justify-end gap-3">
-            <button type="button" onClick={closeForm} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={closeForm}
+              className="app-btn-secondary app-btn-sm"
+            >
               Cancel
             </button>
             <button type="submit" className="app-btn-primary app-btn-sm">

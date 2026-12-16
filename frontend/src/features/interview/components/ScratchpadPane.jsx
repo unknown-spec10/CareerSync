@@ -20,8 +20,15 @@ Data model and APIs
 Trade-offs and failure modes
 - ...`
 
-const ScratchpadPane = memo(function ScratchpadPane({ code, onChange, disabled = false }) {
-  const handleChange = useCallback((event) => onChange(event.target.value), [onChange])
+const ScratchpadPane = memo(function ScratchpadPane({
+  code,
+  onChange,
+  disabled = false,
+}) {
+  const handleChange = useCallback(
+    (event) => onChange(event.target.value),
+    [onChange],
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
@@ -32,7 +39,9 @@ const ScratchpadPane = memo(function ScratchpadPane({ code, onChange, disabled =
         >
           Scratchpad
         </label>
-        <span className="text-caption text-ink-muted">Saved to the interviewer's notes every 20 s</span>
+        <span className="text-caption text-ink-muted">
+          Saved to the interviewer's notes every 20 s
+        </span>
       </div>
       <textarea
         id="interview-scratchpad"

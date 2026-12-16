@@ -1,5 +1,12 @@
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, Download, Eye, FileText, Upload } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Download,
+  Eye,
+  FileText,
+  Upload,
+} from 'lucide-react'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -91,7 +98,10 @@ export default function ResumeSection({
         <StatusBanner tone={resumeBanner.tone} className="mb-6">
           <div className="flex items-start gap-2.5">
             {resumeBanner.tone === 'error' ? (
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
             ) : resumeBanner.spinning ? (
               <Spinner className="mt-0.5 h-4 w-4 shrink-0" />
             ) : null}
@@ -128,13 +138,18 @@ export default function ResumeSection({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-card border border-hairline p-4">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-card bg-primary-500/10 flex items-center justify-center flex-shrink-0">
-                      <FileText className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                      <FileText
+                        className="w-5 h-5 text-primary-600 dark:text-primary-400"
+                        aria-hidden="true"
+                      />
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-caption font-semibold text-ink truncate max-w-[200px] sm:max-w-md">
                         {resumeData.resume_filename}
                       </h4>
-                      <p className="text-caption text-ink-muted font-medium">Uploaded Resume Document</p>
+                      <p className="text-caption text-ink-muted font-medium">
+                        Uploaded Resume Document
+                      </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
@@ -146,7 +161,11 @@ export default function ResumeSection({
                       className="app-btn-secondary app-btn-sm flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      {preview.data.showPreview ? 'Hide Preview' : preview.loading ? 'Preparing…' : 'View Preview'}
+                      {preview.data.showPreview
+                        ? 'Hide Preview'
+                        : preview.loading
+                          ? 'Preparing…'
+                          : 'View Preview'}
                     </button>
                     {resumeData?.resume_filename && preview.data.downloadUrl ? (
                       <a
@@ -187,7 +206,10 @@ export default function ResumeSection({
                     role="alert"
                     className="mt-3 flex items-start gap-2 text-caption text-error-ink"
                   >
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>{preview.error}</span>
                   </p>
                 )}
@@ -206,12 +228,18 @@ export default function ResumeSection({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-card border border-hairline p-4">
                 <div className="flex items-start sm:items-center gap-3.5">
                   <div className="w-10 h-10 rounded-card bg-primary-500/10 flex items-center justify-center flex-shrink-0">
-                    <FileText className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                    <FileText
+                      className="w-5 h-5 text-primary-600 dark:text-primary-400"
+                      aria-hidden="true"
+                    />
                   </div>
                   <div>
-                    <h4 className="text-caption font-semibold text-ink">No resume file attached</h4>
+                    <h4 className="text-caption font-semibold text-ink">
+                      No resume file attached
+                    </h4>
                     <p className="text-caption text-ink-muted mt-0.5">
-                      Upload a PDF, DOCX, or TXT file to enable resume preview, download, and full formatting checks.
+                      Upload a PDF, DOCX, or TXT file to enable resume preview,
+                      download, and full formatting checks.
                     </p>
                   </div>
                 </div>
@@ -236,9 +264,14 @@ export default function ResumeSection({
         </div>
       ) : (
         <div className="text-center py-12">
-          <Upload className="w-16 h-16 mx-auto text-ink-subtle mb-4" aria-hidden="true" />
+          <Upload
+            className="w-16 h-16 mx-auto text-ink-subtle mb-4"
+            aria-hidden="true"
+          />
           <p className="text-title text-ink mb-4">
-            {hasResumeFile ? 'Your file is uploaded, but nothing has been parsed yet' : 'No resume uploaded yet'}
+            {hasResumeFile
+              ? 'Your file is uploaded, but nothing has been parsed yet'
+              : 'No resume uploaded yet'}
           </p>
           <p className="text-body text-ink-muted mb-6">
             {hasResumeFile
@@ -252,7 +285,11 @@ export default function ResumeSection({
             aria-label="Upload Resume"
             className="app-btn-primary inline-flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500"
           >
-            {uploadBusy ? <Spinner className="w-4 h-4" /> : <Upload className="w-4 h-4" aria-hidden="true" />}
+            {uploadBusy ? (
+              <Spinner className="w-4 h-4" />
+            ) : (
+              <Upload className="w-4 h-4" aria-hidden="true" />
+            )}
             Upload Resume
           </FileUploadButton>
         </div>

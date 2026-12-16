@@ -14,7 +14,10 @@ import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 const enc = (v) => btoa(JSON.stringify(v))
 
 function seedSession() {
-  sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+  sessionStorage.setItem(
+    '_secure_user',
+    enc({ id: 5, email: 's@x.com', role: 'student' }),
+  )
   sessionStorage.setItem('_secure_token', enc('tok'))
   sessionStorage.setItem('_secure_db_applicant_id', enc(7))
   sessionStorage.setItem('_secure_login_time', enc(Date.now()))
@@ -30,12 +33,19 @@ const mkRec = (id) => ({
 })
 
 function mockDashboardApi(recommendedCount = 12) {
-  const recommended = Array.from({ length: recommendedCount }, (_, i) => mkRec(i + 1))
+  const recommended = Array.from({ length: recommendedCount }, (_, i) =>
+    mkRec(i + 1),
+  )
   const more = [mkRec(101), mkRec(102)]
   api.get.mockImplementation((url) => {
     if (url.startsWith('/api/student/applicant')) {
       return Promise.resolve({
-        data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        data: {
+          id: 7,
+          applicant_id: 'app_x',
+          full_name: 'Test Scholar',
+          llm_confidence: 0.85,
+        },
       })
     }
     if (url.startsWith('/api/student/profile')) {
@@ -61,7 +71,11 @@ function mockDashboardApi(recommendedCount = 12) {
     }
     if (url.startsWith('/api/student/resume/scorecard')) {
       return Promise.resolve({
-        data: { total: 78, breakdown: { keywords: 88, formatting: 62 }, suggestions: [] },
+        data: {
+          total: 78,
+          breakdown: { keywords: 88, formatting: 62 },
+          suggestions: [],
+        },
       })
     }
     return Promise.reject(new Error(`unexpected GET ${url}`))
@@ -75,7 +89,7 @@ const renderDashboard = () =>
         <Route path="/student/dashboard" element={<StudentDashboard />} />
         <Route path="/jobs" element={<div>Jobs page marker</div>} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('StudentDashboard — recommendation display', () => {
@@ -107,8 +121,13 @@ describe('StudentDashboard — recommendation display', () => {
     // more_matches must not expand inline on the dashboard.
     expect(screen.queryByText('Dash Job 101')).not.toBeInTheDocument()
     expect(screen.queryByText(/show .* more matches/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^view all$/i })).toHaveAttribute('href', '/jobs')
-    const recCall = api.get.mock.calls.find(([url]) => url.startsWith('/api/recommendations/'))
+    expect(screen.getByRole('link', { name: /^view all$/i })).toHaveAttribute(
+      'href',
+      '/jobs',
+    )
+    const recCall = api.get.mock.calls.find(([url]) =>
+      url.startsWith('/api/recommendations/'),
+    )
     expect(recCall[0]).toContain('more_limit=0')
   })
 
@@ -120,7 +139,11 @@ describe('StudentDashboard — recommendation display', () => {
     const input = await screen.findByLabelText(/resume file/i)
 
     expect(input).toHaveAttribute('type', 'file')
-    expect(input.getAttribute('accept').split(',')).toEqual(['.pdf', '.docx', '.txt'])
+    expect(input.getAttribute('accept').split(',')).toEqual([
+      '.pdf',
+      '.docx',
+      '.txt',
+    ])
   })
 
   it('shows a first-run checklist and only offers actions for the missing steps', async () => {
@@ -128,10 +151,19 @@ describe('StudentDashboard — recommendation display', () => {
 
     expect(await screen.findByText('Get set up')).toBeInTheDocument()
     // The fixture has a parsed resume and recommendations, but no mock yet.
-    expect(screen.getByText('Upload your resume').className).toMatch(/line-through/)
-    expect(screen.queryByRole('button', { name: /^Upload$/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Run your first mock interview').className).not.toMatch(/line-through/)
-    expect(screen.getByRole('link', { name: 'Start' })).toHaveAttribute('href', '/dashboard/interview')
+    expect(screen.getByText('Upload your resume').className).toMatch(
+      /line-through/,
+    )
+    expect(
+      screen.queryByRole('button', { name: /^Upload$/ }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Run your first mock interview').className,
+    ).not.toMatch(/line-through/)
+    expect(screen.getByRole('link', { name: 'Start' })).toHaveAttribute(
+      'href',
+      '/dashboard/interview',
+    )
   })
 
   it('links View all to the jobs board', async () => {
@@ -155,7 +187,9 @@ describe('StudentDashboard — recommendation display', () => {
     // The rail is the ancestor grid item wrapping both cards; locate it via
     // a class-substring selector (no layout engine needed — asserts the
     // Tailwind sticky contract, not computed position).
-    const rail = screen.getByText('Interview Readiness').closest('[class*="lg:col-span-4"]')
+    const rail = screen
+      .getByText('Interview Readiness')
+      .closest('[class*="lg:col-span-4"]')
     expect(rail).not.toBeNull()
     expect(rail.className).toMatch(/lg:sticky/)
     expect(rail.className).toMatch(/lg:top-6/)
@@ -168,14 +202,26 @@ describe('StudentDashboard — recommendation display', () => {
 
   it('fires independent reads in parallel instead of waiting for the applicant call', async () => {
     let releaseApplicant
-    const applicantGate = new Promise((resolve) => { releaseApplicant = resolve })
-    const applicantData = { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 }
+    const applicantGate = new Promise((resolve) => {
+      releaseApplicant = resolve
+    })
+    const applicantData = {
+      id: 7,
+      applicant_id: 'app_x',
+      full_name: 'Test Scholar',
+      llm_confidence: 0.85,
+    }
     api.get.mockImplementation((url) => {
-      if (url.startsWith('/api/student/applicant')) return applicantGate.then(() => ({ data: applicantData }))
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
-      if (url.startsWith('/api/student/applications/jobs')) return Promise.resolve({ data: { applications: [] } })
-      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [], more_total: 0 } })
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/applicant'))
+        return applicantGate.then(() => ({ data: applicantData }))
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return Promise.resolve({ data: { applications: [] } })
+      if (url.startsWith('/api/recommendations/'))
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -184,9 +230,13 @@ describe('StudentDashboard — recommendation display', () => {
     // The applicant call is still gated, yet the other wave-1 reads must
     // already have been issued — sequential awaits would not have reached them.
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/api/student/profile'))
+      expect(api.get).toHaveBeenCalledWith(
+        expect.stringContaining('/api/student/profile'),
+      )
     })
-    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/api/student/applications/jobs'))
+    expect(api.get).toHaveBeenCalledWith(
+      expect.stringContaining('/api/student/applications/jobs'),
+    )
 
     releaseApplicant()
     expect(await screen.findByText(/Welcome back/)).toBeInTheDocument()
@@ -196,32 +246,50 @@ describe('StudentDashboard — recommendation display', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            full_name: 'Test Scholar',
+            llm_confidence: 0.85,
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
-      if (url.startsWith('/api/student/applications/jobs')) return Promise.resolve({ data: { applications: [] } })
-      if (url.startsWith('/api/recommendations/')) return Promise.reject(new Error('recs down'))
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return Promise.resolve({ data: { applications: [] } })
+      if (url.startsWith('/api/recommendations/'))
+        return Promise.reject(new Error('recs down'))
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderDashboard()
 
     expect(await screen.findByText(/Welcome back/)).toBeInTheDocument()
-    expect(await screen.findByText(/No match recommendations generated yet/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/No match recommendations generated yet/),
+    ).toBeInTheDocument()
     expect(screen.getByText('Interview Readiness')).toBeInTheDocument()
     // A failed read must be visible, not a silent console warning.
-    expect(await screen.findByRole('alert')).toHaveTextContent(/your recommendations/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /your recommendations/i,
+    )
   })
 
   it('reports a failed applicant read without rendering the Create Your Profile onboarding card', async () => {
     api.get.mockImplementation((url) => {
-      if (url.startsWith('/api/student/applicant')) return Promise.reject(new Error('no profile'))
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
-      if (url.startsWith('/api/student/applications/jobs')) return Promise.resolve({ data: { applications: [] } })
-      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [], more_total: 0 } })
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/applicant'))
+        return Promise.reject(new Error('no profile'))
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return Promise.resolve({ data: { applications: [] } })
+      if (url.startsWith('/api/recommendations/'))
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
@@ -235,34 +303,54 @@ describe('StudentDashboard — recommendation display', () => {
     expect(screen.queryByText('Get set up')).not.toBeInTheDocument()
     expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
     expect(screen.queryByText('Get Started')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /upload new resume/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('treats a 404 applicant read as onboarding, not a failed read', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.reject({
-          response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+          response: {
+            status: 404,
+            data: {
+              detail: 'Applicant profile not found. Please upload your resume.',
+            },
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
-      if (url.startsWith('/api/student/resume/scorecard')) return Promise.resolve({ data: {} })
-      if (url.startsWith('/api/student/applications/jobs')) return Promise.resolve({ data: { applications: [] } })
-      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [], more_total: 0 } })
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/resume/scorecard'))
+        return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs'))
+        return Promise.resolve({ data: { applications: [] } })
+      if (url.startsWith('/api/recommendations/'))
+        return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderDashboard()
 
-    expect(await screen.findByText(/Upload your resume to receive AI-guided matching/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        /Upload your resume to receive AI-guided matching/,
+      ),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('Get set up')).toBeInTheDocument()
     const uploadStepBtn = screen.getByRole('button', { name: /^Upload$/ })
     expect(uploadStepBtn).toBeInTheDocument()
     expect(uploadStepBtn.className).toMatch(/app-btn-primary/)
-    expect(screen.getByRole('link', { name: /build manually/i })).toHaveAttribute('href', '/student/profile?setup=manual')
-    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /build manually/i }),
+    ).toHaveAttribute('href', '/student/profile?setup=manual')
+    expect(
+      screen.queryByRole('button', { name: /upload new resume/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
   })
 
@@ -270,11 +358,21 @@ describe('StudentDashboard — recommendation display', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', display_name: 'Applicant Display', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            display_name: 'Applicant Display',
+            llm_confidence: 0.85,
+          },
         })
       }
       if (url.startsWith('/api/student/profile')) {
-        return Promise.resolve({ data: { personal_info: { name: 'Ada Lovelace' }, display_name: 'Profile Display' } })
+        return Promise.resolve({
+          data: {
+            personal_info: { name: 'Ada Lovelace' },
+            display_name: 'Profile Display',
+          },
+        })
       }
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({ data: { applications: [] } })
@@ -282,9 +380,12 @@ describe('StudentDashboard — recommendation display', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -296,11 +397,18 @@ describe('StudentDashboard — recommendation display', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', display_name: '', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            display_name: '',
+            llm_confidence: 0.85,
+          },
         })
       }
       if (url.startsWith('/api/student/profile')) {
-        return Promise.resolve({ data: { personal_info: { name: '' }, display_name: '' } })
+        return Promise.resolve({
+          data: { personal_info: { name: '' }, display_name: '' },
+        })
       }
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({ data: { applications: [] } })
@@ -308,15 +416,20 @@ describe('StudentDashboard — recommendation display', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderDashboard()
-    expect(await screen.findByText('Welcome back, Scholar!')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Welcome back, Scholar!'),
+    ).toBeInTheDocument()
   })
 
   it('reports a queued parse honestly and shows parsed state only after the poll finds it', async () => {
@@ -335,9 +448,15 @@ describe('StudentDashboard — recommendation display', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: profileReads >= 3
-            ? { id: 7, applicant_id: 'app_x', display_name: 'Parsed Scholar', llm_confidence: 0.85 }
-            : {},
+          data:
+            profileReads >= 3
+              ? {
+                  id: 7,
+                  applicant_id: 'app_x',
+                  display_name: 'Parsed Scholar',
+                  llm_confidence: 0.85,
+                }
+              : {},
         })
       }
       if (url.startsWith('/api/student/profile')) {
@@ -348,23 +467,35 @@ describe('StudentDashboard — recommendation display', () => {
         return Promise.resolve({ data: { applications: [] } })
       }
       if (url.startsWith('/api/recommendations/')) {
-        return Promise.resolve({ data: { recommended: [mkRec(1)], more_total: 0 } })
+        return Promise.resolve({
+          data: { recommended: [mkRec(1)], more_total: 0 },
+        })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
         return Promise.resolve({
-          data: profileReads >= 3 ? { total: 78, breakdown: {}, suggestions: [] } : {},
+          data:
+            profileReads >= 3
+              ? { total: 78, breakdown: {}, suggestions: [] }
+              : {},
         })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x', db_id: 7 } })
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x', db_id: 7 },
+        })
       }
       if (url === '/parse/app_x') {
         return Promise.resolve({
-          data: { status: 'queued', applicant_id: 'app_x', parse_task_id: 'task-1' },
+          data: {
+            status: 'queued',
+            applicant_id: 'app_x',
+            parse_task_id: 'task-1',
+          },
         })
       }
       return Promise.reject(new Error(`unexpected POST ${url}`))
@@ -380,23 +511,39 @@ describe('StudentDashboard — recommendation display', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Upload$/ }))
     fireEvent.change(document.querySelector('#resume-file'), {
-      target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'resume.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
-    fireEvent.change(screen.getByPlaceholderText('Preferred Location'), { target: { value: 'Pune' } })
-    expect(screen.queryByPlaceholderText('JEE Rank (Optional)')).not.toBeInTheDocument()
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.change(screen.getByPlaceholderText('Preferred Location'), {
+      target: { value: 'Pune' },
+    })
+    expect(
+      screen.queryByPlaceholderText('JEE Rank (Optional)'),
+    ).not.toBeInTheDocument()
+    fireEvent.submit(
+      screen.getByRole('button', { name: /upload & process/i }).closest('form'),
+    )
     await act(async () => {})
 
     // One upload path (the canonical alias), with the dashboard's own fields.
     expect(api.post).toHaveBeenCalledWith(
       '/api/upload/resume',
       expect.any(FormData),
-      expect.anything()
+      expect.anything(),
     )
-    const uploadBody = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')[1]
+    const uploadBody = api.post.mock.calls.find(
+      ([url]) => url === '/api/upload/resume',
+    )[1]
     expect(uploadBody.get('location')).toBe('Pune')
     expect(uploadBody.get('jee_rank')).toBeNull()
-    expect(api.post).not.toHaveBeenCalledWith('/upload', expect.anything(), expect.anything())
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/upload',
+      expect.anything(),
+      expect.anything(),
+    )
 
     // The backend queued the parse: say so, and never claim success.
     expect(screen.getByText(/Parsing queued/i)).toBeInTheDocument()
@@ -426,7 +573,9 @@ describe('StudentDashboard — recommendation display', () => {
   it('renders a failed upload as an inline error instead of a success toast', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.reject({ response: { data: { detail: 'File is too large' } } })
+        return Promise.reject({
+          response: { data: { detail: 'File is too large' } },
+        })
       }
       return Promise.reject(new Error(`unexpected POST ${url}`))
     })
@@ -436,13 +585,23 @@ describe('StudentDashboard — recommendation display', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
     fireEvent.change(document.querySelector('#resume-file'), {
-      target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'resume.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(
+      screen.getByRole('button', { name: /upload & process/i }).closest('form'),
+    )
 
     // The modal is the only channel for the failure: it stays open for a retry.
-    expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'File is too large',
+    )
+    expect(
+      screen.getByRole('button', { name: /upload & process/i }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -458,7 +617,9 @@ describe('StudentDashboard — recommendation display', () => {
         })
       }
       if (url === '/parse/app_x') {
-        return Promise.resolve({ data: { status: 'accepted', applicant_id: 'app_x' } })
+        return Promise.resolve({
+          data: { status: 'accepted', applicant_id: 'app_x' },
+        })
       }
       return Promise.reject(new Error(`unexpected POST ${url}`))
     })
@@ -468,23 +629,37 @@ describe('StudentDashboard — recommendation display', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
     fireEvent.change(document.querySelector('#resume-file'), {
-      target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'resume.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(
+      screen.getByRole('button', { name: /upload & process/i }).closest('form'),
+    )
     await act(async () => {})
 
     expect(screen.getByText(/already on file/i)).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
     // The duplicate branch is a message, not a settled upload: the modal stays
     // open and no paid parse was queued.
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+    expect(
+      screen.getByRole('button', { name: /upload & process/i }),
+    ).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/parse/app_x',
+      null,
+      expect.anything(),
+    )
   })
 
   it('keeps the upload modal open with an error when the parse fails', async () => {
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x' } })
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x' },
+        })
       }
       if (url === '/parse/app_x') {
         return Promise.resolve({
@@ -499,14 +674,24 @@ describe('StudentDashboard — recommendation display', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
     fireEvent.change(document.querySelector('#resume-file'), {
-      target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'resume.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(
+      screen.getByRole('button', { name: /upload & process/i }).closest('form'),
+    )
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be parsed/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /could not be parsed/i,
+    )
     // The file stays selected so the failure can be retried without picking it again.
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /upload & process/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /upload & process/i }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/parsed successfully/i)).not.toBeInTheDocument()
   })
 
@@ -520,11 +705,19 @@ describe('StudentDashboard — recommendation display', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
     fireEvent.change(document.querySelector('#resume-file'), {
-      target: { files: [new File(['resume'], 'resume.pdf', { type: 'application/pdf' })] },
+      target: {
+        files: [
+          new File(['resume'], 'resume.pdf', { type: 'application/pdf' }),
+        ],
+      },
     })
-    fireEvent.submit(screen.getByRole('button', { name: /upload & process/i }).closest('form'))
+    fireEvent.submit(
+      screen.getByRole('button', { name: /upload & process/i }).closest('form'),
+    )
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('File is too large')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'File is too large',
+    )
     expect(screen.getByText(/Selected: resume.pdf/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /close dialog/i }))
@@ -555,19 +748,28 @@ describe('StudentDashboard — interview readiness card', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            full_name: 'Test Scholar',
+            llm_confidence: 0.85,
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({ data: { applications: [] } })
       }
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: sessions })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: sessions })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -608,16 +810,17 @@ describe('StudentDashboard — interview readiness card', () => {
     renderDashboard()
 
     // One scored, READY session; the ACTIVE row counts for neither.
-    expect(await screen.findByText(/Latest scored debrief: 76% on LRU Cache/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Latest scored debrief: 76% on LRU Cache/),
+    ).toBeInTheDocument()
     expect(screen.getByText('1')).toBeInTheDocument()
     // The retired written-flow prose must never come back.
     expect(screen.queryByText(/communication index/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/behavioral questions/i)).not.toBeInTheDocument()
     // The latest scored debrief is reachable from the card.
-    expect(screen.getByRole('link', { name: /open latest debrief/i })).toHaveAttribute(
-      'href',
-      '/dashboard/interview/results/sess-scored'
-    )
+    expect(
+      screen.getByRole('link', { name: /open latest debrief/i }),
+    ).toHaveAttribute('href', '/dashboard/interview/results/sess-scored')
   })
 
   it('says there are no interviews yet when the history read is genuinely empty', async () => {
@@ -625,8 +828,12 @@ describe('StudentDashboard — interview readiness card', () => {
 
     renderDashboard()
 
-    expect(await screen.findByText(/No live interviews yet/i)).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(/No live interviews yet/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /open latest debrief/i }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/Latest scored debrief/i)).not.toBeInTheDocument()
   })
 
@@ -647,24 +854,46 @@ describe('StudentDashboard — interview readiness card', () => {
 
     renderDashboard()
 
-    expect(await screen.findByText(/No scored debrief yet/i)).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /open latest debrief/i })).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(/No scored debrief yet/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /open latest debrief/i }),
+    ).not.toBeInTheDocument()
   })
 
   it('renders clickable recent application rows, static fallback when job_id is missing, and a View All Applications link', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            full_name: 'Test Scholar',
+            llm_confidence: 0.85,
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({
           data: {
             applications: [
-              { application_id: 10, job_id: 42, company: 'Stripe', job_title: 'Frontend Intern', status: 'applied' },
-              { application_id: 11, job_id: null, company: 'Archive Corp', job_title: 'Legacy Role', status: 'rejected' },
+              {
+                application_id: 10,
+                job_id: 42,
+                company: 'Stripe',
+                job_title: 'Frontend Intern',
+                status: 'applied',
+              },
+              {
+                application_id: 11,
+                job_id: null,
+                company: 'Archive Corp',
+                job_title: 'Legacy Role',
+                status: 'rejected',
+              },
             ],
           },
         })
@@ -672,9 +901,12 @@ describe('StudentDashboard — interview readiness card', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
@@ -688,8 +920,12 @@ describe('StudentDashboard — interview readiness card', () => {
     const legacyRow = screen.getByText('Archive Corp').closest('a')
     expect(legacyRow).toBeNull()
 
-    expect(screen.getByRole('link', { name: /view all applications/i })).toHaveAttribute('href', '/student/applications')
-    expect(screen.getByRole('link', { name: /browse job board/i })).toHaveAttribute('href', '/jobs')
+    expect(
+      screen.getByRole('link', { name: /view all applications/i }),
+    ).toHaveAttribute('href', '/student/applications')
+    expect(
+      screen.getByRole('link', { name: /browse job board/i }),
+    ).toHaveAttribute('href', '/jobs')
   })
 
   it('wires Refresh Recommendations and Upload Resume actions on the empty recommendations card', async () => {
@@ -698,10 +934,16 @@ describe('StudentDashboard — interview readiness card', () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            full_name: 'Test Scholar',
+            llm_confidence: 0.85,
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({ data: { applications: [] } })
       }
@@ -711,19 +953,25 @@ describe('StudentDashboard — interview readiness card', () => {
           return Promise.resolve({ data: { recommended: [], more_total: 0 } })
         }
         return new Promise((resolve) => {
-          releaseRefresh = () => resolve({ data: { recommended: [mkRec(9)], more_total: 0 } })
+          releaseRefresh = () =>
+            resolve({ data: { recommended: [mkRec(9)], more_total: 0 } })
         })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
     renderDashboard()
 
-    const refreshBtn = await screen.findByRole('button', { name: /refresh recommendations/i })
+    const refreshBtn = await screen.findByRole('button', {
+      name: /refresh recommendations/i,
+    })
     const uploadBtn = screen.getByRole('button', { name: /^upload resume$/i })
     expect(refreshBtn).toBeEnabled()
     expect(uploadBtn).toBeEnabled()
@@ -732,7 +980,9 @@ describe('StudentDashboard — interview readiness card', () => {
     fireEvent.click(uploadBtn)
     expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
     expect(screen.getByLabelText('Preferred Location')).toBeInTheDocument()
-    expect(screen.queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText('JEE Rank (Optional)'),
+    ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /close dialog/i }))
 
     // Clicking Refresh Recommendations disables the button until the background reload settles.
@@ -747,7 +997,9 @@ describe('StudentDashboard — interview readiness card', () => {
   it('consolidates first-run onboarding into the Get set up checklist with Upload and Build Manually', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
-        return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } })
+        return Promise.reject({
+          response: { status: 404, data: { detail: 'Not found' } },
+        })
       }
       if (url.startsWith('/api/student/profile')) {
         return Promise.resolve({ data: {} })
@@ -768,28 +1020,54 @@ describe('StudentDashboard — interview readiness card', () => {
 
     expect(await screen.findByText('Get set up')).toBeInTheDocument()
     expect(screen.queryByText('Create Your Profile')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /upload new resume/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /upload new resume/i }),
+    ).not.toBeInTheDocument()
     const uploadBtn = screen.getByRole('button', { name: /^Upload$/ })
     expect(uploadBtn.className).toMatch(/app-btn-primary/)
     const manualStepLink = screen.getByRole('link', { name: /build manually/i })
-    expect(manualStepLink).toHaveAttribute('href', '/student/profile?setup=manual')
+    expect(manualStepLink).toHaveAttribute(
+      'href',
+      '/student/profile?setup=manual',
+    )
   })
 
   it('renders Recent Applications with human-readable labels and a neutral Offer declined badge', async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
         return Promise.resolve({
-          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+          data: {
+            id: 7,
+            applicant_id: 'app_x',
+            full_name: 'Test Scholar',
+            llm_confidence: 0.85,
+          },
         })
       }
-      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/profile'))
+        return Promise.resolve({ data: {} })
       if (url.startsWith('/api/student/applications/jobs')) {
         return Promise.resolve({
           data: {
             applications: [
-              { id: 1, company: 'Datadog', job_title: 'Systems Engineer', status: 'declined' },
-              { id: 2, company: 'Notion', job_title: 'Backend Developer', status: 'rejected' },
-              { id: 3, company: 'Stripe', job_title: 'Frontend Engineer', status: 'under_review' },
+              {
+                id: 1,
+                company: 'Datadog',
+                job_title: 'Systems Engineer',
+                status: 'declined',
+              },
+              {
+                id: 2,
+                company: 'Notion',
+                job_title: 'Backend Developer',
+                status: 'rejected',
+              },
+              {
+                id: 3,
+                company: 'Stripe',
+                job_title: 'Frontend Engineer',
+                status: 'under_review',
+              },
             ],
           },
         })
@@ -797,9 +1075,12 @@ describe('StudentDashboard — interview readiness card', () => {
       if (url.startsWith('/api/recommendations/')) {
         return Promise.resolve({ data: { recommended: [], more_total: 0 } })
       }
-      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/live-interview/history')
+        return Promise.resolve({ data: [] })
       if (url.startsWith('/api/student/resume/scorecard')) {
-        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+        return Promise.resolve({
+          data: { total: 78, breakdown: {}, suggestions: [] },
+        })
       }
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })

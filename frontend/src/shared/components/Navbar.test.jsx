@@ -8,7 +8,7 @@ const renderNavbar = (path = '/jobs') =>
   render(
     <MemoryRouter initialEntries={[path]}>
       <Navbar />
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 
 describe('Navbar entry points', () => {
@@ -18,15 +18,25 @@ describe('Navbar entry points', () => {
     const signUp = screen.getAllByRole('link', { name: /^sign up$/i })
     expect(logIn).toHaveLength(2)
     expect(signUp).toHaveLength(2)
-    expect(logIn.every((link) => link.getAttribute('href') === '/login')).toBe(true)
-    expect(signUp.every((link) => link.getAttribute('href') === '/register')).toBe(true)
-    expect(screen.getAllByRole('button', { name: /toggle theme/i }).length).toBeGreaterThan(0)
+    expect(logIn.every((link) => link.getAttribute('href') === '/login')).toBe(
+      true,
+    )
+    expect(
+      signUp.every((link) => link.getAttribute('href') === '/register'),
+    ).toBe(true)
+    expect(
+      screen.getAllByRole('button', { name: /toggle theme/i }).length,
+    ).toBeGreaterThan(0)
 
     const panel = document.getElementById('mobile-navigation')
     await userEvent.click(screen.getByRole('button', { name: /open menu/i }))
     expect(panel).not.toHaveAttribute('inert')
-    expect(panel.querySelector('a[href="/login"]')).toHaveTextContent(/^log in$/i)
-    expect(panel.querySelector('a[href="/register"]')).toHaveTextContent(/^sign up$/i)
+    expect(panel.querySelector('a[href="/login"]')).toHaveTextContent(
+      /^log in$/i,
+    )
+    expect(panel.querySelector('a[href="/register"]')).toHaveTextContent(
+      /^sign up$/i,
+    )
   })
 
   it('keeps both links on other public pages', () => {
@@ -35,8 +45,12 @@ describe('Navbar entry points', () => {
     const signUp = screen.getAllByRole('link', { name: /^sign up$/i })
     expect(logIn.length).toBeGreaterThan(0)
     expect(signUp.length).toBeGreaterThan(0)
-    expect(logIn.every((link) => link.getAttribute('href') === '/login')).toBe(true)
-    expect(signUp.every((link) => link.getAttribute('href') === '/register')).toBe(true)
+    expect(logIn.every((link) => link.getAttribute('href') === '/login')).toBe(
+      true,
+    )
+    expect(
+      signUp.every((link) => link.getAttribute('href') === '/register'),
+    ).toBe(true)
   })
 })
 

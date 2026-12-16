@@ -3,11 +3,26 @@ import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import ScrollableRegion from './ScrollableRegion'
 
-function setBoxMetrics(el, { clientHeight = 0, scrollHeight = 0, clientWidth = 0, scrollWidth = 0 }) {
-  Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight })
-  Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
-  Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth })
-  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth })
+function setBoxMetrics(
+  el,
+  { clientHeight = 0, scrollHeight = 0, clientWidth = 0, scrollWidth = 0 },
+) {
+  Object.defineProperty(el, 'clientHeight', {
+    configurable: true,
+    value: clientHeight,
+  })
+  Object.defineProperty(el, 'scrollHeight', {
+    configurable: true,
+    value: scrollHeight,
+  })
+  Object.defineProperty(el, 'clientWidth', {
+    configurable: true,
+    value: clientWidth,
+  })
+  Object.defineProperty(el, 'scrollWidth', {
+    configurable: true,
+    value: scrollWidth,
+  })
 }
 
 describe('ScrollableRegion', () => {
@@ -15,7 +30,7 @@ describe('ScrollableRegion', () => {
     render(
       <ScrollableRegion data-testid="panel" label="Transcript">
         <p>Short text</p>
-      </ScrollableRegion>
+      </ScrollableRegion>,
     )
     const panel = screen.getByTestId('panel')
     expect(panel).not.toHaveAttribute('tabindex')
@@ -37,7 +52,7 @@ describe('ScrollableRegion', () => {
     render(
       <ScrollableRegion as="pre" label="Code diff" alwaysFocusable>
         {'+ added line'}
-      </ScrollableRegion>
+      </ScrollableRegion>,
     )
     const region = screen.getByRole('region', { name: 'Code diff' })
     expect(region.tagName).toBe('PRE')
@@ -51,7 +66,7 @@ describe('ScrollableRegion', () => {
         <ScrollableRegion labelledBy="panel-heading" alwaysFocusable>
           <p>Scrollable content</p>
         </ScrollableRegion>
-      </div>
+      </div>,
     )
     const region = screen.getByRole('region', { name: 'Dialog Title' })
     expect(region).toHaveAttribute('aria-labelledby', 'panel-heading')
@@ -62,7 +77,7 @@ describe('ScrollableRegion', () => {
     render(
       <ScrollableRegion as="main" id="main-content">
         <p>Page body</p>
-      </ScrollableRegion>
+      </ScrollableRegion>,
     )
     const main = screen.getByRole('main')
     expect(main.tagName).toBe('MAIN')
@@ -83,9 +98,14 @@ describe('ScrollableRegion', () => {
     const onScroll = vi.fn()
 
     const { unmount } = render(
-      <ScrollableRegion ref={objectRef} label="Feed" onScroll={onScroll} data-testid="feed">
+      <ScrollableRegion
+        ref={objectRef}
+        label="Feed"
+        onScroll={onScroll}
+        data-testid="feed"
+      >
         <p>Turn 1</p>
-      </ScrollableRegion>
+      </ScrollableRegion>,
     )
     const feed = screen.getByTestId('feed')
     expect(objectRef.current).toBe(feed)
@@ -102,10 +122,18 @@ describe('ScrollableRegion', () => {
 
     let callbackNode = null
     render(
-      <ScrollableRegion ref={(node) => { callbackNode = node }} label="Callback Feed" alwaysFocusable>
+      <ScrollableRegion
+        ref={(node) => {
+          callbackNode = node
+        }}
+        label="Callback Feed"
+        alwaysFocusable
+      >
         <p>Turn 2</p>
-      </ScrollableRegion>
+      </ScrollableRegion>,
     )
-    expect(callbackNode).toBe(screen.getByRole('region', { name: 'Callback Feed' }))
+    expect(callbackNode).toBe(
+      screen.getByRole('region', { name: 'Callback Feed' }),
+    )
   })
 })

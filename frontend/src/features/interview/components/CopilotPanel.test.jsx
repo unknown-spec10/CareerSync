@@ -64,7 +64,9 @@ describe('CopilotPanel error banner and draft binding', () => {
     expect(setCopilotDraft).toHaveBeenCalledWith('Updated prompt')
 
     fireEvent.submit(input.closest('form'))
-    expect(askCopilot).toHaveBeenCalledWith('Can I use collections.deque instead?')
+    expect(askCopilot).toHaveBeenCalledWith(
+      'Can I use collections.deque instead?',
+    )
     expect(setCopilotDraft).toHaveBeenCalledWith('')
   })
 
@@ -79,7 +81,7 @@ describe('CopilotPanel error banner and draft binding', () => {
 
     rerender(<CopilotPanel iv={iv} />)
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'This live session has reached its copilot call limit.'
+      'This live session has reached its copilot call limit.',
     )
   })
 })

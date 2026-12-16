@@ -2,7 +2,11 @@
 // continuous + interim results with onend auto-restart, bounded by an
 // error-restart budget. Final transcript fires onFinal when recording stops.
 
-const FATAL_ERRORS = new Set(['not-allowed', 'audio-capture', 'service-not-allowed'])
+const FATAL_ERRORS = new Set([
+  'not-allowed',
+  'audio-capture',
+  'service-not-allowed',
+])
 
 export class BrowserSTT {
   constructor() {
@@ -27,11 +31,14 @@ export class BrowserSTT {
   }
 
   start(callbacks) {
-    const Ctor = typeof window !== 'undefined'
-      ? window.SpeechRecognition || window.webkitSpeechRecognition
-      : null
+    const Ctor =
+      typeof window !== 'undefined'
+        ? window.SpeechRecognition || window.webkitSpeechRecognition
+        : null
     if (!Ctor) {
-      callbacks.onError("Voice input isn't supported in this browser — use the text input.")
+      callbacks.onError(
+        "Voice input isn't supported in this browser — use the text input.",
+      )
       callbacks.onListeningChange(false)
       return
     }
@@ -76,7 +83,9 @@ export class BrowserSTT {
             this.rec = null
             callbacks.onListeningChange(false)
             callbacks.onInterim('')
-            callbacks.onError("Voice recognition isn't responding on this browser — use the text input.")
+            callbacks.onError(
+              "Voice recognition isn't responding on this browser — use the text input.",
+            )
             return
           }
         } else {

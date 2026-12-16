@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
-  Play, Scale, Square, Volume2,
+  ArrowRight,
+  Briefcase,
+  ChevronRight,
+  ClipboardCheck,
+  Code2,
+  Mic,
+  MessageSquare,
+  PenLine,
+  Play,
+  Scale,
+  Square,
+  Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -158,7 +168,10 @@ function MicMeter({ onTestVoice }) {
   return (
     <div className="rounded-card border border-hairline bg-surface-sunken p-4">
       <div className="flex items-center gap-3">
-        <Mic className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+        <Mic
+          className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+          aria-hidden="true"
+        />
         <div className="flex h-4 flex-1 items-center gap-1" aria-hidden="true">
           {Array.from({ length: 8 }, (_, i) => (
             <span
@@ -169,7 +182,9 @@ function MicMeter({ onTestVoice }) {
             />
           ))}
         </div>
-        <span className="w-12 shrink-0 text-right font-mono text-caption tabular-nums text-ink-muted">{db}</span>
+        <span className="w-12 shrink-0 text-right font-mono text-caption tabular-nums text-ink-muted">
+          {db}
+        </span>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <p
@@ -180,7 +195,11 @@ function MicMeter({ onTestVoice }) {
                 ? 'status'
                 : undefined
           }
-          aria-live={micTest === 'denied' || micTest === 'unsupported' ? undefined : 'polite'}
+          aria-live={
+            micTest === 'denied' || micTest === 'unsupported'
+              ? undefined
+              : 'polite'
+          }
           className="text-caption text-ink-muted"
         >
           {message}
@@ -191,12 +210,18 @@ function MicMeter({ onTestVoice }) {
             onClick={micTest === 'live' ? stopMeter : () => void startMeter()}
             className="app-btn-secondary app-btn-sm"
           >
-            {micTest === 'live'
-              ? <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              : <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            {micTest === 'live' ? (
+              <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
             <span>{micTest === 'live' ? 'Stop Test' : 'Test Mic'}</span>
           </button>
-          <button type="button" onClick={onTestVoice} className="app-btn-secondary app-btn-sm">
+          <button
+            type="button"
+            onClick={onTestVoice}
+            className="app-btn-secondary app-btn-sm"
+          >
             <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Test Voice</span>
           </button>
@@ -217,7 +242,11 @@ function formatSessionDate(iso) {
   if (!iso) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
 }
 
 export default function Lobby({
@@ -231,7 +260,7 @@ export default function Lobby({
 }) {
   const [language, setLanguage] = useState(initialLanguage || 'python')
   const [roleChoice, setRoleChoice] = useState(() =>
-    jobId ? { jobId } : initialRoleTitle ? { roleTitle: initialRoleTitle } : {}
+    jobId ? { jobId } : initialRoleTitle ? { roleTitle: initialRoleTitle } : {},
   )
   const [roleEditorOpen, setRoleEditorOpen] = useState(false)
   const [customRole, setCustomRole] = useState('')
@@ -271,7 +300,10 @@ export default function Lobby({
           preferredSlugRef.current = null
         }
         const nextMode =
-          matchedRow?.mode || preferredMode || data?.recommended_mode || 'coding'
+          matchedRow?.mode ||
+          preferredMode ||
+          data?.recommended_mode ||
+          'coding'
         setMode(nextMode)
         if (matchedRow) {
           setSelectedSlug(matchedRow.id)
@@ -280,7 +312,7 @@ export default function Lobby({
         setLoadingProblems(false)
       }
     },
-    [iv]
+    [iv],
   )
 
   useEffect(() => {
@@ -304,9 +336,10 @@ export default function Lobby({
 
   const rankedForMode = useMemo(
     () => iv.ranked.filter((row) => row.mode === mode),
-    [iv.ranked, mode]
+    [iv.ranked, mode],
   )
-  const recommended = rankedForMode.find((row) => row.match_strength === 'role') || null
+  const recommended =
+    rankedForMode.find((row) => row.match_strength === 'role') || null
 
   // The preselection follows the role/mode, not the other way round: a manual
   // pick survives re-renders, but a new role or mode re-ranks the list.
@@ -332,11 +365,13 @@ export default function Lobby({
     () =>
       iv.history.filter((row) => {
         const rowMode = row.mode || 'coding'
-        if (historyModeFilter !== 'all' && rowMode !== historyModeFilter) return false
-        if (historyStatusFilter !== 'all' && row.status !== historyStatusFilter) return false
+        if (historyModeFilter !== 'all' && rowMode !== historyModeFilter)
+          return false
+        if (historyStatusFilter !== 'all' && row.status !== historyStatusFilter)
+          return false
         return true
       }),
-    [iv.history, historyModeFilter, historyStatusFilter]
+    [iv.history, historyModeFilter, historyStatusFilter],
   )
 
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
@@ -364,14 +399,16 @@ export default function Lobby({
         jobId: roleChoice?.jobId || null,
         // A role shown in the lobby is the role the session is created for;
         // its skills keep the resume-derived ranking accurate server-side.
-        roleTitle: roleChoice?.jobId ? '' : (role?.title || ''),
-        roleSkills: roleChoice?.jobId ? [] : (role?.skills || []),
+        roleTitle: roleChoice?.jobId ? '' : role?.title || '',
+        roleSkills: roleChoice?.jobId ? [] : role?.skills || [],
       })
       onJoin?.(created.session_id)
     } catch (err) {
       const status = err?.response?.status ?? err?.status ?? null
       setIsCreditError(status === 402)
-      setError(getApiError(err, 'Could not start the interview. Please try again.'))
+      setError(
+        getApiError(err, 'Could not start the interview. Please try again.'),
+      )
     }
   }
 
@@ -388,7 +425,9 @@ export default function Lobby({
 
   const rolePicker = roleEditorOpen ? (
     <div className="mt-3 rounded-card border border-hairline bg-surface-sunken p-4">
-      <p className="text-caption font-semibold text-ink">Practise for a different role</p>
+      <p className="text-caption font-semibold text-ink">
+        Practise for a different role
+      </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <select
           aria-label="Role"
@@ -405,7 +444,9 @@ export default function Lobby({
           <option value="">Choose a role…</option>
           <option value="resume">My resume target role</option>
           {(iv.roles || []).map((entry) => (
-            <option key={entry.name} value={entry.name}>{entry.name}</option>
+            <option key={entry.name} value={entry.name}>
+              {entry.name}
+            </option>
           ))}
         </select>
         <div className="flex w-full items-center gap-2">
@@ -437,12 +478,17 @@ export default function Lobby({
       <header className="mb-8 border-b border-hairline pb-6">
         <p className="eyebrow mb-2">Practice</p>
         <h1 className="app-page-title flex items-center gap-3">
-          <Mic className="text-primary-600 dark:text-primary-400" size={28} aria-hidden="true" />
+          <Mic
+            className="text-primary-600 dark:text-primary-400"
+            size={28}
+            aria-hidden="true"
+          />
           Live interview
         </h1>
         <p className="app-page-subtitle">
-          Pick the role you are interviewing for, then rehearse it: a coding round against the
-          clock, or a spoken system-design discussion. Same interviewer, same debrief.
+          Pick the role you are interviewing for, then rehearse it: a coding
+          round against the clock, or a spoken system-design discussion. Same
+          interviewer, same debrief.
         </p>
       </header>
 
@@ -459,7 +505,10 @@ export default function Lobby({
       )}
 
       {resumable && (
-        <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
+        <div
+          role="status"
+          className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4"
+        >
           <p className="text-body font-semibold text-ink">
             You have an interview in progress
             {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
@@ -468,8 +517,8 @@ export default function Lobby({
             {resumable.status === 'created' ? ' (not started yet)' : ''}.
           </p>
           <p className="mt-1 text-caption text-ink-muted">
-            Abandoning applies to the session you already paid for: the 10 credits are not
-            refunded.
+            Abandoning applies to the session you already paid for: the 10
+            credits are not refunded.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
@@ -479,7 +528,11 @@ export default function Lobby({
               Resume interview
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Link>
-            <button type="button" onClick={() => void onAbandon()} className="app-btn-secondary app-btn-sm">
+            <button
+              type="button"
+              onClick={() => void onAbandon()}
+              className="app-btn-secondary app-btn-sm"
+            >
               Abandon &amp; start new
             </button>
           </div>
@@ -487,7 +540,10 @@ export default function Lobby({
       )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
-        <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
+        <section
+          aria-labelledby="setup-heading"
+          className="surface-card p-6 md:p-8"
+        >
           {/* 1. Role */}
           <div className="mb-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -499,10 +555,17 @@ export default function Lobby({
                   </p>
                 ) : role ? (
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-body text-ink">
-                    <Briefcase className="h-4 w-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                    <Briefcase
+                      className="h-4 w-4 text-primary-600 dark:text-primary-400"
+                      aria-hidden="true"
+                    />
                     <span className="font-semibold">{role.title}</span>
-                    {role.company ? <span className="text-ink-muted">· {role.company}</span> : null}
-                    <span className="text-caption text-ink-subtle">({roleSourceLabel(role)})</span>
+                    {role.company ? (
+                      <span className="text-ink-muted">· {role.company}</span>
+                    ) : null}
+                    <span className="text-caption text-ink-subtle">
+                      ({roleSourceLabel(role)})
+                    </span>
                   </p>
                 ) : (
                   <p className="mt-1 text-body text-ink-muted">
@@ -541,7 +604,9 @@ export default function Lobby({
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   {label}
                   {iv.recommendedMode === id ? (
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">suggested</span>
+                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">
+                      suggested
+                    </span>
                   ) : null}
                 </button>
               ))}
@@ -550,15 +615,23 @@ export default function Lobby({
 
           {/* 3. Recommendation */}
           <div className="mb-6">
-            <p className="app-label">{discussion ? 'Recommended scenario' : 'Recommended problem'}</p>
+            <p className="app-label">
+              {discussion ? 'Recommended scenario' : 'Recommended problem'}
+            </p>
             {iv.needsProfile ? (
               <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-4">
-                <p className="text-body font-semibold text-ink">Add your resume to start</p>
-                <p className="mt-1 text-caption text-ink-muted">
-                  Your resume creates the profile the question bank is matched against. Upload it
-                  and the recommended {discussion ? 'scenarios' : 'problems'} appear here.
+                <p className="text-body font-semibold text-ink">
+                  Add your resume to start
                 </p>
-                <Link to="/student/profile" className="app-btn-secondary app-btn-sm mt-3">
+                <p className="mt-1 text-caption text-ink-muted">
+                  Your resume creates the profile the question bank is matched
+                  against. Upload it and the recommended{' '}
+                  {discussion ? 'scenarios' : 'problems'} appear here.
+                </p>
+                <Link
+                  to="/student/profile"
+                  className="app-btn-secondary app-btn-sm mt-3"
+                >
                   Go to profile
                 </Link>
               </div>
@@ -566,32 +639,41 @@ export default function Lobby({
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
             ) : iv.problemsError ? (
               <p className="mt-2 text-caption text-ink-muted">
-                The {discussion ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
+                The {discussion ? 'scenario' : 'problem'} list could not be
+                loaded. Use Retry above.
               </p>
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-body font-semibold text-ink">{selected.title}</p>
+                  <p className="text-body font-semibold text-ink">
+                    {selected.title}
+                  </p>
                   <p className="text-caption text-ink-muted">
-                    {selected.difficulty} · {Math.round(selected.duration_sec / 60)} min
+                    {selected.difficulty} ·{' '}
+                    {Math.round(selected.duration_sec / 60)} min
                   </p>
                 </div>
-                <p className="mt-1 text-caption text-ink-muted">{selected.why}</p>
+                <p className="mt-1 text-caption text-ink-muted">
+                  {selected.why}
+                </p>
                 {!recommended && role ? (
                   <p className="mt-2 text-caption text-ink-subtle">
-                    Nothing in the bank carries this role’s stack tags, so this is from the
-                    general set rather than a made-up match.
+                    Nothing in the bank carries this role’s stack tags, so this
+                    is from the general set rather than a made-up match.
                   </p>
                 ) : null}
               </div>
             ) : (
-              <p className="mt-2 text-caption text-ink-muted">The bank is empty for this mode.</p>
+              <p className="mt-2 text-caption text-ink-muted">
+                The bank is empty for this mode.
+              </p>
             )}
 
             {rankedForMode.length > 0 && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-caption font-semibold text-ink-muted">
-                  Other {discussion ? 'scenarios' : 'problems'} ({rankedForMode.length})
+                  Other {discussion ? 'scenarios' : 'problems'} (
+                  {rankedForMode.length})
                 </summary>
                 <ul className="mt-2 flex flex-col divide-y divide-hairline rounded-card border border-hairline">
                   {rankedForMode.map((row) => (
@@ -601,12 +683,15 @@ export default function Lobby({
                         onClick={() => setSelectedSlug(row.id)}
                         aria-pressed={row.id === selectedSlug}
                         className={`flex w-full flex-wrap items-baseline justify-between gap-2 px-4 py-2 text-left text-caption transition-colors hover:bg-surface-sunken ${
-                          row.id === selectedSlug ? 'font-semibold text-ink' : 'text-ink-muted'
+                          row.id === selectedSlug
+                            ? 'font-semibold text-ink'
+                            : 'text-ink-muted'
                         }`}
                       >
                         <span>{row.title}</span>
                         <span className="tabular-nums">
-                          {row.difficulty} · {Math.round(row.duration_sec / 60)} min
+                          {row.difficulty} · {Math.round(row.duration_sec / 60)}{' '}
+                          min
                         </span>
                       </button>
                     </li>
@@ -628,7 +713,9 @@ export default function Lobby({
                   className="app-input-sm w-full sm:max-w-xs"
                 >
                   {LANGS.map((l) => (
-                    <option key={l.value} value={l.value}>{l.label}</option>
+                    <option key={l.value} value={l.value}>
+                      {l.label}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -638,8 +725,8 @@ export default function Lobby({
 
           {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
             <p className="mb-4 text-caption text-ink-subtle">
-              Code execution is not available in this demo yet — the interview runs without a Run
-              button.
+              Code execution is not available in this demo yet — the interview
+              runs without a Run button.
             </p>
           )}
 
@@ -647,7 +734,11 @@ export default function Lobby({
             <ErrorNotice
               className="mb-4"
               message={error}
-              action={isCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
+              action={
+                isCreditError
+                  ? { to: '/dashboard/upgrade', label: 'See plans' }
+                  : undefined
+              }
             />
           )}
 
@@ -670,13 +761,20 @@ export default function Lobby({
         </section>
 
         <aside className="flex flex-col gap-6">
-          <section aria-labelledby="history-heading" className="surface-card p-6">
+          <section
+            aria-labelledby="history-heading"
+            className="surface-card p-6"
+          >
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 id="history-heading" className="app-section-title">Recent interviews</h2>
+              <h2 id="history-heading" className="app-section-title">
+                Recent interviews
+              </h2>
               <div className="flex items-center gap-3">
                 {iv.history.length > 0 && (
                   <span className="text-caption tabular-nums text-ink-subtle">
-                    {iv.history.length === 1 ? '1 session' : `${iv.history.length} sessions`}
+                    {iv.history.length === 1
+                      ? '1 session'
+                      : `${iv.history.length} sessions`}
                   </span>
                 )}
                 {iv.history.length > 5 && (
@@ -703,16 +801,25 @@ export default function Lobby({
             ) : (
               <ul className="flex flex-col divide-y divide-hairline">
                 {iv.history.slice(0, 5).map((row) => {
-                  const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-                  const isResumable = row.status === 'active' || row.status === 'created'
+                  const state = SESSION_STATE[row.status] || {
+                    label: row.status,
+                    tone: 'neutral',
+                  }
+                  const isResumable =
+                    row.status === 'active' || row.status === 'created'
                   const isAbandoned = row.status === 'abandoned'
 
                   if (isAbandoned) {
                     return (
-                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                      <li
+                        key={row.session_id}
+                        className="py-3 first:pt-0 last:pb-0"
+                      >
                         <div className="flex items-center justify-between gap-3">
                           <span className="min-w-0 text-body text-ink-subtle">
-                            <span className="block truncate">{row.problem_title}</span>
+                            <span className="block truncate">
+                              {row.problem_title}
+                            </span>
                             {row.role_title ? (
                               <span className="mt-0.5 block truncate text-caption text-ink-subtle">
                                 {row.role_title}
@@ -720,7 +827,11 @@ export default function Lobby({
                             ) : null}
                           </span>
                           <span className="flex shrink-0 items-center gap-2">
-                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                            <StatusBadge
+                              size="xs"
+                              tone={state.tone}
+                              label={state.label}
+                            />
                           </span>
                         </div>
                       </li>
@@ -729,13 +840,18 @@ export default function Lobby({
 
                   if (isResumable) {
                     return (
-                      <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                      <li
+                        key={row.session_id}
+                        className="py-3 first:pt-0 last:pb-0"
+                      >
                         <Link
                           to={`/dashboard/interview/${row.session_id}`}
                           className="group flex items-center justify-between gap-3"
                         >
                           <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
-                            <span className="block truncate">{row.problem_title}</span>
+                            <span className="block truncate">
+                              {row.problem_title}
+                            </span>
                             {row.role_title ? (
                               <span className="mt-0.5 block truncate text-caption text-ink-subtle">
                                 {row.role_title}
@@ -743,10 +859,17 @@ export default function Lobby({
                             ) : null}
                           </span>
                           <span className="flex shrink-0 items-center gap-2.5">
-                            <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                            <StatusBadge
+                              size="xs"
+                              tone={state.tone}
+                              label={state.label}
+                            />
                             <span className="inline-flex items-center gap-1 text-caption font-semibold text-primary-600 group-hover:underline dark:text-primary-400">
                               Resume
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <ArrowRight
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
                             </span>
                           </span>
                         </Link>
@@ -755,13 +878,18 @@ export default function Lobby({
                   }
 
                   return (
-                    <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
+                    <li
+                      key={row.session_id}
+                      className="py-3 first:pt-0 last:pb-0"
+                    >
                       <Link
                         to={`/dashboard/interview/results/${row.session_id}`}
                         className="group flex items-center justify-between gap-3"
                       >
                         <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
-                          <span className="block truncate">{row.problem_title}</span>
+                          <span className="block truncate">
+                            {row.problem_title}
+                          </span>
                           {row.role_title ? (
                             <span className="mt-0.5 block truncate text-caption text-ink-subtle">
                               {row.role_title}
@@ -774,7 +902,11 @@ export default function Lobby({
                               {Math.round(row.overall_score * 100)}%
                             </span>
                           )}
-                          <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                          <StatusBadge
+                            size="xs"
+                            tone={state.tone}
+                            label={state.label}
+                          />
                           <ChevronRight
                             className="h-4 w-4 shrink-0 text-ink-subtle transition-colors group-hover:text-ink"
                             aria-hidden="true"
@@ -788,8 +920,13 @@ export default function Lobby({
             )}
           </section>
 
-          <section aria-labelledby="expect-heading" className="surface-card p-6">
-            <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
+          <section
+            aria-labelledby="expect-heading"
+            className="surface-card p-6"
+          >
+            <h2 id="expect-heading" className="app-section-title mb-4">
+              What to expect
+            </h2>
             <ul className="flex flex-col gap-4">
               {EXPECTATIONS[mode].map(({ icon: Icon, title, body }) => (
                 <li key={title} className="flex items-start gap-3">
@@ -798,7 +935,9 @@ export default function Lobby({
                     aria-hidden="true"
                   />
                   <div>
-                    <p className="text-caption font-semibold text-ink">{title}</p>
+                    <p className="text-caption font-semibold text-ink">
+                      {title}
+                    </p>
                     <p className="mt-0.5 text-caption text-ink-muted">{body}</p>
                   </div>
                 </li>
@@ -834,7 +973,9 @@ export default function Lobby({
             >
               <option value="all">All statuses</option>
               {Object.entries(SESSION_STATE).map(([key, info]) => (
-                <option key={key} value={key}>{info.label}</option>
+                <option key={key} value={key}>
+                  {info.label}
+                </option>
               ))}
             </select>
           </div>
@@ -850,9 +991,15 @@ export default function Lobby({
         ) : (
           <ul className="flex flex-col divide-y divide-hairline">
             {filteredHistory.map((row) => {
-              const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
-              const dateLabel = formatSessionDate(row.completed_at || row.created_at)
-              const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              const state = SESSION_STATE[row.status] || {
+                label: row.status,
+                tone: 'neutral',
+              }
+              const dateLabel = formatSessionDate(
+                row.completed_at || row.created_at,
+              )
+              const modeLabel =
+                row.mode === 'discussion' ? 'Discussion' : 'Coding'
               return (
                 <li key={row.session_id} className="py-3 first:pt-0 last:pb-0">
                   <Link
@@ -863,7 +1010,9 @@ export default function Lobby({
                     <span className="min-w-0 text-body text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400">
                       <span className="font-medium">{row.problem_title}</span>
                       <span className="mt-0.5 block text-caption text-ink-subtle">
-                        {[modeLabel, row.role_title, dateLabel].filter(Boolean).join(' · ')}
+                        {[modeLabel, row.role_title, dateLabel]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
@@ -872,7 +1021,11 @@ export default function Lobby({
                           {Math.round(row.overall_score * 100)}%
                         </span>
                       )}
-                      <StatusBadge size="xs" tone={state.tone} label={state.label} />
+                      <StatusBadge
+                        size="xs"
+                        tone={state.tone}
+                        label={state.label}
+                      />
                     </span>
                   </Link>
                 </li>

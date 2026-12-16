@@ -72,7 +72,9 @@ const parseSafeWebsite = (website) => {
 }
 
 const formatLocation = (city, state) => {
-  const parts = [city, state].map((p) => (p ? String(p).trim() : '')).filter(Boolean)
+  const parts = [city, state]
+    .map((p) => (p ? String(p).trim() : ''))
+    .filter(Boolean)
   return parts.length > 0 ? parts.join(', ') : ''
 }
 
@@ -99,7 +101,10 @@ const DrawerSkeleton = () => (
       <div className="h-4 w-28 rounded bg-surface-sunken animate-pulse" />
       <div className="flex flex-wrap gap-2">
         {[0, 1, 2, 3].map((idx) => (
-          <div key={idx} className="h-7 w-20 rounded-pill bg-surface-sunken animate-pulse" />
+          <div
+            key={idx}
+            className="h-7 w-20 rounded-pill bg-surface-sunken animate-pulse"
+          />
         ))}
       </div>
     </div>
@@ -150,15 +155,17 @@ export default function AdminJobReviewDrawer({
   const website = parseSafeWebsite(employer?.website)
   const employerLocation = formatLocation(
     employer?.location_city || job.location_city,
-    employer?.location_state || job.location_state
+    employer?.location_state || job.location_state,
   )
-  const companyName = employer?.company_name || summaryJob?.company_name || 'Unknown employer'
-  const descriptionParagraphs = typeof job.description === 'string'
-    ? job.description
-        .split(/\n{2,}/)
-        .map((part) => part.trim())
-        .filter(Boolean)
-    : []
+  const companyName =
+    employer?.company_name || summaryJob?.company_name || 'Unknown employer'
+  const descriptionParagraphs =
+    typeof job.description === 'string'
+      ? job.description
+          .split(/\n{2,}/)
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : []
 
   const hasAuditInfo =
     Boolean(job.rejection_reason) ||
@@ -184,7 +191,8 @@ export default function AdminJobReviewDrawer({
                 {job.title || 'Job review'}
               </h2>
               <p className="mt-1 text-caption text-ink-muted">
-                Job #{job.id} · Submitted {formatDate(job.created_at)} · Expires {formatDate(job.expires_at)}
+                Job #{job.id} · Submitted {formatDate(job.created_at)} · Expires{' '}
+                {formatDate(job.expires_at)}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2.5">
@@ -204,23 +212,25 @@ export default function AdminJobReviewDrawer({
           {/* Compact Employer Trust Bar */}
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-hairline pt-3.5 text-caption">
             <span className="font-semibold text-ink">{companyName}</span>
-            {employer && (
-              employer.is_verified ? (
+            {employer &&
+              (employer.is_verified ? (
                 <span className="inline-flex items-center gap-1 rounded-pill border border-success/25 bg-success/10 px-2.5 py-0.5 text-xs font-medium text-success-ink">
                   <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
                   Verified employer
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-pill border border-warning/25 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning-ink">
-                  <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <ShieldAlert
+                    className="h-3 w-3 shrink-0"
+                    aria-hidden="true"
+                  />
                   Unverified employer
                 </span>
-              )
-            )}
+              ))}
             {(website || employerLocation) && (
               <span className="inline-flex flex-wrap items-center gap-1.5 text-ink-muted">
-                {website && (
-                  website.href ? (
+                {website &&
+                  (website.href ? (
                     <a
                       href={website.href}
                       target="_blank"
@@ -228,13 +238,17 @@ export default function AdminJobReviewDrawer({
                       className="inline-flex items-center gap-1 text-ink-muted transition-colors hover:text-primary"
                     >
                       <span>{website.label}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <ExternalLink
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
                     </a>
                   ) : (
                     <span>{website.label}</span>
-                  )
+                  ))}
+                {website && employerLocation && (
+                  <span aria-hidden="true">·</span>
                 )}
-                {website && employerLocation && <span aria-hidden="true">·</span>}
                 {employerLocation && <span>{employerLocation}</span>}
               </span>
             )}
@@ -256,19 +270,25 @@ export default function AdminJobReviewDrawer({
               {/* Key-Facts Row */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-hairline bg-surface-sunken p-3">
-                  <p className="text-overline uppercase text-ink-subtle">Work Type</p>
+                  <p className="text-overline uppercase text-ink-subtle">
+                    Work Type
+                  </p>
                   <p className="mt-1 text-sm font-semibold text-ink">
                     {formatWorkType(job.work_type)}
                   </p>
                 </div>
                 <div className="rounded-xl border border-hairline bg-surface-sunken p-3">
-                  <p className="text-overline uppercase text-ink-subtle">Experience</p>
+                  <p className="text-overline uppercase text-ink-subtle">
+                    Experience
+                  </p>
                   <p className="mt-1 text-sm font-semibold text-ink">
                     {formatExperience(job.min_experience_years)}
                   </p>
                 </div>
                 <div className="rounded-xl border border-hairline bg-surface-sunken p-3">
-                  <p className="text-overline uppercase text-ink-subtle">Minimum CGPA</p>
+                  <p className="text-overline uppercase text-ink-subtle">
+                    Minimum CGPA
+                  </p>
                   <p className="mt-1 text-sm font-semibold text-ink">
                     {formatCgpa(job.min_cgpa)}
                   </p>
@@ -286,13 +306,19 @@ export default function AdminJobReviewDrawer({
                       <span className="block text-[11px] font-semibold uppercase tracking-wide opacity-80">
                         Rejection reason
                       </span>
-                      <p className="mt-1 whitespace-pre-line">{job.rejection_reason}</p>
+                      <p className="mt-1 whitespace-pre-line">
+                        {job.rejection_reason}
+                      </p>
                     </div>
                   )}
                   {(job.reviewed_at || job.reviewed_by_email) && (
                     <p className="text-xs text-ink-muted">
-                      {job.reviewed_at ? `Reviewed ${formatDateTime(job.reviewed_at)}` : 'Reviewed'}
-                      {job.reviewed_by_email ? ` by ${job.reviewed_by_email}` : ''}
+                      {job.reviewed_at
+                        ? `Reviewed ${formatDateTime(job.reviewed_at)}`
+                        : 'Reviewed'}
+                      {job.reviewed_by_email
+                        ? ` by ${job.reviewed_by_email}`
+                        : ''}
                     </p>
                   )}
                 </section>

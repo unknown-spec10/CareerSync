@@ -68,7 +68,9 @@ export default function RejectionReasonField({
           maxLength={REJECTION_REASON_MAX_LENGTH}
           disabled={disabled}
           value={text}
-          onChange={(event) => onChange(event.target.value.slice(0, REJECTION_REASON_MAX_LENGTH))}
+          onChange={(event) =>
+            onChange(event.target.value.slice(0, REJECTION_REASON_MAX_LENGTH))
+          }
           placeholder="Explain why this listing cannot be published..."
           className="app-textarea w-full resize-none pb-6 text-caption disabled:cursor-not-allowed disabled:opacity-60"
         />

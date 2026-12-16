@@ -26,7 +26,7 @@ function renderVerify(initialEntry = '/verify-code?email=student@example.com') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       {verifyRoutes()}
-    </MemoryRouter>
+    </MemoryRouter>,
   )
 }
 
@@ -54,17 +54,23 @@ describe('VerifyCodePage — email verification contract', () => {
   it('renders the email and code fields with the email prefilled from ?email=', () => {
     renderVerify('/verify-code?email=a%40b.com')
 
-    expect(screen.getByRole('heading', { name: /verify your email/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: /verify your email/i }),
+    ).toBeInTheDocument()
     expect(emailField()).toHaveValue('a@b.com')
     expect(codeField()).toHaveValue('')
     expect(verifyButton()).toBeEnabled()
     expect(resendButton()).toBeEnabled()
-    expect(screen.getByRole('link', { name: /back to login/i })).toHaveAttribute('href', '/login')
+    expect(
+      screen.getByRole('link', { name: /back to login/i }),
+    ).toHaveAttribute('href', '/login')
   })
 
   it('POSTs { email, code } to /api/auth/verify-code and shows the backend confirmation message', async () => {
     const user = userEvent.setup()
-    api.post.mockResolvedValueOnce({ data: { message: 'Your email is now verified.' } })
+    api.post.mockResolvedValueOnce({
+      data: { message: 'Your email is now verified.' },
+    })
     renderVerify()
 
     await user.type(codeField(), '123456')
@@ -76,12 +82,14 @@ describe('VerifyCodePage — email verification contract', () => {
       code: '123456',
     })
     // The success banner prefers the backend's own message over the default.
-    expect(await screen.findByText('Your email is now verified.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Your email is now verified.'),
+    ).toBeInTheDocument()
 
     // Drain the 1.5s redirect timer so it cannot fire after teardown.
     await waitFor(
       () => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument(),
-      { timeout: 3000 }
+      { timeout: 3000 },
     )
   })
 
@@ -94,17 +102,21 @@ describe('VerifyCodePage — email verification contract', () => {
     await user.click(verifyButton())
 
     // No backend message supplied, so the page's default confirmation shows.
-    expect(await screen.findByText('Email verified successfully!')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Email verified successfully!'),
+    ).toBeInTheDocument()
 
     await waitFor(
       () => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument(),
-      { timeout: 3000 }
+      { timeout: 3000 },
     )
   })
 
   it('POSTs the email to /api/auth/resend-verification when resend is clicked', async () => {
     const user = userEvent.setup()
-    api.post.mockResolvedValueOnce({ data: { message: 'New verification code sent!' } })
+    api.post.mockResolvedValueOnce({
+      data: { message: 'New verification code sent!' },
+    })
     renderVerify()
 
     await user.click(resendButton())
@@ -113,9 +125,14 @@ describe('VerifyCodePage — email verification contract', () => {
     expect(api.post).toHaveBeenCalledWith('/api/auth/resend-verification', {
       email: 'student@example.com',
     })
-    expect(await screen.findByText('New verification code sent!')).toBeInTheDocument()
+    expect(
+      await screen.findByText('New verification code sent!'),
+    ).toBeInTheDocument()
     // Resend must not submit the code form.
-    expect(api.post).not.toHaveBeenCalledWith('/api/auth/verify-code', expect.anything())
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/api/auth/verify-code',
+      expect.anything(),
+    )
     // ...and it must not redirect before the user has verified anything.
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
   })
@@ -123,14 +140,19 @@ describe('VerifyCodePage — email verification contract', () => {
   it('shows the backend error detail and stays on the page when verification fails', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Invalid or expired verification code' } },
+      response: {
+        status: 400,
+        data: { detail: 'Invalid or expired verification code' },
+      },
     })
     renderVerify()
 
     await user.type(codeField(), '000000')
     await user.click(verifyButton())
 
-    expect(await screen.findByText('Invalid or expired verification code')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Invalid or expired verification code'),
+    ).toBeInTheDocument()
     expect(screen.queryByText('LOGIN_MARKER')).not.toBeInTheDocument()
     expect(verifyButton()).toBeEnabled()
     expect(emailField()).toHaveValue('student@example.com')
