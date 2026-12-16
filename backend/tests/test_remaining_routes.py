@@ -728,7 +728,12 @@ def test_verify_email_is_always_gone_and_changes_nothing(env):
 # ------------------------------------------------------------------ credits downgrade
 
 
-def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env):
+def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env, monkeypatch):
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     db = env["db"]
     account = env["account"]
     account.is_premium = True

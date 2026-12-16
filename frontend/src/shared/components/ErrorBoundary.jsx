@@ -1,5 +1,8 @@
 import React from 'react'
-import { AlertTriangle, RefreshCw, Home, Bug } from 'lucide-react'
+import { AlertTriangle, RefreshCw, Home, Bug, Mail, CheckCircle2 } from 'lucide-react'
+import secureStorage from '../utils/secureStorage'
+import { getDashboardPath } from '../utils/navigation'
+import { SUPPORT_EMAIL, buildSupportMailto } from '../utils/support'
 
 /**
  * Error Boundary component to catch and handle React errors gracefully
@@ -66,8 +69,28 @@ class ErrorBoundary extends React.Component {
     }
   }
 
+  getHomeDestination = () => {
+    try {
+      const user = secureStorage.getItem('user')
+      if (user?.role) {
+        return {
+          path: getDashboardPath(user.role, '/'),
+          label: 'Back to Dashboard',
+        }
+      }
+    } catch {
+      // silent-ok: corrupt or unavailable storage falls back safely to public home
+    }
+
+    return {
+      path: '/',
+      label: 'Go Home',
+    }
+  }
+
   handleGoHome = () => {
-    window.location.href = '/'
+    const { path } = this.getHomeDestination()
+    window.location.href = path
   }
 
   buildDiagnostics = () => {
@@ -132,9 +155,22 @@ class ErrorBoundary extends React.Component {
         })
       }
 
+      const inline = Boolean(this.props.inline)
+      const homeDestination = this.getHomeDestination()
+      const supportMailto = buildSupportMailto({
+        error: this.state.error,
+        errorInfo: this.state.errorInfo,
+      })
+
       // Default fallback UI
       return (
-        <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-4">
+        <div
+          className={
+            inline
+              ? 'flex min-h-full items-center justify-center px-4 py-8 text-ink'
+              : 'min-h-screen bg-canvas text-ink flex items-center justify-center p-4'
+          }
+        >
           <div
             role="alert"
             className="surface-card w-full max-w-2xl overflow-hidden p-6 sm:p-8"
@@ -145,7 +181,7 @@ class ErrorBoundary extends React.Component {
                 <AlertTriangle className="h-6 w-6" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <p className="eyebrow">Something broke</p>
+                <p className="eyebrow text-error-ink">Something broke</p>
                 <h1
                   ref={this.headingRef}
                   tabIndex={-1}
@@ -154,7 +190,9 @@ class ErrorBoundary extends React.Component {
                   Oops! Something went wrong
                 </h1>
                 <p className="app-page-subtitle">
-                  Don&apos;t worry, we&apos;re here to help you get back on track.
+                  {inline
+                    ? 'We kept your navigation intact so you can recover or switch pages.'
+                    : "Don't worry, we're here to help you get back on track."}
                 </p>
               </div>
             </div>
@@ -176,17 +214,17 @@ class ErrorBoundary extends React.Component {
                 <div className="rounded-card border border-warning/20 bg-warning/10 p-4">
                   <p className="text-caption font-semibold text-ink">
                     This error has occurred {this.state.errorCount} times.
-                    Consider refreshing the page or going home.
+                    Consider refreshing the page or returning to your dashboard.
                   </p>
                 </div>
               )}
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap gap-3">
+              <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
                   onClick={this.handleReset}
-                  className="app-btn-primary flex-1 min-w-[140px]"
+                  className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-2"
                 >
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   Try Again
@@ -195,37 +233,50 @@ class ErrorBoundary extends React.Component {
                 <button
                   type="button"
                   onClick={this.handleGoHome}
-                  className="app-btn-secondary flex-1 min-w-[140px]"
+                  className="app-btn-secondary app-btn-sm inline-flex items-center justify-center gap-2"
                 >
                   <Home className="h-4 w-4" aria-hidden="true" />
-                  Go Home
+                  {homeDestination.label}
                 </button>
 
                 <button
                   type="button"
                   onClick={this.handleReportError}
-                  className="app-btn-secondary flex-1 min-w-[140px]"
+                  className="app-btn-secondary app-btn-sm inline-flex items-center justify-center gap-2"
                 >
                   <Bug className="h-4 w-4" aria-hidden="true" />
                   Report Bug
                 </button>
+
+                <a
+                  href={supportMailto}
+                  className="app-btn-secondary app-btn-sm inline-flex items-center justify-center gap-2"
+                >
+                  <Mail className="h-4 w-4" aria-hidden="true" />
+                  Email Support
+                </a>
               </div>
 
               {/* Visible confirmation that replaces the old alert() */}
               <p
                 role="status"
                 aria-live="polite"
-                className={`text-caption font-semibold ${
+                className={`flex items-center gap-2 text-caption font-semibold ${
                   this.state.reportStatus === 'failed'
                     ? 'text-error-ink'
                     : 'text-success-ink'
                 } ${this.state.reportStatus ? '' : 'sr-only'}`}
               >
-                {this.state.reportStatus === 'copied'
-                  ? 'Diagnostics copied to clipboard.'
-                  : this.state.reportStatus === 'failed'
-                    ? 'Could not copy automatically — the diagnostics are in the browser console.'
-                    : ''}
+                {this.state.reportStatus === 'copied' && (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {this.state.reportStatus === 'copied'
+                    ? `Diagnostics copied to clipboard. Paste them into your email to ${SUPPORT_EMAIL}.`
+                    : this.state.reportStatus === 'failed'
+                      ? 'Could not copy automatically — the diagnostics are in the browser console.'
+                      : ''}
+                </span>
               </p>
 
               {/* Stack Trace (Development Only) */}
@@ -247,12 +298,22 @@ class ErrorBoundary extends React.Component {
 
               {/* Help Text */}
               <div className="border-t border-hairline pt-4 text-caption text-ink-muted">
-                <p className="mb-2 font-semibold text-ink-muted">If this problem persists, try:</p>
-                <ul className="ml-2 list-inside list-disc space-y-1">
-                  <li>Clearing your browser cache and cookies</li>
-                  <li>Using a different browser</li>
-                  <li>Checking your internet connection</li>
-                  <li>Contacting support if the issue continues</li>
+                <p className="mb-2 font-semibold text-ink">If this problem persists, try:</p>
+                <ul className="ml-2 list-inside list-disc space-y-1.5">
+                  <li>Refreshing the current view or clearing your browser cache for this session.</li>
+                  {inline ? (
+                    <li>Switching to another workspace tab from the sidebar.</li>
+                  ) : (
+                    <li>Using a different browser or checking your internet connection.</li>
+                  )}
+                  <li>
+                    <a
+                      href={supportMailto}
+                      className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      Contact support at {SUPPORT_EMAIL}
+                    </a>
+                  </li>
                 </ul>
               </div>
             </div>

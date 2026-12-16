@@ -39,7 +39,7 @@ def test_rate_limiter_fallback_no_db(monkeypatch, caplog):
         def __init__(self):
             self.queries = 0
 
-        def query(self, *args, **kwargs):
+        def scalars(self, *args, **kwargs):
             self.queries += 1
             raise RuntimeError("database unavailable")
 

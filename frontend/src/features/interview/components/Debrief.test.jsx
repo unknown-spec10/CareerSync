@@ -192,4 +192,40 @@ describe('Debrief', () => {
     expect(md).toContain('### Interviewer (01:12)')
     expect(md).toContain('### You (02:05)')
   })
+
+  it('renders AI Assistant tab with prompt, reply, timestamp, and copied-snippet badge, and exports it to Markdown', async () => {
+    const user = userEvent.setup()
+    const debriefWithCopilot = {
+      ...debrief,
+      copilot_log: [
+        {
+          ts: '02:40',
+          prompt: 'How should I evict old timestamps in O(1)?',
+          response: 'Keep a `collections.deque` and pop timestamps older than the window.',
+          snippet_copied: true,
+        },
+      ],
+    }
+
+    render(<Debrief title="Rate Limiter" debrief={debriefWithCopilot} onNewMock={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'AI Assistant' }))
+    expect(screen.getByText('AI Assistant history')).toBeInTheDocument()
+    expect(screen.getByText('1 exchange')).toBeInTheDocument()
+    expect(screen.getByText('02:40')).toBeInTheDocument()
+    expect(screen.getByText('Copied snippet')).toBeInTheDocument()
+    expect(screen.getByText('How should I evict old timestamps in O(1)?')).toBeInTheDocument()
+    expect(screen.getByText(/collections\.deque/i)).toBeInTheDocument()
+
+    const md = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief: debriefWithCopilot,
+      mode: 'coding',
+    })
+    expect(md).toContain('## AI Assistant')
+    expect(md).toContain('### Prompt (02:40) — Copied snippet')
+    expect(md).toContain('How should I evict old timestamps in O(1)?')
+    expect(md).toContain('#### AI Assistant')
+    expect(md).toContain('collections.deque')
+  })
 })

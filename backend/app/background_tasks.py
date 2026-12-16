@@ -7,6 +7,8 @@ without blocking the API response.
 import logging
 from typing import Any
 
+from sqlalchemy import select
+
 from .config import settings
 from .core.time import utcnow
 from .db import SessionLocal
@@ -61,7 +63,9 @@ def _sync_new_skills_to_db(added: dict[str, dict]) -> int:
             display_name = meta.get("display_name", skill_key)
             demand_level = str(meta.get("market_demand", "unknown")).lower()
 
-            existing = db.query(CanonicalSkill).filter(CanonicalSkill.name == display_name).first()
+            existing = db.scalars(
+                select(CanonicalSkill).where(CanonicalSkill.name == display_name)
+            ).first()
 
             if not existing:
                 db.add(

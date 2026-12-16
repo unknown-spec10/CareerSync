@@ -1,7 +1,7 @@
-import { createRef } from 'react'
+import { createRef, useEffect } from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import ScrollableRegion from './ScrollableRegion'
+import ScrollableRegion, { useScrollportContext } from './ScrollableRegion'
 
 function setBoxMetrics(el, { clientHeight = 0, scrollHeight = 0, clientWidth = 0, scrollWidth = 0 }) {
   Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight })
@@ -107,5 +107,45 @@ describe('ScrollableRegion', () => {
       </ScrollableRegion>
     )
     expect(callbackNode).toBe(screen.getByRole('region', { name: 'Callback Feed' }))
+  })
+
+  it('exposes scrollport context that tracks maximum top/bottom sticky padding and resets to 0px when cleared', () => {
+    function Register({ id, edge, px }) {
+      const ctx = useScrollportContext()
+      useEffect(() => {
+        ctx.setStickyPadding(id, edge, px)
+        return () => ctx.clearStickyPadding(id, edge)
+      }, [ctx, id, edge, px])
+      return null
+    }
+
+    const { rerender } = render(
+      <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+        <Register id="a" edge="top" px={80} />
+        <Register id="b" edge="top" px={110} />
+        <Register id="c" edge="bottom" px={64} />
+      </ScrollableRegion>
+    )
+
+    const main = screen.getByTestId('main-scrollport')
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('110px')
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('64px')
+
+    rerender(
+      <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+        <Register id="a" edge="top" px={80} />
+      </ScrollableRegion>
+    )
+
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('80px')
+    expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('0px')
+
+    rerender(
+      <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+        <p>No stickies</p>
+      </ScrollableRegion>
+    )
+
+    expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
   })
 })

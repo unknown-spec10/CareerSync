@@ -1,0 +1,344 @@
+import { useEffect, useId, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Send,
+  Upload,
+} from 'lucide-react'
+import api from '../../../shared/api/api'
+import Modal from '../../../shared/components/Modal'
+import { getApiError } from '../../../shared/utils/apiError'
+
+const MAX_COVER_LETTER_LENGTH = 5000
+const MAX_DISPLAY_SKILLS = 6
+
+function extractSkillNames(skills) {
+  if (!Array.isArray(skills)) return []
+  const names = []
+  const seen = new Set()
+  for (const entry of skills) {
+    const raw =
+      typeof entry === 'string'
+        ? entry
+        : entry?.name || entry?.canonical_name || entry?.skill || ''
+    const cleaned = String(raw).trim()
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    names.push(cleaned)
+    if (names.length >= MAX_DISPLAY_SKILLS) break
+  }
+  return names
+}
+
+function formatWorkType(workType) {
+  if (!workType) return ''
+  return String(workType)
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
+export default function ApplyReviewModal({
+  isOpen,
+  job,
+  initialProfile = null,
+  resumes = [],
+  selectedUploadId = '',
+  onUploadIdChange,
+  isSubmitting = false,
+  onClose,
+  onSubmit,
+}) {
+  const coverLetterId = useId()
+  const [coverLetter, setCoverLetter] = useState('')
+  const [profile, setProfile] = useState(initialProfile)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [reloadCount, setReloadCount] = useState(0)
+
+  const jobId = job?.id ?? null
+
+  useEffect(() => {
+    if (!isOpen) return
+    setCoverLetter('')
+  }, [isOpen, jobId])
+
+  useEffect(() => {
+    if (!isOpen) return
+    if (initialProfile && reloadCount === 0) {
+      setProfile(initialProfile)
+      setProfileError('')
+      setProfileLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setProfileLoading(true)
+    setProfileError('')
+
+    api
+      .get('/api/student/profile')
+      .then((res) => {
+        if (cancelled) return
+        setProfile(res?.data ?? null)
+        setProfileLoading(false)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        if (err?.response?.status === 404) {
+          setProfile({ applicant_id: null, resume_filename: null, skills: [] })
+          setProfileLoading(false)
+          return
+        }
+        setProfileError(getApiError(err, 'Could not load your resume profile.'))
+        setProfileLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, initialProfile, reloadCount])
+
+  if (!isOpen || !job) return null
+
+  const locationText = job.location_city
+    ? `${job.location_city}${job.location_state ? `, ${job.location_state}` : ''}`
+    : job.work_type === 'remote'
+      ? 'Remote'
+      : ''
+  const roleSubtitle = [job.company, locationText, formatWorkType(job.work_type)]
+    .filter(Boolean)
+    .join(' · ')
+
+  const selectedResume =
+    resumes.find((resume) => String(resume.id) === String(selectedUploadId)) || null
+  const resumeFilename = selectedResume?.file_name || profile?.resume_filename || ''
+  const missingApplicantProfile = profile?.applicant_id === null
+  const profileReady =
+    Boolean(profile) && !profileLoading && !profileError && !missingApplicantProfile
+  const personalInfo = profile?.personal_info || {}
+  const contactSummary = [
+    personalInfo.name || profile?.display_name || '',
+    personalInfo.email || '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const parsedSkills = extractSkillNames(profile?.skills)
+
+  const handleSubmit = () => {
+    if (isSubmitting || !profileReady) return
+    const trimmed = coverLetter.trim()
+    onSubmit(trimmed || null)
+  }
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={() => {
+        if (!isSubmitting) onClose()
+      }}
+      title="Review your application"
+      size="md"
+      className="!max-w-[580px]"
+      showCloseButton={!isSubmitting}
+      closeOnOverlayClick={!isSubmitting}
+      closeOnEscape={!isSubmitting}
+      footer={
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSubmitting}
+            className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isSubmitting || !profileReady}
+            aria-busy={isSubmitting}
+            className="app-btn-primary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span>{isSubmitting ? 'Submitting…' : 'Submit Application'}</span>
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        {/* Role Summary Strip */}
+        <div className="rounded-card border border-hairline bg-surface-sunken px-4 py-3">
+          <p className="text-base font-semibold text-ink">{job.title}</p>
+          {roleSubtitle && (
+            <p className="mt-0.5 text-caption text-ink-muted">{roleSubtitle}</p>
+          )}
+        </div>
+
+        {/* Active Resume Section */}
+        <div>
+          <p className="app-label mb-2">Active Resume</p>
+          {resumes.length > 0 && (
+            <div className="mb-3">
+              <label htmlFor="apply-resume-select" className="app-label mb-1.5 block">
+                Resume to attach
+              </label>
+              <select
+                id="apply-resume-select"
+                value={selectedUploadId}
+                onChange={(event) => onUploadIdChange?.(event.target.value)}
+                disabled={isSubmitting}
+                className="app-input w-full text-caption"
+              >
+                {resumes.map((resume) => (
+                  <option key={resume.id} value={String(resume.id)}>
+                    {resume.label || resume.file_name}
+                    {resume.is_primary ? ' (Primary)' : ''} — {resume.file_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {profileLoading ? (
+            <div className="animate-pulse rounded-card border border-hairline bg-surface-raised p-4">
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 shrink-0 rounded-card bg-surface-sunken" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-48 rounded-card bg-surface-sunken" />
+                  <div className="h-3 w-36 rounded-card bg-surface-sunken" />
+                </div>
+              </div>
+            </div>
+          ) : profileError ? (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{profileError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReloadCount((c) => c + 1)}
+                className="app-btn-secondary app-btn-sm shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          ) : resumeFilename ? (
+            <div className="flex items-start justify-between gap-4 rounded-card border border-hairline bg-surface-raised p-4">
+              <div className="flex min-w-0 items-start gap-3.5">
+                <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-success/10 text-success-ink">
+                  <FileText className="h-5 w-5" aria-hidden="true" />
+                  <CheckCircle2
+                    className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-surface-raised text-success-ink"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-ink" title={resumeFilename}>
+                    {resumeFilename}
+                  </p>
+                  {contactSummary && (
+                    <p className="mt-0.5 text-caption text-ink-muted">{contactSummary}</p>
+                  )}
+                  {parsedSkills.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {parsedSkills.map((skill) => (
+                        <span
+                          key={skill}
+                          className="rounded-pill border border-hairline bg-surface-sunken px-2.5 py-0.5 text-xs font-medium text-ink"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <Link
+                to="/student/profile"
+                onClick={onClose}
+                className="shrink-0 whitespace-nowrap text-xs font-semibold text-primary-600 transition-colors hover:text-primary-700 hover:underline dark:text-primary-400"
+              >
+                Update Resume
+              </Link>
+            </div>
+          ) : (
+            <div className="flex items-start justify-between gap-4 rounded-card border border-warning/25 bg-warning/10 p-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-warning/15 text-warning-ink">
+                  <Upload className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">No resume uploaded yet</p>
+                  <p className="mt-0.5 text-caption text-ink-muted">
+                    {missingApplicantProfile
+                      ? 'Upload your resume in your profile before submitting an application.'
+                      : 'Upload a resume on your profile so employers can review your latest qualifications.'}
+                  </p>
+                  {contactSummary && (
+                    <p className="mt-1 text-caption text-ink-muted">{contactSummary}</p>
+                  )}
+                  {parsedSkills.length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {parsedSkills.map((skill) => (
+                        <span
+                          key={skill}
+                          className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <Link
+                to="/student/profile"
+                onClick={onClose}
+                className="shrink-0 whitespace-nowrap text-xs font-semibold text-primary-600 transition-colors hover:text-primary-700 hover:underline dark:text-primary-400"
+              >
+                Upload Resume
+              </Link>
+            </div>
+          )}
+        </div>
+
+        {/* Cover Letter Section */}
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <label htmlFor={coverLetterId} className="text-sm font-medium text-ink">
+              Cover Letter (Optional)
+            </label>
+            <span className="text-xs font-medium tabular-nums text-ink-muted">
+              {coverLetter.length.toLocaleString()} / {MAX_COVER_LETTER_LENGTH.toLocaleString()}
+            </span>
+          </div>
+          <textarea
+            id={coverLetterId}
+            rows={4}
+            maxLength={MAX_COVER_LETTER_LENGTH}
+            value={coverLetter}
+            onChange={(e) => setCoverLetter(e.target.value)}
+            disabled={isSubmitting}
+            placeholder="Share a brief note about why you're excited for this role and how your background fits..."
+            className="app-textarea w-full resize-none"
+          />
+          <p className="mt-2 text-caption text-ink-muted">
+            You can withdraw this application later in My Applications and re-apply while the role is open.
+          </p>
+        </div>
+      </div>
+    </Modal>
+  )
+}

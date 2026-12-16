@@ -28,7 +28,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **User** | A login: email, password hash, role, verification state (`users`). |
 | **Applicant** | The career profile attached to a user (`applicants`). One per student. |
 | **Role** | `student`, `employer`, or `admin` (`user_role` enum). `employer` exists in the model but has no routes or pages in this profile. |
-| **Premium** | A flag on the credit account that changes quota behaviour. Upgrade and downgrade are free toggles — no payment provider is integrated. |
+| **Premium** | A flag on the credit account that changes quota behaviour. Self-service upgrade/downgrade is an explicit demo opt-in (no payment provider); upgrade top-ups are capped to one per weekly refill window. |
 | **Admin** | Seeded at boot from `ADMIN_EMAIL` / `ADMIN_PASSWORD` when both are set (`backend/app/admin_seed.py`). |
 
 ## Resume and parsing
@@ -42,7 +42,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **Canonical skill** | A row in `canonical_skills`: the normalised form a free-text skill maps to. |
 | **Skill taxonomy** | The JSON vocabulary the parser matches against; built and backfilled by `backend/scripts/build_skill_taxonomy.py`. |
 | **Unrecognised skills queue** | `unrecognized_skills_queue` — durable curation feed for skills the taxonomy does not know, keyed by the normalized skill with a `seen_count`. Written by `backend/app/resume/review_queue.py` from the persistence layer (the offline parser never touches the database). |
-| **Semantic match** | Cosine similarity between MiniLM embeddings. `SemanticMatcher` exists and works, but the parse path does not call it — normalisation is the rapidfuzz pass only. |
+| **Semantic match** | Cosine similarity between MiniLM embeddings used during recommendation scoring (`Embedder`). Resume skill normalisation is the rapidfuzz pass only; `SemanticMatcher` is limited to free-form text embedding (`embed_text`). |
 
 ## Jobs
 
@@ -73,7 +73,7 @@ Interview sessions have their own UUID `session_id`; a learning path stores it i
 | **Refill** | A periodic reset (`CREDITS_REFILL_DAYS`, default 7) up to the weekly allowance. |
 | **Transaction type** | `spend`, `refill`, `bonus`, `refund`. Spends are conditional updates, so concurrent requests cannot double-spend. |
 | **Eligibility check** | `CreditService.check_eligibility()` — called *before* the work. |
-| **Interview charge** | A live interview costs a flat 10 credits at session create (`LIVE_INTERVIEW_COST`); turns and copilot calls are not metered. Reusing a CREATED/ACTIVE session never charges again. |
+| **Interview charge** | A live interview costs a flat 10 credits at session create (`LIVE_INTERVIEW_COST`); turns and copilot calls are not metered. Reusing a CREATED/ACTIVE/PAUSED session never charges again. |
 | **Refund** | Compensation written when the work fails after the spend. It restores the balance and releases the usage counters that spend consumed (daily/weekly credits, plus the weekly interview slot for a refunded full interview). |
 
 Current prices live in `CREDIT_CONFIG` in `backend/app/config.py`; the authoritative
@@ -83,7 +83,7 @@ documentation of each price is [configuration.md](../operations/configuration.md
 
 | Term | Meaning |
 |---|---|
-| **Session** | One live interview (`live_sessions`), status `created`, `active`, `evaluating`, `ready` or `abandoned`. |
+| **Session** | One live interview (`live_sessions`), status `created`, `active`, `paused`, `evaluating`, `ready` or `abandoned`. |
 | **Notepad** | The interviewer's live context as a JSON column on the session row (`backend/app/live_interview/state.py`): phase, probe depth, code/execution state, copilot log, rubric signals. Mutated only through `edit_notepad`. |
 | **Directive** | The deterministic machine's per-turn instruction (`backend/app/live_interview/machine.py`); the LLM only phrases it. |
 | **Copilot** | The visible coach-mode AI assistant tab: hints and tiny snippets only, never the full solution; usage is audited by the interviewer. |

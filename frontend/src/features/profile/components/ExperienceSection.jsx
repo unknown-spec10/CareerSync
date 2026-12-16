@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Briefcase, Pencil, Plus, Trash2 } from 'lucide-react'
+import FormField from '../../../shared/components/FormField'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import DateRangeFields from './DateRangeFields'
 import {
   formatDateForDisplay,
@@ -31,21 +33,25 @@ export default function ExperienceSection({
   const [formOpen, setFormOpen] = useState(false)
   const [editingIndex, setEditingIndex] = useState(null)
   const [draft, setDraft] = useState(EMPTY_EXPERIENCE)
-  const [validationError, setValidationError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
+
+  const titleRef = useRef(null)
+  const companyRef = useRef(null)
+  const endDateRef = useRef(null)
 
   useEffect(() => {
     if (!editing) {
       setFormOpen(false)
       setEditingIndex(null)
       setDraft(EMPTY_EXPERIENCE)
-      setValidationError('')
+      setFieldErrors({})
     }
   }, [editing])
 
   const openAddForm = () => {
     setEditingIndex(null)
     setDraft(EMPTY_EXPERIENCE)
-    setValidationError('')
+    setFieldErrors({})
     setFormOpen(true)
   }
 
@@ -61,7 +67,7 @@ export default function ExperienceSection({
       end_present: endPresent,
       description: item.description || '',
     })
-    setValidationError('')
+    setFieldErrors({})
     setFormOpen(true)
   }
 
@@ -69,23 +75,38 @@ export default function ExperienceSection({
     setFormOpen(false)
     setEditingIndex(null)
     setDraft(EMPTY_EXPERIENCE)
-    setValidationError('')
+    setFieldErrors({})
   }
 
   const handleSubmit = (e) => {
     e.preventDefault()
     const title = draft.title.trim()
     const company = draft.company.trim()
-    if (!title || !company) {
-      setValidationError('Role title and company are required.')
-      return
-    }
     const startDate = draft.start_date.trim()
     const endDate = draft.end_present ? 'Present' : draft.end_date.trim()
+    const nextErrors = {}
+    if (!title) {
+      nextErrors.title = 'Job title is required.'
+    }
+    if (!company) {
+      nextErrors.company = 'Company is required.'
+    }
     if (!draft.end_present && !isValidDateRange(startDate, endDate)) {
-      setValidationError('End date cannot be earlier than start date.')
+      nextErrors.end_date = 'End date cannot be earlier than start date.'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      focusFirstInvalidField(
+        {
+          title: titleRef,
+          company: companyRef,
+          end_date: endDateRef,
+        },
+        nextErrors
+      )
       return
     }
+    setFieldErrors({})
     const existing = editingIndex !== null ? experience[editingIndex] || {} : {}
     const entry = {
       ...existing,
@@ -184,71 +205,80 @@ export default function ExperienceSection({
           className="mt-4 rounded-card border border-hairline bg-surface-raised p-5 space-y-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="exp-title" className="app-label block mb-1.5">
-                Job Title
-              </label>
-              <input
-                id="exp-title"
-                type="text"
-                value={draft.title}
-                onChange={(e) => {
-                  setDraft((prev) => ({ ...prev, title: e.target.value }))
-                  if (validationError) setValidationError('')
-                }}
-                placeholder="e.g. Software Engineering Intern"
-                className="app-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="exp-company" className="app-label block mb-1.5">
-                Company
-              </label>
-              <input
-                id="exp-company"
-                type="text"
-                value={draft.company}
-                onChange={(e) => {
-                  setDraft((prev) => ({ ...prev, company: e.target.value }))
-                  if (validationError) setValidationError('')
-                }}
-                placeholder="e.g. FinStack Labs"
-                className="app-input"
-              />
-            </div>
+            <FormField
+              ref={titleRef}
+              id="exp-title"
+              label="Job Title"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.title}
+              onChange={(e) => {
+                setDraft((prev) => ({ ...prev, title: e.target.value }))
+                if (fieldErrors.title) {
+                  setFieldErrors((prev) => ({ ...prev, title: '' }))
+                }
+              }}
+              error={fieldErrors.title}
+              placeholder="e.g. Software Engineering Intern"
+              className="app-input"
+            />
+            <FormField
+              ref={companyRef}
+              id="exp-company"
+              label="Company"
+              labelClassName="app-label block mb-1.5"
+              type="text"
+              value={draft.company}
+              onChange={(e) => {
+                setDraft((prev) => ({ ...prev, company: e.target.value }))
+                if (fieldErrors.company) {
+                  setFieldErrors((prev) => ({ ...prev, company: '' }))
+                }
+              }}
+              error={fieldErrors.company}
+              placeholder="e.g. FinStack Labs"
+              className="app-input"
+            />
             <DateRangeFields
               idPrefix="exp"
               startDate={draft.start_date}
               endDate={draft.end_date}
               endPresent={draft.end_present}
               presentLabel="I currently work here"
-              onStartChange={(value) =>
+              endRef={endDateRef}
+              endError={fieldErrors.end_date}
+              onStartChange={(value) => {
                 setDraft((prev) => ({ ...prev, start_date: value }))
-              }
-              onEndChange={(value) => setDraft((prev) => ({ ...prev, end_date: value }))}
-              onEndPresentChange={(checked) =>
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
+              onEndChange={(value) => {
+                setDraft((prev) => ({ ...prev, end_date: value }))
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
+              onEndPresentChange={(checked) => {
                 setDraft((prev) => ({ ...prev, end_present: checked }))
-              }
+                if (fieldErrors.end_date) {
+                  setFieldErrors((prev) => ({ ...prev, end_date: '' }))
+                }
+              }}
             />
-            <div className="md:col-span-2">
-              <label htmlFor="exp-description" className="app-label block mb-1.5">
-                Description
-              </label>
-              <textarea
-                id="exp-description"
-                rows={3}
-                value={draft.description}
-                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
-                placeholder="Highlight your impact, tools, and measurable outcomes"
-                className="app-input"
-              />
-            </div>
+            <FormField
+              id="exp-description"
+              label="Description"
+              labelClassName="app-label block mb-1.5"
+              wrapperClassName="md:col-span-2"
+              as="textarea"
+              rows={3}
+              value={draft.description}
+              onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+              placeholder="Highlight your impact, tools, and measurable outcomes"
+              className="app-input"
+            />
           </div>
-          {validationError && (
-            <p role="alert" className="text-caption text-error-ink font-medium">
-              {validationError}
-            </p>
-          )}
           <div className="flex items-center justify-end gap-3">
             <button type="button" onClick={closeForm} className="app-btn-secondary app-btn-sm">
               Cancel

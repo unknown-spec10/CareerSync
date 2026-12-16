@@ -4,8 +4,8 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'luc
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
+import { LIVE_BASE } from '../utils/interviewConfig'
 
-const LIVE_BASE = '/api/live-interview'
 // Inline grading inside GET /debrief can take up to ~2 provider calls
 // (120s each server-side); the axios default (60s) would abort the first
 // grading poll mid-flight. 130s covers one grading attempt comfortably.

@@ -10,12 +10,9 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
-import Spinner from '../../../shared/components/Spinner'
-import Modal from '../../../shared/components/Modal'
-import FormField from '../../../shared/components/FormField'
+import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
-import { useResumeUpload } from '../../profile/hooks/useResumeUpload'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 
@@ -36,7 +33,6 @@ export default function StudentDashboard() {
   const [recommendations, setRecommendations] = useState([])
   const [moreTotal, setMoreTotal] = useState(0)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
   // Real ATS scorecard (GET /api/student/resume/scorecard) and a banner for
   // reads that failed — a failed read must never look like an empty account.
   const [scorecard, setScorecard] = useState(null)
@@ -48,7 +44,6 @@ export default function StudentDashboard() {
 
   // Upload State
   const [showUploadForm, setShowUploadForm] = useState(false)
-  const [selectedResume, setSelectedResume] = useState(null)
   const [refreshingRecommendations, setRefreshingRecommendations] = useState(false)
 
   // Interview history rows. The readiness card derives its count and the
@@ -163,32 +158,22 @@ export default function StudentDashboard() {
     fetchAll()
   }, [fetchAll])
 
-  // Upload and queued-parse handling has one owner: the same hook the profile
-  // page uses. The dashboard adapts it to its own reads — the poll needs the
-  // resume payload, and a settled parse re-runs the dashboard's reads.
-  const resumeUpload = useResumeUpload({
-    refreshResume: async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
-    refreshRecommendations: () => fetchAll({ showLoader: false }),
-    currentParseUpdatedAt: studentProfile?.parse_updated_at ?? null,
-  })
-  const { statusMessage, statusType } = resumeUpload.data
-  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
+  const refreshResume = useCallback(
+    async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
+    []
+  )
+  const refreshRecommendations = useCallback(
+    () => fetchAll({ showLoader: false }),
+    [fetchAll]
+  )
 
-  // A fresh open is a fresh attempt: the hook's last message and the previously
-  // picked File must not be re-offered (or re-uploaded) for the next one.
-  const openUploadForm = () => {
-    setSelectedResume(null)
-    setError(null)
-    resumeUpload.reset()
+  const openUploadForm = useCallback(() => {
     setShowUploadForm(true)
-  }
+  }, [])
 
-  const closeUploadForm = () => {
-    setSelectedResume(null)
-    setError(null)
-    resumeUpload.reset()
+  const closeUploadForm = useCallback(() => {
     setShowUploadForm(false)
-  }
+  }, [])
 
   const handleRefreshRecommendations = async () => {
     setRefreshingRecommendations(true)
@@ -197,30 +182,6 @@ export default function StudentDashboard() {
     } finally {
       setRefreshingRecommendations(false)
     }
-  }
-
-  const handleFileUpload = async (e) => {
-    e.preventDefault()
-    setError(null)
-
-    if (!selectedResume) {
-      setError('Please select a resume file')
-      return
-    }
-
-    // Read the optional fields before the first await: React clears
-    // `currentTarget` once the submit handler yields.
-    const form = e.currentTarget
-    const fields = {}
-    const location = form.querySelector('input[name="location"]')?.value
-    if (location) fields.location = location
-
-    // The hook closes the modal through `onParsed` only after the parse has
-    // settled; closing on the parse POST would claim success for a queued job.
-    await resumeUpload.upload(selectedResume, {
-      fields,
-      onParsed: closeUploadForm,
-    })
   }
 
   if (loading) {
@@ -740,71 +701,16 @@ export default function StudentDashboard() {
         </div>
       )}
 
-      {/* Upload Modal — a native <dialog> through the shared Modal primitive. */}
-      <Modal
+      <ResumeUploadModal
         isOpen={showUploadForm}
         onClose={closeUploadForm}
-        size="md"
-        title="Upload Resume"
-      >
-        <form onSubmit={handleFileUpload} className="space-y-4">
-          {error && (
-            <div
-              role="alert"
-              className="bg-error/10 text-error-ink p-3 rounded-card text-caption font-semibold border border-error/20"
-            >
-              {error}
-            </div>
-          )}
-          {statusMessage && (
-            <div
-              role={statusType === 'error' ? 'alert' : 'status'}
-              className={`rounded-card border p-3 text-caption font-semibold ${
-                statusType === 'success'
-                  ? 'border-success/25 bg-success/10 text-success-ink'
-                  : statusType === 'error'
-                    ? 'bg-error/10 text-error-ink border-error/25'
-                    : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
-              }`}
-            >
-              {statusMessage}
-            </div>
-          )}
-          <div>
-            <label htmlFor="resume-file" className="app-label mb-2 block">Resume File (PDF/DOCX/TXT)</label>
-            <input 
-              id="resume-file"
-              type="file" 
-              name="resume" 
-              required 
-              accept=".pdf,.docx,.txt"
-              className="w-full bg-surface-sunken border border-hairline border-dashed rounded-panel p-6 text-center focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 cursor-pointer text-caption font-medium text-ink-muted transition-colors"
-              onChange={(e) => setSelectedResume(e.target.files[0])}
-            />
-          </div>
-          {selectedResume && (
-            <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-              <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
-              <span>Selected: {selectedResume.name}</span>
-            </div>
-          )}
-          <FormField
-            label="Preferred Location"
-            name="location"
-            placeholder="Preferred Location"
-            className="app-input"
-          />
-          <button 
-            type="submit" 
-            className="app-btn-primary w-full" 
-            disabled={uploadBusy}
-            aria-busy={uploadBusy}
-          >
-            {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
-            <span>{uploadBusy ? 'Processing…' : 'Upload & Process'}</span>
-          </button>
-        </form>
-      </Modal>
+        hasProfile={hasProfile}
+        refreshResume={refreshResume}
+        refreshRecommendations={refreshRecommendations}
+        currentParseUpdatedAt={studentProfile?.parse_updated_at ?? null}
+        fileInputId="resume-file"
+        includeJeeRank={false}
+      />
 
     </div>
   )

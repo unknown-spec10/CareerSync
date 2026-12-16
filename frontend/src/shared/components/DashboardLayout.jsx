@@ -3,12 +3,15 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Sparkles, BookOpen, Briefcase, LogOut,
   Menu, X, Bell, Sun, Moon, Coins, ChevronRight, ChevronLeft, Shield,
-  ShieldCheck, Users, ClipboardList
+  ShieldCheck, Users, ClipboardList, HelpCircle
 } from 'lucide-react'
 import api from '../api/api'
 import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
+import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
+import ErrorBoundary from './ErrorBoundary'
+import HelpSupportModal from './HelpSupportModal'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
@@ -58,6 +61,7 @@ export default function DashboardLayout({ children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   // Theme lives in one place: the shared hook owns the class, the
   // <meta name="color-scheme"> hint, persistence and cross-tab sync.
   const { theme, toggleTheme } = useTheme()
@@ -564,9 +568,14 @@ export default function DashboardLayout({ children }) {
                       <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
                       <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
                     </div>
-                    <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                      <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                    </div>
+                    <ProgressBar
+                      decorative
+                      value={creditPct}
+                      min={0}
+                      max={100}
+                      className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                      barClassName={`${walletColor} h-1.5 rounded-pill`}
+                    />
                   </>
                 )
               ) : (
@@ -586,6 +595,23 @@ export default function DashboardLayout({ children }) {
 
         {/* Footer actions */}
         <div className="pt-md border-t border-hairline space-y-1">
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-haspopup="dialog"
+            className={`relative group/help w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+          >
+            <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
+            <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+              Help &amp; Support
+            </span>
+            {collapsed && (
+              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/help:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                Help &amp; Support
+              </div>
+            )}
+          </button>
+
           <button type="button"
             onClick={toggleTheme}
  className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
@@ -796,7 +822,9 @@ export default function DashboardLayout({ children }) {
           className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
         >
           <div className="max-w-container-max mx-auto h-full">
-            {children}
+            <ErrorBoundary key={`${location.pathname}${location.search}`} inline>
+              {children}
+            </ErrorBoundary>
           </div>
         </ScrollableRegion>
       </div>
@@ -875,20 +903,37 @@ export default function DashboardLayout({ children }) {
                 >
                   <div className="flex justify-between items-center mb-xs">
                     <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins className="h-4 w-4 text-primary-600 dark:text-primary-400" />
+                    <Coins aria-hidden="true" className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                   </div>
                   <div className="flex items-baseline gap-1.5 mb-xs">
                     <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
                     <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
                   </div>
-                  <div className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden">
-                    <div className={`${walletColor} h-1.5 rounded-pill`} style={{ width: `${creditPct}%` }} />
-                  </div>
+                  <ProgressBar
+                    decorative
+                    value={creditPct}
+                    min={0}
+                    max={100}
+                    className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                    barClassName={`${walletColor} h-1.5 rounded-pill`}
+                  />
                 </button>
               )}
 
               {/* Footer (Mobile) */}
               <div className="pt-md border-t border-hairline space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    setHelpOpen(true)
+                  }}
+                  aria-haspopup="dialog"
+                  className="w-full flex items-center gap-md px-md py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card text-left"
+                >
+                  <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
+                  <span className="font-body text-sm">Help &amp; Support</span>
+                </button>
                 <button type="button"
                   onClick={toggleTheme}
  className="w-full flex items-center gap-md px-md py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card text-left"
@@ -932,6 +977,11 @@ export default function DashboardLayout({ children }) {
           />
         </Suspense>
       )}
+
+      <HelpSupportModal
+        isOpen={helpOpen}
+        onClose={() => setHelpOpen(false)}
+      />
 
     </div>
   )

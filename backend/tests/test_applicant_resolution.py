@@ -235,8 +235,13 @@ def test_credit_transactions_come_from_the_newest_rows_account(env):
     assert descriptions == {"new row ledger entry"}
 
 
-def test_upgrade_credits_the_newest_rows_account_only(env):
+def test_upgrade_credits_the_newest_rows_account_only(env, monkeypatch):
     """A write must land on the same row the profile page shows, not on a stranger's."""
+    from app.config import settings
+    from app.routers.deps import rate_limiting_storage
+
+    monkeypatch.setattr(settings, "ALLOW_DEMO_PLAN_SWITCHING", True)
+    rate_limiting_storage.clear()
     response = env["client"].post("/api/credits/upgrade")
     assert response.status_code == 200, response.text
     assert response.json()["current_credits"] == 300

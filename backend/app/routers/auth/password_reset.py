@@ -9,6 +9,7 @@ import logging
 import secrets
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
@@ -115,7 +116,7 @@ def forgot_password(
         )
 
     try:
-        user = db.query(User).filter(User.email == email).first()
+        user = db.scalars(select(User).where(User.email == email)).first()
         if not user:
             # Don't reveal if email exists (security best practice). No counter
             # is burned either: a third party must not be able to spend an
@@ -199,7 +200,7 @@ def reset_password(
 
     try:
         supplied = str(code or "")
-        user = db.query(User).filter(User.email == email).first()
+        user = db.scalars(select(User).where(User.email == email)).first()
 
         # Per-account brute-force gate (checked first): too many failed guesses
         # against THIS account invalidates the live code (a resend is required).

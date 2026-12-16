@@ -24,7 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, and frontend lint/test/build on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, `frontend-checks` (lint, unit tests, static `audit:feedback`, build), and parallel `frontend-browser-checks` (`audit:failures` and `test:e2e` against `vite preview`) on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
 
 ## Commands
 
@@ -42,11 +42,14 @@ python scripts/init_db.py                                          # DESTRUCTIVE
 ```
 
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
-`npm run audit:feedback`, `npm run audit:failures`, `npm run build`.
+`npm run audit:feedback`, `npm run audit:failures`, `npm run build`, `npm run preview`,
+`npm run test:e2e`.
 
-Release gate checks (identical to `.github/workflows/release-cloudrun.yml`). Install
-`backend/requirements-dev.txt` first; the pins there (`bcrypt`, plus the optional runtime deps)
-are what make the backend suite meaningful.
+Release gate checks (identical to `.github/workflows/release-cloudrun.yml`, which shares
+`.github/workflows/_verify-backend.yml` with `.github/workflows/ci.yml`). Install
+`backend/requirements-dev.lock` on Python 3.11 to match the container runtime; CI and
+releases also verify that `backend/requirements.lock` and `backend/requirements-dev.lock`
+have not drifted from `backend/requirements.txt` and `backend/requirements-dev.txt`.
 
 Lockfiles (regenerate for Linux Python 3.11 whenever `backend/requirements.txt` or
 `backend/requirements-dev.txt` changes):
@@ -61,7 +64,7 @@ docker run --rm -v "$(pwd)/backend:/work" -w /work python:3.11-slim bash -euo pi
 
 
 ```powershell
-# Backend + docs guard (from backend/)
+# Backend + docs guard (from backend/; tests/test_docs.py runs inside this suite)
 cd backend
 pip install -r requirements-dev.lock
 ruff check .
@@ -69,7 +72,6 @@ ruff format --check .
 $env:CI_SKIP_DB_VALIDATION="true"
 $env:SECRET_KEY="test_secret_key_at_least_32_characters_long_for_signing_jwt"
 pytest tests/ -q --ignore=tests/test_api.py
-pytest tests/test_docs.py -q
 
 # Frontend release gates (from frontend/; install Chromium once with `npx playwright install chromium`)
 cd frontend
@@ -79,9 +81,12 @@ npm test
 npm run audit:feedback
 npm run audit:failures
 npm run build
+# In one terminal: npm run preview -- --host 127.0.0.1 --port 4173
+# In another terminal:
+$env:E2E_BASE_URL="http://127.0.0.1:4173"; npm run test:e2e
 ```
 
-Verify Python 3.11 parity and both container images locally (matching CI):
+Verify Python 3.11 parity (including lockfile drift) and both container images locally (matching CI and release):
 
 ```bash
 # Python 3.11 backend test run in Linux container
@@ -90,10 +95,16 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
   -e SECRET_KEY=test_secret_key_at_least_32_characters_long_for_signing_jwt \
   python:3.11-slim bash -euo pipefail -c "
     pip install --no-cache-dir -r requirements-dev.lock &&
+    ruff check . &&
+    ruff format --check . &&
     pytest tests/ -q --ignore=tests/test_api.py
   "
 
-# Container builds (same targets as .github/workflows/container-and-python-ci.yml)
+# Cloud Run deploy script syntax and lint (matching CI)
+bash -n deploy/cloudrun/deploy.sh
+shellcheck deploy/cloudrun/deploy.sh
+
+# Container builds (same targets as .github/workflows/ci.yml)
 docker build -t careersync-backend backend/
 docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
 ```
@@ -101,7 +112,7 @@ docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web fr
 `tests/test_api.py` is a live-key smoke test and is excluded on purpose. The suite list and
 what each file protects: [`docs/operations/testing.md`](docs/operations/testing.md).
 
-Docs, from `backend/` (`tests/test_docs.py` also runs inside the full `backend-tests` suite):
+Docs, from `backend/` (`tests/test_docs.py` also runs inside the full backend pytest run):
 
 ```powershell
 python scripts/docs_guard.py --write   # regenerate docs/reference/api.md after route changes

@@ -600,7 +600,7 @@ def test_txt_must_be_valid_utf8(env):
     assert "UTF-8" in response.json()["detail"]
 
 
-def test_reupload_with_a_new_filename_deletes_the_superseded_object(env):
+def test_reupload_with_a_new_filename_retains_prior_object_in_library(env):
     _as(env, STUDENT_A)
     first = _upload_named(env, "old.pdf", PDF_BYTES)
     assert first.status_code == 200, first.text
@@ -611,7 +611,7 @@ def test_reupload_with_a_new_filename_deletes_the_superseded_object(env):
     assert second.json()["applicant_id"] == applicant_id
 
     directory = env["storage_root"] / "resumes" / applicant_id
-    assert not (directory / "old.pdf").exists(), "superseded resume object must be pruned"
+    assert (directory / "old.pdf").exists(), "prior resume object must be retained in library"
     assert (directory / "new.pdf").exists()
 
 
@@ -816,9 +816,14 @@ def test_reupload_marks_parse_processing_before_returning_and_exposes_parse_upda
     assert before_body["parse_status"] == "accepted"
     assert before_body["parse_updated_at"] is not None
 
-    # Re-upload new bytes: parse_status must immediately be 'processing' while summary stays.
-    second = _upload_named(env, "v2.pdf", PDF_BYTES + b" updated")
+    # Re-upload new bytes with sync_profile=true: parse_status must immediately be 'processing' while summary stays.
+    second = env["client"].post(
+        "/api/upload/resume",
+        files={"resume": ("v2.pdf", PDF_BYTES + b" updated", "application/pdf")},
+        data={"sync_profile": "true"},
+    )
     assert second.status_code == 200, second.text
+    assert second.json()["profile_synced"] is True
 
     during_profile = env["client"].get("/api/student/profile")
     assert during_profile.status_code == 200

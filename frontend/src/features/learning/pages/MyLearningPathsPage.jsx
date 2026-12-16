@@ -8,6 +8,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import CreateLearningPathDrawer from '../components/CreateLearningPathDrawer'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import {
@@ -26,6 +27,8 @@ const STATUS_FILTERS = [
 const MyLearningPathsPage = () => {
     const navigate = useNavigate()
     const [paths, setPaths] = useState([])
+    const [applicantId, setApplicantId] = useState(() => secureStorage.getItem('db_applicant_id') || null)
+    const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
@@ -55,14 +58,14 @@ const MyLearningPathsPage = () => {
         setLoading(true)
         setLoadError('')
         try {
-            let applicantId = secureStorage.getItem('db_applicant_id')
+            let resolvedApplicantId = secureStorage.getItem('db_applicant_id')
 
-            if (!applicantId) {
+            if (!resolvedApplicantId) {
                 try {
                     const profileRes = await api.get('/api/student/applicant')
                     if (profileRes.data && profileRes.data.id) {
-                        applicantId = profileRes.data.id
-                        secureStorage.setItem('db_applicant_id', String(applicantId))
+                        resolvedApplicantId = profileRes.data.id
+                        secureStorage.setItem('db_applicant_id', String(resolvedApplicantId))
                     }
                 } catch (e) {
                     logApiFailure("Profile fetch failed", e)
@@ -71,11 +74,12 @@ const MyLearningPathsPage = () => {
                 }
             }
 
-            if (!applicantId) {
+            if (!resolvedApplicantId) {
                 setLoadError('Your applicant profile could not be found, so your learning paths could not be loaded.')
                 return
             }
-            const response = await api.get(`/api/learning-paths/applicant/${applicantId}`)
+            setApplicantId(resolvedApplicantId)
+            const response = await api.get(`/api/learning-paths/applicant/${resolvedApplicantId}`)
             setPaths(Array.isArray(response.data) ? response.data : [])
         } catch (error) {
             logApiFailure('Error fetching paths:', error)
@@ -184,7 +188,7 @@ const MyLearningPathsPage = () => {
 
     return (
         <div className="max-w-6xl mx-auto px-4 py-8">
-            <div className="flex items-center justify-between mb-8 border-b border-hairline pb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8 border-b border-hairline pb-6">
                 <div>
                     <p className="eyebrow mb-2">Learning</p>
                     <h1 className="app-page-title flex items-center gap-3">
@@ -192,9 +196,20 @@ const MyLearningPathsPage = () => {
                         My Learning Paths
                     </h1>
                     <p className="app-page-subtitle">
-                        Track your personalized learning progress from past mock practices
+                        Create targeted study roadmaps or track progress from past mock practices
                     </p>
                 </div>
+                {!loadError && (
+                    <div className="shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => setCreateDrawerOpen(true)}
+                            className="app-btn-primary"
+                        >
+                            Create Learning Path
+                        </button>
+                    </div>
+                )}
             </div>
 
             {loadError ? (
@@ -210,12 +225,22 @@ const MyLearningPathsPage = () => {
                     <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
                         Complete mock practices to compile structured skill gap analyses and interactive roadmaps.
                     </p>
-                    <button type="button"
-                        onClick={() => navigate('/dashboard/interview')}
-                        className="app-btn-primary"
-                    >
-                        Start Interview Practice
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                        <button
+                            type="button"
+                            onClick={() => setCreateDrawerOpen(true)}
+                            className="app-btn-primary"
+                        >
+                            Create Learning Path
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/dashboard/interview')}
+                            className="app-btn-secondary"
+                        >
+                            Start Interview Practice
+                        </button>
+                    </div>
                 </div>
             ) : (
                 <>
@@ -452,6 +477,11 @@ const MyLearningPathsPage = () => {
                 loading={deleting}
                 onConfirm={performDeletePath}
                 onClose={() => !deleting && setDeleteTarget(null)}
+            />
+            <CreateLearningPathDrawer
+                isOpen={createDrawerOpen}
+                onClose={() => setCreateDrawerOpen(false)}
+                applicantId={applicantId}
             />
             <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
         </div>

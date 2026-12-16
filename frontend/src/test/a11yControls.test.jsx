@@ -365,7 +365,7 @@ describe('interview controls', () => {
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '65')
 
     const narrowWorkspace = within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' })
-    const resetWorkspace = within(sidebarGroup).getByRole('button', { name: 'Reset workspace and sidebar split' })
+    const resetWorkspace = within(sidebarGroup).getByRole('button', { name: '65/35, Reset workspace and sidebar split' })
     const widenWorkspace = within(sidebarGroup).getByRole('button', { name: 'Widen workspace pane' })
 
     expect(resetWorkspace).toBeDisabled()
@@ -376,16 +376,19 @@ describe('interview controls', () => {
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '75')
     expect(resetWorkspace).toBeEnabled()
     expect(resetWorkspace).toHaveTextContent('75/25')
+    expect(resetWorkspace).toHaveAccessibleName('75/25, Reset workspace and sidebar split')
     expect(iv.activity).toHaveBeenCalled()
 
     await user.click(widenWorkspace)
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '85')
+    expect(resetWorkspace).toHaveAccessibleName('85/15, Reset workspace and sidebar split')
     expect(widenWorkspace).toBeDisabled()
 
     // Reset back to default 65/35.
     await user.click(resetWorkspace)
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '65')
     expect(resetWorkspace).toBeDisabled()
+    expect(resetWorkspace).toHaveAccessibleName('65/35, Reset workspace and sidebar split')
     expect(widenWorkspace).toBeEnabled()
 
     // Narrow to min (65 -> 55 -> 45 -> 40) and verify clamping & disabled boundary state.
@@ -401,6 +404,7 @@ describe('interview controls', () => {
     sidebarDivider.focus()
     await user.keyboard('{ArrowRight}')
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '42')
+    expect(resetWorkspace).toHaveAccessibleName('42/58, Reset workspace and sidebar split')
     expect(narrowWorkspace).toBeEnabled()
 
     // Enable Split view and test problem/editor single-pointer resize buttons.
@@ -411,7 +415,7 @@ describe('interview controls', () => {
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
 
     const narrowProblem = within(splitGroup).getByRole('button', { name: 'Narrow problem pane' })
-    const resetProblem = within(splitGroup).getByRole('button', { name: 'Reset problem and editor split' })
+    const resetProblem = within(splitGroup).getByRole('button', { name: '38/62, Reset problem and editor split' })
     const widenProblem = within(splitGroup).getByRole('button', { name: 'Widen problem pane' })
 
     expect(resetProblem).toBeDisabled()
@@ -421,14 +425,17 @@ describe('interview controls', () => {
     await user.click(narrowProblem)
     expect(splitDivider).toHaveAttribute('aria-valuenow', '28')
     expect(resetProblem).toBeEnabled()
+    expect(resetProblem).toHaveAccessibleName('28/72, Reset problem and editor split')
     await user.click(narrowProblem)
     expect(splitDivider).toHaveAttribute('aria-valuenow', '20')
+    expect(resetProblem).toHaveAccessibleName('20/80, Reset problem and editor split')
     expect(narrowProblem).toBeDisabled()
 
     // Reset to default 38.
     await user.click(resetProblem)
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
     expect(resetProblem).toBeDisabled()
+    expect(resetProblem).toHaveAccessibleName('38/62, Reset problem and editor split')
 
     // Widen to max (38 -> 48 -> 58 -> 68 -> 78 -> 80).
     for (const expected of ['48', '58', '68', '78', '80']) {
@@ -454,6 +461,8 @@ describe('interview controls', () => {
     fireEvent.pointerMove(window, { clientX: 246 })
     fireEvent.pointerUp(window)
     expect(splitDivider).toHaveAttribute('aria-valuenow', '25')
+    expect(resetProblem).toHaveTextContent('25/75')
+    expect(resetProblem).toHaveAccessibleName('25/75, Reset problem and editor split')
     expect(narrowProblem).toBeEnabled()
 
     await user.click(narrowProblem)
@@ -484,18 +493,20 @@ describe('interview controls', () => {
     const sidebarDivider = screen.getByRole('separator', { name: 'Resize workspace and sidebar' })
     await user.click(within(sidebarGroup).getByRole('button', { name: 'Narrow workspace pane' }))
     expect(sidebarDivider).toHaveAttribute('aria-valuenow', '55')
+    expect(within(sidebarGroup).getByRole('button', { name: '55/45, Reset workspace and sidebar split' })).toBeEnabled()
 
     await user.click(screen.getByRole('button', { name: 'Split' }))
     const splitGroup = screen.getByRole('group', { name: 'Resize problem and scratchpad panes' })
     const splitDivider = screen.getByRole('separator', { name: 'Resize problem and scratchpad panes' })
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
+    expect(within(splitGroup).getByRole('button', { name: '38/62, Reset problem and scratchpad split' })).toBeDisabled()
 
     await user.click(within(splitGroup).getByRole('button', { name: 'Widen problem pane' }))
     expect(splitDivider).toHaveAttribute('aria-valuenow', '48')
 
-    await user.click(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' }))
+    await user.click(within(splitGroup).getByRole('button', { name: '48/52, Reset problem and scratchpad split' }))
     expect(splitDivider).toHaveAttribute('aria-valuenow', '38')
-    expect(within(splitGroup).getByRole('button', { name: 'Reset problem and scratchpad split' })).toBeDisabled()
+    expect(within(splitGroup).getByRole('button', { name: '38/62, Reset problem and scratchpad split' })).toBeDisabled()
   })
 })
 

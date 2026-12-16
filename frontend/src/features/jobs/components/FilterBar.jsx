@@ -1,8 +1,10 @@
+import { useRef } from 'react'
 import {
   Search,
   FilterX
 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
 // Compact single-row filter toolbar for the jobs listing.
 // Controlled entirely via props; owns no state.
@@ -28,6 +30,9 @@ export default function FilterBar({
   savedCount = 0
 }) {
   const isSavedTab = Boolean(filters.saved_only)
+  const toolbarRef = useRef(null)
+
+  useStickyScrollPadding(toolbarRef, { edge: 'top' })
 
   return (
     // Sticky "curtain" wrapper: this outer div is the ONLY sticky element. It
@@ -48,6 +53,7 @@ export default function FilterBar({
     // light or dark mode, at any width. z-20 stays under the header (z-30);
     // modals/toasts (z-50) still float above.
     <div
+      ref={toolbarRef}
       data-testid="jobs-filter-toolbar"
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >

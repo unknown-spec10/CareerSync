@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { AlertTriangle, Camera, Edit2, MapPin, PlusCircle, Trash2, Upload, User } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -6,6 +6,7 @@ import { logApiFailure } from '../../../shared/utils/apiRetry'
 import secureStorage from '../../../shared/utils/secureStorage'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
+import ProgressBar from '../../../shared/components/ProgressBar'
 import Spinner from '../../../shared/components/Spinner'
 
 const getCompletionGuidance = (completion, missingCount) => {
@@ -55,6 +56,7 @@ export default function ProfileHeader({
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [avatarDeleteDialogOpen, setAvatarDeleteDialogOpen] = useState(false)
   const [deletingAvatar, setDeletingAvatar] = useState(false)
+  const completenessLabelId = useId()
 
   const handleAvatarUpload = async (e) => {
     const file = e.target.files[0]
@@ -184,10 +186,11 @@ export default function ProfileHeader({
                 <button
                   type="button"
                   onClick={() => setAvatarDeleteDialogOpen(true)}
+                  aria-label="Remove Photo"
                   className="app-btn-danger h-auto p-1.5 rounded-pill"
                   title="Remove Photo"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -276,15 +279,18 @@ export default function ProfileHeader({
           ) : (
             <>
               <div className="flex items-center justify-between mb-2">
-                <span className="app-label">Profile Completeness</span>
+                <span id={completenessLabelId} className="app-label">Profile Completeness</span>
                 <span className="text-title text-primary-600 dark:text-primary-400 tabular-nums">{completion}%</span>
               </div>
-              <div className="w-full bg-surface-sunken rounded-pill h-2 overflow-hidden">
-                <div
-                  className="h-full bg-primary-500 rounded-pill transition-all duration-300"
-                  style={{ width: `${completion}%` }}
-                />
-              </div>
+              <ProgressBar
+                role="progressbar"
+                value={completion}
+                min={0}
+                max={100}
+                labelledBy={completenessLabelId}
+                className="w-full bg-surface-sunken rounded-pill h-2 overflow-hidden"
+                barClassName="h-full bg-primary-500 rounded-pill transition-all duration-300"
+              />
               <p className="text-caption text-ink-muted mt-2">
                 {getCompletionGuidance(completion, missingItems.length)}
               </p>

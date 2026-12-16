@@ -29,7 +29,7 @@
 | `backend/app/recommendation/aggregator.py` | Pure combination function: base weights, multipliers, score breakdown |
 | `backend/app/recommendation/reranking.py` | Stage 3: `PURPOSE_WEIGHTS`, gap signal, diversity cap, explanations, persistence |
 | `backend/app/recommendation/scoring.py` | Leaf score-scale policy: `display_score()` and its anchors |
-| `backend/app/recommendation/service.py` | Facade `get_recommendations()`, entry shaping (`_present`), background entry point, legacy classes |
+| `backend/app/recommendation/service.py` | Facade `get_recommendations()`, entry shaping (`_present`), legacy classes |
 | `backend/app/recommendation/presentation.py` | Leaf presentation-cut contract: `PRESENT_PURPOSES`, `MORE_MATCHES_*`, `MAX_PERSISTED_RECOMMENDATIONS`, `split_present`; imported by the router so a read does not load the pipeline |
 | `backend/app/recommendation/embedder.py` | Embedding compute + DB cache (job and applicant vectors), cosine similarity |
 | `backend/app/recommendation/precompute.py` | Write-time warm-up: applicant vectors at parse time, job vectors at posting time |
@@ -42,7 +42,7 @@
 | `backend/app/recommendation/persistence.py` | The cross-domain interview-score read (the only helper left at that boundary) |
 | `backend/app/routers/recommendations.py` | `GET /api/recommendations/{applicant_id}`, `POST /api/applicant/{applicant_id}/generate-recommendations` |
 | `backend/app/core/minilm_onnx.py` | The only embedding implementation: ONNX MiniLM, 384-dim, L2-normalized |
-| `backend/app/core/semantic_matching.py` | Skill-taxonomy matching (parse-side); shares the same encoder |
+| `backend/app/core/semantic_matching.py` | Free-form text embedding (`embed_text`, used by job embedding tasks); shares the same encoder |
 | `backend/app/core/llm_router.py` | Capability routing for explanations (`explanation` slot) and daily call budget |
 | `backend/app/db/base.py` | `_vector_column()`: pgvector column, or JSON on the SQLite demo |
 | `backend/app/embedding_tasks.py` | Background worker that calls the facade and the precompute helpers |
