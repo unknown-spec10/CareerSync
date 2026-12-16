@@ -1546,3 +1546,119 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         f"Expected projected history query ({projected_elapsed:.4f}s) to be faster than "
         f"full-entity query ({full_elapsed:.4f}s)"
     )
+
+
+def test_copilot_multi_turn_context_reload_and_debrief_log(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    db = env["db"]
+
+    seen_payloads: list[list[dict]] = []
+
+    async def _capturing_stream(*, messages, **_kwargs):
+        seen_payloads.append(list(messages))
+        if len(seen_payloads) == 1:
+            yield "Use a deque for sliding-window timestamps."
+        else:
+            yield "Pop from the left while timestamps are older than window_sec."
+
+    monkeypatch.setattr(llm_router, "agenerate_chat_completion_stream", _capturing_stream)
+
+    r1 = client.post(
+        f"/api/live-interview/{sid}/copilot",
+        json={"prompt": "What data structure fits a sliding window?"},
+    )
+    assert r1.status_code == 200, r1.text
+    assert "event: complete" in r1.text
+
+    # Backdate pacing event so the second copilot call runs immediately.
+    db.expire_all()
+    for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+        ev.created_at = utcnow() - datetime.timedelta(seconds=10)
+    db.commit()
+
+    r2 = client.post(
+        f"/api/live-interview/{sid}/copilot",
+        json={"prompt": "How do I evict stale entries from it?"},
+    )
+    assert r2.status_code == 200, r2.text
+    assert "event: complete" in r2.text
+
+    # Second model payload must include the first prompt and assistant reply.
+    assert len(seen_payloads) == 2
+    second_msgs = seen_payloads[1]
+    assert {"role": "user", "content": "What data structure fits a sliding window?"} in second_msgs
+    assert {
+        "role": "assistant",
+        "content": "Use a deque for sliding-window timestamps.",
+    } in second_msgs
+    assert second_msgs[-1] == {
+        "role": "user",
+        "content": "How do I evict stale entries from it?",
+    }
+
+    # Simulate copying a snippet from the first reply.
+    ev_resp = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "AI_ASSIST_USED",
+                    "prompt": "What data structure fits a sliding window?",
+                    "response_summary": "Use a deque",
+                    "pasted": True,
+                    "ts": "01:05",
+                }
+            ]
+        },
+    )
+    assert ev_resp.status_code == 200
+
+    # Reload via GET /active restores full copilot thread.
+    active = client.get("/api/live-interview/active")
+    assert active.status_code == 200
+    active_log = active.json()["copilot_log"]
+    assert len(active_log) == 2
+    assert active_log[0]["prompt"] == "What data structure fits a sliding window?"
+    assert active_log[0]["response"] == "Use a deque for sliding-window timestamps."
+    assert active_log[0]["snippet_copied"] is True
+    assert active_log[0]["ts"]
+    assert active_log[1]["prompt"] == "How do I evict stale entries from it?"
+    assert (
+        active_log[1]["response"] == "Pop from the left while timestamps are older than window_sec."
+    )
+
+    # End session and verify GET /debrief includes copilot_log.
+    assert (
+        client.post(f"/api/live-interview/{sid}/end", json={"final_code": "pass"}).status_code
+        == 200
+    )
+    from app.live_interview import sessions as live_sessions_mod
+    from app.live_interview.schemas import DebriefPayload, RubricItem
+
+    monkeypatch.setattr(
+        live_sessions_mod,
+        "grade_debrief",
+        lambda _db, _sess: DebriefPayload(
+            executive_summary="Good sliding-window reasoning.",
+            rubric={
+                "problem_solving": RubricItem(score=4, max=5, summary="Solid"),
+                "code_quality": RubricItem(score=4, max=5, summary="Clean"),
+                "communication": RubricItem(score=4, max=5, summary="Clear"),
+                "ai_collaboration": RubricItem(score=3, max=5, summary="Used deque hint"),
+            },
+            key_moments=[],
+            study_plan=[],
+        ),
+    )
+    monkeypatch.setattr(live_sessions_mod, "generate_live_ai_guru_profile", lambda *a, **k: None)
+
+    debrief = client.get(f"/api/live-interview/{sid}/debrief")
+    assert debrief.status_code == 200
+    debrief_body = debrief.json()
+    assert debrief_body["status"] == "READY"
+    assert len(debrief_body["copilot_log"]) == 2
+    assert debrief_body["copilot_log"][0]["snippet_copied"] is True
+    assert (
+        debrief_body["copilot_log"][0]["response"] == "Use a deque for sliding-window timestamps."
+    )

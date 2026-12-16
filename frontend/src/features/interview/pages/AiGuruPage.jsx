@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Sparkles, Award, TrendingUp, Clock, AlertTriangle, ArrowRight,
-  Shield, BrainCircuit, UserCheck, MessageSquare, Zap, BookOpen, Layers, CheckCircle
+  Shield, BrainCircuit, UserCheck, MessageSquare, Zap, BookOpen, Layers, CheckCircle,
+  RefreshCw, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -11,6 +12,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ProgressBar from '../../../shared/components/ProgressBar'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
+import Markdown from '../components/Markdown'
 
 // The four behavioural lenses the backend records for each session.
 const PATTERN_ROWS = [
@@ -20,6 +22,24 @@ const PATTERN_ROWS = [
   { key: 'context_assumption', label: 'Audience assumptions', Icon: Shield },
 ]
 
+const STARTER_PROMPTS = [
+  'How do I avoid rushing edge cases?',
+  'What should I focus on in my next mock interview?',
+]
+
+function resolvePracticeLink(practiceLinks, weakness, index) {
+  if (!Array.isArray(practiceLinks) || practiceLinks.length === 0) return null
+  return practiceLinks.find((item) => item?.weakness === weakness) || practiceLinks[index] || null
+}
+
+function resolveSessionLink(sessionLinks, historyLength, index) {
+  if (!Array.isArray(sessionLinks) || sessionLinks.length === 0) return null
+  if (sessionLinks.length >= historyLength) {
+    return sessionLinks[sessionLinks.length - historyLength + index] || null
+  }
+  return sessionLinks[index] || null
+}
+
 export default function AiGuruPage() {
   const navigate = useNavigate()
   const toast = useToast()
@@ -27,6 +47,13 @@ export default function AiGuruPage() {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+
+  // Session-local inline coaching chat state.
+  const [coachOpen, setCoachOpen] = useState(true)
+  const [coachInput, setCoachInput] = useState('')
+  const [coachMessages, setCoachMessages] = useState([])
+  const [coachBusy, setCoachBusy] = useState(false)
 
   useEffect(() => {
     fetchAiGuru()
@@ -37,8 +64,12 @@ export default function AiGuruPage() {
       setLoading(true)
       setError(null)
       const res = await api.get('/api/interview/ai-guru')
-      if (res.data && res.data.status !== 'no_sessions') {
-        setProfile(res.data)
+      const data = res.data
+      if (data && data.status === 'generation_failed') {
+        setProfile(null)
+        setError(data.message || 'AI Guru insights could not be generated right now. Please try again.')
+      } else if (data && data.status !== 'no_sessions') {
+        setProfile(data)
       } else {
         setProfile(null)
       }
@@ -48,6 +79,57 @@ export default function AiGuruPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleRefresh = async () => {
+    if (refreshing) return
+    try {
+      setRefreshing(true)
+      const res = await api.post('/api/interview/ai-guru/refresh')
+      const data = res.data
+      if (data && data.status !== 'no_sessions') {
+        setProfile(data)
+        toast.success('AI Guru insights refreshed.')
+      }
+    } catch (err) {
+      toast.error(getApiError(err, 'Could not refresh AI Guru insights right now.'))
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const submitCoachQuestion = async (rawQuestion) => {
+    const question = (rawQuestion || '').trim()
+    if (!question || coachBusy) return
+    const nextHistory = coachMessages.slice(-6).map(({ role, text }) => ({ role, text }))
+    const userMsg = { id: `u-${Date.now()}`, role: 'user', text: question }
+    setCoachMessages((prev) => [...prev, userMsg])
+    setCoachInput('')
+    setCoachBusy(true)
+    try {
+      const res = await api.post('/api/interview/ai-guru/coach', {
+        question,
+        history: nextHistory,
+      })
+      const answer = (res.data?.answer || '').trim()
+      if (answer) {
+        setCoachMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: answer },
+        ])
+      }
+    } catch (err) {
+      setCoachMessages((prev) => prev.filter((m) => m.id !== userMsg.id))
+      setCoachInput(question)
+      toast.error(getApiError(err, 'AI Guru could not answer right now.'))
+    } finally {
+      setCoachBusy(false)
+    }
+  }
+
+  const handleCoachSubmit = (event) => {
+    event.preventDefault()
+    void submitCoachQuestion(coachInput)
   }
 
   if (loading) {
@@ -62,6 +144,9 @@ export default function AiGuruPage() {
     )
   }
 
+  const practiceLinks = Array.isArray(profile?.practice_links) ? profile.practice_links : []
+  const sessionLinks = Array.isArray(profile?.session_links) ? profile.session_links : []
+
   return (
     <div className="relative pb-8">
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
@@ -75,13 +160,29 @@ export default function AiGuruPage() {
               How you interview, learned from your own mock sessions — not from a score alone.
             </p>
           </div>
-          {profile && Number(profile.sessions_count) > 0 && (
-            <div className="flex items-center gap-3 rounded-card border border-hairline bg-surface-raised px-4 py-3">
-              <Award className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-              <div>
-                <p className="text-overline uppercase text-ink-subtle">Sessions analyzed</p>
-                <p className="font-display text-title font-bold tabular-nums text-ink">{profile.sessions_count}</p>
-              </div>
+          {profile && (
+            <div className="flex flex-wrap items-center gap-3">
+              {Number(profile.sessions_count) > 0 && (
+                <div className="flex items-center gap-3 rounded-card border border-hairline bg-surface-raised px-4 py-2.5">
+                  <Award className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                  <div>
+                    <p className="text-overline uppercase text-ink-subtle">Sessions analyzed</p>
+                    <p className="font-display text-title font-bold tabular-nums text-ink">{profile.sessions_count}</p>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="app-btn-secondary inline-flex items-center gap-2"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 shrink-0 ${refreshing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{refreshing ? 'Refreshing…' : 'Refresh insights'}</span>
+              </button>
             </div>
           )}
         </header>
@@ -115,19 +216,187 @@ export default function AiGuruPage() {
           <div className="flex flex-col gap-6">
             {/* Persona */}
             <section className="surface-card p-6 md:p-8">
-              <h2 className="app-section-title mb-4 flex items-center gap-2">
-                <Sparkles className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-                Persona analysis
-              </h2>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="app-section-title flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                  Persona analysis
+                </h2>
+                {profile.last_updated && (
+                  <p className="flex items-center gap-1.5 font-mono text-caption text-ink-subtle">
+                    <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Last analyzed {new Date(profile.last_updated).toLocaleDateString()}
+                  </p>
+                )}
+              </div>
               <p className="max-w-3xl text-body leading-relaxed text-ink">
                 {profile.summary || 'No written summary was produced for these sessions.'}
               </p>
-              {profile.last_updated && (
-                <p className="mt-4 flex items-center gap-1.5 text-caption text-ink-subtle">
-                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  Last analyzed {new Date(profile.last_updated).toLocaleString()}
-                </p>
+            </section>
+
+            {/* Inline collapsible Ask AI Guru coaching card */}
+            <section className="surface-card p-6 md:p-8">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="app-section-title flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                  Ask AI Guru
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setCoachOpen((open) => !open)}
+                  aria-expanded={coachOpen}
+                  aria-controls="ai-guru-coach-panel"
+                  className="inline-flex items-center gap-1 rounded-card px-2.5 py-1 text-caption font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors"
+                >
+                  <span>{coachOpen ? 'Collapse' : 'Expand'}</span>
+                  {coachOpen ? (
+                    <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              {coachOpen && (
+                <div id="ai-guru-coach-panel" className="mt-4 space-y-4">
+                  <div className="rounded-card border border-hairline bg-surface-sunken p-4 space-y-3">
+                    {coachMessages.length === 0 ? (
+                      <div className="space-y-3">
+                        <p className="text-caption leading-relaxed text-ink-muted">
+                          Ask a follow-up grounded in your mock sessions and latest debrief.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {STARTER_PROMPTS.map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              type="button"
+                              disabled={coachBusy}
+                              onClick={() => void submitCoachQuestion(suggestion)}
+                              className="rounded-pill border border-hairline bg-surface-raised px-3 py-1.5 text-caption text-ink hover:border-primary-600 hover:text-primary-600 dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors disabled:opacity-60"
+                            >
+                              {suggestion}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      coachMessages.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                        >
+                          {msg.role === 'user' ? (
+                            <div className="max-w-2xl rounded-card border border-hairline bg-surface-raised px-4 py-2.5">
+                              <p className="text-caption leading-relaxed text-ink">{msg.text}</p>
+                            </div>
+                          ) : (
+                            <div className="max-w-3xl rounded-card border border-hairline bg-surface-raised px-4 py-3 space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-caption font-semibold text-ink">
+                                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                                <span>AI Guru</span>
+                              </div>
+                              <div className="text-caption leading-relaxed text-ink-muted">
+                                <Markdown text={msg.text} />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                    {coachBusy && (
+                      <div className="flex justify-start">
+                        <div className="rounded-card border border-hairline bg-surface-raised px-4 py-2.5 text-caption text-ink-subtle">
+                          AI Guru is thinking…
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={handleCoachSubmit}
+                    className="flex flex-col gap-3 sm:flex-row sm:items-center"
+                  >
+                    <input
+                      type="text"
+                      value={coachInput}
+                      onChange={(e) => setCoachInput(e.target.value)}
+                      disabled={coachBusy}
+                      aria-label="Ask AI Guru a follow-up question"
+                      placeholder="Ask a follow-up about your interview habits..."
+                      className="app-input flex-1"
+                    />
+                    <button
+                      type="submit"
+                      disabled={coachBusy || !coachInput.trim()}
+                      className="app-btn-primary shrink-0 px-6"
+                    >
+                      {coachBusy ? 'Asking…' : 'Ask'}
+                    </button>
+                  </form>
+                </div>
               )}
+            </section>
+
+            {/* Strengths & improvement areas */}
+            <section className="surface-card p-6 md:p-8">
+              <h2 className="app-section-title mb-5">Strengths &amp; Improvement areas</h2>
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="space-y-3">
+                  <h3 className="flex items-center gap-2 border-b border-hairline pb-2 text-caption font-semibold uppercase tracking-[0.12em] text-success-ink">
+                    <CheckCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Strengths
+                  </h3>
+                  <ul className="flex flex-col gap-2.5">
+                    {profile.strengths?.length ? (
+                      profile.strengths.map((strength, index) => (
+                        <li
+                          key={index}
+                          className="flex items-start gap-2.5 rounded-card border border-success/20 bg-success/10 p-3 text-caption leading-relaxed text-ink"
+                        >
+                          <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />
+                          <span>{strength}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-caption italic text-ink-subtle">No strengths were listed for these sessions.</li>
+                    )}
+                  </ul>
+                </div>
+                <div className="space-y-3">
+                  <h3 className="flex items-center gap-2 border-b border-hairline pb-2 text-caption font-semibold uppercase tracking-[0.12em] text-warning-ink">
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Improvement areas
+                  </h3>
+                  <ul className="flex flex-col gap-2.5">
+                    {profile.weaknesses?.length ? (
+                      profile.weaknesses.map((weakness, index) => {
+                        const practiceLink = resolvePracticeLink(practiceLinks, weakness, index)
+                        return (
+                          <li
+                            key={index}
+                            className="flex items-start justify-between gap-3 rounded-card border border-warning/25 bg-warning/10 p-3 text-caption leading-relaxed text-ink"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
+                              <span>{weakness}</span>
+                            </div>
+                            {practiceLink?.url && (
+                              <Link
+                                to={practiceLink.url}
+                                title={`Practice: ${practiceLink.problem_title}`}
+                                className="shrink-0 whitespace-nowrap font-semibold text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400 dark:hover:text-primary-300"
+                              >
+                                Practice now →
+                              </Link>
+                            )}
+                          </li>
+                        )
+                      })
+                    ) : (
+                      <li className="text-caption italic text-ink-subtle">No improvement areas were listed for these sessions.</li>
+                    )}
+                  </ul>
+                </div>
+              </div>
             </section>
 
             {/* Interview patterns */}
@@ -152,48 +421,6 @@ export default function AiGuruPage() {
                   </div>
                 ))}
               </dl>
-            </section>
-
-            {/* Strengths & improvement areas */}
-            <section className="surface-card p-6 md:p-8">
-              <div className="grid gap-8 md:grid-cols-2">
-                <div>
-                  <h2 className="mb-3 flex items-center gap-2 text-caption font-semibold uppercase tracking-[0.12em] text-success-ink">
-                    <CheckCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    Strengths
-                  </h2>
-                  <ul className="flex flex-col gap-2">
-                    {profile.strengths?.length ? (
-                      profile.strengths.map((strength, index) => (
-                        <li key={index} className="flex items-start gap-2 text-caption leading-relaxed text-ink-muted">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-pill bg-success" aria-hidden="true" />
-                          <span>{strength}</span>
-                        </li>
-                      ))
-                    ) : (
-                      <li className="text-caption italic text-ink-subtle">No strengths were listed for these sessions.</li>
-                    )}
-                  </ul>
-                </div>
-                <div className="md:border-l md:border-hairline md:pl-8">
-                  <h2 className="mb-3 flex items-center gap-2 text-caption font-semibold uppercase tracking-[0.12em] text-warning-ink">
-                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    Improvement areas
-                  </h2>
-                  <ul className="flex flex-col gap-2">
-                    {profile.weaknesses?.length ? (
-                      profile.weaknesses.map((weakness, index) => (
-                        <li key={index} className="flex items-start gap-2 text-caption leading-relaxed text-ink-muted">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-pill bg-warning" aria-hidden="true" />
-                          <span>{weakness}</span>
-                        </li>
-                      ))
-                    ) : (
-                      <li className="text-caption italic text-ink-subtle">No improvement areas were listed for these sessions.</li>
-                    )}
-                  </ul>
-                </div>
-              </div>
             </section>
 
             {/* Readiness */}
@@ -245,7 +472,7 @@ export default function AiGuruPage() {
                 Skill trajectories
               </h2>
               {Object.keys(profile.technical_skills || {}).length > 0 ? (
-                <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+                <div className="grid gap-5 md:grid-cols-2">
                   {Object.entries(profile.technical_skills).map(([skill, data]) => {
                     const label = data.level || 'Good'
                     const tone = label === 'Strong'
@@ -255,31 +482,49 @@ export default function AiGuruPage() {
                         : label === 'Needs Work' || label === 'Weak'
                           ? 'border-error/25 bg-error/10 text-error-ink'
                           : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+                    const history = Array.isArray(data.score_history) ? data.score_history : []
 
                     return (
-                      <div key={skill}>
+                      <div
+                        key={skill}
+                        className="rounded-card border border-hairline bg-surface-sunken/60 p-4 space-y-2.5"
+                      >
                         <div className="flex items-start justify-between gap-3">
-                          <p className="text-caption font-semibold text-ink">{skill}</p>
-                          <span className={`shrink-0 rounded-pill border px-2 py-0.5 text-overline font-semibold ${tone}`}>
+                          <h3 className="text-caption font-semibold text-ink">{skill}</h3>
+                          <span className={`shrink-0 rounded-pill border px-2.5 py-0.5 text-overline font-semibold ${tone}`}>
                             {label}
                           </span>
                         </div>
-                        {data.score_history?.length > 0 && (
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            {data.score_history.map((score, index) => (
-                              <span key={index} className="flex items-center gap-1.5">
-                                {index > 0 && (
-                                  <span className="text-caption text-ink-subtle" aria-hidden="true">→</span>
-                                )}
-                                <span className="rounded-card border border-hairline bg-surface-sunken px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink">
-                                  {Math.round(score * 100)}%
+                        {history.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {history.map((score, index) => {
+                              const sessionLink = resolveSessionLink(sessionLinks, history.length, index)
+                              const pct = `${Math.round(score * 100)}%`
+                              return (
+                                <span key={index} className="flex items-center gap-1.5">
+                                  {index > 0 && (
+                                    <span className="text-caption text-ink-subtle" aria-hidden="true">→</span>
+                                  )}
+                                  {sessionLink?.url ? (
+                                    <Link
+                                      to={sessionLink.url}
+                                      title={`Open session ${index + 1} debrief`}
+                                      className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink hover:border-primary-600 hover:text-primary-600 hover:underline dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors"
+                                    >
+                                      {pct}
+                                    </Link>
+                                  ) : (
+                                    <span className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink">
+                                      {pct}
+                                    </span>
+                                  )}
                                 </span>
-                              </span>
-                            ))}
+                              )
+                            })}
                           </div>
                         )}
                         {data.trend_summary && (
-                          <p className="mt-2 text-caption leading-relaxed text-ink-muted">{data.trend_summary}</p>
+                          <p className="text-caption leading-relaxed text-ink-muted">{data.trend_summary}</p>
                         )}
                       </div>
                     )

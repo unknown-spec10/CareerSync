@@ -27,7 +27,7 @@ from .common import copilot_locks, get_owned_live_session, turn_locks
 from .limiter import check_live_copilot_limits, check_live_turn_limits
 from .schemas import BargeIn, CopilotRequest, TurnRequest
 from .sse import ClosingStreamingResponse, sse_event, wrap_named_sse
-from .state import CopilotEntry, Notepad, edit_notepad
+from .state import COPILOT_RESPONSE_MAX_CHARS, CopilotEntry, Notepad, edit_notepad
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,12 @@ def _prepare_copilot_request(db: DBSession, current_user, session_id: str, body:
     notepad_snapshot = Notepad(**(session.notepad or {}))
     # Prefer the code the client just sent; fall back to the last snapshot.
     current_code = body.current_code or notepad_snapshot.code_state.current_code
-    messages = prompts.copilot_messages(problem, current_code, body.prompt)
+    messages = prompts.copilot_messages(
+        problem,
+        current_code,
+        body.prompt,
+        history=notepad_snapshot.copilot_log,
+    )
 
     # Record the pacing/cap event before streaming starts so aborted or failed
     # streams still enforce the 2s interval and per-session cap.
@@ -185,13 +190,24 @@ def _prepare_copilot_request(db: DBSession, current_user, session_id: str, body:
     return sid, messages, pacing_event.id
 
 
-def _commit_copilot_usage(sid: str, prompt: str, chars: int, event_id: int) -> None:
-    """Persist the copilot log entry and finalise its pacing event off-loop."""
-    with SessionLocal() as db2, edit_notepad(db2, sid) as (_row, current):
-        current.copilot_log.append(CopilotEntry(prompt=prompt))
+def _commit_copilot_usage(sid: str, prompt: str, response: str, event_id: int) -> None:
+    """Persist the copilot log entry (prompt, bounded reply, elapsed ts) and
+    finalise its pacing event off-loop."""
+    with SessionLocal() as db2, edit_notepad(db2, sid) as (session_row, current):
+        elapsed = 0
+        if session_row.started_at is not None:
+            elapsed = max(0, int((utcnow() - session_row.started_at).total_seconds()))
+        ts = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+        current.copilot_log.append(
+            CopilotEntry(
+                ts=ts,
+                prompt=prompt,
+                response=response[:COPILOT_RESPONSE_MAX_CHARS],
+            )
+        )
         event_row = db2.get(LiveSessionEvent, event_id)
         if event_row is not None:
-            event_row.payload = {"chars": chars}
+            event_row.payload = {"chars": len(response)}
 
 
 @router.post("/turn")
@@ -326,9 +342,7 @@ async def copilot(
 
             text = "".join(chunks)
             # Auto-log usage and finalise the pre-stream pacing event off-loop.
-            await asyncio.to_thread(
-                _commit_copilot_usage, sid, body.prompt, len(text), pacing_event_id
-            )
+            await asyncio.to_thread(_commit_copilot_usage, sid, body.prompt, text, pacing_event_id)
             yield sse_event("complete", {"chars": len(text)})
         finally:
             lock.release()

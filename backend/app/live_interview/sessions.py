@@ -28,11 +28,20 @@ from ..db import (
     active_job_criteria,
 )
 from . import runner_client
-from .ai_guru import generate_live_ai_guru_profile
+from .ai_guru import (
+    answer_ai_guru_question,
+    build_practice_links,
+    build_session_links,
+    generate_live_ai_guru_profile,
+)
 from .common import eval_locks, get_owned_live_session, start_lock
 from .debrief import DebriefGradeError, execution_enabled, grade_debrief
 from .evaluation import overall_score as rubric_overall_score
-from .limiter import check_live_start_limits
+from .limiter import (
+    check_ai_guru_coach_limits,
+    check_ai_guru_refresh_limits,
+    check_live_start_limits,
+)
 from .problems import (
     DISCUSSION,
     ROLE_CATALOG,
@@ -45,6 +54,7 @@ from .problems import (
 )
 from .schemas import (
     AiAssistUsedEvent,
+    AiGuruCoachRequest,
     CodeSnapshotEvent,
     CreateSession,
     EndRequest,
@@ -551,6 +561,18 @@ def _session_transcript(db: DBSession, session: LiveSession) -> list[dict]:
     ]
 
 
+def _session_copilot_log(notepad: Notepad) -> list[dict]:
+    return [
+        {
+            "ts": entry.ts,
+            "prompt": entry.prompt,
+            "response": entry.response,
+            "snippet_copied": entry.snippet_copied,
+        }
+        for entry in notepad.copilot_log
+    ]
+
+
 def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
@@ -568,6 +590,7 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         "language": notepad.code_state.language,
         "final_code": notepad.code_state.current_code,
         "transcript": _session_transcript(db, session),
+        "copilot_log": _session_copilot_log(notepad),
     }
 
 
@@ -612,6 +635,7 @@ def get_active_session(
         "remaining_sec": max(0, session.duration_sec - elapsed),
         "duration_sec": session.duration_sec,
         "transcript": transcript,
+        "copilot_log": _session_copilot_log(notepad),
         "execution_enabled": execution_enabled(),
     }
 
@@ -963,7 +987,8 @@ def retry_evaluation(
     return {"session_id": session.id, "status": session.status}
 
 
-def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | None:
+def _scored_sessions(db: DBSession, applicant_id: int) -> list[LiveSession]:
+    """Chronological list (oldest first) of READY scored live sessions."""
     return (
         db.query(LiveSession)
         .filter(
@@ -971,14 +996,26 @@ def _latest_scored_session(db: DBSession, applicant_id: int) -> LiveSession | No
             LiveSession.status == "ready",
             LiveSession.overall_score.isnot(None),
         )
-        .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
-        .first()
+        .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
+        .all()
     )
+
+
+def _enrich_ai_guru_profile(profile: dict, scored_sessions: list[LiveSession]) -> dict:
+    """Attach deterministic practice_links and session_links without mutating
+    the stored profile JSON or reshaping minimal test fixtures."""
+    out = dict(profile)
+    if out.get("weaknesses"):
+        out["practice_links"] = build_practice_links(out["weaknesses"])
+    if out.get("technical_skills") and scored_sessions:
+        out["session_links"] = build_session_links(scored_sessions)
+    return out
 
 
 def _ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
-    latest = _latest_scored_session(db, applicant.id)
+    scored_sessions = _scored_sessions(db, applicant.id)
+    latest = scored_sessions[-1] if scored_sessions else None
     profile = applicant.candidate_profile or {}
 
     # A stored profile is only trustworthy if it was built from the newest
@@ -990,7 +1027,7 @@ def _ai_guru_profile(db: DBSession, current_user):
         latest is None or profile.get("generated_from_session_id") == latest.id
     )
     if fresh:
-        return profile
+        return _enrich_ai_guru_profile(profile, scored_sessions)
     if latest is None:
         return {
             "status": "no_sessions",
@@ -999,14 +1036,56 @@ def _ai_guru_profile(db: DBSession, current_user):
 
     regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
     if regenerated:
-        return regenerated
+        return _enrich_ai_guru_profile(regenerated, scored_sessions)
     # Generation is best-effort: never hide an existing profile behind an error.
     if profile:
-        return profile
+        return _enrich_ai_guru_profile(profile, scored_sessions)
     return {
-        "status": "no_sessions",
-        "message": "Complete at least one live interview session to unlock AI Guru.",
+        "status": "generation_failed",
+        "sessions_count": len(scored_sessions),
+        "message": "We couldn't generate your AI Guru insights right now. Please try refreshing.",
     }
+
+
+def _refresh_ai_guru_profile(db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    scored_sessions = _scored_sessions(db, applicant.id)
+    latest = scored_sessions[-1] if scored_sessions else None
+    if latest is None:
+        return {
+            "status": "no_sessions",
+            "message": "Complete at least one live interview session to unlock AI Guru.",
+        }
+    check_ai_guru_refresh_limits(applicant.id)
+    regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
+    if not regenerated:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Guru could not refresh your insights right now. Please try again in a moment.",
+        )
+    return _enrich_ai_guru_profile(regenerated, scored_sessions)
+
+
+def _ai_guru_coach(body: AiGuruCoachRequest, db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Please enter a question for AI Guru.")
+    scored_sessions = _scored_sessions(db, applicant.id)
+    if not applicant.candidate_profile and not scored_sessions:
+        raise HTTPException(
+            status_code=400,
+            detail="Complete at least one live interview session before asking AI Guru.",
+        )
+    check_ai_guru_coach_limits(applicant.id)
+    history = [{"role": t.role, "text": t.text} for t in body.history]
+    answer = answer_ai_guru_question(applicant.id, db, question, history=history)
+    if not answer:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Guru coaching is temporarily unavailable. Please try again in a moment.",
+        )
+    return {"answer": answer}
 
 
 @router.get("/ai-guru")
@@ -1017,6 +1096,25 @@ def get_ai_guru(
     """Stored cumulative profile (generated at debrief finalize), same
     contract as the legacy route."""
     return _ai_guru_profile(db, current_user)
+
+
+@router.post("/ai-guru/refresh")
+def refresh_ai_guru(
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Force-regenerate the caller's AI Guru profile on demand."""
+    return _refresh_ai_guru_profile(db, current_user)
+
+
+@router.post("/ai-guru/coach")
+def coach_ai_guru(
+    body: AiGuruCoachRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Answer a follow-up coaching question grounded in the caller's AI Guru profile."""
+    return _ai_guru_coach(body, db, current_user)
 
 
 # Legacy-path alias: the frontend's AI Guru page (and existing bookmarks)
@@ -1033,3 +1131,22 @@ def get_ai_guru_legacy(
 ):
     """Legacy-path alias of GET /api/live-interview/ai-guru (same handler)."""
     return _ai_guru_profile(db, current_user)
+
+
+@legacy_ai_guru_router.post("/ai-guru/refresh")
+def refresh_ai_guru_legacy(
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Legacy-path alias of POST /api/live-interview/ai-guru/refresh (same handler)."""
+    return _refresh_ai_guru_profile(db, current_user)
+
+
+@legacy_ai_guru_router.post("/ai-guru/coach")
+def coach_ai_guru_legacy(
+    body: AiGuruCoachRequest,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Legacy-path alias of POST /api/live-interview/ai-guru/coach (same handler)."""
+    return _ai_guru_coach(body, db, current_user)

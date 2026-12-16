@@ -377,6 +377,10 @@ LIVE_INTERVIEW_CONFIG = {
     "SSE_STREAM_TIMEOUT_SECONDS": 120,  # max lifetime of one turn/copilot stream
     "SSE_HEARTBEAT_INTERVAL_SECONDS": 15,
     "SSE_PRODUCER_STOP_SECONDS": 1.0,  # bounded wait for the stream producer after abort
+    "AI_GURU_REFRESH_MIN_INTERVAL_SECONDS": 30,  # min gap between manual AI Guru refreshes
+    "AI_GURU_REFRESH_MAX_HOURLY": 6,  # max manual AI Guru refreshes per hour per user
+    "AI_GURU_COACH_MIN_INTERVAL_SECONDS": 2,  # min gap between AI Guru coach questions
+    "AI_GURU_COACH_MAX_HOURLY": 30,  # max AI Guru coach questions per hour per user
 }
 
 # Rate limiting & cost safeguards for mock interview system

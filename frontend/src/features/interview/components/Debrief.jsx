@@ -58,6 +58,10 @@ export default function Debrief({
     () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
     [debrief.transcript]
   )
+  const copilotLog = useMemo(
+    () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
+    [debrief.copilot_log]
+  )
   const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
 
   const keyMomentTurnIndices = useMemo(() => {
@@ -141,6 +145,9 @@ export default function Debrief({
     { id: 'overview', label: 'Overview' },
     { id: 'transcript', label: 'Transcript' },
     { id: 'code', label: isDiscussion ? 'Design notes' : 'Submitted code' },
+    ...(!isDiscussion || copilotLog.length > 0
+      ? [{ id: 'copilot', label: 'AI Assistant' }]
+      : []),
   ]
 
   return (
@@ -511,6 +518,69 @@ export default function Debrief({
               >
                 <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
               </Suspense>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'copilot' && (
+          <section
+            id="debrief-panel-copilot"
+            role="tabpanel"
+            aria-labelledby="debrief-tab-copilot"
+            className="surface-card p-6 md:p-8 mb-8"
+          >
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
+              <h2 className="app-section-title">AI Assistant history</h2>
+              <span className="text-caption text-ink-muted tabular-nums">
+                {copilotLog.length} {copilotLog.length === 1 ? 'exchange' : 'exchanges'}
+              </span>
+            </div>
+
+            {copilotLog.length === 0 ? (
+              <p className="text-body text-ink-muted">
+                No AI Assistant prompts were sent during this session.
+              </p>
+            ) : (
+              <ol className="flex flex-col gap-4">
+                {copilotLog.map((entry, index) => (
+                  <li
+                    key={`${entry.ts || '00:00'}-${index}`}
+                    className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-caption font-semibold text-ink">Prompt #{index + 1}</span>
+                        {entry.snippet_copied && (
+                          <span className="rounded-pill border border-warning/30 bg-warning/10 px-2.5 py-0.5 text-caption font-medium text-warning-ink">
+                            Copied snippet
+                          </span>
+                        )}
+                      </div>
+                      <time className="font-mono text-caption tabular-nums text-ink-muted">
+                        {entry.ts || '00:00'}
+                      </time>
+                    </div>
+
+                    <div className="rounded-card border border-hairline bg-surface-raised p-3.5">
+                      <p className="mb-1 text-overline uppercase text-ink-subtle">You</p>
+                      <p className="text-body text-ink text-pretty">{entry.prompt}</p>
+                    </div>
+
+                    <div className="rounded-card border border-interactive-purple/30 bg-surface-raised p-3.5">
+                      <p className="mb-1 text-overline uppercase text-interactive-purple">AI Assistant</p>
+                      {entry.response ? (
+                        <div className="text-body text-ink">
+                          <Markdown text={entry.response} />
+                        </div>
+                      ) : (
+                        <p className="text-caption italic text-ink-subtle">
+                          Reply text was not recorded for this prompt.
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
           </section>
         )}
