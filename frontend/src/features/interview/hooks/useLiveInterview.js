@@ -6,11 +6,11 @@ import { getApiError } from '../../../shared/utils/apiError'
 import { SpeechSynthesisTTS } from '../audio/ttsAdapter'
 import { BrowserSTT } from './useBrowserSpeech'
 import useAudioRecorder from './useAudioRecorder'
+import { LIVE_BASE } from '../utils/interviewConfig'
 
 const IDLE_MS = 90_000
 const SNAPSHOT_MS = 20_000
 const IDLE_DISABLED_PHASES = ['INTRO', 'WRAP_UP']
-const LIVE_BASE = '/api/live-interview'
 
 function elapsedClock(durationSec, remainingSec) {
   const s = Math.max(0, durationSec - remainingSec)

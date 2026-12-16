@@ -1,9 +1,7 @@
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import Lobby from '../components/Lobby'
 import useLiveInterview from '../hooks/useLiveInterview'
-
-const VALID_MODES = new Set(['coding', 'discussion'])
-const VALID_LANGS = new Set(['python', 'javascript', 'cpp'])
+import { VALID_LANGS, VALID_MODES } from '../utils/interviewConfig'
 
 export default function InterviewPage() {
   const navigate = useNavigate()

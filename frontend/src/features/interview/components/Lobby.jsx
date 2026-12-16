@@ -10,12 +10,7 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
-
-const LANGS = [
-  { value: 'python', label: 'Python 3' },
-  { value: 'javascript', label: 'JavaScript' },
-  { value: 'cpp', label: 'C++' },
-]
+import { LANGS } from '../utils/interviewConfig'
 
 // The API's own vocabulary is not the student's: "ready" means graded (the
 // debrief is up), not "about to start". Translate it here rather than teaching
