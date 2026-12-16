@@ -222,6 +222,11 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_DB_BACKED: bool = True
+    # Comma-separated IP addresses or CIDRs of trusted reverse proxies whose
+    # X-Forwarded-For header may be read. Empty by default so direct peers
+    # cannot spoof X-Forwarded-For. Automatically trusted on Cloud Run when
+    # K_SERVICE is set.
+    TRUSTED_PROXY_CIDRS: str = ""
     # Number of rightmost X-Forwarded-For entries appended by *our own*
     # proxies (entries to strip before reading the client address). Cloud
     # Run's front end appends the client IP itself as the rightmost entry, so
@@ -229,6 +234,9 @@ class Settings(BaseSettings):
     # any client-supplied prefix to its left is never selected. Raise it only
     # behind an additional append-proxy (e.g. nginx adding its own entry).
     TRUSTED_PROXY_HOPS: int = 0
+    # Maximum number of keys retained in the in-process HTTP rate-limit cache
+    # before oldest entries are evicted.
+    RATE_LIMIT_MAX_KEYS: int = 10_000
 
     # Database connection pool (Cloud Run: 5 instances × up to ~5 connections max)
     PG_POOL_SIZE: int = 3
