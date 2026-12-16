@@ -127,7 +127,9 @@ describe('ErrorBoundary — role-aware recovery, support escalation, and inline 
     expect(href).toMatch(/^mailto:support@careersync\.com\?/)
     const params = new URLSearchParams(href.split('?')[1])
     expect(params.get('body').length).toBeLessThanOrEqual(MAX_MAILTO_BODY_LENGTH)
-    expect(params.get('body')).toContain('... (truncated)')
+    // Mailto diagnostics omit stack traces (copied JSON still carries them).
+    expect(params.get('body')).toContain('Error: Huge error')
+    expect(params.get('body')).not.toContain('at frame')
 
     const contactSupportLink = screen.getByRole('link', {
       name: new RegExp(`contact support at ${SUPPORT_EMAIL}`, 'i'),

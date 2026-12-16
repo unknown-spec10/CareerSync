@@ -109,9 +109,9 @@ docs/               architecture, operations, reference
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the backend pytest suite on Python `3.11`
 and `3.12`, verifies both container builds plus `/health` probes, and runs frontend lint,
 Vitest, and the production build on every pull request targeting `master` and every push to
-`master`. Locally, run the backend suite in a venv built from `backend/requirements-dev.txt`
-(Windows) or `backend/requirements-dev.lock` (Linux, matching CI) - it pins `bcrypt` and installs
-the optional runtime deps the suites need; a bare interpreter reports environment failures that
+`master`. Locally, run the backend suite on Python 3.11 in a venv built from `backend/requirements-dev.lock`
+(matching CI/release; Windows can use `backend/requirements-dev.txt` for the platform marker) -
+it pins `bcrypt` and installs the optional runtime deps the suites need; a bare interpreter reports environment failures that
 look like regressions.
 
 ```powershell

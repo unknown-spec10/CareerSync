@@ -103,6 +103,7 @@ def check_live_start_limits(applicant_id: int, db: DBSession) -> None:
             LiveSession.created_at >= now - window,
         )
         .order_by(LiveSession.created_at.desc())
+        .limit(1)
     ).first()
     if recent is not None:
         wait = int((recent.created_at + window - now).total_seconds())
@@ -159,6 +160,7 @@ def check_live_turn_limits(db: DBSession, session_id: str) -> None:
         select(LiveTurn)
         .where(LiveTurn.session_id == session_id)
         .order_by(LiveTurn.ts.desc(), LiveTurn.id.desc())
+        .limit(1)
     ).first()
     if last is not None:
         gap = _seconds_since(last.ts)
@@ -196,6 +198,7 @@ def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
             LiveSessionEvent.type == "COPILOT",
         )
         .order_by(LiveSessionEvent.created_at.desc(), LiveSessionEvent.id.desc())
+        .limit(1)
     ).first()
     if last is not None:
         gap = _seconds_since(last.created_at)

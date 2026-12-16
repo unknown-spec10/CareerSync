@@ -496,6 +496,7 @@ class Embedder:
                 ApplicantEmbedding.embedding_model == variant,
             )
             .order_by(ApplicantEmbedding.updated_at.desc())
+            .limit(1)
         ).first()
         if row and row.embedding_vector is not None:
             vector = coerce_embedding_vector(row.embedding_vector)

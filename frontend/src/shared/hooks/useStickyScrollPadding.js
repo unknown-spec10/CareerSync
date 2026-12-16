@@ -48,13 +48,21 @@ export function useStickyScrollPadding(
   const scrollport = useScrollportContext()
   const registrationId = useId()
   const normalizedEdge = edge === 'bottom' ? 'bottom' : 'top'
+  const cssVar = normalizedEdge === 'bottom' ? '--scroll-pad-bottom' : '--scroll-pad-top'
 
   useIsomorphicLayoutEffect(() => {
-    if (!scrollport) return undefined
+    const root = typeof document !== 'undefined' ? document.documentElement : null
+    const clear = () => {
+      if (scrollport) {
+        scrollport.clearStickyPadding(registrationId, normalizedEdge)
+      } else {
+        root?.style.removeProperty(cssVar)
+      }
+    }
 
     const el = ref && 'current' in ref ? ref.current : ref
     if (!enabled || !el) {
-      scrollport.clearStickyPadding(registrationId, normalizedEdge)
+      clear()
       return undefined
     }
 
@@ -62,10 +70,14 @@ export function useStickyScrollPadding(
       const effectiveHeight = measureEffectiveOcclusion(
         el,
         normalizedEdge,
-        scrollport.getScrollportElement?.()
+        scrollport?.getScrollportElement?.() ?? null
       )
       const paddingPx = effectiveHeight > 0 ? Math.ceil(effectiveHeight + buffer) : 0
-      scrollport.setStickyPadding(registrationId, normalizedEdge, paddingPx)
+      if (scrollport) {
+        scrollport.setStickyPadding(registrationId, normalizedEdge, paddingPx)
+      } else if (root) {
+        root.style.setProperty(cssVar, `${paddingPx}px`)
+      }
     }
 
     measure()
@@ -81,9 +93,7 @@ export function useStickyScrollPadding(
     return () => {
       window.removeEventListener('resize', measure)
       resizeObserver?.disconnect()
-      scrollport.clearStickyPadding(registrationId, normalizedEdge)
+      clear()
     }
-  }, [ref, normalizedEdge, enabled, buffer, scrollport, registrationId])
+  }, [ref, normalizedEdge, enabled, buffer, scrollport, registrationId, cssVar])
 }
-
-export default useStickyScrollPadding

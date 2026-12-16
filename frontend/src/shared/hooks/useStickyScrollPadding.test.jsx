@@ -197,17 +197,18 @@ describe('useStickyScrollPadding', () => {
     expect(outer.style.getPropertyValue('--scroll-pad-top')).toBe('')
   })
 
-  it('falls back gracefully when ResizeObserver is unavailable or no ScrollableRegion ancestor exists', () => {
+  it('falls back to document-root scroll padding when no ScrollableRegion ancestor exists', () => {
     delete window.ResizeObserver
-    expect(() =>
-      render(
-        <StickyBar
-          edge="top"
-          onRef={(node) => {
-            if (node) mockElementRect(node, { height: 64 })
-          }}
-        />
-      )
-    ).not.toThrow()
+    const { unmount } = render(
+      <StickyBar
+        edge="top"
+        onRef={(node) => {
+          if (node) mockElementRect(node, { height: 64 })
+        }}
+      />
+    )
+    expect(document.documentElement.style.getPropertyValue('--scroll-pad-top')).toBe('80px')
+    unmount()
+    expect(document.documentElement.style.getPropertyValue('--scroll-pad-top')).toBe('')
   })
 })

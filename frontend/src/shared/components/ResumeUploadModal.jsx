@@ -4,7 +4,7 @@ import Modal from './Modal'
 import FormField from './FormField'
 import StatusBanner from './StatusBanner'
 import Spinner from './Spinner'
-import { useResumeUpload } from '../../features/profile/hooks/useResumeUpload'
+import { useResumeUpload } from '../hooks/useResumeUpload'
 import { focusFirstInvalidField } from '../utils/formA11y'
 
 const stemFilename = (filename) => {

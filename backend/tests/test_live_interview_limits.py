@@ -497,3 +497,42 @@ def test_invalid_requests_do_not_spend_rate_limit_or_retry_quota(env, monkeypatc
         ).status_code
         == 200
     )
+
+
+def test_rate_limit_bucket_is_shared_across_parameterized_paths():
+    """Route buckets override the path so per-session IDs share one user quota."""
+    from starlette.requests import Request
+
+    from app.routers.deps import rate_limit
+
+    def make_request(path: str) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": path,
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+            }
+        )
+
+    rate_limiting_storage.clear()
+    try:
+        rate_limit(
+            make_request("/api/live-interview/session-a/events"),
+            max_requests=1,
+            window=60,
+            key="user:shared-bucket-test",
+            bucket="live-interview/events",
+        )
+        with pytest.raises(Exception) as excinfo:
+            rate_limit(
+                make_request("/api/live-interview/session-b/events"),
+                max_requests=1,
+                window=60,
+                key="user:shared-bucket-test",
+                bucket="live-interview/events",
+            )
+        assert getattr(excinfo.value, "status_code", None) == 429
+    finally:
+        rate_limiting_storage.clear()

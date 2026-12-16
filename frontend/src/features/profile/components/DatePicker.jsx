@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AlertCircle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   MONTH_OPTIONS,
@@ -72,14 +72,17 @@ const DatePicker = forwardRef(function DatePicker(
   const dayRefs = useRef(new Map())
   const focusDayOnRenderRef = useRef(false)
 
-  const setTriggerNode = (node) => {
-    triggerRef.current = node
-    if (typeof ref === 'function') {
-      ref(node)
-    } else if (ref) {
-      ref.current = node
-    }
-  }
+  const setTriggerNode = useCallback(
+    (node) => {
+      triggerRef.current = node
+      if (typeof ref === 'function') {
+        ref(node)
+      } else if (ref) {
+        ref.current = node
+      }
+    },
+    [ref]
+  )
 
   useEffect(() => {
     if (!open) return undefined
@@ -93,6 +96,32 @@ const DatePicker = forwardRef(function DatePicker(
     return () => {
       document.removeEventListener('pointerdown', handleOutsideInteraction)
       document.removeEventListener('focusin', handleOutsideInteraction)
+    }
+  }, [open])
+
+  // The calendar is a modal dialog, so make everything outside its ancestor
+  // path inert while it is open (native inert removes them from tab order and
+  // pointer interaction even where a top-layer <dialog> is not used).
+  useEffect(() => {
+    if (!open) return undefined
+    const panel = panelRef.current
+    if (!panel || typeof document === 'undefined') return undefined
+    const changed = []
+    let node = panel
+    while (node && node !== document.body) {
+      const parent = node.parentElement
+      if (!parent) break
+      for (const sibling of parent.children) {
+        if (sibling === node || sibling === triggerRef.current) continue
+        if (!sibling.inert) {
+          sibling.inert = true
+          changed.push(sibling)
+        }
+      }
+      node = parent
+    }
+    return () => {
+      for (const element of changed) element.inert = false
     }
   }, [open])
 

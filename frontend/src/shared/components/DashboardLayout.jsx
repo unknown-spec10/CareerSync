@@ -822,7 +822,7 @@ export default function DashboardLayout({ children }) {
           className="flex-1 overflow-y-auto p-margin-mobile md:p-margin-desktop relative"
         >
           <div className="max-w-container-max mx-auto h-full">
-            <ErrorBoundary key={location.pathname} inline>
+            <ErrorBoundary key={`${location.pathname}${location.search}`} inline>
               {children}
             </ErrorBoundary>
           </div>

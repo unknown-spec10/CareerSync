@@ -198,7 +198,12 @@ def test_deploy_script_deploy_only_smoke(
 ) -> None:
     """Execute deploy/cloudrun/deploy.sh --deploy-only with stub gcloud and curl binaries."""
     bash = shutil.which("bash")
-    assert bash, "bash is required to run deploy/cloudrun/deploy.sh"
+    if not bash:
+        pytest.skip("bash is required to run deploy/cloudrun/deploy.sh")
+    if sys.platform == "win32":
+        probe = subprocess.run([bash, "-c", "true"], capture_output=True, text=True, check=False)
+        if probe.returncode != 0:
+            pytest.skip("POSIX bash is not available on this Windows host")
 
     repo_root = Path(__file__).resolve().parents[2]
     generated_dir = repo_root / "deploy" / "cloudrun" / ".generated"

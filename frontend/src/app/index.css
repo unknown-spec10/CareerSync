@@ -200,8 +200,10 @@
   }
 
   /* Dynamic scroll padding for scrollable regions with sticky obstructions
-     (WCAG 2.2 SC 2.4.11 Focus Not Obscured, Technique C43). */
-  [data-scrollable-region] {
+     (WCAG 2.2 SC 2.4.11 Focus Not Obscured, Technique C43). The html fallback
+     covers public shells whose scrollport is the document root. */
+  [data-scrollable-region],
+  html {
     scroll-padding-top: var(--scroll-pad-top, 0px);
     scroll-padding-bottom: var(--scroll-pad-bottom, 0px);
   }

@@ -47,7 +47,7 @@ export default function HelpSupportModal({ isOpen, onClose }) {
 
   const reportIssueHref = buildSupportMailto({
     subject: 'CareerSync Issue Report',
-    route: `${location.pathname}${location.search}`,
+    route: location.pathname,
   })
 
   return (

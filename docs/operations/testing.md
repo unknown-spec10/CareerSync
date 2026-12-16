@@ -103,7 +103,7 @@ quoting.
 
 ## Backend suites
 
-About 124 files (123 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
+About 127 files (126 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
 excluded from the run); the exact count changes as regressions are added and should not be
 quoted without re-collecting. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
@@ -115,6 +115,12 @@ collects and passes.
 
 | Suite | Protects |
 |---|---|
+| `test_sqlalchemy_query_guard.py` | AST guard rejecting legacy `Session.query()` calls anywhere under `backend/app/` (SQLAlchemy 2.0 `select`/`update`/`delete` only) |
+| `test_credit_plan_switching_security.py` | Demo plan switching gate (off by default; explicit opt-in works on Cloud Run), one upgrade top-up per weekly window, repeat upgrade/downgrade anti-loop, and per-user rate limit |
+| `test_resume_library.py` | Multi-resume library: append/protect master profile, failed-parse retry sync, library-only upload skips marksheets/metadata, hard cap, rename/primary/ownership, archive reuse history, preview/download by id |
+| `test_application_reapply_and_cover_letter.py` | Cover-letter trim/5,000-char validation, withdrawn application reactivation with audit row, terminal statuses stay 409 |
+| `test_learning_path_standalone.py` | Standalone manual/job learning-path generation: visibility via `active_job_criteria`, missing-skill bridge, idempotent retry without double charge, mixed-field rejection, error status contracts |
+| `test_live_interview_limits.py` | Live-interview per-session caps, pacing/rate-limit buckets, copilot log bound, retry-eval cap, and sanitized runner 502 errors |
 | `test_circuit_breaker.py` | Limiter state machine: CLOSED → OPEN → HALF_OPEN and recovery |
 | `test_confidence_scorer.py` | Per-section confidence weights that decide the parse verdict |
 | `test_config_constants.py` | `code_health.unused_constants()` and `unused_settings()` both report zero, so a module constant or a `Settings` field with no reader fails the gate instead of waiting for the next audit; and `embedding_tasks` writes the shared `PARSE_STATUS_PROCESSING` value rather than the literal |
@@ -258,6 +264,8 @@ collects and passes.
 `cd frontend; npm run test:e2e` runs `e2e/login.spec.js` through Playwright against
 `E2E_BASE_URL` (default `http://127.0.0.1:3000`). It asserts the login form renders and self-skips
 when no server is reachable, so it is safe in a bare checkout. It is **not** part of `npm test`.
+CI and the Cloud Run release start `vite preview` on port 4173 and treat any skipped, unexpected,
+or zero-test E2E run as a failure.
 ## Frontend audits (not part of `npm test`)
 
 Two auditors exist because a full test suite can be green while the UI reports the same incident twice or
@@ -323,8 +331,10 @@ were fixed instead of suppressed, so a deliberately-omitted hook dependency now 
 
 Browser smoke (`npm run test:e2e`) runs `frontend/e2e/` through Playwright against an
 already-running app: `E2E_BASE_URL` overrides the default `http://127.0.0.1:3000`, and each
-spec skips itself when nothing is listening, so it is safe on a clean machine. The
-`audit:failures` browser audit uses the same `playwright` dependency.
+spec skips itself when nothing is listening, so it is safe on a clean machine. CI and the Cloud
+Run release run it against `vite preview` and fail on skipped/unexpected/zero tests, alongside
+the static `audit:feedback` and browser `audit:failures` gates (both use the same `playwright`
+dependency).
 
 ## Mocking and fixtures
 

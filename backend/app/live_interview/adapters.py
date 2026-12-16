@@ -62,6 +62,7 @@ def fetch_live_interview_score(db: DBSession, applicant_id: int) -> float | None
             LiveSession.overall_score.isnot(None),
         )
         .order_by(LiveSession.completed_at.desc(), LiveSession.created_at.desc())
+        .limit(1)
     ).first()
     if latest is not None and latest.overall_score is not None:
         return float(latest.overall_score)

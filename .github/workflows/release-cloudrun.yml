@@ -86,6 +86,11 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const out = fs.readFileSync("/tmp/audit-failures.txt", "utf8");
+            const summaryMatch = out.match(/### Summary \((\d+) route-scenario runs/);
+            if (!summaryMatch || Number(summaryMatch[1]) === 0) {
+              console.error("Failure-mode audit did not execute any route-scenario runs");
+              process.exit(1);
+            }
             const checks = [
               "duplicated message (occurrences > 1)",
               "empty state while failing (scenario A)",

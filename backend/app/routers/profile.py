@@ -2,6 +2,8 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
 import datetime as dt
+import io
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,7 @@ from ..db import (
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..recommendation.locking import get_applicant_lock
 from ..resume import profile_view
+from ..resume.pointer import METADATA_FILE_NAME
 from ..resume.uploads import default_resume_label
 from ..schemas import (
     ResumeDeleteResponse,
@@ -624,6 +627,31 @@ def update_student_resume(
     return _serialize_resume_item(target, int(app_count))
 
 
+def _retarget_resume_metadata_pointer(applicant: Applicant, replacement: Upload | None) -> None:
+    """Best-effort: keep metadata.json's resume_file on the promoted primary."""
+    if replacement is None:
+        return
+    try:
+        from ..core.storage import get_storage_client
+
+        storage_client = get_storage_client()
+        metadata_key = f"resumes/{applicant.applicant_id}/{METADATA_FILE_NAME}"
+        raw = storage_client.read_bytes(metadata_key)
+        if not raw:
+            return
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict):
+            return
+        metadata["resume_file"] = replacement.storage_path
+        if replacement.file_hash:
+            metadata["resume_hash"] = replacement.file_hash
+        storage_client.upload_fileobj(
+            io.BytesIO(json.dumps(metadata, indent=2).encode("utf-8")), metadata_key
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not retarget resume metadata pointer: %s", exc)
+
+
 @router.delete("/api/student/resumes/{upload_id}", response_model=ResumeDeleteResponse)
 def delete_student_resume(
     upload_id: int,
@@ -669,6 +697,7 @@ def delete_student_resume(
         archived = False
 
     new_primary_id: int | None = None
+    replacement_upload: Upload | None = None
     if was_primary:
         replacement = db.scalars(
             select(Upload)
@@ -683,9 +712,13 @@ def delete_student_resume(
         ).first()
         if replacement is not None:
             replacement.is_primary = True
+            replacement_upload = replacement
             new_primary_id = replacement.id
 
     db.commit()
+
+    if was_primary:
+        _retarget_resume_metadata_pointer(applicant, replacement_upload)
 
     if not archived and storage_path:
         still_referenced = (

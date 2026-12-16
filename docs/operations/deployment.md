@@ -15,7 +15,7 @@ accept unauthenticated traffic; the SPA is public and the API is guarded by JWT.
 
 | Service | Image | Where the image lives | Why there |
 |---|---|---|---|
-| `careersync-api` | `backend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/api` | Unified private/regional registry; supports OCI image indexes, SBOMs, and verifiable build provenance attestations without Docker Hub mirror lag. |
+| `careersync-api` | `backend/Dockerfile` | Docker Hub `docker.io/<DOCKERHUB_USERNAME>/careersync-api` | Existing Docker Hub registry retained by owner decision; the release workflow builds and pushes SHA-tagged and `latest` images directly with Docker Hub credentials. |
 | `careersync-web` | `frontend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/web` | Same Artifact Registry repository, built with `VITE_API_URL` baked in and deployed by immutable `@sha256:` digest. |
 
 Both containers listen on **8080**. `PORT` is injected by Cloud Run and must never be set by
@@ -123,9 +123,11 @@ npm run audit:feedback  # static: double-report / duplicate-toast / dead-error-s
 npm run audit:failures  # browser: every route under 500, aborted network and 401; duplicated and
                         # empty-while-failing must be 0, no blank render, no page errors
 npm run build           # chunk list
+# In one terminal: npm run preview -- --host 127.0.0.1 --port 4173
+# In another terminal: $env:E2E_BASE_URL="http://127.0.0.1:4173"; npm run test:e2e
 ```
 
-`audit:failures` needs Playwright Chromium (`npx playwright install chromium`) and port 3993 free.
+`audit:failures` needs Playwright Chromium (`npx playwright install chromium`) and port 3993 free; the E2E smoke uses the same browser against `vite preview` on port 4173.
 A regression in any of these is a release blocker, not a follow-up: the 2026-11 UI pass found that
 individual routes can report the same failure twice (banner + toast), show an empty state while a
 read failed, or misreport an outage as "not found", and none of that fails a unit test.
@@ -136,14 +138,17 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    read-only `contents: read` permissions. `verify-backend` calls
    `.github/workflows/_verify-backend.yml` on Python 3.11 with `backend/requirements-dev.lock`,
    lockfile drift verification, Ruff checks, and the full backend test suite (including
-   `tests/test_docs.py`). Any failure in backend verification or any of the five frontend gates
-   blocks image builds and deployment.
-2. **Parallel image build and attestation (`build-api`, `build-web`)** — authenticate to GCP
-   via Workload Identity Federation (`google-github-actions/auth`), build `linux/amd64` images
-   with `provenance: true` and `sbom: true`, push commit-SHA tags to Artifact Registry, publish
-   verifiable provenance via `actions/attest-build-provenance`, and upload distinct manifest
-   artifacts (`api-release-manifest-${GITHUB_SHA}` and `web-release-manifest-${GITHUB_SHA}`)
-   with SHA-256 digests and checksums.
+   `tests/test_docs.py`). Any failure in backend verification or any frontend gate (lint, unit tests,
+   static UI-feedback audit, browser failure-mode audit, Playwright E2E smoke, build) blocks
+   image builds and deployment. CI runs the same checks on every PR and push to `master`.
+2. **Parallel image build (`build-api`, `build-web`)** - `build-api` logs in to Docker Hub,
+   builds the `linux/amd64` API image with commit-SHA and `latest` tags, and pushes it to
+   `docker.io/<DOCKERHUB_USERNAME>/careersync-api`; `build-web` authenticates to GCP via
+   Workload Identity Federation (`google-github-actions/auth`), builds with `provenance: true`
+   and `sbom: true`, pushes to Artifact Registry, and publishes verifiable provenance via
+   `actions/attest-build-provenance`. Both upload distinct manifest artifacts
+   (`api-release-manifest-${GITHUB_SHA}` and `web-release-manifest-${GITHUB_SHA}`) with SHA-256
+   digests and checksums.
 3. **Config file (`deploy/cloudrun/deploy.sh`)** — writes the API env file under
    `deploy/cloudrun/.generated/` (gitignored, regenerated on every run) from committed non-secret defaults in
    `deploy/cloudrun/config.demo.yaml` merged with non-secret GitHub Environment variables (or

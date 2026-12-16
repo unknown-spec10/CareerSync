@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (63 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (68 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -182,8 +182,8 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Labels `job_embeddings` rows as `embedding_model` in `backend/app/embedding_tasks.py` (`generate_job_embedding_task`). It is **not** written to `applicant_embeddings`: that column is the cache variant (`document` / `_skills`), never a model name. It does **not** select the graph either — the ONNX model is pinned by `MODEL_NAME` in `backend/app/core/minilm_onnx.py` and baked into the image — nor the recommendation cache key, which hashes `MODEL_NAME` + dimension. Changing this value relabels job rows without changing vectors or invalidating caches. |
 | `EMBEDDING_CACHE_MAX_ITEMS` | `2000` | In-memory embedding cache cap, applied as `max(100, value)`. |
 | `SKILL_FUZZY_THRESHOLD` | `82.0` | Pass-1 rapidfuzz `WRatio` cutoff (0-100) in `backend/app/resume/extractors.py`, read with a `getattr` fallback of `82.0`. Lower it to accept looser spellings. |
-| `SKILL_TAXONOMY_PATH` | `app/resume/skill_taxonomy.json` (absolute at runtime) | Read by both the fuzzy extractor and the semantic matcher. Point it at a rebuilt taxonomy to change the canonical skill list. |
-| `SKILL_TAXONOMY_METADATA_PATH` | `app/resume/skill_taxonomy_metadata.json` | Companion metadata file read by the semantic matcher. |
+| `SKILL_TAXONOMY_PATH` | `app/resume/skill_taxonomy.json` (absolute at runtime) | Read by the fuzzy extractor and the taxonomy curator (`backend/app/tasks/skill_taxonomy.py` / `backend/scripts/build_skill_taxonomy.py`). Point it at a rebuilt taxonomy to change the canonical skill list. |
+| `SKILL_TAXONOMY_METADATA_PATH` | `app/resume/skill_taxonomy_metadata.json` | Companion metadata file read by the taxonomy curator. |
 
 ---
 
@@ -249,9 +249,12 @@ The remaining `ANSWER_SUBMIT_*` keys are retired written-flow leftovers with no 
 `YOUTUBE_NEGATIVE_CACHE_TTL_MINUTES`, read by `app/learning/discovery.py`) in active use;
 its reserve-pool/adaptive/eval-backoff keys likewise have no readers.
 `LIVE_INTERVIEW_CONFIG` carries the live engine's tuning: 2700 s default duration, 2 s
-turn/copilot pacing, 200 turns per session, 50 copilot calls per session, debrief 4000 tokens / 120 s, SSE 120 s with a
-15 s heartbeat (see [interview.md](../architecture/interview.md)). None of these blocks are
-environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
+turn/copilot pacing, 200 turns per session, 50 copilot calls and 50 log entries per session,
+500 events per session (20 batched requests/min), 60 code executes per session (2 s minimum
+spacing, 15 requests/min), 3 debrief retries per session (5 requests/min), sanitized runner
+errors, debrief 4000 tokens / 120 s, SSE 120 s with a 15 s heartbeat, and AI Guru refresh
+limits (30 s / 6 per hour) and coach limits (2 s / 30 per hour) (see
+[interview.md](../architecture/interview.md)). None of these blocks are environment-driven. The v1 `INTERVIEW_CONFIG` block (MCQ counts, passing score,
 micro-session length) was deleted along with the other configuration for flows this build
 does not have.
 
@@ -263,6 +266,7 @@ does not have.
 |---|---|---|
 | `MAX_RECOMMENDATIONS` | `10` | Top-slice size returned by the recommendation service (`settings.MAX_RECOMMENDATIONS or 10`). Scoring weights are code literals in `backend/app/recommendation/`, not settings. |
 | `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `MAX_RESUMES_PER_APPLICANT` | `10` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum active resumes in the multi-resume library; additional library-only uploads answer **400** until an older resume is deleted. |
 | `MAX_MARKSHEETS_PER_UPLOAD` | `5` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum number of marksheet files accepted in a single upload request. Requests exceeding the cap are rejected with **400** before any file is read or stored. |
 | `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → discovery is skipped; the roadmap still generates from the chat provider but carries no video links. |
 | `LEETCODE_GRAPHQL_URL` | `https://leetcode.com/graphql` | Public GraphQL endpoint used **only** by the offline `python -m scripts.refresh_leetcode_catalog` job. No key or sign-in; `searchKeyword` is deliberately not used because it requires a session. |

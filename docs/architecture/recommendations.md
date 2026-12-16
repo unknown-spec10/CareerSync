@@ -29,7 +29,7 @@
 | `backend/app/recommendation/aggregator.py` | Pure combination function: base weights, multipliers, score breakdown |
 | `backend/app/recommendation/reranking.py` | Stage 3: `PURPOSE_WEIGHTS`, gap signal, diversity cap, explanations, persistence |
 | `backend/app/recommendation/scoring.py` | Leaf score-scale policy: `display_score()` and its anchors |
-| `backend/app/recommendation/service.py` | Facade `get_recommendations()`, entry shaping (`_present`), background entry point, legacy classes |
+| `backend/app/recommendation/service.py` | Facade `get_recommendations()`, entry shaping (`_present`), legacy classes |
 | `backend/app/recommendation/presentation.py` | Leaf presentation-cut contract: `PRESENT_PURPOSES`, `MORE_MATCHES_*`, `MAX_PERSISTED_RECOMMENDATIONS`, `split_present`; imported by the router so a read does not load the pipeline |
 | `backend/app/recommendation/embedder.py` | Embedding compute + DB cache (job and applicant vectors), cosine similarity |
 | `backend/app/recommendation/precompute.py` | Write-time warm-up: applicant vectors at parse time, job vectors at posting time |

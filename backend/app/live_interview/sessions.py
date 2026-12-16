@@ -435,6 +435,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
+        .limit(1)
     ).first()
     if existing is not None:
         existing_problem = db.get(LiveProblem, existing.problem_id)
@@ -684,6 +685,7 @@ def get_active_session(
             LiveSession.status.in_(("created", "active", "paused")),
         )
         .order_by(LiveSession.created_at.desc())
+        .limit(1)
     ).first()
     if session is None:
         return {"status": "none"}
