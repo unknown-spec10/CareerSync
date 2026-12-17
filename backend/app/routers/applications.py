@@ -24,6 +24,7 @@ from ..db import (
 )
 from ..db.helpers import latest_applicant_for_user, primary_active_resume_for_applicant
 from ..schemas import (
+    ExternalJobApplicationCreate,
     JobApplicationCreate,
     JobApplicationResponse,
 )
@@ -169,3 +170,70 @@ def apply_to_job(
 
     logger.info(f"Student {applicant_display_name} applied to job {job_title}")
     return application
+
+
+@router.post("/api/student/applications/external", status_code=201)
+def create_external_job_application(
+    payload: ExternalJobApplicationCreate,
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Log an external (off-platform) job application for the current student."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Please upload your resume first")
+
+    now = utcnow()
+    application = JobApplication(
+        applicant_id=applicant.id,
+        job_id=None,
+        external_title=payload.external_title,
+        external_company=payload.external_company,
+        external_url=payload.external_url,
+        salary_range=payload.salary_range,
+        interview_date=payload.interview_date,
+        student_notes=payload.student_notes,
+        status=payload.status,
+        applied_at=now,
+        updated_at=now,
+    )
+    db.add(application)
+    db.flush()
+
+    db.add(
+        AuditLog(
+            action="student_external_application_create",
+            target_type="JobApplication",
+            target_id=application.id,
+            user_id=current_user.id,
+            details={
+                "applicant_id": applicant.id,
+                "external_title": application.external_title,
+                "external_company": application.external_company,
+                "status": application.status,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(application)
+
+    return {
+        "application_id": application.id,
+        "job_id": None,
+        "is_external": True,
+        "job_title": application.external_title,
+        "company": application.external_company,
+        "cover_letter": application.cover_letter,
+        "status": application.status,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
+        "external_url": application.external_url,
+        "salary_range": application.salary_range,
+        "interview_date": (
+            application.interview_date.isoformat() if application.interview_date else None
+        ),
+        "student_notes": application.student_notes,
+        "upload_id": None,
+        "resume_label": None,
+        "resume_filename": None,
+    }

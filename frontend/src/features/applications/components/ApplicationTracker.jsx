@@ -6,6 +6,31 @@ import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 
+/**
+ * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
+ * without UTC-to-local timezone day shifts on date-only values.
+ */
+export function formatCalendarDate(value, { includeYear = false } = {}) {
+  if (!value) return null
+  const str = String(value).trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  const date = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(str)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleDateString('en-US', includeYear
+    ? { month: 'short', day: 'numeric', year: 'numeric' }
+    : { month: 'short', day: 'numeric' })
+}
+
+const STAGE_OPTIONS = [
+  { value: 'applied', label: 'Applied' },
+  { value: 'interviewing', label: 'Interviewing' },
+  { value: 'offered', label: 'Offered' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'withdrawn', label: 'Closed (Withdrawn)' },
+]
+
 // Lane definitions. Order is the rendered column order and the order the
 // status→lane mapping is applied in. Kept local: no module imports the lane or
 // label tables, so they are an implementation detail of this board.
@@ -141,14 +166,23 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
-function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onWithdraw, statusPending }) {
+function ApplicationCard({
+  app,
+  laneId,
+  index,
+  onPrepareAI,
+  onOfferDecision,
+  onWithdraw,
+  onStageChange,
+  onOpenDetails,
+  statusPending,
+}) {
   const [showCoverLetter, setShowCoverLetter] = useState(false)
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
-  const formattedDate = appliedAt
-    ? new Date(appliedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    : null
+  const formattedDate = formatCalendarDate(appliedAt)
+  const formattedInterviewDate = formatCalendarDate(app.interview_date)
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
   const resumeLabel = typeof app.resume_label === 'string' ? app.resume_label.trim() : ''
@@ -159,14 +193,28 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
   const coverLetterText = typeof app.cover_letter === 'string' ? app.cover_letter.trim() : ''
   const hasCoverLetter = Boolean(coverLetterText)
   const hasJobId = Boolean(app.job_id)
-  const statusLabel = STATUS_LABELS[String(app.status || '').toLowerCase()] || app.status || 'Applied'
+  const isExternal = Boolean(app.is_external)
+  const normalizedStatus = String(app.status || 'applied').toLowerCase()
+  const statusLabel = STATUS_LABELS[normalizedStatus] || app.status || 'Applied'
   const isInterviewing = laneId === 'interviewing'
   const isOffered = laneId === 'offered'
   const isRejected = laneId === 'rejected'
   const isClosed = laneId === 'closed'
   const canWithdraw = !isRejected && !isClosed
-  const hasPrimaryAction = isInterviewing || isOffered
-  const hasSecondaryRow = canWithdraw || hasJobId
+  const isTerminalForWithdraw = ['accepted', 'declined', 'rejected'].includes(normalizedStatus)
+
+  // Map granular backend statuses (e.g. under_review/shortlisted/interview) onto
+  // the compact stage selector values while preserving accepted/declined labels.
+  const stageSelectValue = (() => {
+    if (normalizedStatus === 'accepted' || normalizedStatus === 'declined') return normalizedStatus
+    if (['interview', 'interviewing', 'reviewing', 'under_review', 'shortlisted'].includes(normalizedStatus)) {
+      return 'interviewing'
+    }
+    if (['applied', 'offered', 'rejected', 'withdrawn'].includes(normalizedStatus)) {
+      return normalizedStatus
+    }
+    return 'applied'
+  })()
 
   return (
     <div
@@ -199,18 +247,24 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
               </p>
             </div>
           </div>
+          {isExternal && (
+            <StatusBadge size="xs" tone="neutral" label="External" className="shrink-0" />
+          )}
         </div>
 
         {/* Status / date info */}
         {isInterviewing && (
           <div className="flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3">
-            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{statusLabel}</span>
+            <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {statusLabel}
+              {formattedInterviewDate ? ` • ${formattedInterviewDate}` : ''}
+            </span>
           </div>
         )}
         {isClosed && (
           <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
-            {String(app.status).toLowerCase() === 'accepted' ? (
+            {normalizedStatus === 'accepted' ? (
               <CheckCircle className="w-3.5 h-3.5 text-success-ink" aria-hidden="true" />
             ) : (
               <XCircle className="w-3.5 h-3.5 text-ink-subtle" aria-hidden="true" />
@@ -272,62 +326,95 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
         )}
 
         {/* Actions */}
-        {(hasPrimaryAction || hasSecondaryRow) && (
-          <div className="pt-3 border-t border-hairline">
-            {isInterviewing && (
+        <div className="pt-3 border-t border-hairline flex flex-col gap-2">
+          {isInterviewing && (
+            <button type="button"
+              onClick={() => onPrepareAI(app)}
+              className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Prepare with AI Coach
+            </button>
+          )}
+          {isOffered && (
+            <div className="flex gap-2">
               <button type="button"
-                onClick={() => onPrepareAI(app)}
-                className="app-btn-primary app-btn-sm w-full flex items-center justify-center gap-2 active:scale-[0.98]"
+                onClick={() => onOfferDecision?.(app, 'accepted')}
+                disabled={statusPending}
+                aria-busy={statusPending}
+                className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                Prepare with AI Coach
+                Accept
+              </button>
+              <button type="button"
+                onClick={() => onOfferDecision?.(app, 'declined')}
+                disabled={statusPending}
+                aria-busy={statusPending}
+                className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Decline
+              </button>
+            </div>
+          )}
+
+          {onStageChange && (
+            <select
+              aria-label={`Stage for ${roleTitle}`}
+              value={stageSelectValue}
+              disabled={statusPending}
+              onChange={(e) => {
+                const next = e.target.value
+                if (next && next !== stageSelectValue) {
+                  onStageChange(app, next)
+                }
+              }}
+              className="w-full rounded-card border border-hairline bg-surface-sunken px-2.5 py-1.5 text-caption text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {stageSelectValue === 'accepted' && <option value="accepted">Closed (Accepted)</option>}
+              {stageSelectValue === 'declined' && <option value="declined">Closed (Declined)</option>}
+              {STAGE_OPTIONS.map((opt) => (
+                <option
+                  key={opt.value}
+                  value={opt.value}
+                  disabled={opt.value === 'withdrawn' && isTerminalForWithdraw}
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            {onOpenDetails && (
+              <button
+                type="button"
+                onClick={() => onOpenDetails(app)}
+                className="rounded-card border border-hairline bg-surface-sunken px-2.5 py-1 text-caption font-medium text-ink transition-colors hov-surface cursor-pointer"
+              >
+                Details &amp; Notes
               </button>
             )}
-            {isOffered && (
-              <div className="flex gap-2">
-                <button type="button"
-                  onClick={() => onOfferDecision?.(app, 'accepted')}
-                  disabled={statusPending}
-                  aria-busy={statusPending}
-                  className="flex-1 text-caption font-semibold py-2 rounded-card border border-success/40 text-success-ink hover:bg-success/10 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  Accept
-                </button>
-                <button type="button"
-                  onClick={() => onOfferDecision?.(app, 'declined')}
-                  disabled={statusPending}
-                  aria-busy={statusPending}
-                  className="flex-1 text-caption font-semibold py-2 rounded-card border border-hairline text-ink-muted hov-surface transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  Decline
-                </button>
-              </div>
+            {canWithdraw && (
+              <button
+                type="button"
+                onClick={() => onWithdraw?.(app)}
+                disabled={statusPending}
+                aria-busy={statusPending}
+                className="text-caption font-medium text-ink-subtle hover:text-error-ink transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Withdraw
+              </button>
             )}
-            {hasSecondaryRow && (
-              <div className={`${hasPrimaryAction ? 'mt-3 ' : ''}flex items-center justify-between gap-2`}>
-                {canWithdraw && (
-                  <button
-                    type="button"
-                    onClick={() => onWithdraw?.(app)}
-                    disabled={statusPending}
-                    aria-busy={statusPending}
-                    className="text-caption font-medium text-ink-subtle hover:text-ink-muted transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    Withdraw
-                  </button>
-                )}
-                {hasJobId && (
-                  <Link
-                    to={`/job/${app.job_id}`}
-                    className="ml-auto inline-flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors"
-                  >
-                    View Details <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                  </Link>
-                )}
-              </div>
+            {hasJobId && (
+              <Link
+                to={`/job/${app.job_id}`}
+                className="ml-auto inline-flex items-center gap-1 text-caption text-primary-700 dark:text-primary-300 hover:underline font-medium transition-colors"
+              >
+                View Details <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              </Link>
             )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   )
@@ -346,6 +433,8 @@ export default function ApplicationTracker({
   pendingStatusIds,
   onOfferDecision,
   onWithdraw,
+  onStageChange,
+  onOpenDetails,
   onPrepareAI,
 }) {
   const grouped = groupApplicationsByLane(applications)
@@ -383,13 +472,15 @@ export default function ApplicationTracker({
               ) : (
                 grouped[lane.id].map((app, idx) => (
                   <ApplicationCard
-                    key={app.id || idx}
+                    key={app.application_id ?? app.id ?? idx}
                     app={app}
                     laneId={lane.id}
                     index={idx}
                     onPrepareAI={onPrepareAI}
                     onOfferDecision={onOfferDecision}
                     onWithdraw={onWithdraw}
+                    onStageChange={onStageChange}
+                    onOpenDetails={onOpenDetails}
                     statusPending={pending.has(app.application_id)}
                   />
                 ))

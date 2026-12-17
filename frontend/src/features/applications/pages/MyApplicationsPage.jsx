@@ -2,7 +2,7 @@ import { useState, useMemo, useRef } from 'react'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
-  Zap, User, TrendingUp
+  Zap, User, TrendingUp, Search, Plus, Trash2
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
@@ -11,13 +11,47 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Modal from '../../../shared/components/Modal'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
+  formatCalendarDate,
   groupApplicationsByLane,
   mapStatusToColumn,
 } from '../components/ApplicationTracker'
+
+const SOURCE_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'internal', label: 'Internal' },
+  { id: 'external', label: 'External' },
+]
+
+const EMPTY_EXTERNAL_FORM = {
+  external_title: '',
+  external_company: '',
+  status: 'applied',
+  interview_date: '',
+  salary_range: '',
+  external_url: '',
+  student_notes: '',
+}
+
+function toDateInputValue(value) {
+  if (!value) return ''
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value).trim())
+  return match ? match[1] : ''
+}
+
+function parseInterviewTimestamp(value) {
+  if (!value) return Number.POSITIVE_INFINITY
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim())
+  const date = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(String(value))
+  const ms = date.getTime()
+  return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms
+}
 
 export default function MyApplicationsPage() {
   const toast = useToast()
@@ -55,6 +89,37 @@ export default function MyApplicationsPage() {
   const isSubmittingOfferDecision = Boolean(
     offerDecisionTarget && pendingStatusIds.has(offerDecisionTarget.app.application_id)
   )
+
+  // Client-side search and source filter for the Kanban board.
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState('all')
+
+  // Add External Job modal state.
+  const [addModalOpen, setAddModalOpen] = useState(false)
+  const [externalForm, setExternalForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [creatingExternal, setCreatingExternal] = useState(false)
+
+  // Application Details & Notes modal state.
+  const [detailTarget, setDetailTarget] = useState(null)
+  const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [savingDetails, setSavingDetails] = useState(false)
+
+  // Delete external application confirmation dialog state.
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deletingExternal, setDeletingExternal] = useState(false)
+
+  const filteredApplications = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    return applications.filter((app) => {
+      const isExternal = Boolean(app.is_external || app.job_id == null)
+      if (sourceFilter === 'internal' && isExternal) return false
+      if (sourceFilter === 'external' && !isExternal) return false
+      if (!query) return true
+      const title = String(app.job_title || app.title || '').toLowerCase()
+      const company = String(app.company || app.company_name || '').toLowerCase()
+      return title.includes(query) || company.includes(query)
+    })
+  }, [applications, searchQuery, sourceFilter])
 
   // Same lane buckets the tracker renders, reused for the summary and the
   // upcoming-interviews rail so the counts can never disagree with the board.
@@ -116,7 +181,11 @@ export default function MyApplicationsPage() {
       })
   }, [applications])
 
-  const upcomingInterviews = useMemo(() => grouped.interviewing.slice(0, 3), [grouped])
+  const upcomingInterviews = useMemo(() => {
+    return grouped.interviewing
+      .toSorted((a, b) => parseInterviewTimestamp(a.interview_date) - parseInterviewTimestamp(b.interview_date))
+      .slice(0, 3)
+  }, [grouped])
 
   function handlePrepareAI(app) {
     toast.info(`Opening AI Coach to prepare for ${app.job_title || 'your interview'}...`)
@@ -139,6 +208,14 @@ export default function MyApplicationsPage() {
     } finally {
       setOfferDecisionTarget(null)
     }
+  }
+
+  const handleStageChange = (app, nextStatus) => {
+    if (nextStatus === 'withdrawn') {
+      setWithdrawTarget(app)
+      return
+    }
+    handleUpdateStatus(app.application_id, nextStatus)
   }
 
   const handleUpdateStatus = async (appId, newStatus) => {
@@ -164,20 +241,192 @@ export default function MyApplicationsPage() {
     }
   }
 
+  const handleOpenAddModal = () => {
+    setExternalForm(EMPTY_EXTERNAL_FORM)
+    setAddModalOpen(true)
+  }
+
+  const handleCreateExternal = async (e) => {
+    e.preventDefault()
+    if (creatingExternal) return
+    const title = externalForm.external_title.trim()
+    const company = externalForm.external_company.trim()
+    if (!title || !company) {
+      toast.error('Please enter both a job title and a company name.')
+      return
+    }
+
+    setCreatingExternal(true)
+    try {
+      await api.post('/api/student/applications/external', {
+        external_title: title,
+        external_company: company,
+        status: externalForm.status || 'applied',
+        interview_date: externalForm.interview_date || null,
+        salary_range: externalForm.salary_range.trim() || null,
+        external_url: externalForm.external_url.trim() || null,
+        student_notes: externalForm.student_notes.trim() || null,
+      })
+      toast.success('External job application added.')
+      setAddModalOpen(false)
+      setExternalForm(EMPTY_EXTERNAL_FORM)
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (err) {
+      console.error(err)
+      toast.error(getApiError(err, 'Failed to add external application. Please try again.'))
+    } finally {
+      setCreatingExternal(false)
+    }
+  }
+
+  const handleOpenDetails = (app) => {
+    const normalized = String(app.status || 'applied').toLowerCase()
+    const mappedStatus = ['interview', 'reviewing', 'under_review', 'shortlisted'].includes(normalized)
+      ? 'interviewing'
+      : normalized
+    setDetailTarget(app)
+    setDetailForm({
+      external_title: app.job_title || app.title || '',
+      external_company: app.company || app.company_name || '',
+      status: mappedStatus,
+      interview_date: toDateInputValue(app.interview_date),
+      salary_range: app.salary_range || '',
+      external_url: app.external_url || '',
+      student_notes: app.student_notes || '',
+    })
+  }
+
+  const handleSaveDetails = async (e) => {
+    e.preventDefault()
+    if (!detailTarget || savingDetails) return
+    const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
+
+    const payload = {
+      status: detailForm.status || detailTarget.status,
+      interview_date: detailForm.interview_date || null,
+      salary_range: detailForm.salary_range.trim() || null,
+      student_notes: detailForm.student_notes.trim() || null,
+    }
+    if (isExternal) {
+      const title = detailForm.external_title.trim()
+      const company = detailForm.external_company.trim()
+      if (!title || !company) {
+        toast.error('Please enter both a job title and a company name.')
+        return
+      }
+      payload.external_title = title
+      payload.external_company = company
+      payload.external_url = detailForm.external_url.trim() || null
+    }
+
+    setSavingDetails(true)
+    try {
+      await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
+      toast.success('Application details saved.')
+      setDetailTarget(null)
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (err) {
+      console.error(err)
+      toast.error(getApiError(err, 'Failed to save application details. Please try again.'))
+    } finally {
+      setSavingDetails(false)
+    }
+  }
+
+  const handleConfirmDeleteExternal = async () => {
+    if (!deleteTarget || deletingExternal) return
+    setDeletingExternal(true)
+    try {
+      await api.delete(`/api/student/applications/${deleteTarget.application_id}`)
+      toast.success('External application deleted.')
+      setDeleteTarget(null)
+      setDetailTarget(null)
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (err) {
+      console.error(err)
+      toast.error(getApiError(err, 'Failed to delete external application. Please try again.'))
+    } finally {
+      setDeletingExternal(false)
+    }
+  }
+
+  const detailIsExternal = Boolean(detailTarget && (detailTarget.is_external || detailTarget.job_id == null))
+  const detailNormalizedStatus = String(detailTarget?.status || 'applied').toLowerCase()
+  const detailIsTerminalForWithdraw = ['accepted', 'declined', 'rejected'].includes(detailNormalizedStatus)
+
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
 
       <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Page Header */}
-        <div className="mb-8">
-          <p className="eyebrow mb-2">Applications</p>
-          <h1 className="app-page-title">
-            My Applications
-          </h1>
-          <p className="app-page-subtitle">
-            Track your job application progress and upcoming interviews.
-          </p>
+        {/* Page Header & Compact Toolbar */}
+        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="eyebrow mb-2">Applications</p>
+            <h1 className="app-page-title">
+              My Applications
+            </h1>
+            <p className="app-page-subtitle">
+              Track your job application progress and upcoming interviews.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Search Input */}
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search applications"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search role or company..."
+                className="w-60 rounded-card border border-hairline bg-surface-raised py-2 pl-9 pr-3 text-caption text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+
+            {/* Segmented Source Filter */}
+            <div
+              role="group"
+              aria-label="Filter applications by source"
+              className="inline-flex rounded-card border border-hairline bg-surface-raised p-0.5"
+            >
+              {SOURCE_FILTERS.map(({ id, label }) => {
+                const active = sourceFilter === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSourceFilter(id)}
+                    className={`rounded-card px-3 py-1.5 text-caption font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-primary-700 text-white'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Add External Job CTA */}
+            <button
+              type="button"
+              onClick={handleOpenAddModal}
+              className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add External Job
+            </button>
+          </div>
         </div>
 
         {/* List read failed. A first-load failure is the only body content; a
@@ -208,11 +457,13 @@ export default function MyApplicationsPage() {
 
             {/* Kanban Board */}
             <ApplicationTracker
-              applications={applications}
+              applications={filteredApplications}
               loading={loading}
               pendingStatusIds={pendingStatusIds}
               onOfferDecision={(app, status) => setOfferDecisionTarget({ app, status })}
               onWithdraw={setWithdrawTarget}
+              onStageChange={handleStageChange}
+              onOpenDetails={handleOpenDetails}
               onPrepareAI={handlePrepareAI}
             />
 
@@ -268,7 +519,7 @@ export default function MyApplicationsPage() {
                       )
                       return (
                         <li
-                          key={item.id || idx}
+                          key={item.application_id ?? item.id ?? idx}
                           className="app-reveal p-4 hov-surface transition-colors flex items-center justify-between"
                           style={{ '--reveal-delay': `${idx * 50}ms` }}
                         >
@@ -320,28 +571,31 @@ export default function MyApplicationsPage() {
                 />
               ) : (
                 <ul className="space-y-4">
-                  {upcomingInterviews.map((app, idx) => (
-                    <li key={app.id || idx} className="flex gap-3 items-start">
-                      <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center flex-shrink-0">
-                        <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-caption font-semibold text-ink truncate">
-                          {app.job_title || app.title}
-                        </h4>
-                        <p className="text-caption text-ink-muted truncate">
-                          {app.company}
-                          {app.interview_date && ` • ${new Date(app.interview_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
-                        </p>
-                        <button type="button"
-                          onClick={() => handlePrepareAI(app)}
-                          className="mt-1 inline-block text-caption font-medium text-primary-700 hover:underline dark:text-primary-300"
-                        >
-                          Prepare with AI Coach
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                  {upcomingInterviews.map((app, idx) => {
+                    const interviewLabel = formatCalendarDate(app.interview_date)
+                    return (
+                      <li key={app.application_id ?? app.id ?? idx} className="flex gap-3 items-start">
+                        <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center flex-shrink-0">
+                          <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-caption font-semibold text-ink truncate">
+                            {app.job_title || app.title}
+                          </h4>
+                          <p className="text-caption text-ink-muted truncate">
+                            {app.company}
+                            {interviewLabel ? ` • ${interviewLabel}` : ''}
+                          </p>
+                          <button type="button"
+                            onClick={() => handlePrepareAI(app)}
+                            className="mt-1 inline-block text-caption font-medium text-primary-700 hover:underline dark:text-primary-300"
+                          >
+                            Prepare with AI Coach
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </div>
@@ -360,7 +614,7 @@ export default function MyApplicationsPage() {
                 ].map(({ Icon, label, to }, idx) => (
                   <li
                     key={idx}
- className="p-0 border border-hairline rounded-card hov-surface cursor-pointer transition-colors group"
+                    className="p-0 border border-hairline rounded-card hov-surface cursor-pointer transition-colors group"
                   >
                     <Link to={to} className="flex items-center justify-between p-3 w-full h-full">
                       <div className="flex items-center gap-3">
@@ -406,6 +660,330 @@ export default function MyApplicationsPage() {
         </div>
         )}
       </div>
+
+      {/* Add External Job Modal */}
+      <Modal
+        isOpen={addModalOpen}
+        onClose={() => {
+          if (!creatingExternal) setAddModalOpen(false)
+        }}
+        title="Add External Job"
+        size="md"
+        closeOnOverlayClick={!creatingExternal}
+        footer={
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={creatingExternal}
+              onClick={() => setAddModalOpen(false)}
+              className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="add-external-job-form"
+              disabled={creatingExternal}
+              className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {creatingExternal ? 'Adding...' : 'Add Application'}
+            </button>
+          </div>
+        }
+      >
+        <form id="add-external-job-form" onSubmit={handleCreateExternal} className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-job-title" className="text-caption font-medium text-ink">
+                Job Title
+              </label>
+              <input
+                id="ext-job-title"
+                type="text"
+                required
+                maxLength={255}
+                value={externalForm.external_title}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_title: e.target.value }))}
+                placeholder="e.g. Software Engineer"
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-company" className="text-caption font-medium text-ink">
+                Company
+              </label>
+              <input
+                id="ext-company"
+                type="text"
+                required
+                maxLength={255}
+                value={externalForm.external_company}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_company: e.target.value }))}
+                placeholder="e.g. Stripe"
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-stage" className="text-caption font-medium text-ink">
+                Stage
+              </label>
+              <select
+                id="ext-stage"
+                value={externalForm.status}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, status: e.target.value }))}
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              >
+                <option value="applied">Applied</option>
+                <option value="interviewing">Interviewing</option>
+                <option value="offered">Offered</option>
+                <option value="rejected">Rejected</option>
+                <option value="withdrawn">Closed (Withdrawn)</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-interview-date" className="text-caption font-medium text-ink">
+                Interview Date
+              </label>
+              <input
+                id="ext-interview-date"
+                type="date"
+                value={externalForm.interview_date}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, interview_date: e.target.value }))}
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-salary" className="text-caption font-medium text-ink">
+                Salary Range
+              </label>
+              <input
+                id="ext-salary"
+                type="text"
+                maxLength={120}
+                value={externalForm.salary_range}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, salary_range: e.target.value }))}
+                placeholder="e.g. $135k - $155k"
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ext-url" className="text-caption font-medium text-ink">
+                External Job URL
+              </label>
+              <input
+                id="ext-url"
+                type="url"
+                maxLength={1000}
+                value={externalForm.external_url}
+                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_url: e.target.value }))}
+                placeholder="https://company.com/careers"
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="ext-notes" className="text-caption font-medium text-ink">
+              Student Notes
+            </label>
+            <textarea
+              id="ext-notes"
+              rows={3}
+              maxLength={5000}
+              value={externalForm.student_notes}
+              onChange={(e) => setExternalForm((prev) => ({ ...prev, student_notes: e.target.value }))}
+              placeholder="Interview prep topics, recruiter contact, or key requirements..."
+              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Application Details & Notes Modal */}
+      <Modal
+        isOpen={Boolean(detailTarget)}
+        onClose={() => {
+          if (!savingDetails && !deletingExternal) setDetailTarget(null)
+        }}
+        title={`Application Details — ${detailTarget?.company || detailTarget?.job_title || 'Application'}`}
+        size="md"
+        closeOnOverlayClick={!savingDetails && !deletingExternal}
+        footer={
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              {detailIsExternal && (
+                <button
+                  type="button"
+                  disabled={savingDetails || deletingExternal}
+                  onClick={() => setDeleteTarget(detailTarget)}
+                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={savingDetails || deletingExternal}
+                onClick={() => setDetailTarget(null)}
+                className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="application-details-form"
+                disabled={savingDetails || deletingExternal}
+                className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {savingDetails ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <form id="application-details-form" onSubmit={handleSaveDetails} className="flex flex-col gap-4">
+          {detailIsExternal && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="detail-job-title" className="text-caption font-medium text-ink">
+                  Job Title
+                </label>
+                <input
+                  id="detail-job-title"
+                  type="text"
+                  required
+                  maxLength={255}
+                  value={detailForm.external_title}
+                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_title: e.target.value }))}
+                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="detail-company" className="text-caption font-medium text-ink">
+                  Company
+                </label>
+                <input
+                  id="detail-company"
+                  type="text"
+                  required
+                  maxLength={255}
+                  value={detailForm.external_company}
+                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_company: e.target.value }))}
+                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="detail-stage" className="text-caption font-medium text-ink">
+                Stage
+              </label>
+              <select
+                id="detail-stage"
+                value={detailForm.status}
+                onChange={(e) => setDetailForm((prev) => ({ ...prev, status: e.target.value }))}
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              >
+                {detailNormalizedStatus === 'accepted' && <option value="accepted">Accepted</option>}
+                {detailNormalizedStatus === 'declined' && <option value="declined">Offer declined</option>}
+                <option value="applied">Applied</option>
+                <option value="interviewing">Interviewing</option>
+                <option value="offered">Offered</option>
+                <option value="rejected">Rejected</option>
+                <option value="withdrawn" disabled={detailIsTerminalForWithdraw}>
+                  Closed (Withdrawn)
+                </option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="detail-interview-date" className="text-caption font-medium text-ink">
+                Interview Date
+              </label>
+              <input
+                id="detail-interview-date"
+                type="date"
+                value={detailForm.interview_date}
+                onChange={(e) => setDetailForm((prev) => ({ ...prev, interview_date: e.target.value }))}
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+          </div>
+
+          <div className={`grid grid-cols-1 gap-4 ${detailIsExternal ? 'sm:grid-cols-2' : ''}`}>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="detail-salary" className="text-caption font-medium text-ink">
+                Salary Range
+              </label>
+              <input
+                id="detail-salary"
+                type="text"
+                maxLength={120}
+                value={detailForm.salary_range}
+                onChange={(e) => setDetailForm((prev) => ({ ...prev, salary_range: e.target.value }))}
+                placeholder="e.g. $135k - $155k"
+                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+              />
+            </div>
+            {detailIsExternal && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="detail-url" className="text-caption font-medium text-ink">
+                  External Job URL
+                </label>
+                <input
+                  id="detail-url"
+                  type="url"
+                  maxLength={1000}
+                  value={detailForm.external_url}
+                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_url: e.target.value }))}
+                  placeholder="https://company.com/careers"
+                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="detail-notes" className="text-caption font-medium text-ink">
+              Student Notes
+            </label>
+            <textarea
+              id="detail-notes"
+              rows={3}
+              maxLength={5000}
+              value={detailForm.student_notes}
+              onChange={(e) => setDetailForm((prev) => ({ ...prev, student_notes: e.target.value }))}
+              placeholder="Focus areas, interview feedback, or follow-up tasks..."
+              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title="Delete external application?"
+        message={`Are you sure you want to permanently delete ${deleteTarget?.job_title || deleteTarget?.title || 'this external role'} at ${deleteTarget?.company || deleteTarget?.company_name || 'this company'}?`}
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        destructive
+        loading={deletingExternal}
+        onConfirm={handleConfirmDeleteExternal}
+        onClose={() => {
+          if (!deletingExternal) setDeleteTarget(null)
+        }}
+      />
+
       <ConfirmDialog
         isOpen={Boolean(withdrawTarget)}
         title="Withdraw application?"

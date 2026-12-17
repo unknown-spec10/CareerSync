@@ -45,10 +45,12 @@ from ..resume import profile_view
 from ..resume.pointer import METADATA_FILE_NAME
 from ..resume.uploads import default_resume_label
 from ..schemas import (
+    STUDENT_APPLICATION_STATUSES,
     ResumeDeleteResponse,
     ResumeItemResponse,
     ResumeListResponse,
     ResumeUpdateRequest,
+    StudentApplicationUpdate,
     StudentProfileResponse,
     StudentProfileUpdateRequest,
 )
@@ -896,44 +898,88 @@ def get_current_student_applicant(
     }
 
 
+def _serialize_student_application(
+    app: JobApplication,
+    job: Job | None,
+    employer: Employer | None,
+    upload: Upload | None,
+) -> dict[str, Any]:
+    is_external = app.job_id is None
+    return {
+        "application_id": app.id,
+        "job_id": app.job_id,
+        "is_external": is_external,
+        "job_title": (
+            app.external_title
+            if is_external
+            else (job.title if job is not None else app.external_title)
+        ),
+        "company": (
+            app.external_company
+            if is_external
+            else (employer.company_name if employer is not None else app.external_company)
+        ),
+        "cover_letter": app.cover_letter,
+        "status": app.status,
+        "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+        "updated_at": app.updated_at.isoformat() if app.updated_at else None,
+        "external_url": app.external_url,
+        "salary_range": app.salary_range,
+        "interview_date": app.interview_date.isoformat() if app.interview_date else None,
+        "student_notes": app.student_notes,
+        "upload_id": app.upload_id,
+        "resume_label": (
+            (upload.label or "").strip() or default_resume_label(upload.file_name)
+            if upload is not None
+            else None
+        ),
+        "resume_filename": upload.file_name if upload is not None else None,
+    }
+
+
+def _validate_student_status_transition(old_status: str, new_status: str) -> None:
+    if new_status not in STUDENT_APPLICATION_STATUSES:
+        allowed = ", ".join(STUDENT_APPLICATION_STATUSES)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status. Allowed values: {allowed}",
+        )
+
+    if new_status in ("accepted", "declined") and old_status != "offered":
+        raise HTTPException(
+            status_code=409,
+            detail="Can only accept or decline when an offer is active",
+        )
+
+    if new_status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
+        )
+
+
 @router.get("/api/student/applications/jobs")
 def get_student_job_applications(
     db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
-    """Get all job applications by current student"""
+    """Get all job applications (internal and external) by current student."""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return {"applications": [], "total": 0}
 
     applications = db.execute(
         select(JobApplication, Job, Employer, Upload)
-        .join(Job, JobApplication.job_id == Job.id)
-        .join(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(Upload, JobApplication.upload_id == Upload.id)
         .where(JobApplication.applicant_id == applicant.id)
     ).all()
 
-    result = []
-    for app, job, employer, upload in applications:
-        result.append(
-            {
-                "application_id": app.id,
-                "job_id": job.id,
-                "job_title": job.title,
-                "company": employer.company_name,
-                "cover_letter": app.cover_letter,
-                "status": app.status,
-                "applied_at": app.applied_at.isoformat() if app.applied_at else None,
-                "upload_id": app.upload_id,
-                "resume_label": (
-                    (upload.label or "").strip() or default_resume_label(upload.file_name)
-                    if upload is not None
-                    else None
-                ),
-                "resume_filename": upload.file_name if upload is not None else None,
-            }
-        )
+    result = [
+        _serialize_student_application(app, job, employer, upload)
+        for app, job, employer, upload in applications
+    ]
 
     return {"applications": result, "total": len(result)}
 
@@ -945,7 +991,7 @@ def update_student_job_application_status(
     db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
-    """Allows students to accept/decline offers or withdraw their applications"""
+    """Allows students to update pipeline stage, accept/decline offers, or withdraw."""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
@@ -958,31 +1004,8 @@ def update_student_job_application_status(
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    valid_statuses = ["accepted", "declined", "withdrawn"]
-    if status not in valid_statuses:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid status. Students can only update status to: accepted, declined, or withdrawn",
-        )
-
-    old_status = getattr(application, "status", "applied")
-
-    # Simple validation: can only accept/decline if status was 'offered'
-    # or withdraw at any non-terminal state
-    if status in ("accepted", "declined") and old_status != "offered":
-        # The request is well-formed but conflicts with the row's current state.
-        raise HTTPException(
-            status_code=409, detail="Can only accept or decline when an offer is active"
-        )
-
-    # An accepted/declined/rejected decision is terminal: it cannot be withdrawn.
-    # Without this guard a student could undo a finalized offer or employer decision.
-    # The conflict is about the row's state, so it is a 409.
-    if status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
-        )
+    old_status = getattr(application, "status", "applied") or "applied"
+    _validate_student_status_transition(old_status, status)
 
     application.status = status  # type: ignore
     application.updated_at = utcnow()  # type: ignore
@@ -1003,3 +1026,129 @@ def update_student_job_application_status(
         logger.warning(f"Failed to create audit log: {e}")
 
     return {"status": "success", "message": f"Application status updated to {status}"}
+
+
+@router.patch("/api/student/applications/{application_id}")
+def update_student_job_application(
+    application_id: int,
+    payload: StudentApplicationUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Update student tracking fields (interview date, salary, notes, stage) and external metadata."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    row = db.execute(
+        select(JobApplication, Job, Employer, Upload)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
+        .where(JobApplication.id == application_id, JobApplication.applicant_id == applicant.id)
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    application, job, employer, upload = row
+    fields_set = payload.model_fields_set
+    is_external = application.job_id is None
+
+    external_only_fields = {"external_title", "external_company", "external_url"}
+    if not is_external and (fields_set & external_only_fields):
+        raise HTTPException(
+            status_code=400,
+            detail="External job metadata can only be edited on external applications",
+        )
+
+    old_status = getattr(application, "status", "applied") or "applied"
+    status_changed = False
+    if "status" in fields_set and payload.status is not None and payload.status != old_status:
+        _validate_student_status_transition(old_status, payload.status)
+        application.status = payload.status  # type: ignore
+        status_changed = True
+
+    if "interview_date" in fields_set:
+        application.interview_date = payload.interview_date
+    if "salary_range" in fields_set:
+        application.salary_range = payload.salary_range
+    if "student_notes" in fields_set:
+        application.student_notes = payload.student_notes
+
+    if is_external:
+        if "external_title" in fields_set:
+            if payload.external_title is None:
+                raise HTTPException(status_code=400, detail="Job title must not be blank")
+            application.external_title = payload.external_title
+        if "external_company" in fields_set:
+            if payload.external_company is None:
+                raise HTTPException(status_code=400, detail="Company name must not be blank")
+            application.external_company = payload.external_company
+        if "external_url" in fields_set:
+            application.external_url = payload.external_url
+
+    application.updated_at = utcnow()  # type: ignore
+
+    if status_changed:
+        db.add(
+            AuditLog(
+                action="student_application_status_update",
+                target_type="JobApplication",
+                target_id=application_id,
+                user_id=current_user.id,
+                details={
+                    "old_status": old_status,
+                    "new_status": application.status,
+                    "applicant_id": applicant.id,
+                },
+            )
+        )
+
+    db.commit()
+    db.refresh(application)
+
+    return _serialize_student_application(application, job, employer, upload)
+
+
+@router.delete("/api/student/applications/{application_id}")
+def delete_external_job_application(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Delete an external job application owned by the current student."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    application = db.scalars(
+        select(JobApplication).where(
+            JobApplication.id == application_id, JobApplication.applicant_id == applicant.id
+        )
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    if application.job_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Only external applications can be deleted; withdraw internal applications instead",
+        )
+
+    db.add(
+        AuditLog(
+            action="student_external_application_delete",
+            target_type="JobApplication",
+            target_id=application.id,
+            user_id=current_user.id,
+            details={
+                "applicant_id": applicant.id,
+                "external_title": application.external_title,
+                "external_company": application.external_company,
+            },
+        )
+    )
+    db.delete(application)
+    db.commit()
+
+    return {"status": "success", "deleted_id": application_id}
