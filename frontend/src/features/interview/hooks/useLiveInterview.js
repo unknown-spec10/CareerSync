@@ -11,6 +11,7 @@ import { LIVE_BASE } from '../utils/interviewConfig'
 
 const IDLE_MS = 90_000
 const SNAPSHOT_DEBOUNCE_MS = 2_000
+const DRAFT_DEBOUNCE_MS = 500
 const IDLE_DISABLED_PHASES = ['INTRO', 'WRAP_UP']
 const DRAFT_PREFIX = 'careersync:live-draft:'
 
@@ -146,6 +147,7 @@ export default function useLiveInterview() {
   const dirtyRef = useRef(false)
   const lastSnapshotRef = useRef('')
   const snapshotTimerRef = useRef(null)
+  const draftTimerRef = useRef(null)
   const flushSnapshotRef = useRef(null)
   const lastActivityRef = useRef(Date.now())
   const speakerOnRef = useRef(true)
@@ -190,6 +192,34 @@ export default function useLiveInterview() {
     }
   }, [])
 
+  const clearDraftTimer = useCallback(() => {
+    if (draftTimerRef.current != null) {
+      clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
+  }, [])
+
+  const flushDraft = useCallback(() => {
+    clearDraftTimer()
+    const sid = sessionRef.current
+    if (!sid || endedRef.current || !dirtyRef.current) return
+    writeLiveSessionDraft(sid, {
+      code: codeRef.current,
+      language: languageRef.current,
+      updatedAt: Date.now(),
+    })
+  }, [clearDraftTimer])
+
+  const scheduleDraft = useCallback(() => {
+    clearDraftTimer()
+    const sid = sessionRef.current
+    if (!sid || endedRef.current || pausedRef.current) return
+    draftTimerRef.current = setTimeout(() => {
+      draftTimerRef.current = null
+      flushDraft()
+    }, DRAFT_DEBOUNCE_MS)
+  }, [clearDraftTimer, flushDraft])
+
   const stopVoiceCapture = useCallback(() => {
     sttRef.current?.abort()
     groqRecorderRef.current?.clearRecorder()
@@ -213,6 +243,7 @@ export default function useLiveInterview() {
       lastSnapshotRef.current = code
       if (codeRef.current === code && languageRef.current === lang) {
         dirtyRef.current = false
+        clearDraftTimer()
         clearLiveSessionDraft(sid)
         setSaveStatus('saved')
         setLastSavedAt(Date.now())
@@ -228,7 +259,7 @@ export default function useLiveInterview() {
       }
       return false
     }
-  }, [clearSnapshotTimer])
+  }, [clearDraftTimer, clearSnapshotTimer])
   flushSnapshotRef.current = flushSnapshot
 
   const scheduleSnapshot = useCallback(() => {
@@ -645,6 +676,7 @@ export default function useLiveInterview() {
         await flushSnapshotRef.current?.()
       }
       clearSnapshotTimer()
+      clearDraftTimer()
       turnAbortRef.current?.abort()
       copilotAbortRef.current?.abort()
       streamingRef.current = false
@@ -671,7 +703,7 @@ export default function useLiveInterview() {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [clearSnapshotTimer, ensureTTS, notify, setClockRemaining, stopVoiceCapture])
+  }, [clearDraftTimer, clearSnapshotTimer, ensureTTS, notify, setClockRemaining, stopVoiceCapture])
 
   const resumeSession = useCallback(async () => {
     const sid = sessionRef.current
@@ -1013,20 +1045,19 @@ export default function useLiveInterview() {
       setCodeByLang((m) => ({ ...m, [languageRef.current]: code }))
       dirtyRef.current = true
       setSaveStatus('idle')
-      writeLiveSessionDraft(sessionRef.current, {
-        code,
-        language: languageRef.current,
-        updatedAt: Date.now(),
-      })
+      scheduleDraft()
       scheduleSnapshot()
       activity()
     },
-    [activity, scheduleSnapshot]
+    [activity, scheduleDraft, scheduleSnapshot]
   )
 
   const selectLanguage = useCallback(
     (lang) => {
       if (pausedRef.current || endedRef.current || wrapUpRef.current) return
+      if (draftTimerRef.current != null) {
+        flushDraft()
+      }
       languageRef.current = lang
       setLanguage(lang)
       setCodeByLang((m) => {
@@ -1035,7 +1066,7 @@ export default function useLiveInterview() {
       })
       activity()
     },
-    [activity]
+    [activity, flushDraft]
   )
 
   const endInterview = useCallback(async () => {
@@ -1043,6 +1074,7 @@ export default function useLiveInterview() {
     endedRef.current = true
     setEnded(true)
     clearSnapshotTimer()
+    clearDraftTimer()
     turnAbortRef.current?.abort()
     copilotAbortRef.current?.abort()
     streamingRef.current = false
@@ -1066,10 +1098,11 @@ export default function useLiveInterview() {
       }
     }
     return sid
-  }, [clearSnapshotTimer, ensureTTS, stopVoiceCapture])
+  }, [clearDraftTimer, clearSnapshotTimer, ensureTTS, stopVoiceCapture])
 
   const reset = useCallback(() => {
     clearSnapshotTimer()
+    clearDraftTimer()
     sessionRef.current = null
     endedRef.current = false
     pausedRef.current = false
@@ -1105,7 +1138,7 @@ export default function useLiveInterview() {
     setClockRemaining(2700, false)
     queuedRef.current = []
     setQueuedCount(0)
-  }, [clearSnapshotTimer, ensureTTS, setClockRemaining, stopVoiceCapture])
+  }, [clearDraftTimer, clearSnapshotTimer, ensureTTS, setClockRemaining, stopVoiceCapture])
 
   // Clock tick + 90s IDLE_TRIGGER (paused while any stream is active, while
   // paused or wrapped up, in INTRO/WRAP_UP, or while hidden) + unload guards
@@ -1159,6 +1192,7 @@ export default function useLiveInterview() {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         stopVisibleTimers()
+        flushDraft()
         return
       }
       reconcileClock()
@@ -1175,6 +1209,7 @@ export default function useLiveInterview() {
     }
 
     const onPageHide = () => {
+      flushDraft()
       const sid = sessionRef.current
       if (!sid || endedRef.current || pausedRef.current || !dirtyRef.current) return
       const code = codeRef.current
@@ -1200,11 +1235,12 @@ export default function useLiveInterview() {
     return () => {
       stopVisibleTimers()
       clearSnapshotTimer()
+      flushDraft()
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('beforeunload', onBeforeUnload)
       window.removeEventListener('pagehide', onPageHide)
     }
-  }, [session, reconcileClock, clearSnapshotTimer])
+  }, [session, reconcileClock, clearSnapshotTimer, flushDraft])
 
   return {
     session,

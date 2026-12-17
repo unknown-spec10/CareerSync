@@ -886,7 +886,7 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     window.localStorage.clear()
   })
 
-  it('persists code with 2s debounced CODE_SNAPSHOT and recovers unsaved localStorage draft immediately on reload', async () => {
+  it('persists code with 2s debounced CODE_SNAPSHOT and recovers unsaved localStorage draft via unmount flush on reload', async () => {
     vi.useFakeTimers()
     try {
       api.post.mockResolvedValue({ data: { ok: true } })
@@ -900,12 +900,14 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
         result.current.onCodeChange('def is_allowed(u): return True')
       })
 
-      // Draft is immediately stored under session-scoped localStorage key before 2s debounce fires.
-      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('def is_allowed')
+      // Draft write is debounced (500ms) rather than synchronous on keystroke.
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
       expect(api.post).not.toHaveBeenCalled()
 
-      // Simulate an immediate reload before the 2s debounce fires.
+      // Simulate an immediate reload before the 500ms draft debounce fires: unmount flushes the draft.
       unmount()
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('def is_allowed')
+
       const { result: reloaded } = renderHook(() => useLiveInterview())
       await act(async () => {
         await reloaded.current.resumeFrom(activeState('active'))
@@ -930,6 +932,212 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
       expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
       expect(reloaded.current.saveStatus).toBe('saved')
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('writes debounced draft after 500ms and flushes pending drafts on visibilitychange hidden and pagehide', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      // Debounced write after 500ms
+      act(() => {
+        result.current.onCodeChange('v1')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      act(() => {
+        vi.advanceTimersByTime(499)
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))).toEqual(
+        expect.objectContaining({ code: 'v1', language: 'python' })
+      )
+
+      // Flush on visibilitychange -> hidden before 500ms elapses
+      act(() => {
+        result.current.onCodeChange('v2_hidden')
+      })
+      expect(JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9')).code).toBe('v1')
+
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9')).code).toBe(
+        'v2_hidden'
+      )
+
+      // Flush on pagehide before 500ms elapses
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      act(() => {
+        result.current.onCodeChange('v3_pagehide')
+      })
+      expect(JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9')).code).toBe(
+        'v2_hidden'
+      )
+
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'))
+      })
+      expect(JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9')).code).toBe(
+        'v3_pagehide'
+      )
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility)
+      } else {
+        delete document.visibilityState
+      }
+      fetchSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels pending draft timers in flushSnapshot, endInterview, and reset so cleared drafts never reappear', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+
+      // 1. flushSnapshot cancels pending draft timer
+      const { result: r1 } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await r1.current.resumeFrom(activeState('active'))
+      })
+      act(() => {
+        r1.current.onCodeChange('saved_via_snapshot')
+      })
+      await act(async () => {
+        await r1.current.flushSnapshot()
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      // 2. endInterview cancels pending draft timer
+      const { result: r2 } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await r2.current.resumeFrom(activeState('active'))
+      })
+      act(() => {
+        r2.current.onCodeChange('ended_code')
+      })
+      await act(async () => {
+        await r2.current.endInterview()
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      // 3. reset cancels pending draft timer
+      const { result: r3 } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await r3.current.resumeFrom(activeState('active'))
+      })
+      act(() => {
+        r3.current.onCodeChange('reset_code')
+      })
+      act(() => {
+        r3.current.reset()
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes pending draft under the original language before selectLanguage switches language', async () => {
+    vi.useFakeTimers()
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      act(() => {
+        result.current.onCodeChange('def py_only(): return 1')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      act(() => {
+        result.current.selectLanguage('javascript')
+      })
+
+      const stored = JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))
+      expect(stored).toEqual(
+        expect.objectContaining({
+          code: 'def py_only(): return 1',
+          language: 'python',
+        })
+      )
+
+      // Advancing past the debounce window must not overwrite the draft with mismatched language/code.
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const afterTimer = JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))
+      expect(afterTimer).toEqual(
+        expect.objectContaining({
+          code: 'def py_only(): return 1',
+          language: 'python',
+        })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('coalesces 200 rapid onCodeChange calls on a 10 KB buffer into a single localStorage write', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      const baseBuffer = 'x'.repeat(10 * 1024)
+      setItemSpy.mockClear()
+
+      const start = performance.now()
+      act(() => {
+        for (let i = 1; i <= 200; i++) {
+          result.current.onCodeChange(`${baseBuffer}\n# edit ${i}`)
+        }
+      })
+      const burstMs = performance.now() - start
+
+      expect(burstMs).toBeGreaterThanOrEqual(0)
+      expect(setItemSpy).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      const stored = JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))
+      expect(stored.code).toBe(`${baseBuffer}\n# edit 200`)
+      expect(stored.language).toBe('python')
+    } finally {
+      setItemSpy.mockRestore()
       vi.useRealTimers()
     }
   })
