@@ -59,7 +59,7 @@ from ..core.credit_service import CreditService
 from ..core.interfaces import FileStorage
 from ..core.time import utcnow
 from ..db import Applicant, HumanReview, LLMParsedRecord, Upload
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import active_resumes_for_applicant, latest_applicant_for_user
 from ..utils import sanitize_filename
 from . import profile_view
 from .pointer import METADATA_FILE_NAME
@@ -738,17 +738,7 @@ def _upsert_upload_row(
     """Append (or update an active same-hash) resume row without deleting prior resumes."""
     resolved_label = normalize_resume_label(label, files.file_name)
 
-    active_resumes = list(
-        db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        ).all()
-    )
+    active_resumes = active_resumes_for_applicant(db, applicant.id)
     existing_same_hash = next(
         (row for row in active_resumes if row.file_hash == files.resume_hash), None
     )
