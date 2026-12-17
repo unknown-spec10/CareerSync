@@ -133,13 +133,13 @@ def resend_verification_email(
 
     email = email.strip().lower()
 
-    # Per-email throttle: max 3 resends per hour.
+    # Per-email throttle: max 3 resends per hour. Return the same uniform 200
+    # response when capped so callers cannot distinguish unverified from
+    # unknown/verified addresses by probing the 4th request (CWE-204).
     email_key = f"resend:{email}"
     if _email_throttle_count(db, email_key) >= 3:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many requests. Try again later.",
-        )
+        logger.warning("Verification resend email throttled for %s (hourly cap reached)", email)
+        return generic_response
     user = db.scalars(select(User).where(User.email == email)).first()
     if not user or getattr(user, "is_verified", False):
         # Uniform response — no account-existence oracle, and no counter burned
