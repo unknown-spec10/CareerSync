@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useMemo, useState } from 'react'
+import { Children, isValidElement, memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy } from 'lucide-react'
@@ -9,16 +9,80 @@ import { Check, Copy } from 'lucide-react'
  *  signal flows through onCopy). */
 
 const REMARK_PLUGINS = [remarkGfm]
+const OPEN_FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const CLOSE_FENCE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+const BLANK_LINE_RE = /^[ \t]*$/
+
+/** Split streaming Markdown into top-level blocks on blank lines outside
+ *  fenced code blocks (``` and ~~~) so completed blocks stay memoized while
+ *  only the active tail block is reparsed on each animation frame. */
+export function splitMarkdownBlocks(text) {
+  if (!text) return []
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n')
+  const blocks = []
+  let current = []
+  let fenceChar = null
+  let fenceLen = 0
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (fenceChar) {
+      current.push(line)
+      const closeMatch = CLOSE_FENCE_RE.exec(line)
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        fenceChar = null
+        fenceLen = 0
+      }
+      continue
+    }
+
+    if (BLANK_LINE_RE.test(line)) {
+      if (current.length > 0) {
+        blocks.push(current.join('\n'))
+        current = []
+      }
+      continue
+    }
+
+    const openMatch = OPEN_FENCE_RE.exec(line)
+    if (openMatch) {
+      const marker = openMatch[1]
+      const info = openMatch[2]
+      if (marker[0] !== '`' || !info.includes('`')) {
+        fenceChar = marker[0]
+        fenceLen = marker.length
+      }
+    }
+    current.push(line)
+  }
+
+  if (current.length > 0) {
+    blocks.push(current.join('\n'))
+  }
+  return blocks
+}
 
 function CopyButton({ code, onCopy }) {
   const [copied, setCopied] = useState(false)
+  const timerRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current != null) clearTimeout(timerRef.current)
+    }
+  }, [])
+
   return (
     <button
       type="button"
       onClick={() => {
         onCopy(code)
         setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        if (timerRef.current != null) clearTimeout(timerRef.current)
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null
+          setCopied(false)
+        }, 1500)
       }}
       className="inline-flex items-center gap-xs px-sm py-0.5 rounded-sm bg-surface-raised text-ink text-caption hover:bg-surface-overlay transition-colors"
     >
@@ -28,7 +92,15 @@ function CopyButton({ code, onCopy }) {
   )
 }
 
-const Markdown = memo(function Markdown({ text, onCopy }) {
+const MarkdownBlock = memo(function MarkdownBlock({ block, components }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      {block}
+    </ReactMarkdown>
+  )
+})
+
+const Markdown = memo(function Markdown({ text, onCopy, streaming = false }) {
   const components = useMemo(
     () => ({
       pre: ({ children }) => {
@@ -49,11 +121,22 @@ const Markdown = memo(function Markdown({ text, onCopy }) {
     [onCopy]
   )
 
+  const blocks = useMemo(
+    () => (streaming ? splitMarkdownBlocks(text) : null),
+    [streaming, text]
+  )
+
   return (
     <div className="chat-md">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
-        {text}
-      </ReactMarkdown>
+      {streaming ? (
+        blocks.map((block, idx) => (
+          <MarkdownBlock key={idx} block={block} components={components} />
+        ))
+      ) : (
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+          {text}
+        </ReactMarkdown>
+      )}
     </div>
   )
 })

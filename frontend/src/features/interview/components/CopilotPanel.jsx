@@ -1,9 +1,56 @@
-import { memo, useCallback, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { AlertTriangle, Eye, Send, X } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
+
+const noopSubscribe = () => () => {}
+const getNullSnapshot = () => null
+
+const StreamingCopilotTurn = memo(function StreamingCopilotTurn({
+  subscribeCopilotStream,
+  getCopilotStreamSnapshot,
+  copySnippet,
+  pendingTyping,
+  onStreamUpdate,
+}) {
+  const subscribe = subscribeCopilotStream || noopSubscribe
+  const getSnapshot =
+    subscribeCopilotStream && getCopilotStreamSnapshot ? getCopilotStreamSnapshot : getNullSnapshot
+  const msg = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  const prompt = msg?.prompt ?? ''
+  const handleCopy = useCallback((code) => copySnippet(prompt, code), [copySnippet, prompt])
+
+  useEffect(() => {
+    if (msg || pendingTyping) onStreamUpdate()
+  }, [msg, pendingTyping, onStreamUpdate])
+
+  if (msg) {
+    return (
+      <div className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex flex-col gap-sm">
+        <span className="font-body text-caption text-interactive-purple">AI Assistant</span>
+        <Markdown text={msg.text} onCopy={handleCopy} streaming />
+      </div>
+    )
+  }
+
+  if (pendingTyping) {
+    return (
+      <div
+        aria-hidden="true"
+        className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex items-center gap-xs w-fit"
+      >
+        <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
+        <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
+        <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
+      </div>
+    )
+  }
+
+  return null
+})
 
 const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
   const handleCopy = useCallback(
@@ -33,15 +80,33 @@ export default function CopilotPanel({ iv }) {
   const panelRef = useRef(null)
   const promptInputRef = useRef(null)
   const threadRef = useRef(null)
+  const scrollRafRef = useRef(null)
   // While a reply is pending, the last message is the candidate's prompt —
-  // show a typing bubble until the first streamed token creates the reply.
+  // show a typing bubble until the first streamed token enters the stream store.
   const lastMsg = iv.copilot[iv.copilot.length - 1]
-  const typing = iv.copilotBusy && lastMsg?.role === 'user'
+  const pendingTyping = Boolean(iv.copilotBusy && lastMsg?.role === 'user')
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (scrollRafRef.current != null) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const el = threadRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    })
+  }, [])
 
   useEffect(() => {
-    const el = threadRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [iv.copilot, typing])
+    scheduleScrollToBottom()
+  }, [iv.copilot, pendingTyping, scheduleScrollToBottom])
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current != null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    }
+  }, [])
 
   const handleDismissNotice = () => {
     iv.setCopilotNotice?.('')
@@ -84,16 +149,13 @@ export default function CopilotPanel({ iv }) {
         {iv.copilot.map((msg) => (
           <CopilotMessage key={msg.id} msg={msg} copySnippet={iv.copySnippet} />
         ))}
-        {typing && (
-          <div
-            aria-hidden="true"
-            className="bg-surface-raised border border-interactive-purple/30 rounded p-md flex items-center gap-xs w-fit"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
-            <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
-            <span className="w-1.5 h-1.5 rounded-full bg-interactive-purple typing-dot" />
-          </div>
-        )}
+        <StreamingCopilotTurn
+          subscribeCopilotStream={iv.subscribeCopilotStream}
+          getCopilotStreamSnapshot={iv.getCopilotStreamSnapshot}
+          copySnippet={iv.copySnippet}
+          pendingTyping={pendingTyping}
+          onStreamUpdate={scheduleScrollToBottom}
+        />
       </ScrollableRegion>
 
       {iv.copilotNotice && (

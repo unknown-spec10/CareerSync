@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { Activity, Hand, Loader2, Mic, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -6,6 +6,37 @@ import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
+const noopSubscribe = () => () => {}
+const getNullSnapshot = () => null
+
+const StreamingInterviewerTurn = memo(function StreamingInterviewerTurn({
+  subscribeTurnStream,
+  getTurnStreamSnapshot,
+  onStreamUpdate,
+}) {
+  const subscribe = subscribeTurnStream || noopSubscribe
+  const getSnapshot =
+    subscribeTurnStream && getTurnStreamSnapshot ? getTurnStreamSnapshot : getNullSnapshot
+  const turn = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  useEffect(() => {
+    if (turn) onStreamUpdate()
+  }, [turn, onStreamUpdate])
+
+  if (!turn) return null
+
+  return (
+    <div className="flex flex-col gap-xs">
+      <div className="flex items-center justify-between gap-sm">
+        <span className="font-body text-caption text-ink-muted">Interviewer</span>
+        <span className="font-mono text-caption text-ink-muted tabular-nums">{turn.ts}</span>
+      </div>
+      <div className="bg-surface-raised border border-hairline rounded p-md">
+        <Markdown text={turn.text} streaming />
+      </div>
+    </div>
+  )
+})
 
 const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
   if (turn.role === 'interviewer') {
@@ -37,13 +68,31 @@ const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
 
 export default function InterviewerPanel({ iv }) {
   const feedRef = useRef(null)
+  const scrollRafRef = useRef(null)
   const streaming = iv.presence === 'thinking'
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (scrollRafRef.current != null) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const el = feedRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    })
+  }, [])
 
   // keep the newest turn in view
   useEffect(() => {
-    const el = feedRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [iv.transcript])
+    scheduleScrollToBottom()
+  }, [iv.transcript, scheduleScrollToBottom])
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current != null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    }
+  }, [])
 
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
@@ -127,6 +176,11 @@ export default function InterviewerPanel({ iv }) {
         {iv.transcript.map((turn) => (
           <TranscriptTurn key={turn.id} turn={turn} />
         ))}
+        <StreamingInterviewerTurn
+          subscribeTurnStream={iv.subscribeTurnStream}
+          getTurnStreamSnapshot={iv.getTurnStreamSnapshot}
+          onStreamUpdate={scheduleScrollToBottom}
+        />
       </ScrollableRegion>
 
       {/* Input footer — typing is never lost: replies sent mid-stream are
