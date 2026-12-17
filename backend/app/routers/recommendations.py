@@ -165,6 +165,7 @@ def _serialize_recommendation(
         "academic_met": details.get("academic_met"),
         "matched_skills": details.get("matched_skills", []),
         "partial_skills": details.get("partial_skills", []),
+        "missing_skills": details.get("missing_skills", []),
         "explanation": rec.explanation,
         "explain": rec.explain,
         "status": rec.status,
@@ -451,11 +452,7 @@ def get_applicant_recommendations(
     parsed_record = db.scalars(
         select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == resolved_id)
     ).first()
-    candidate_skills = (
-        profile_view.skill_names(profile_view.skill_entries(parsed_record))
-        if parsed_record is not None
-        else None
-    )
+    candidate_skills = profile_view.skills(parsed_record) if parsed_record is not None else None
 
     recommended = [
         _serialize_recommendation(

@@ -10,9 +10,10 @@ import { logApiFailure } from '../../../shared/utils/apiRetry'
 
 const TARGET_ROLES = [
   'Software Engineer',
-  'Backend Developer',
   'Frontend Developer',
+  'Backend Developer',
   'Data Scientist',
+  'General',
 ]
 
 const EXPERIENCE_LEVELS = [
@@ -26,9 +27,11 @@ const ROLE_SKILL_SUGGESTIONS = {
   'Backend Developer': ['System Design', 'SQL', 'Dynamic Programming', 'REST APIs', 'Docker'],
   'Frontend Developer': ['React', 'TypeScript', 'CSS Architecture', 'Web Performance', 'Testing'],
   'Data Scientist': ['SQL', 'Python', 'Machine Learning', 'Statistics', 'Deep Learning'],
+  General: ['Problem Solving', 'Communication', 'SQL', 'Git', 'Project Management'],
 }
 
 const MAX_FOCUS_SKILLS = 5
+const MAX_VISIBLE_MISSING_SKILLS = 3
 
 const makeIdempotencyKey = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -57,6 +60,14 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   const { data: credits } = useCachedQuery(CACHE_KEYS.credits, loadCredits, {
     enabled: Boolean(isOpen),
   })
+
+  // Reset transient error/input state and idempotency key whenever the drawer closes or reopens.
+  useEffect(() => {
+    setSubmitError('')
+    setIsCreditError(false)
+    setSkillInput('')
+    idempotencyKeyRef.current = null
+  }, [isOpen])
 
   // Close on Escape unless a generation request is in flight.
   useEffect(() => {
@@ -90,18 +101,30 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
         const seen = new Set()
         const unique = []
         for (const item of combined) {
-          const jobId = item?.job_id ?? item?.id
+          const job = item?.job || {}
+          const jobId = job.id ?? item?.job_id
           if (!jobId || seen.has(jobId)) continue
           seen.add(jobId)
+          const rawMissing = Array.isArray(item?.missing_skills) ? item.missing_skills : []
           unique.push({
             id: jobId,
-            title: item.title || item.job_title || `Job #${jobId}`,
-            company: item.company_name || item.company || '',
-            missingSkills: Array.isArray(item.missing_skills) ? item.missing_skills : [],
+            title: job.title || item?.title || `Job #${jobId}`,
+            company: job.company || item?.company_name || item?.company || '',
+            missingSkills: rawMissing.filter((skill) => typeof skill === 'string' && skill.trim()),
           })
         }
         setSavedJobs(unique)
-        setSelectedJobId((prev) => (prev && unique.some((j) => j.id === prev) ? prev : unique[0]?.id ?? null))
+        const selectableJobs = unique.filter((j) => j.missingSkills.length > 0)
+        setSelectedJobId((prev) => {
+          const next =
+            prev && selectableJobs.some((j) => j.id === prev)
+              ? prev
+              : selectableJobs[0]?.id ?? null
+          if (next !== prev) {
+            idempotencyKeyRef.current = null
+          }
+          return next
+        })
       })
       .catch((err) => {
         if (!alive) return
@@ -137,11 +160,14 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     setSkillInput('')
     setSubmitError('')
     setIsCreditError(false)
+    idempotencyKeyRef.current = null
   }
 
   const removeSkill = (skillToRemove) => {
     setFocusSkills((prev) => prev.filter((s) => s !== skillToRemove))
     setSubmitError('')
+    setIsCreditError(false)
+    idempotencyKeyRef.current = null
   }
 
   const handleSkillKeyDown = (event) => {
@@ -151,6 +177,8 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     }
   }
 
+  const selectedJob = savedJobs.find((j) => j.id === selectedJobId) || null
+
   const handleSubmit = async () => {
     if (submitInFlightRef.current) return
     setSubmitError('')
@@ -158,11 +186,15 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
 
     let requestBody
     if (mode === 'job') {
-      if (!selectedJobId) {
+      if (!selectedJob) {
         setSubmitError('Select a saved job to build a skill-gap learning path.')
         return
       }
-      requestBody = { job_id: Number(selectedJobId) }
+      if (selectedJob.missingSkills.length === 0) {
+        setSubmitError('You already match all required skills for this job.')
+        return
+      }
+      requestBody = { job_id: Number(selectedJob.id) }
     } else {
       const pendingSkill = skillInput.replace(/\s+/g, ' ').trim()
       const finalSkills =
@@ -220,7 +252,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   const canSubmit =
     !submitting &&
     (mode === 'job'
-      ? Boolean(selectedJobId)
+      ? Boolean(selectedJob && selectedJob.missingSkills.length > 0)
       : focusSkills.length > 0 || Boolean(skillInput.trim()))
 
   return (
@@ -268,6 +300,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                 setMode('manual')
                 setSubmitError('')
                 setIsCreditError(false)
+                idempotencyKeyRef.current = null
               }}
               className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
                 mode === 'manual'
@@ -275,7 +308,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              Custom Role &amp; Skills
+              Role &amp; Skills
             </button>
             <button
               type="button"
@@ -285,6 +318,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                 setMode('job')
                 setSubmitError('')
                 setIsCreditError(false)
+                idempotencyKeyRef.current = null
               }}
               className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
                 mode === 'job'
@@ -309,7 +343,12 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                         key={role}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => setTargetRole(role)}
+                        onClick={() => {
+                          setTargetRole(role)
+                          setSubmitError('')
+                          setIsCreditError(false)
+                          idempotencyKeyRef.current = null
+                        }}
                         className={`rounded-pill px-3.5 py-1.5 text-caption font-semibold transition-colors ${
                           selected
                             ? 'bg-primary-600 text-white shadow-sm dark:bg-primary-500'
@@ -334,7 +373,12 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                         key={level.value}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => setExperienceLevel(level.value)}
+                        onClick={() => {
+                          setExperienceLevel(level.value)
+                          setSubmitError('')
+                          setIsCreditError(false)
+                          idempotencyKeyRef.current = null
+                        }}
                         className={`rounded-card border px-3 py-2 text-caption font-semibold transition-colors ${
                           selected
                             ? 'border-primary-600 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-500/15 dark:text-primary-300'
@@ -383,7 +427,10 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                     id="focus-skill-input"
                     type="text"
                     value={skillInput}
-                    onChange={(e) => setSkillInput(e.target.value)}
+                    onChange={(e) => {
+                      setSkillInput(e.target.value)
+                      idempotencyKeyRef.current = null
+                    }}
                     onKeyDown={handleSkillKeyDown}
                     disabled={focusSkills.length >= MAX_FOCUS_SKILLS}
                     placeholder={
@@ -446,7 +493,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                     Save a job listing first, or build a path from any job&apos;s detail page.
                   </p>
                   <Link
-                    to="/dashboard/jobs"
+                    to="/jobs"
                     onClick={onClose}
                     className="app-btn-secondary app-btn-sm inline-flex items-center"
                   >
@@ -454,30 +501,83 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                   </Link>
                 </div>
               ) : (
-                <div className="space-y-2" role="radiogroup" aria-label="Saved jobs">
+                <div className="space-y-2.5" role="radiogroup" aria-label="Saved jobs">
                   {savedJobs.map((job) => {
-                    const selected = selectedJobId === job.id
+                    const isMatched = job.missingSkills.length === 0
+                    const selected = !isMatched && selectedJobId === job.id
+                    const visibleMissing = job.missingSkills.slice(0, MAX_VISIBLE_MISSING_SKILLS)
+                    const remainingMissing = Math.max(
+                      0,
+                      job.missingSkills.length - visibleMissing.length
+                    )
                     return (
                       <button
                         key={job.id}
                         type="button"
                         role="radio"
+                        disabled={isMatched}
+                        aria-disabled={isMatched}
                         aria-checked={selected}
                         onClick={() => {
+                          if (isMatched) return
                           setSelectedJobId(job.id)
                           setSubmitError('')
                           setIsCreditError(false)
+                          idempotencyKeyRef.current = null
                         }}
                         className={`w-full rounded-card border p-3.5 text-left transition-colors ${
-                          selected
-                            ? 'border-primary-600 bg-primary-50/70 dark:border-primary-400 dark:bg-primary-500/10'
-                            : 'border-hairline bg-surface-raised hover:border-hairline-strong'
+                          isMatched
+                            ? 'cursor-not-allowed border-hairline bg-surface-sunken/70 opacity-75'
+                            : selected
+                              ? 'border-2 border-primary-600 bg-primary-50/70 dark:border-primary-400 dark:bg-primary-500/10'
+                              : 'border-hairline bg-surface-raised hover:border-hairline-strong'
                         }`}
                       >
-                        <p className="text-caption font-semibold text-ink">{job.title}</p>
+                        <p
+                          className={`text-caption font-semibold ${
+                            isMatched ? 'text-ink-muted' : 'text-ink'
+                          }`}
+                        >
+                          {job.title}
+                        </p>
                         {job.company && (
-                          <p className="mt-0.5 text-micro text-ink-muted">{job.company}</p>
+                          <p
+                            className={`mt-0.5 text-micro ${
+                              isMatched ? 'text-ink-subtle' : 'text-ink-muted'
+                            }`}
+                          >
+                            {job.company}
+                          </p>
                         )}
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {isMatched ? (
+                            <span className="inline-flex items-center rounded-pill border border-success/25 bg-success/10 px-2.5 py-0.5 text-micro font-medium text-success-ink">
+                              All required skills matched
+                            </span>
+                          ) : (
+                            <>
+                              {visibleMissing.map((skill) => (
+                                <span
+                                  key={skill}
+                                  className={`rounded-pill border border-hairline px-2.5 py-0.5 text-micro font-medium text-ink-muted ${
+                                    selected ? 'bg-surface-raised' : 'bg-surface-sunken'
+                                  }`}
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                              {remainingMissing > 0 && (
+                                <span
+                                  className={`rounded-pill border border-hairline px-2.5 py-0.5 text-micro font-medium text-ink-subtle ${
+                                    selected ? 'bg-surface-raised' : 'bg-surface-sunken'
+                                  }`}
+                                >
+                                  +{remainingMissing} more
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </button>
                     )
                   })}
