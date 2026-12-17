@@ -45,6 +45,77 @@ function notificationFingerprint(list) {
   return list.map((item) => `${item.id}:${item.body}`).join('|')
 }
 
+function StudentWalletCard({
+  credits,
+  creditsError,
+  creditsLoading,
+  currentCredits,
+  limitCredits,
+  creditPct,
+  walletColor,
+  collapsed = false,
+  onClick,
+}) {
+  return (
+    <div className={collapsed ? 'relative group/wallet' : undefined}>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-haspopup="dialog"
+        className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
+      >
+        <div className="flex justify-between items-center mb-xs w-full">
+          <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
+          <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
+        </div>
+        {credits ? (
+          collapsed ? (
+            <div className="text-[11px] font-bold text-ink text-center">
+              {currentCredits}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-baseline gap-1.5 mb-xs">
+                <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
+                <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
+              </div>
+              <ProgressBar
+                decorative
+                value={creditPct}
+                min={0}
+                max={100}
+                className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                barClassName={`${walletColor} h-1.5 rounded-pill`}
+              />
+            </>
+          )
+        ) : creditsError ? (
+          collapsed ? (
+            <p className="text-caption font-semibold text-error-ink text-center text-[10px]">
+              Unavailable
+            </p>
+          ) : (
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-caption font-semibold text-error-ink">Unavailable</span>
+              <span className="font-body text-[11px] text-ink-subtle">Tap to retry</span>
+            </div>
+          )
+        ) : (
+          <p className={`text-caption font-semibold text-ink-subtle ${collapsed ? 'text-center text-[10px]' : ''}`}>
+            {creditsLoading ? 'Loading…' : 'No credits yet'}
+          </p>
+        )}
+      </button>
+
+      {collapsed && (
+        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+          {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function DashboardLayout({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
@@ -93,7 +164,7 @@ export default function DashboardLayout({ children }) {
     loadCredits,
     { enabled: isStudent }
   )
-  // Rendering below treats "no balance yet" as null (wallet hidden).
+  // Rendering below treats "no balance yet" as null (wallet shows onboarding state).
   const credits = cachedCredits ?? null
   // The bell's application count/stage notifications come from the same entry
   // the job board's Applied badges and the applications page read. No snapshot
@@ -546,51 +617,17 @@ export default function DashboardLayout({ children }) {
 
         {/* Sidebar Wallet — the canonical entry to the credits drawer */}
         {user?.role === 'student' && (
-          <div className="relative group/wallet">
-            <button
-              type="button"
-              onClick={() => setCreditsOpen(true)}
-              aria-haspopup="dialog"
-              className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
-            >
-              <div className="flex justify-between items-center mb-xs w-full">
-                <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
-                <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
-              </div>
-              {credits ? (
-                collapsed ? (
-                  <div className="text-[11px] font-bold text-ink text-center">
-                    {currentCredits}
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-baseline gap-1.5 mb-xs">
-                      <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                      <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
-                    </div>
-                    <ProgressBar
-                      decorative
-                      value={creditPct}
-                      min={0}
-                      max={100}
-                      className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
-                      barClassName={`${walletColor} h-1.5 rounded-pill`}
-                    />
-                  </>
-                )
-              ) : (
-                <p className={`text-caption font-semibold ${creditsError ? 'text-error-ink' : 'text-ink-subtle'} ${collapsed ? 'text-center text-[10px]' : ''}`}>
-                  {creditsError ? 'Unavailable' : creditsLoading ? 'Loading…' : 'No credits yet'}
-                </p>
-              )}
-            </button>
-
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
-              </div>
-            )}
-          </div>
+          <StudentWalletCard
+            credits={credits}
+            creditsError={creditsError}
+            creditsLoading={creditsLoading}
+            currentCredits={currentCredits}
+            limitCredits={limitCredits}
+            creditPct={creditPct}
+            walletColor={walletColor}
+            collapsed={collapsed}
+            onClick={() => setCreditsOpen(true)}
+          />
         )}
 
         {/* Footer actions */}
@@ -894,30 +931,20 @@ export default function DashboardLayout({ children }) {
               </nav>
 
               {/* Wallet (Mobile) — opens the same credits drawer */}
-              {user?.role === 'student' && credits && (
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setCreditsOpen(true) }}
-                  aria-haspopup="dialog"
-                  className="w-full rounded-card p-md mb-sm mt-md border border-hairline bg-surface-raised text-left"
-                >
-                  <div className="flex justify-between items-center mb-xs">
-                    <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins aria-hidden="true" className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                  </div>
-                  <div className="flex items-baseline gap-1.5 mb-xs">
-                    <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                    <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
-                  </div>
-                  <ProgressBar
-                    decorative
-                    value={creditPct}
-                    min={0}
-                    max={100}
-                    className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
-                    barClassName={`${walletColor} h-1.5 rounded-pill`}
-                  />
-                </button>
+              {user?.role === 'student' && (
+                <StudentWalletCard
+                  credits={credits}
+                  creditsError={creditsError}
+                  creditsLoading={creditsLoading}
+                  currentCredits={currentCredits}
+                  limitCredits={limitCredits}
+                  creditPct={creditPct}
+                  walletColor={walletColor}
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    setCreditsOpen(true)
+                  }}
+                />
               )}
 
               {/* Footer (Mobile) */}

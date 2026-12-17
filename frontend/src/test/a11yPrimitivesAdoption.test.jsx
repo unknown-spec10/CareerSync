@@ -465,7 +465,8 @@ describe('Accessible primitives adoption across feature modules', () => {
     expect(desktopBar).not.toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Open navigation menu' }))
-    const mobileWallet = screen.getByRole('button', { name: /^credits\s*60/i })
+    const mobileDrawer = screen.getByRole('dialog', { name: /navigation menu/i })
+    const mobileWallet = within(mobileDrawer).getByRole('button', { name: /^ai credits\s*60/i })
     expect(mobileWallet.querySelector('[role="progressbar"], [role="meter"]')).toBeNull()
     const mobileBar = mobileWallet.querySelector('[aria-hidden="true"].rounded-pill')
     expect(mobileBar).not.toBeNull()
