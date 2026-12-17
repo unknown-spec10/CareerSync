@@ -36,7 +36,6 @@ def avatar_public_url(user_id: int) -> str:
     return f"{base}/api/media/avatar/{user_id}"
 
 
-_AVATAR_MARKER = "avatars/"
 # The upload gate accepts these types. The same allowlist is applied on the read
 # side because a legacy row (or a direct bucket write) may point at any object.
 _AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}

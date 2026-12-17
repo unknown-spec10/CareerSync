@@ -402,22 +402,6 @@ async def store_upload(
     )
 
 
-def _hash_and_store(content: bytes, remote_path: str, storage_client: FileStorage) -> str:
-    """Hash the resume bytes and write them to storage — the file half of an upload.
-
-    This is the blocking work :func:`_store_files` runs through ``asyncio.to_thread``:
-    sha256 over a max-size (10 MB) resume plus the local/GCS write measured ~14 ms
-    together, and on the event loop that stalls every concurrent request. Nothing here
-    reads the database or the request's session — only the bytes and the storage client
-    cross the thread boundary.
-    """
-    resume_hash = hashlib.sha256(content).hexdigest()
-    # Hash the exact bytes that are stored: a BytesIO keeps the two from
-    # drifting if the upload's file pointer has already been consumed.
-    storage_client.upload_fileobj(io.BytesIO(content), remote_path)
-    return resume_hash
-
-
 def _disambiguate_file_name(
     file_name: str,
     resume_hash: str,

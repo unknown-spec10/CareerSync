@@ -240,11 +240,6 @@ def _session_context(session: LiveSession) -> dict:
     }
 
 
-def _later_rows(db: DBSession, rows: list[dict]) -> None:
-    """Kept for readability at call sites: ranked rows are already ordered."""
-    rows.sort(key=lambda row: (-int(row.get("score") or 0),))
-
-
 def _problem_out(problem: LiveProblem) -> ProblemOut:
     return ProblemOut(
         id=problem.id,

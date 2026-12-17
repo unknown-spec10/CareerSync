@@ -6,9 +6,8 @@
 - Explicitly named providers try ONCE and raise.
 - Groq is STT-only: provider="groq" chat raises (no HTTP, no silent mock).
 - Missing credentials raise a clear configuration error at call time.
-- Hermeticity comes from EXPLICIT mocks (unittest.mock on adapters/httpx);
-  the shared _mock_completion helper may be reused directly as a stubbed
-  return value, never via a global flag.
+- Hermeticity comes from EXPLICIT mocks (unittest.mock on adapters/httpx),
+  never via a global flag.
 """
 
 import logging
@@ -18,7 +17,7 @@ import pytest
 
 from app.config import settings
 from app.core import rate_limiter
-from app.core.llm_router import _mock_completion, llm_router
+from app.core.llm_router import llm_router
 
 
 class MockChoice:
@@ -130,9 +129,13 @@ def test_missing_keys_raise_clear_error():
 
 
 def test_explicit_mock_helper_serves_without_http():
-    # Hermeticity via EXPLICIT mock: the shared _mock_completion helper is
-    # reused directly as the stubbed adapter return (no global flag, no HTTP).
-    stubbed = _mock_completion([{"role": "user", "content": "gap analysis please"}])
+    # Hermeticity via EXPLICIT mock: a static JSON payload is injected directly
+    # as the stubbed adapter return (no global flag, no HTTP).
+    stubbed = (
+        '{"skill_gaps": {"Python": "strong"}, "overall_assessment": "Good performance", '
+        '"priority_skills": ["Algorithms"], "recommended_courses": [], '
+        '"recommended_projects": [], "practice_problems": []}'
+    )
     assert "skill_gaps" in stubbed
     with patch.object(
         llm_router.get_adapter("opencode"), "chat", return_value=stubbed
