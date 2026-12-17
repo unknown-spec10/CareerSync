@@ -1,11 +1,15 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
+import csv
 import datetime as dt
+import io
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import desc, select
+from fastapi.responses import Response
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -21,6 +25,7 @@ from ..db import (
 from ..db.helpers import latest_applicant_for_user
 from ..schemas import (
     CreditAccountResponse,
+    CreditTransactionLedgerResponse,
     CreditTransactionResponse,
 )
 from .deps import is_demo_plan_switching_enabled, rate_limit
@@ -119,6 +124,210 @@ def get_credit_transactions(
         }
         for t in transactions
     ]
+
+
+def _receipt_url_from_tx(tx: CreditTransaction) -> str | None:
+    meta = getattr(tx, "transaction_metadata", None)
+    if isinstance(meta, dict):
+        url = meta.get("receipt_url")
+        if isinstance(url, str) and url.strip():
+            return url.strip()
+    return None
+
+
+def _csv_safe(value: object) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@"):
+        return f"'{text}"
+    return text
+
+
+@router.get("/api/credits/transactions/ledger", response_model=CreditTransactionLedgerResponse)
+def get_credit_transactions_ledger(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    transaction_type: Literal["spend", "refill", "bonus", "refund"] | None = Query(None),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get paginated credit transaction history with server-aggregated lifetime totals."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    applicant_id_val = getattr(applicant, "id", 0)
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id_val)
+    ).first()
+
+    if not account:
+        return {
+            "items": [],
+            "total_count": 0,
+            "skip": skip,
+            "limit": limit,
+            "has_more": False,
+            "summary": {
+                "total_spent": 0,
+                "total_refilled": 0,
+                "total_bonuses": 0,
+                "total_refunded": 0,
+            },
+        }
+
+    # Lifetime totals are computed server-side across the full account ledger.
+    totals_row = db.execute(
+        select(
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            CreditTransaction.transaction_type == "spend",
+                            func.abs(CreditTransaction.amount),
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (CreditTransaction.transaction_type == "refill", CreditTransaction.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (CreditTransaction.transaction_type == "bonus", CreditTransaction.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (CreditTransaction.transaction_type == "refund", CreditTransaction.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        ).where(CreditTransaction.account_id == account.id)
+    ).one()
+
+    filters = [CreditTransaction.account_id == account.id]
+    if transaction_type is not None:
+        filters.append(CreditTransaction.transaction_type == transaction_type)
+
+    total_count = int(
+        db.scalar(select(func.count()).select_from(CreditTransaction).where(*filters)) or 0
+    )
+
+    transactions = db.scalars(
+        select(CreditTransaction)
+        .where(*filters)
+        .order_by(desc(CreditTransaction.created_at), desc(CreditTransaction.id))
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+    items = [
+        {
+            "id": t.id,
+            "transaction_type": getattr(t, "transaction_type", ""),
+            "amount": getattr(t, "amount", 0),
+            "balance_after": getattr(t, "balance_after", 0),
+            "activity_type": getattr(t, "activity_type", None),
+            "description": getattr(t, "description", None),
+            "created_at": getattr(t, "created_at", utcnow()),
+            "receipt_url": _receipt_url_from_tx(t),
+        }
+        for t in transactions
+    ]
+
+    return {
+        "items": items,
+        "total_count": total_count,
+        "skip": skip,
+        "limit": limit,
+        "has_more": (skip + len(items)) < total_count,
+        "summary": {
+            "total_spent": int(totals_row[0] or 0),
+            "total_refilled": int(totals_row[1] or 0),
+            "total_bonuses": int(totals_row[2] or 0),
+            "total_refunded": int(totals_row[3] or 0),
+        },
+    }
+
+
+@router.get("/api/credits/transactions/export")
+def export_credit_transactions_csv(
+    transaction_type: Literal["spend", "refill", "bonus", "refund"] | None = Query(None),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Export the caller's credit transaction ledger as CSV."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    applicant_id_val = getattr(applicant, "id", 0)
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id_val)
+    ).first()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "id",
+            "created_at",
+            "transaction_type",
+            "activity_type",
+            "amount",
+            "balance_after",
+            "description",
+            "receipt_url",
+        ]
+    )
+
+    if account:
+        filters = [CreditTransaction.account_id == account.id]
+        if transaction_type is not None:
+            filters.append(CreditTransaction.transaction_type == transaction_type)
+
+        rows = db.scalars(
+            select(CreditTransaction)
+            .where(*filters)
+            .order_by(desc(CreditTransaction.created_at), desc(CreditTransaction.id))
+            .limit(10_000)
+        ).all()
+
+        for tx in rows:
+            created = getattr(tx, "created_at", None)
+            writer.writerow(
+                [
+                    tx.id,
+                    created.isoformat() if created else "",
+                    getattr(tx, "transaction_type", ""),
+                    getattr(tx, "activity_type", "") or "",
+                    getattr(tx, "amount", 0),
+                    getattr(tx, "balance_after", 0),
+                    _csv_safe(getattr(tx, "description", "") or ""),
+                    _receipt_url_from_tx(tx) or "",
+                ]
+            )
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="credit-transactions.csv"'},
+    )
 
 
 @router.post("/api/credits/upgrade")

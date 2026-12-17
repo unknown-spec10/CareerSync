@@ -46,6 +46,9 @@ class Settings(BaseSettings):
         "GMAIL_APP_PASSWORD",
         "YOUTUBE_DATA_API_KEY",
         "PG_PASSWORD",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_PRO_PRICE_ID",
         mode="before",
         check_fields=False,  # the demo fork does not define every credential
     )
@@ -163,6 +166,15 @@ class Settings(BaseSettings):
     # Disabled by default; production deployments must opt in deliberately (the Cloud Run
     # demo config does, with repeat top-ups capped to one per weekly refill window).
     ALLOW_DEMO_PLAN_SWITCHING: bool = False
+
+    # Stripe Billing (Checkout for Practice Pro subscriptions & credit packs, Customer Portal, Webhooks).
+    # Leave unset for local/demo deployments without live payment processing.
+    STRIPE_SECRET_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: str = ""
+    STRIPE_PRO_PRICE_ID: str = ""
+    # JSON mapping or list defining one-time credit packs, e.g.:
+    # '{"pack_50": {"price_id": "price_123", "credits": 50, "label": "50 Credits", "price_display": "$5"}}'
+    STRIPE_CREDIT_PACKS: str = ""
 
     # Skill taxonomy JSON file paths
     # Default: kept inside the resume sub-package with the parser; the curator

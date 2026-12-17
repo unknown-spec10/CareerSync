@@ -45,7 +45,7 @@ export default function CreditsDrawer({
     if (!isOpen || !isReady || transactions !== null || historyError) return undefined
     let alive = true
     api
-      .get('/api/credits/transactions')
+      .get('/api/credits/transactions', { params: { limit: PREVIEW_ROWS } })
       .then(({ data }) => {
         if (alive) setTransactions(Array.isArray(data) ? data : [])
       })
@@ -193,7 +193,11 @@ export default function CreditsDrawer({
           <div className="min-w-0">
             <p className="app-label">Plan</p>
             <p className="truncate text-caption font-semibold text-ink">
-              {isPremium ? 'Practice Pro (demo)' : 'Free Student'}
+              {isPremium
+                ? credits?.demo_switching_enabled
+                  ? 'Practice Pro (demo)'
+                  : 'Practice Pro'
+                : 'Free Student'}
             </p>
           </div>
           <Link to="/dashboard/upgrade" onClick={onClose} className="app-btn-secondary app-btn-sm shrink-0">

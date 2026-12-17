@@ -879,6 +879,13 @@ class CreditService:
             select(SystemConfiguration).filter_by(key="learning_path_generation_cost")
         ).first()
 
+        from ..routers.deps import is_demo_plan_switching_enabled
+        from .billing_service import (
+            is_stripe_checkout_enabled,
+            is_stripe_portal_enabled,
+            public_credit_pack_options,
+        )
+
         return {
             "current_credits": getattr(account, "current_credits", 0),
             "weekly_limit": getattr(account, "weekly_credit_limit", 60),
@@ -907,6 +914,11 @@ class CreditService:
                     else CREDIT_CONFIG["LEARNING_PATH_GENERATION_COST"]
                 ),
             },
+            "checkout_enabled": is_stripe_checkout_enabled(),
+            "portal_enabled": is_stripe_portal_enabled(account),
+            "demo_switching_enabled": is_demo_plan_switching_enabled(),
+            "subscription_status": getattr(account, "subscription_status", None),
+            "credit_packs": public_credit_pack_options(),
         }
 
     def record_transaction(
