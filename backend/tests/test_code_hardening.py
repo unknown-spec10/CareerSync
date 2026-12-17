@@ -73,14 +73,80 @@ def fixture_client(env):
 
 
 def test_verify_code_success(env):
-    resp = env and None
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
     client = TestClient(app)
     r = client.post("/api/auth/verify-code", json={"email": "codes@example.com", "code": "123456"})
     assert r.status_code == 200
-    assert r.json()["status"] == "success"
+    body = r.json()
+    assert body["status"] == "success"
+    assert body["message"] == "Email verified successfully"
+    assert body["token_type"] == "bearer"
+    assert isinstance(body["access_token"], str) and body["access_token"]
+    assert body["user"] == {
+        "id": 41,
+        "email": "codes@example.com",
+        "name": "Codes",
+        "role": "student",
+        "is_verified": True,
+    }
+
+    # The issued token authenticates protected endpoints immediately.
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert me.status_code == 200
+    assert me.json()["email"] == "codes@example.com"
+
+
+def test_verify_code_deactivated_user_omits_token(env):
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
+    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user.is_active = False
+    env["db"].commit()
+
+    client = TestClient(app)
+    r = client.post("/api/auth/verify-code", json={"email": "codes@example.com", "code": "123456"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body == {"status": "success", "message": "Email verified successfully"}
+    assert "access_token" not in body
+    assert "user" not in body
+
+
+def test_verify_code_expired_and_already_verified_return_uniform_400(env):
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
+    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user.verification_token_created_at = utcnow() - dt.timedelta(hours=2)
+    env["db"].commit()
+
+    client = TestClient(app)
+    expired = client.post(
+        "/api/auth/verify-code", json={"email": "codes@example.com", "code": "123456"}
+    )
+    assert expired.status_code == 400
+    assert expired.json()["detail"] == "Invalid or expired verification code"
+    assert "access_token" not in expired.json()
+
+    user.is_verified = True
+    user.verification_token_created_at = utcnow()
+    env["db"].commit()
+
+    already = client.post(
+        "/api/auth/verify-code", json={"email": "codes@example.com", "code": "123456"}
+    )
+    assert already.status_code == 400
+    assert already.json()["detail"] == "Invalid or expired verification code"
+    assert "access_token" not in already.json()
 
 
 def test_verify_code_lockout_after_five_failures(env):
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
     client = TestClient(app)
     for i in range(5):
         r = client.post(
