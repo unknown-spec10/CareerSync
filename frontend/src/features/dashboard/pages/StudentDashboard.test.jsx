@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import StudentDashboard from './StudentDashboard'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -847,5 +847,161 @@ describe('StudentDashboard — interview readiness card', () => {
     expect(screen.getByText('Under review')).toBeInTheDocument()
     expect(screen.queryByText('under_review')).not.toBeInTheDocument()
     expect(screen.queryByText('declined')).not.toBeInTheDocument()
+  })
+})
+
+describe('StudentDashboard — Resume Suitability state-aware actions', () => {
+  function ProfileRouteProbe() {
+    const loc = useLocation()
+    return (
+      <div data-testid="profile-probe">
+        {loc.pathname}
+        {loc.hash}|{loc.state?.from || ''}
+      </div>
+    )
+  }
+
+  const renderWithProfileProbe = () =>
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <Routes>
+          <Route path="/student/dashboard" element={<StudentDashboard />} />
+          <Route path="/student/profile" element={<ProfileRouteProbe />} />
+          <Route path="/jobs" element={<div>Jobs page marker</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+  const mockWithScorecard = (scorecardResponse) => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [mkRec(1)], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return typeof scorecardResponse === 'function' ? scorecardResponse() : scorecardResponse
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    clearQueryCache()
+    seedSession()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('shows Review Scorecard, Upload Updated Resume, and actionable checklist count when a scorecard exists', async () => {
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 57,
+          breakdown: { keyword_match: 72, contact_info: 15, formatting: 80 },
+          suggestions: [
+            'Excellent keyword coverage! Your skills perfectly match the target profile.',
+            'Include your contact email address directly on your resume.',
+            'Include a working mobile phone number.',
+            'Great job of quantifying impact with performance metrics in your roles!',
+            'Add a link to your LinkedIn or GitHub profile to provide online credibility.',
+          ],
+        },
+      })
+    )
+
+    renderWithProfileProbe()
+
+    expect(await screen.findByText('ATS scorecard ready')).toBeInTheDocument()
+    expect(screen.getByText(/scores 57\/100/i)).toBeInTheDocument()
+    expect(screen.getByText(/weakest section: contact info \(15\/100\)/i)).toBeInTheDocument()
+    expect(screen.getByText('3 actionable items are ready in your ATS checklist.')).toBeInTheDocument()
+
+    // No link on the card routes to /student/ai-guru or says Improve with AI.
+    expect(screen.queryByRole('link', { name: /improve with ai/i })).not.toBeInTheDocument()
+    expect(document.querySelector('a[href="/student/ai-guru"]')).toBeNull()
+
+    // Upload Updated Resume opens the upload modal.
+    fireEvent.click(screen.getByRole('button', { name: /upload updated resume/i }))
+    expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /close dialog/i }))
+
+    // Review Scorecard navigates to /student/profile#resume with dashboard state.
+    const reviewLink = screen.getByRole('link', { name: /review scorecard/i })
+    expect(reviewLink).toHaveAttribute('href', '/student/profile#resume')
+    fireEvent.click(reviewLink)
+    expect(await screen.findByTestId('profile-probe')).toHaveTextContent('/student/profile#resume|/student/dashboard')
+  })
+
+  it('uses singular checklist copy for 1 actionable suggestion and hides the line when only positive suggestions exist', async () => {
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 84,
+          breakdown: { formatting: 80 },
+          suggestions: [
+            'Great job of quantifying impact with performance metrics in your roles!',
+            'Use standard bullet point lists in your work history sections.',
+          ],
+        },
+      })
+    )
+
+    const first = renderWithProfileProbe()
+    expect(await screen.findByText('1 actionable item is ready in your ATS checklist.')).toBeInTheDocument()
+    first.unmount()
+
+    clearQueryCache()
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 95,
+          breakdown: { formatting: 100 },
+          suggestions: ['Excellent keyword coverage! Your skills perfectly match the target profile.'],
+        },
+      })
+    )
+
+    renderWithProfileProbe()
+    expect(await screen.findByText('ATS scorecard ready')).toBeInTheDocument()
+    expect(screen.queryByText(/actionable item/i)).not.toBeInTheDocument()
+  })
+
+  it('shows Upload Resume and Build Profile Manually when no ATS scorecard exists', async () => {
+    mockWithScorecard(() => Promise.reject({ response: { status: 404 } }))
+
+    renderWithProfileProbe()
+
+    expect(await screen.findByText('No ATS scorecard yet')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /review scorecard/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /improve with ai/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /upload updated resume/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/actionable item/i)).not.toBeInTheDocument()
+    expect(document.querySelector('a[href="/student/ai-guru"]')).toBeNull()
+
+    const manualLink = screen.getByRole('link', { name: /build profile manually/i })
+    expect(manualLink).toHaveAttribute('href', '/student/profile?setup=manual')
+
+    const uploadBtn = screen.getByRole('button', { name: /^upload resume$/i })
+    expect(uploadBtn.className).toMatch(/app-btn-primary/)
+    fireEvent.click(uploadBtn)
+    expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
   })
 })
