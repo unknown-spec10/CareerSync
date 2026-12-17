@@ -32,8 +32,10 @@ silently drift.
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
+| `DELETE` | `/api/auth/account` | `delete_own_account` | user |
 | `PATCH` | `/api/auth/change-password` | `change_password` | user |
 | `PATCH` | `/api/auth/deactivate` | `deactivate_account` | user |
+| `GET` | `/api/auth/export` | `export_account_data` | user |
 | `POST` | `/api/auth/forgot-password` | `forgot_password` | - |
 | `GET` | `/api/auth/google/callback` | `google_callback` | - |
 | `POST` | `/api/auth/google/exchange` | `google_exchange` | - |
@@ -173,4 +175,4 @@ silently drift.
 
 ---
 
-**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**95 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

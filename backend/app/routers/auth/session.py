@@ -21,20 +21,35 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ...account_lifecycle import (
+    build_user_data_export_archive,
+    cleanup_user_storage_objects,
+    count_employer_owned_jobs,
+    delete_user_rows_and_commit,
+)
 from ...api_deps import get_db
 from ...auth import (
     create_access_token,
     get_current_user,
     get_password_hash,
+    has_password,
     verify_password,
 )
 from ...config import settings
 from ...db.helpers import latest_applicant_for_user
-from ...schemas import Token, UserRegister, UserRegisterResponse, UserResponse
+from ...schemas import (
+    AccountDeleteRequest,
+    Token,
+    UserRegister,
+    UserRegisterResponse,
+    UserResponse,
+)
 from ...utils import sanitize_filename, sanitize_text, validate_email
 from ..deps import (
     _clear_code_attempts,
@@ -287,6 +302,7 @@ def get_current_user_info(current_user=Depends(get_current_user)):
     )
     logger.info(f"current_user.profile_picture_url in DB: {current_user.profile_picture_url}")
     user_response = UserResponse.model_validate(current_user)
+    user_response.has_password = has_password(current_user)
     if user_response.profile_picture_url:
         # Serve through the API: the bucket stays private (it also holds resumes)
         # and the URL stays valid no matter where the object physically lives.
@@ -342,6 +358,128 @@ def deactivate_account(current_user=Depends(get_current_user), db: Session = Dep
     db.commit()
 
     return {"status": "success", "message": "Account deactivated successfully"}
+
+
+@router.get("/api/auth/export")
+def export_account_data(
+    request: Request,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Download a ZIP archive of the authenticated user's personal data and files."""
+    rate_limit(request, max_requests=5, window=3600, key=f"export:user:{current_user.id}")
+
+    user = get_user_or_404(db, current_user.id)
+    archive_file, filename = build_user_data_export_archive(db, user)
+
+    def _iter_chunks():
+        try:
+            while True:
+                chunk = archive_file.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive_file.close()
+
+    return StreamingResponse(
+        _iter_chunks(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.delete("/api/auth/account")
+def delete_own_account(
+    request: Request,
+    payload: AccountDeleteRequest = Body(...),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete the authenticated user's account, rows, and stored files.
+
+    Requires explicit re-authentication: current password for password accounts,
+    or matching account email plus the confirmation phrase ``DELETE`` for OAuth
+    accounts. Admin accounts (400) and employers that still own job listings
+    (409) are refused so privileged accounts and other applicants' data stay
+    protected.
+    """
+    rate_limit(request, max_requests=10, window=300, key=f"delete-account:user:{current_user.id}")
+
+    user = get_user_or_404(db, current_user.id)
+
+    if (user.role or "").lower() == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin accounts cannot be deleted via self-service.",
+        )
+
+    owned_jobs = count_employer_owned_jobs(db, user)
+    if owned_jobs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
+                "those listings and every applicant's application to them. Close or "
+                "reassign your job listings first, or deactivate your account instead."
+            ),
+        )
+
+    attempt_key = f"delete-account:{user.id}"
+    if _code_attempts_exceeded(db, attempt_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed confirmation attempts. Try again later.",
+        )
+
+    if has_password(user):
+        if not payload.password or not verify_password(
+            payload.password, getattr(user, "password_hash", "")
+        ):
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect",
+            )
+    else:
+        typed_email = (payload.confirm_email or "").strip().lower()
+        typed_phrase = (payload.confirmation_phrase or "").strip().upper()
+        if typed_email != (user.email or "").strip().lower():
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Entered email does not match your account email",
+            )
+        if typed_phrase != "DELETE":
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail='Please type "DELETE" to confirm permanent account deletion',
+            )
+
+    user_id = user.id
+    email = user.email
+    try:
+        upload_paths, avatar_key = delete_user_rows_and_commit(db, user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account could not be deleted because linked records remain.",
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+    _clear_code_attempts(db, attempt_key)
+    cleanup_user_storage_objects(db, upload_paths, avatar_key)
+
+    logger.info("User %s (%s) permanently deleted their account", user_id, email)
+    return {"status": "success", "message": "Account permanently deleted"}
 
 
 @router.post("/api/auth/profile/picture")
