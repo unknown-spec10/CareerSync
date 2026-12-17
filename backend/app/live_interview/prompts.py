@@ -8,7 +8,7 @@ fails loudly here instead of silently defaulting.
 from ..core.role_taxonomy import resolve_role
 from ..db.live_interview import LiveProblem, LiveTurn
 from .problems import role_skills
-from .state import Notepad
+from .state import WHITEBOARD_SUMMARY_MAX_CHARS, Notepad
 
 INTERVIEWER_SYSTEM = """You are a senior software engineer conducting a live 45-minute technical interview.
 
@@ -41,7 +41,7 @@ DIRECTIVES: dict[str, str] = {
 # machine: only the wording changes, because there is no editor and no runner
 # to react to.
 DISCUSSION_DIRECTIVES: dict[str, str] = {
-    "OPENING": "Open the interview: one-line introduction, confirm the role and the system-design format, and say that they can use the notes pane to structure their answer. Then ask if they're ready to look at the scenario.",
+    "OPENING": "Open the interview: one-line introduction, confirm the role and the system-design format, and say that they can use the notes pane and architecture whiteboard to structure their answer. Then ask if they're ready to look at the scenario.",
     "CALIBRATION_PROBE": "Ask one short scoping question about the scenario: who uses the system, what the success criteria are, or what is explicitly out of scope.",
     "CLARIFY_REQUIREMENTS": "Have the candidate state the requirements and constraints in their own words: scale, latency, consistency, budget. Ask one clarifying question only if something is genuinely ambiguous.",
     "ASK_APPROACH": "Ask them to outline the high-level architecture and the data flow end to end before drilling into any component.",
@@ -166,6 +166,7 @@ never invent code, test runs or tool usage that the session does not contain.
 
 CODE_CAP = 2000  # chars of current code injected into prompts
 COPILOT_LOG_CAP = 4000  # hard ceiling (chars) for copilot log injected into the debrief prompt
+WHITEBOARD_SUMMARY_CAP = WHITEBOARD_SUMMARY_MAX_CHARS  # hard ceiling (chars) for whiteboard summary
 
 
 def _code_block(code: str) -> str:
@@ -220,11 +221,15 @@ def notepad_summary(notepad: Notepad, remaining_sec: int, mode: str = "coding") 
     )
     if mode == "discussion":
         notes = code.current_code[:CODE_CAP]
-        return (
+        text = (
             head
             + "CANDIDATE SCRATCHPAD NOTES:\n"
             + (f"```\n{notes}\n```" if notes else "(no notes yet)")
         )
+        wb_summary = notepad.whiteboard_state.summary.strip()[:WHITEBOARD_SUMMARY_CAP]
+        if wb_summary:
+            text += f"\n\nCANDIDATE WHITEBOARD DIAGRAM:\n{wb_summary}"
+        return text
     run = notepad.execution_state.last_run
     copilot = notepad.copilot_log
     unaudited = sum(1 for e in copilot if e.snippet_copied and not e.audited)
@@ -327,11 +332,16 @@ def debrief_messages(
     )
 
     if mode == "discussion":
+        wb_summary = notepad.whiteboard_state.summary.strip()[:WHITEBOARD_SUMMARY_CAP]
+        wb_section = (
+            f"\n\nCANDIDATE WHITEBOARD DIAGRAM (final):\n{wb_summary}" if wb_summary else ""
+        )
         material = (
             "This was a spoken system-design / discussion interview: there is no code and no "
             "test runner. Judge the reasoning, the architecture and the trade-offs they argued, "
             "not implementation details.\n\n"
             f"CANDIDATE SCRATCHPAD NOTES (final):\n{_code_block(notepad.code_state.current_code)}"
+            f"{wb_section}"
         )
     else:
         copilot = _format_copilot_log(notepad)
