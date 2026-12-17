@@ -318,6 +318,7 @@ export default function JobDetailsPage() {
         `/api/recommendations/${appDbId}/jobs/${jobId}/save`,
         { is_saved: nextSaved }
       )
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       setIsSaved(Boolean(res.data?.is_saved ?? nextSaved))
       setIsDismissed(Boolean(res.data?.is_dismissed ?? false))
       toast.success(nextSaved ? 'Job saved to your shortlist.' : 'Removed from saved jobs.')
@@ -400,6 +401,7 @@ export default function JobDetailsPage() {
         `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
         { dismissed: nextDismissed }
       )
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       setIsDismissed(Boolean(res.data?.is_dismissed ?? nextDismissed))
       setIsSaved(Boolean(res.data?.is_saved ?? false))
       if (nextDismissed) {

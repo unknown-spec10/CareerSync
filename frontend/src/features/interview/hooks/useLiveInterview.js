@@ -631,6 +631,7 @@ export default function useLiveInterview() {
       // The flat 10-credit charge happens at create; the wallet reads a cached
       // entry, so it must be told before the workspace swaps the layout away.
       invalidate(CACHE_KEYS.credits)
+      invalidate(CACHE_KEYS.liveInterviewHistory)
       const sessionMode = created.mode || 'coding'
       modeRef.current = sessionMode
       setMode(sessionMode)
@@ -1219,6 +1220,7 @@ export default function useLiveInterview() {
     if (sid) {
       try {
         await api.post(`${LIVE_BASE}/${sid}/end`, { final_code: codeRef.current })
+        invalidate(CACHE_KEYS.liveInterviewHistory)
         clearLiveSessionDraft(sid)
         pausedRef.current = false
         setPaused(false)
