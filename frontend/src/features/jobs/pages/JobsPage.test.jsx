@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import JobsPage from './JobsPage'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -1440,8 +1440,7 @@ describe('JobsPage — job listing & application contract', () => {
 
       const locationInput = within(uploadDialog).getByLabelText('Preferred Location')
       expect(locationInput).toHaveAttribute('name', 'location')
-      const jeeRankInput = within(uploadDialog).getByLabelText('JEE Rank (Optional)')
-      expect(jeeRankInput).toHaveAttribute('name', 'jee_rank')
+      expect(within(uploadDialog).queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
 
       const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
       expect(fileInput).toHaveAttribute('id', 'jobs-resume-file')
@@ -1456,6 +1455,77 @@ describe('JobsPage — job listing & application contract', () => {
       expect(fileInput).toHaveAttribute('aria-invalid', 'true')
       expect(fileInput).toHaveAttribute('aria-describedby', 'jobs-resume-file-error')
       expect(fileInput).toHaveFocus()
+    })
+
+    it('closes the upload modal and shows a confirmation toast with View in Library action on library-only save', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      api.post.mockImplementation((url) => {
+        if (url === '/api/upload/resume') {
+          return Promise.resolve({
+            data: {
+              ok: true,
+              applicant_id: 'app_1234',
+              upload_id: 42,
+              profile_synced: false,
+            },
+          })
+        }
+        return Promise.reject(new Error(`unexpected POST ${url}`))
+      })
+
+      let latestLocation = null
+      function ProfileDestination() {
+        latestLocation = useLocation()
+        return <div>Student Profile Destination</div>
+      }
+
+      render(
+        <MemoryRouter initialEntries={['/jobs']}>
+          <Routes>
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/student/profile" element={<ProfileDestination />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      await userEvent.upload(fileInput, new File(['resume'], 'tailored_cv.pdf', { type: 'application/pdf' }))
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Upload Resume' })).not.toBeInTheDocument()
+      })
+
+      expect(
+        await screen.findByText('Resume added to your library. Your master profile was not modified.')
+      ).toBeInTheDocument()
+      fireEvent.click(screen.getByText('View in Library').closest('button'))
+      expect(await screen.findByText('Student Profile Destination')).toBeInTheDocument()
+      expect(latestLocation?.pathname).toBe('/student/profile')
+      expect(latestLocation?.hash).toBe('#resume')
     })
 
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {

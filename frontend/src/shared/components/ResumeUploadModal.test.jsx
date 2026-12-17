@@ -69,7 +69,6 @@ describe('ResumeUploadModal', () => {
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
         fileInputId="resume-file"
-        includeJeeRank={false}
       />
     )
 
@@ -97,13 +96,74 @@ describe('ResumeUploadModal', () => {
     expect(refreshRecommendations).toHaveBeenCalledWith('app_123')
   })
 
-  it('renders and submits both location and jee_rank when includeJeeRank is true', async () => {
+  it('protects master profile by default when hasProfile is true and reports libraryOnly in onUploadComplete', async () => {
     const user = userEvent.setup()
+    const onLibraryUpdated = vi.fn().mockResolvedValue(undefined)
+    const onUploadComplete = vi.fn()
+    const uploadResponse = {
+      ok: true,
+      applicant_id: 'app_456',
+      upload_id: 19,
+      profile_synced: false,
+    }
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
-        return Promise.resolve({ data: { ok: true, applicant_id: 'app_456' } })
+        return Promise.resolve({ data: uploadResponse })
       }
-      if (url === '/parse/app_456') {
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    render(
+      <ResumeUploadModal
+        isOpen={true}
+        onClose={onClose}
+        hasProfile={true}
+        refreshResume={refreshResume}
+        refreshRecommendations={refreshRecommendations}
+        onLibraryUpdated={onLibraryUpdated}
+        onUploadComplete={onUploadComplete}
+        fileInputId="jobs-resume-file"
+        noValidate={true}
+      />
+    )
+
+    expect(screen.queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
+    const syncCheckbox = screen.getByLabelText(/also update my master profile/i)
+    expect(syncCheckbox).not.toBeChecked()
+
+    const fileInput = screen.getByLabelText(/resume file/i)
+    const file = new File(['resume bytes'], 'backend_cv.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput, file)
+    expect(screen.getByLabelText('Resume Label')).toHaveValue('backend cv')
+
+    await user.click(screen.getByRole('button', { name: /add to library/i }))
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    const uploadCall = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')
+    expect(uploadCall).toBeDefined()
+    const formData = uploadCall[1]
+    expect(formData.get('label')).toBe('backend cv')
+    expect(formData.get('sync_profile')).toBe('false')
+    expect(formData.get('jee_rank')).toBeNull()
+    expect(onLibraryUpdated).toHaveBeenCalledWith(uploadResponse)
+    expect(onUploadComplete).toHaveBeenCalledWith({
+      libraryOnly: true,
+      profileSynced: false,
+      data: uploadResponse,
+    })
+  })
+
+  it('syncs master profile when checkbox is checked and supports custom title and hidden location', async () => {
+    const user = userEvent.setup()
+    const onUploadComplete = vi.fn()
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({ data: { ok: true, applicant_id: 'app_789', profile_synced: true } })
+      }
+      if (url === '/parse/app_789') {
         return Promise.resolve({ data: { ok: true, status: 'completed' } })
       }
       return Promise.reject(new Error(`unexpected POST ${url}`))
@@ -113,37 +173,35 @@ describe('ResumeUploadModal', () => {
       <ResumeUploadModal
         isOpen={true}
         onClose={onClose}
+        hasProfile={true}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
-        fileInputId="jobs-resume-file"
-        includeJeeRank={true}
+        onUploadComplete={onUploadComplete}
+        showLocationField={false}
+        title="Add Resume to Library"
         noValidate={true}
       />
     )
 
-    const locationInput = screen.getByLabelText('Preferred Location')
-    const jeeRankInput = screen.getByLabelText('JEE Rank (Optional)')
-    expect(jeeRankInput).toHaveAttribute('type', 'number')
-    expect(jeeRankInput).toHaveAttribute('name', 'jee_rank')
+    expect(screen.getByRole('dialog', { name: 'Add Resume to Library' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Preferred Location')).not.toBeInTheDocument()
 
     const fileInput = screen.getByLabelText(/resume file/i)
-    expect(fileInput).toHaveAttribute('id', 'jobs-resume-file')
-
-    const file = new File(['resume bytes'], 'cv.pdf', { type: 'application/pdf' })
-    await user.upload(fileInput, file)
-    await user.type(locationInput, 'Mumbai')
-    await user.type(jeeRankInput, '1420')
-    await user.click(screen.getByRole('button', { name: /upload & process/i }))
+    await user.upload(fileInput, new File(['resume bytes'], 'cv.pdf', { type: 'application/pdf' }))
+    await user.click(screen.getByLabelText(/also update my master profile/i))
+    await user.click(screen.getByRole('button', { name: /upload & update profile/i }))
 
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1)
     })
 
     const uploadCall = api.post.mock.calls.find(([url]) => url === '/api/upload/resume')
-    expect(uploadCall).toBeDefined()
-    const formData = uploadCall[1]
-    expect(formData.get('location')).toBe('Mumbai')
-    expect(formData.get('jee_rank')).toBe('1420')
+    expect(uploadCall[1].get('sync_profile')).toBe('true')
+    expect(onUploadComplete).toHaveBeenCalledWith({
+      libraryOnly: false,
+      profileSynced: true,
+      data: expect.objectContaining({ applicant_id: 'app_123' }),
+    })
   })
 
   it('keeps the modal open and retains the selected file on upload error', async () => {

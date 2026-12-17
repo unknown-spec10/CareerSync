@@ -237,6 +237,37 @@ export default function JobsPage() {
     setShowUploadModal(false)
   }, [])
 
+  const refreshResumes = useCallback(async () => {
+    if (!isStudent || needsResume) return
+    try {
+      const res = await api.get('/api/student/resumes')
+      const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
+      setResumes(list)
+      const primary = list.find((r) => r.is_primary) || list[0]
+      setSelectedUploadId(primary ? String(primary.id) : '')
+    } catch {
+      // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+    }
+  }, [isStudent, needsResume])
+
+  const handleUploadComplete = useCallback(
+    ({ libraryOnly }) => {
+      if (libraryOnly) {
+        toastSuccess(
+          'Resume added to your library. Your master profile was not modified.',
+          6000,
+          {
+            label: 'View in Library',
+            onClick: () => navigate('/student/profile#resume'),
+          }
+        )
+        return
+      }
+      toastSuccess('Resume uploaded and your master profile has been updated.')
+    },
+    [toastSuccess, navigate]
+  )
+
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
   }, [showBypassModal])
@@ -1182,10 +1213,12 @@ export default function JobsPage() {
       <ResumeUploadModal
         isOpen={showUploadModal}
         onClose={closeUploadModal}
+        hasProfile={!needsResume}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
+        onLibraryUpdated={refreshResumes}
+        onUploadComplete={handleUploadComplete}
         fileInputId="jobs-resume-file"
-        includeJeeRank={true}
         noValidate={true}
       />
 

@@ -175,6 +175,24 @@ export default function StudentDashboard() {
     setShowUploadForm(false)
   }, [])
 
+  const handleUploadComplete = useCallback(
+    ({ libraryOnly }) => {
+      if (libraryOnly) {
+        toast.success(
+          'Resume added to your library. Your master profile was not modified.',
+          6000,
+          {
+            label: 'View in Library',
+            onClick: () => navigate('/student/profile#resume'),
+          }
+        )
+        return
+      }
+      toast.success('Resume uploaded and your master profile has been updated.')
+    },
+    [toast, navigate]
+  )
+
   const handleRefreshRecommendations = async () => {
     setRefreshingRecommendations(true)
     try {
@@ -707,9 +725,9 @@ export default function StudentDashboard() {
         hasProfile={hasProfile}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
+        onUploadComplete={handleUploadComplete}
         currentParseUpdatedAt={studentProfile?.parse_updated_at ?? null}
         fileInputId="resume-file"
-        includeJeeRank={false}
       />
 
     </div>
