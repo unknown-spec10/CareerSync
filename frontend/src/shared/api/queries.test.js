@@ -6,7 +6,15 @@ vi.mock('./api', () => ({
 }))
 
 import api from './api'
-import { loadApplications, loadCredits } from './queries'
+import {
+  loadApplications,
+  loadCredits,
+  loadDashboardRecommendations,
+  loadLiveInterviewHistory,
+  loadResumeScorecard,
+  loadStudentApplicant,
+  loadStudentProfile,
+} from './queries'
 import {
   useCachedQuery,
   invalidate,
@@ -134,6 +142,92 @@ describe('loadCredits — onboarding 404 is not a failed read', () => {
     })
     const failure = await loadCredits().catch((err) => err)
     expect(failure.message).toBe('credits unavailable')
+    expect(failure.status).toBe(500)
+  })
+})
+
+describe('dashboard shared loaders', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('loadStudentApplicant resolves null on 404 without logging an error and throws readFailure on 500', async () => {
+    api.get.mockResolvedValueOnce({ data: { id: 7, applicant_id: 'app_7' } })
+    await expect(loadStudentApplicant()).resolves.toEqual({ id: 7, applicant_id: 'app_7' })
+    expect(api.get).toHaveBeenLastCalledWith('/api/student/applicant')
+
+    api.get.mockRejectedValueOnce({ response: { status: 404, data: { detail: 'Not found' } } })
+    await expect(loadStudentApplicant()).resolves.toBeNull()
+    expect(console.error).not.toHaveBeenCalled()
+
+    api.get.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'db error' } } })
+    const failure = await loadStudentApplicant().catch((err) => err)
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure.message).toBe('db error')
+    expect(failure.status).toBe(500)
+  })
+
+  it('loadResumeScorecard resolves null on 404 without logging an error and throws readFailure on 500', async () => {
+    api.get.mockResolvedValueOnce({ data: { total: 82, breakdown: {} } })
+    await expect(loadResumeScorecard()).resolves.toEqual({ total: 82, breakdown: {} })
+    expect(api.get).toHaveBeenLastCalledWith('/api/student/resume/scorecard')
+
+    api.get.mockRejectedValueOnce({ response: { status: 404 } })
+    await expect(loadResumeScorecard()).resolves.toBeNull()
+    expect(console.error).not.toHaveBeenCalled()
+
+    api.get.mockRejectedValueOnce({ response: { status: 503, data: { detail: 'scorer down' } } })
+    const failure = await loadResumeScorecard().catch((err) => err)
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure.message).toBe('scorer down')
+    expect(failure.status).toBe(503)
+  })
+
+  it('loadStudentProfile returns data or null and normalizes errors', async () => {
+    api.get.mockResolvedValueOnce({ data: { personal_info: { name: 'Ada' } } })
+    await expect(loadStudentProfile()).resolves.toEqual({ personal_info: { name: 'Ada' } })
+    expect(api.get).toHaveBeenLastCalledWith('/api/student/profile')
+
+    api.get.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'profile down' } } })
+    const failure = await loadStudentProfile().catch((err) => err)
+    expect(failure.message).toBe('profile down')
+    expect(failure.status).toBe(500)
+  })
+
+  it('loadDashboardRecommendations requests more_limit=0 without ?t= and normalizes slices', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { recommended: [{ id: 1 }], more_matches: [{ id: 2 }, { id: 3 }] },
+    })
+    await expect(loadDashboardRecommendations('7')).resolves.toEqual({
+      recommended: [{ id: 1 }],
+      moreTotal: 2,
+    })
+    expect(api.get).toHaveBeenLastCalledWith('/api/recommendations/7?more_limit=0')
+
+    api.get.mockResolvedValueOnce({ data: { recommended: [{ id: 1 }], more_total: 9 } })
+    await expect(loadDashboardRecommendations(7)).resolves.toEqual({
+      recommended: [{ id: 1 }],
+      moreTotal: 9,
+    })
+  })
+
+  it('loadLiveInterviewHistory normalizes non-array payloads to [] and reports failures', async () => {
+    api.get.mockResolvedValueOnce({ data: [{ session_id: 's1' }] })
+    await expect(loadLiveInterviewHistory()).resolves.toEqual([{ session_id: 's1' }])
+    expect(api.get).toHaveBeenLastCalledWith('/api/live-interview/history')
+
+    api.get.mockResolvedValueOnce({ data: null })
+    await expect(loadLiveInterviewHistory()).resolves.toEqual([])
+
+    api.get.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'history error' } } })
+    const failure = await loadLiveInterviewHistory().catch((err) => err)
+    expect(failure.message).toBe('history error')
     expect(failure.status).toBe(500)
   })
 })

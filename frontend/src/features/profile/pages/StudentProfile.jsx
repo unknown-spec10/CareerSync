@@ -5,6 +5,7 @@ import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
+import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
 import {
   extractEducationCgpa,
@@ -143,6 +144,9 @@ export default function StudentProfile() {
   const resumeLibrary = useResumeLibrary({
     enabled: !loading,
     onPrimaryChanged: useCallback(async () => {
+      invalidate(CACHE_KEYS.studentProfile)
+      invalidate(CACHE_KEYS.resumeScorecard)
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       await refreshResume({ reportError: false })
       setResumeRevision((rev) => rev + 1)
     }, [refreshResume]),
@@ -336,6 +340,10 @@ export default function StudentProfile() {
     }
     try {
       const response = await api.patch('/api/student/profile', payload)
+      invalidate(CACHE_KEYS.studentApplicant)
+      invalidate(CACHE_KEYS.studentProfile)
+      invalidate(CACHE_KEYS.resumeScorecard)
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       toast.success('Profile updated successfully')
       draftBeforeEditRef.current = null
       setDraftSections(null)

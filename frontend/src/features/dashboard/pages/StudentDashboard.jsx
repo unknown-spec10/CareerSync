@@ -1,171 +1,133 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   Briefcase, Clock, CheckCircle, Upload, MapPin,
   Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
 } from 'lucide-react'
 
-import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import StatusBadge from '../../../shared/components/StatusBadge'
-import { getApiError } from '../../../shared/utils/apiError'
-import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
-import { loadApplications } from '../../../shared/api/queries'
+import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  loadApplications,
+  loadDashboardRecommendations,
+  loadLiveInterviewHistory,
+  loadResumeScorecard,
+  loadStudentApplicant,
+  loadStudentProfile,
+} from '../../../shared/api/queries'
+
+const readStoredApplicantId = () => {
+  const stored = secureStorage.getItem('db_applicant_id')
+  return stored != null && stored !== '' ? String(stored) : null
+}
 
 export default function StudentDashboard() {
   const navigate = useNavigate()
   const toast = useToast()
 
-  // State
-  const [applicantData, setApplicantData] = useState(null)
-  const [studentProfile, setStudentProfile] = useState(null)
+  // Seed profileId from secureStorage so recommendations fire in Wave 1 on cold
+  // load when available, and fall back to the resolved applicant id otherwise.
+  const [profileId, setProfileId] = useState(readStoredApplicantId)
+  const profileIdRef = useRef(profileId)
+  profileIdRef.current = profileId
+
+  // All six dashboard reads share the app's TTL cache and start in parallel on
+  // cold load. Return navigation within TTL renders immediately with 0 GETs.
+  const applicantQuery = useCachedQuery(CACHE_KEYS.studentApplicant, loadStudentApplicant)
+  const profileQuery = useCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile)
   // The application list is shared with the layout bell, the job board's
   // Applied badges and the applications page — not a dashboard copy.
-  const {
-    data: applicationsData,
-    refetch: refetchApplications,
-  } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
-  const jobApplications = applicationsData ?? []
-  const [recommendations, setRecommendations] = useState([])
-  const [moreTotal, setMoreTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  // Real ATS scorecard (GET /api/student/resume/scorecard) and a banner for
-  // reads that failed — a failed read must never look like an empty account.
-  const [scorecard, setScorecard] = useState(null)
-  const [loadError, setLoadError] = useState('')
-  // True only when GET /api/student/applicant *succeeded*. A failed read can
-  // leave `applicantData` null, which is not the same as "no profile yet":
-  // the onboarding prompt must never render for a failure.
-  const [applicantLoaded, setApplicantLoaded] = useState(false)
+  const applicationsQuery = useCachedQuery(CACHE_KEYS.applications, loadApplications)
+  const scorecardQuery = useCachedQuery(CACHE_KEYS.resumeScorecard, loadResumeScorecard)
+  // Live interview history resolves the student from the JWT server-side, so it
+  // starts immediately in Wave 1 without waiting for /api/student/applicant.
+  const interviewHistoryQuery = useCachedQuery(
+    CACHE_KEYS.liveInterviewHistory,
+    loadLiveInterviewHistory
+  )
+  const fetchRecommendations = useCallback(
+    () => loadDashboardRecommendations(profileIdRef.current),
+    []
+  )
+  const recommendationsQuery = useCachedQuery(
+    CACHE_KEYS.dashboardRecommendations,
+    fetchRecommendations,
+    { enabled: Boolean(profileId) }
+  )
+
+  const resolvedApplicantId =
+    applicantQuery.data?.id != null ? String(applicantQuery.data.id) : null
+
+  useEffect(() => {
+    if (!resolvedApplicantId) return
+    if (secureStorage.getItem('db_applicant_id') !== resolvedApplicantId) {
+      secureStorage.setItem('db_applicant_id', resolvedApplicantId)
+    }
+    if (resolvedApplicantId !== profileIdRef.current) {
+      const hadPreviousId = profileIdRef.current != null
+      profileIdRef.current = resolvedApplicantId
+      setProfileId(resolvedApplicantId)
+      if (hadPreviousId) {
+        invalidate(CACHE_KEYS.dashboardRecommendations)
+      }
+    }
+  }, [resolvedApplicantId])
 
   // Upload State
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [refreshingRecommendations, setRefreshingRecommendations] = useState(false)
 
-  // Interview history rows. The readiness card derives its count and the
-  // latest scored debrief from the same read — `null` means the read
-  // failed or never ran, which is not the same as "no interviews yet".
-  const [interviewSessions, setInterviewSessions] = useState(null)
+  const { refetch: refetchApplicant } = applicantQuery
+  const { refetch: refetchProfile } = profileQuery
+  const { refetch: refetchApplications } = applicationsQuery
+  const { refetch: refetchScorecard } = scorecardQuery
+  const { refetch: refetchInterviewHistory } = interviewHistoryQuery
+  const { refetch: refetchRecommendations } = recommendationsQuery
 
-  const fetchAll = useCallback(async ({ showLoader = true } = {}) => {
-    try {
-      if (showLoader) setLoading(true)
-      const storedId = secureStorage.getItem('db_applicant_id')
-      let profileId = storedId
+  const refreshDashboard = useCallback(async () => {
+    invalidate(CACHE_KEYS.studentApplicant)
+    invalidate(CACHE_KEYS.studentProfile)
+    invalidate(CACHE_KEYS.applications)
+    invalidate(CACHE_KEYS.resumeScorecard)
+    invalidate(CACHE_KEYS.liveInterviewHistory)
+    invalidate(CACHE_KEYS.dashboardRecommendations)
 
-      // Wave 1: independent reads fire together so one slow/failed call
-      // cannot delay the others (previously five sequential awaits). The
-      // applications read is the shared one: `refetchApplications()` joins an
-      // in-flight read from the shell (one request for the whole screen) and
-      // goes through the same normalisation and error policy as every other
-      // consumer.
-      const ts = Date.now()
-      const [applicantResult, studentProfileResult, appsResult, scorecardResult] = await Promise.allSettled([
-        api.get(`/api/student/applicant?t=${ts}`),
-        api.get(`/api/student/profile?t=${ts}`),
-        refetchApplications(),
-        api.get(`/api/student/resume/scorecard?t=${ts}`),
-      ])
-
-      const failures = []
-
-      if (applicantResult.status === 'fulfilled') {
-        const profile = applicantResult.value?.data || null
-        setApplicantData(profile)
-        setApplicantLoaded(true)
-        if (profile?.id != null) {
-          profileId = profile.id
-          secureStorage.setItem('db_applicant_id', String(profileId))
-        }
-      } else {
-        // 404 means "no applicant row yet" — a new account, not a failed
-        // read. Treat it as a successful empty read so the onboarding prompt
-        // shows instead of an error banner with a misleading Retry button.
-        const status = applicantResult.reason?.response?.status
-        if (status === 404) {
-          setApplicantData(null)
-          setApplicantLoaded(true)
-        } else {
-          failures.push('your profile')
-        }
-      }
-
-      if (studentProfileResult.status === 'fulfilled') {
-        setStudentProfile(studentProfileResult.value.data || null)
-      } else {
-        failures.push('your resume details')
-      }
-
-      // `refetch()` resolves the shared read's value: an array on success,
-      // `undefined` when the read failed (the failure is already recorded on
-      // the entry, with the same message policy as every other read).
-      if (!Array.isArray(appsResult.value)) {
-        failures.push('your applications')
-      }
-
-      if (scorecardResult.status === 'fulfilled') {
-        setScorecard(scorecardResult.value?.data || null)
-      } else {
-        // 404 means "nothing parsed yet" — a real state, not a failure.
-        const status = scorecardResult.reason?.response?.status
-        if (status !== 404) failures.push('your ATS scorecard')
-        setScorecard(null)
-      }
-
-      // Wave 2: dependent reads need the resolved profileId, but still run
-      // in parallel with each other.
-      if (profileId) {
-        const recTs = Date.now()
-        const [recResult, interviewResult] = await Promise.allSettled([
-          api.get(`/api/recommendations/${profileId}?more_limit=0&t=${recTs}`),
-          api.get('/api/live-interview/history'),
-        ])
-
-        if (recResult.status === 'fulfilled') {
-          const data = recResult.value.data || {}
-          // Presentation cut: `recommended` top slice plus the paged
-          // `more_matches` remainder. The list is served once, never repeated.
-          setRecommendations(Array.isArray(data.recommended) ? data.recommended : [])
-          setMoreTotal(data.more_total ?? (Array.isArray(data.more_matches) ? data.more_matches.length : 0))
-        } else {
-          failures.push('your recommendations')
-        }
-
-        if (interviewResult.status === 'fulfilled') {
-          setInterviewSessions(interviewResult.value.data || [])
-        } else {
-          failures.push('your interview history')
-        }
-      }
-
-      setLoadError(
-        failures.length > 0
-          ? `Some dashboard data could not be loaded: ${failures.join(', ')}. Refresh to try again.`
-          : ''
-      )
-    } catch (err) {
-      setLoadError(getApiError(err, 'The dashboard could not be loaded.'))
-    } finally {
-      if (showLoader) setLoading(false)
+    const refetches = [
+      refetchApplicant(),
+      refetchProfile(),
+      refetchApplications(),
+      refetchScorecard(),
+      refetchInterviewHistory(),
+    ]
+    if (profileIdRef.current) {
+      refetches.push(refetchRecommendations())
     }
-  }, [refetchApplications])
 
-  useEffect(() => {
-    fetchAll()
-  }, [fetchAll])
+    const [freshApplicant] = await Promise.all(refetches)
+    const freshId = freshApplicant?.id != null ? String(freshApplicant.id) : null
+    if (freshId && freshId !== profileIdRef.current) {
+      profileIdRef.current = freshId
+      secureStorage.setItem('db_applicant_id', freshId)
+      setProfileId(freshId)
+      invalidate(CACHE_KEYS.dashboardRecommendations)
+      await refetchRecommendations()
+    }
+  }, [
+    refetchApplicant,
+    refetchProfile,
+    refetchApplications,
+    refetchScorecard,
+    refetchInterviewHistory,
+    refetchRecommendations,
+  ])
 
-  const refreshResume = useCallback(
-    async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
-    []
-  )
-  const refreshRecommendations = useCallback(
-    () => fetchAll({ showLoader: false }),
-    [fetchAll]
-  )
+  const refreshResume = useCallback(() => loadStudentProfile(), [])
+  const refreshRecommendations = useCallback(() => refreshDashboard(), [refreshDashboard])
 
   const openUploadForm = useCallback(() => {
     setShowUploadForm(true)
@@ -178,11 +140,56 @@ export default function StudentDashboard() {
   const handleRefreshRecommendations = async () => {
     setRefreshingRecommendations(true)
     try {
-      await fetchAll({ showLoader: false })
+      await refreshDashboard()
     } finally {
       setRefreshingRecommendations(false)
     }
   }
+
+  // Render SkeletonStats only on cold load before the initial queries settle.
+  // Warm return visits, background revalidations, manual refreshes, and retries
+  // keep rendered cards visible instead of flashing a full-page skeleton.
+  const anyEnabledLoading =
+    applicantQuery.loading ||
+    profileQuery.loading ||
+    applicationsQuery.loading ||
+    scorecardQuery.loading ||
+    interviewHistoryQuery.loading ||
+    (Boolean(profileId) && recommendationsQuery.loading)
+
+  const hasSettledRef = useRef(!anyEnabledLoading)
+  if (!anyEnabledLoading) {
+    hasSettledRef.current = true
+  }
+  const loading = !hasSettledRef.current && anyEnabledLoading
+
+  const applicantData = applicantQuery.data ?? null
+  // True only when GET /api/student/applicant *succeeded* (including 404 -> null).
+  // A failed read leaves `applicantQuery.error` set, so the onboarding prompt
+  // never renders for a failure.
+  const applicantLoaded = applicantQuery.data !== undefined && !applicantQuery.error
+  const studentProfile = profileQuery.data ?? null
+  const jobApplications = applicationsQuery.data ?? []
+  const scorecard = scorecardQuery.data ?? null
+  const recommendations = recommendationsQuery.data?.recommended ?? []
+  const moreTotal = recommendationsQuery.data?.moreTotal ?? 0
+  // `null` means the read failed or never ran, which is not the same as "no interviews yet".
+  const interviewSessions = interviewHistoryQuery.data ?? null
+
+  const failures = []
+  if (applicantQuery.error) failures.push('your profile')
+  if (profileQuery.error) failures.push('your resume details')
+  if (applicationsQuery.error) failures.push('your applications')
+  if (scorecardQuery.error) failures.push('your ATS scorecard')
+  if (profileId && applicantQuery.data !== null && recommendationsQuery.error) {
+    failures.push('your recommendations')
+  }
+  if (interviewHistoryQuery.error) failures.push('your interview history')
+
+  const loadError =
+    failures.length > 0
+      ? `Some dashboard data could not be loaded: ${failures.join(', ')}. Refresh to try again.`
+      : ''
 
   if (loading) {
     return (
@@ -357,7 +364,7 @@ export default function StudentDashboard() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{loadError}</span>
           </span>
-          <button type="button" onClick={fetchAll} className="app-btn-secondary app-btn-sm shrink-0">
+          <button type="button" onClick={refreshDashboard} className="app-btn-secondary app-btn-sm shrink-0">
             Retry
           </button>
         </div>

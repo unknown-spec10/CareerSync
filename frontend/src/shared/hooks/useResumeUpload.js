@@ -3,6 +3,14 @@ import api from '../api/api'
 import { getApiError } from '../utils/apiError'
 import { logApiFailure } from '../utils/apiRetry'
 import { hasParsedResumeData } from '../utils/resumeData'
+import { CACHE_KEYS, invalidate } from './useCachedQuery'
+
+const invalidateDashboardResumeQueries = () => {
+  invalidate(CACHE_KEYS.studentApplicant)
+  invalidate(CACHE_KEYS.studentProfile)
+  invalidate(CACHE_KEYS.resumeScorecard)
+  invalidate(CACHE_KEYS.dashboardRecommendations)
+}
 
 // Poll for up to ~60 seconds while the parser updates the student profile.
 const POLL_ATTEMPTS = 12
@@ -126,9 +134,10 @@ export function useResumeUpload({
             setParsing(false)
             setStatusType('success')
             setStatusMessage('Parsing complete. Your profile has been updated.')
+            invalidateDashboardResumeQueries()
             // Await the caller's refresh so `onParsed` runs against fresh state:
             // a modal that closes on parse completion must not show the old data.
-            await refreshRecommendations(data?.applicant_id)
+            await refreshRecommendations?.(data?.applicant_id)
             return data
           }
         } catch (err) {
@@ -289,8 +298,9 @@ export function useResumeUpload({
 
         setStatusType('success')
         setStatusMessage('Resume uploaded and parsed successfully.')
+        invalidateDashboardResumeQueries()
         // Same ordering as the queued path: refresh before `onParsed`.
-        await refreshRecommendations(fresh?.applicant_id)
+        await refreshRecommendations?.(fresh?.applicant_id)
         onParsed?.(fresh)
       } catch (err) {
         // The caller renders this status inline; a toast duplicated it.
