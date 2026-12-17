@@ -307,35 +307,17 @@ def _charge_for_path(
             db.rollback()
         raise PathPurgedError(_PURGED_PATH_MESSAGE)
 
-    try:
-        # One owner for the spend leg of "persist, then charge, then compensate on failure".
-        CreditService(db).charge_for_success(
-            owner_id,
-            "learning_path_generation",
-            cost,
-            reference_id=path_row.id,
-            description=f"Learning path from session {session_id[:8]}",
-            # The source-session unique index is the primary idempotency guard; this
-            # key is the ledger-level backstop. It is only safe after the two checks
-            # above have established that the paid row still exists.
-            idempotency_key=f"learning_path:{session_id}",
-        )
-    except Exception as e:
-        logger.error(
-            "Credit deduction failed for learning path %s; removing it: %s",
-            path_row.id,
-            e,
-            exc_info=True,
-        )
-        try:
-            db.delete(path_row)
-            db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
-        raise CreditChargeFailed(
-            "Could not charge credits for this learning path. Please try again."
-        ) from e
+    # The source-session unique index is the primary idempotency guard; this
+    # key is the ledger-level backstop. It is only safe after the two checks
+    # above have established that the paid row still exists.
+    _charge_and_compensate_path(
+        db,
+        owner_id,
+        path_row,
+        cost,
+        idempotency_key=f"learning_path:{session_id}",
+        description=f"Learning path from session {session_id[:8]}",
+    )
 
 
 def _path_payload(
@@ -538,7 +520,7 @@ def _learning_path_cost(db) -> int:
     )
 
 
-def _charge_for_standalone_path(
+def _charge_and_compensate_path(
     db,
     applicant_id: int,
     path_row: LearningPath,
@@ -547,8 +529,9 @@ def _charge_for_standalone_path(
     idempotency_key: str,
     description: str,
 ) -> None:
-    """Charge credits for a persisted standalone path, removing the row on failure."""
+    """Charge credits for a persisted learning path, removing the row on failure."""
     try:
+        # One owner for the spend leg of "persist, then charge, then compensate on failure".
         CreditService(db).charge_for_success(
             applicant_id,
             "learning_path_generation",
@@ -1191,39 +1174,8 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
         if prior_path is None or prior_path.source_session_id != str(session_id):
             raise PathPurgedError(_PURGED_PATH_MESSAGE)
 
-    # 3. Check credit eligibility for a new generation
-    credit_service = CreditService(db)
-    eligible, msg, ctx = credit_service.check_eligibility(applicant_id, "learning_path_generation")
-    # Eligibility may have staged writes (account/stats creation, a due refill,
-    # counter resets). The service only flushes; the caller commits here, before the
-    # ineligible return, preserving the old service-side commit.
-    commit_credits(db, context=f"learning path eligibility for applicant {applicant_id}")
-    if not eligible:
-        raise ValueError(msg)
-
-    # 4. Enforce 2-generations-per-day daily limit
-    limit_cutoff = utcnow() - datetime.timedelta(hours=24)
-    daily_gen_count = (
-        db.scalar(
-            select(func.count())
-            .select_from(LearningPath)
-            .where(
-                LearningPath.applicant_id == applicant_id,
-                LearningPath.created_at >= limit_cutoff,
-            )
-        )
-        or 0
-    )
-
-    config_limit = db.scalars(
-        select(SystemConfiguration).where(SystemConfiguration.key == "learning_path_daily_limit")
-    ).first()
-    daily_limit = int(config_limit.value) if config_limit else 2
-
-    if daily_gen_count >= daily_limit:
-        raise ValueError(
-            f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
-        )
+    # 3+4. Check credit eligibility and enforce 24-hour generation daily limit
+    _check_eligibility_and_daily_limit(db, applicant_id)
 
     # Inputs: the full debrief digest (not rubric labels collapsed in Python),
     # the deterministic skill-gap map, and the problem actually attempted.
@@ -1277,103 +1229,15 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
         from .prompts import deterministic_objectives
 
         objectives = deterministic_objectives(digest, experience_level)
-    # Retrieval/hydration key everything by objective id; guarantee unique ids
-    # even if a diagnose result arrives without them or with duplicates.
-    seen_objective_ids = set()
-    for position, objective in enumerate(objectives, start=1):
-        objective_id = str(objective.get("id") or "").strip()
-        if not objective_id or objective_id in seen_objective_ids:
-            objective_id = f"O{position}"
-            suffix = 1
-            while objective_id in seen_objective_ids:
-                suffix += 1
-                objective_id = f"O{position}_{suffix}"
-        objective["id"] = objective_id
-        seen_objective_ids.add(objective_id)
-
-    # 2. Retrieve scored candidate pools (pure code; searches concurrent).
-    youtube_keys = get_youtube_keys()
-    video_cards: list[dict[str, Any]] = []
-    video_by_ref: dict[str, dict[str, Any]] = {}
-    if youtube_keys:
-        try:
-            video_cards, video_by_ref = _retrieve_video_candidates(
-                objectives,
-                db,
-                youtube_keys,
-            )
-        except Exception as api_err:
-            # Discovery is best-effort: a failed search round ships a video-less
-            # (but still grounded-in-problems) path, never a failed generation.
-            logger.error(
-                "Error executing YouTube discovery pipeline: %s. Continuing without videos.",
-                api_err,
-            )
-            video_cards, video_by_ref = [], {}
-    else:
-        logger.warning(
-            "YOUTUBE_DATA_API_KEY is not configured. Skipping YouTube statistics fetching."
-        )
-
-    # A read may have survived the discovery phase (cache hits, quota saves), so
-    # end any transaction before the next (pure-code) retrieval step as well.
-    db.commit()
-    problem_candidates = fetch_leetcode_candidates(
-        objectives,
-        experience_level,
-        exclude_problems=[problem_attempted] if problem_attempted else [],
+    # 2–4. Retrieve scored candidate pools, assemble grounded curriculum, and validate.
+    learning_path_payload = _run_curriculum_pipeline(
+        db,
+        objectives=objectives,
+        target_role=target_role,
+        experience_level=experience_level,
+        skill_gaps=skill_gaps,
+        exclude_problems=[problem_attempted] if problem_attempted else None,
     )
-    problem_by_ref = {
-        f"P{index + 1}": candidate for index, candidate in enumerate(problem_candidates)
-    }
-    problem_cards = [
-        {
-            "ref": ref,
-            "objective_id": candidate.get("objective_id"),
-            "title": candidate.get("title"),
-            "difficulty": candidate.get("difficulty"),
-            "tags": candidate.get("tags") or [],
-        }
-        for ref, candidate in problem_by_ref.items()
-    ]
-
-    # 3+4. Grounded assembly (LLM Call #2), hydration and quality validation,
-    # with exactly one bounded repair retry fed the exact validation error.
-    # An unparseable reply raises ProviderOutputUnavailable from the assembly
-    # call itself and aborts here — before any write and before any debit.
-    # There is no template fallback: paying 10 credits for boilerplate is the
-    # bug this gate prevents.
-    def _assemble_and_hydrate(repair_feedback=None):
-        raw_payload = assemble_curriculum(
-            objectives=objectives,
-            video_candidates=video_cards,
-            problem_candidates=problem_cards,
-            target_role=target_role,
-            experience_level=experience_level,
-            repair_feedback=repair_feedback,
-        )
-        return _hydrate_and_validate(
-            raw_payload,
-            objectives=objectives,
-            video_by_ref=video_by_ref,
-            problem_by_ref=problem_by_ref,
-            skill_gaps=skill_gaps,
-        )
-
-    try:
-        learning_path_payload = _assemble_and_hydrate()
-    except _AssemblyValidationError as first_error:
-        logger.warning(
-            "Learning path assembly failed validation (%s); attempting one repair.",
-            first_error,
-        )
-        try:
-            learning_path_payload = _assemble_and_hydrate(repair_feedback=str(first_error))
-        except _AssemblyValidationError as second_error:
-            logger.warning(
-                "Learning path repair also failed validation (%s); aborting.", second_error
-            )
-            raise InvalidGeneratedPath(_INVALID_PATH_MESSAGE) from second_error
 
     # Provenance: a successful assembly came from the model; the display-level
     # source label additionally records whether any retrieved video was used.
@@ -1424,16 +1288,7 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     db.refresh(new_lp)
 
     # 7. Deduct credits
-    config_cost = db.scalars(
-        select(SystemConfiguration).where(
-            SystemConfiguration.key == "learning_path_generation_cost"
-        )
-    ).first()
-    cost = (
-        int(config_cost.value)
-        if config_cost
-        else CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
-    )
+    cost = _learning_path_cost(db)
 
     # The commit expired `applicant`; pass the captured integer FK so the charge does
     # not trigger a fresh SELECT before it does its own work.
@@ -1670,7 +1525,7 @@ def _generate_standalone_learning_path_locked(
         if mode == "job"
         else f"Custom learning path ({resolved_role})"
     )
-    _charge_for_standalone_path(
+    _charge_and_compensate_path(
         db,
         applicant_id,
         new_lp,
