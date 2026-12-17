@@ -291,6 +291,85 @@ def test_upgrade_0009_allows_declined_status_on_applications_and_recommendations
         engine.dispose()
 
 
+def test_upgrade_0012_external_jobs_and_partial_unique_index(tmp_path):
+    """Upgrading from 0011 makes job_id nullable, adds tracking columns, and enforces partial uniqueness."""
+    db_path = tmp_path / "external_0012.db"
+    before = _run(
+        db_path,
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0011",
+    )
+    assert before.returncode == 0, before.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO job_applications (applicant_id, job_id, status) VALUES (1, 10, 'applied')"
+            )
+        )
+    engine.dispose()
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        columns = {c["name"]: c for c in inspect(engine).get_columns("job_applications")}
+        assert columns["job_id"]["nullable"] is True
+        for col_name in (
+            "external_title",
+            "external_company",
+            "external_url",
+            "salary_range",
+            "interview_date",
+            "student_notes",
+        ):
+            assert col_name in columns
+            assert columns[col_name]["nullable"] is True
+
+        with engine.begin() as connection:
+            # Multiple external applications (job_id IS NULL) are allowed for the same applicant.
+            connection.execute(
+                text(
+                    "INSERT INTO job_applications "
+                    "(applicant_id, job_id, external_title, external_company, status) "
+                    "VALUES (1, NULL, 'Backend Engineer', 'Stripe', 'applied')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO job_applications "
+                    "(applicant_id, job_id, external_title, external_company, status) "
+                    "VALUES (1, NULL, 'Frontend Engineer', 'Linear', 'interviewing')"
+                )
+            )
+            count = connection.execute(
+                text("SELECT COUNT(*) FROM job_applications WHERE applicant_id = 1")
+            ).scalar()
+            assert count == 3
+
+        # Duplicate internal (applicant_id, non-null job_id) must still fail.
+        import pytest
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO job_applications (applicant_id, job_id, status) "
+                        "VALUES (1, 10, 'applied')"
+                    )
+                )
+    finally:
+        engine.dispose()
+
+
 def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
     """The baked/replicated demo file has the 0001 tables but not later ones."""
     db_path = tmp_path / "baseline.db"

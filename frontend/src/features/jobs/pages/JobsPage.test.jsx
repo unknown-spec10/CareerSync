@@ -1780,4 +1780,38 @@ describe('JobsPage — job listing & application contract', () => {
     )
     expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
   })
+
+  it('ignores external applications with null job_id when computing appliedJobIds', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 101, job_id: null, is_external: true, job_title: 'External Role', company: 'Stripe', status: 'applied' },
+            ],
+          },
+        })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+  })
 })

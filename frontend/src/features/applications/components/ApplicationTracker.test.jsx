@@ -314,4 +314,45 @@ describe('ApplicationTracker — status-change boundary', () => {
       within(applied).queryByText('Excited to contribute to your Python platform team.')
     ).not.toBeInTheDocument()
   })
+
+  it('renders External badge, formatted interview_date, stage selector, and Details & Notes controls', async () => {
+    const onStageChange = vi.fn()
+    const onOpenDetails = vi.fn()
+    const mixed = [
+      {
+        application_id: 201,
+        job_id: null,
+        is_external: true,
+        job_title: 'Software Engineer',
+        company: 'Linear',
+        status: 'interviewing',
+        interview_date: '2026-12-18T00:00:00',
+      },
+      {
+        application_id: 202,
+        job_id: 42,
+        is_external: false,
+        job_title: 'Platform Intern',
+        company: 'Acme Corp',
+        status: 'applied',
+        applied_at: '2026-12-12T00:00:00',
+      },
+    ]
+
+    renderTracker({ applications: mixed, onStageChange, onOpenDetails })
+
+    const interviewing = lane('Interviewing')
+    expect(within(interviewing).getByText('External')).toBeInTheDocument()
+    expect(within(interviewing).getByText('Interviewing • Dec 18')).toBeInTheDocument()
+
+    const applied = lane('Applied')
+    expect(within(applied).queryByText('External')).not.toBeInTheDocument()
+
+    const stageSelect = within(applied).getByRole('combobox', { name: /stage for platform intern/i })
+    await userEvent.selectOptions(stageSelect, 'interviewing')
+    expect(onStageChange).toHaveBeenCalledWith(mixed[1], 'interviewing')
+
+    await userEvent.click(within(interviewing).getByRole('button', { name: /details & notes/i }))
+    expect(onOpenDetails).toHaveBeenCalledWith(mixed[0])
+  })
 })

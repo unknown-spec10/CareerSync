@@ -112,7 +112,7 @@ export default function JobsPage() {
   const appliedJobIds = useMemo(() => {
     const ids = new Set(
       (applicationsData ?? [])
-        .filter((app) => String(app.status || '').toLowerCase() !== 'withdrawn')
+        .filter((app) => app.job_id != null && String(app.status || '').toLowerCase() !== 'withdrawn')
         .map((app) => app.job_id)
     )
     for (const id of optimisticAppliedIds) ids.add(id)

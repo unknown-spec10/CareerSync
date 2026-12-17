@@ -71,6 +71,7 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `POST` | `/api/jobs/{job_id}/apply` | `apply_to_job` | user |
+| `POST` | `/api/student/applications/external` | `create_external_job_application` | user |
 
 ## Credits
 
@@ -106,6 +107,8 @@ silently drift.
 |---|---|---|---|
 | `GET` | `/api/student/applicant` | `get_current_student_applicant` | user |
 | `GET` | `/api/student/applications/jobs` | `get_student_job_applications` | user |
+| `DELETE` | `/api/student/applications/{application_id}` | `delete_external_job_application` | user |
+| `PATCH` | `/api/student/applications/{application_id}` | `update_student_job_application` | user |
 | `PATCH` | `/api/student/applications/{application_id}/status` | `update_student_job_application_status` | user |
 | `GET` | `/api/student/profile` | `get_student_profile` | user |
 | `PATCH` | `/api/student/profile` | `update_student_profile` | user |
@@ -173,4 +176,4 @@ silently drift.
 
 ---
 
-**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**96 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

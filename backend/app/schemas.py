@@ -2,9 +2,10 @@
 Pydantic models for API request/response schemas
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -70,16 +71,194 @@ class JobApplicationCreate(BaseModel):
         return cleaned or None
 
 
+STUDENT_APPLICATION_STATUSES = (
+    "applied",
+    "under_review",
+    "shortlisted",
+    "interviewing",
+    "offered",
+    "accepted",
+    "declined",
+    "rejected",
+    "withdrawn",
+)
+
+StudentApplicationStatus = Literal[
+    "applied",
+    "under_review",
+    "shortlisted",
+    "interviewing",
+    "offered",
+    "accepted",
+    "declined",
+    "rejected",
+    "withdrawn",
+]
+
+
+def _normalize_optional_text(value: str | None, *, max_length: int, label: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_length:
+        raise ValueError(f"{label} must be {max_length} characters or fewer")
+    return cleaned
+
+
+def _validate_external_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 1000:
+        raise ValueError("External URL must be 1000 characters or fewer")
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError("External URL must use http:// or https://")
+    return cleaned
+
+
+def _parse_optional_interview_date(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
+            return datetime.strptime(cleaned, "%Y-%m-%d")
+        parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        return parsed
+    return value
+
+
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
-    job_id: int
+    job_id: int | None = None
     upload_id: int | None = None
     cover_letter: str | None = None
     status: str
     applied_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ExternalJobApplicationCreate(BaseModel):
+    """Create a student-tracked external job application (no internal Job row)."""
+
+    external_title: str = Field(..., min_length=1, max_length=255)
+    external_company: str = Field(..., min_length=1, max_length=255)
+    status: StudentApplicationStatus = "applied"
+    external_url: str | None = None
+    salary_range: str | None = None
+    interview_date: datetime | None = None
+    student_notes: str | None = None
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Job title must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Job title must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str) -> str:
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Company name must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Company name must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
+
+
+class StudentApplicationUpdate(BaseModel):
+    """Partial update for student tracking fields and external job metadata."""
+
+    status: StudentApplicationStatus | None = None
+    interview_date: datetime | None = None
+    salary_range: str | None = None
+    student_notes: str | None = None
+    external_title: str | None = None
+    external_company: str | None = None
+    external_url: str | None = None
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Job title must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Job title must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Company name must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Company name must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
 
 
 # Resume library schemas

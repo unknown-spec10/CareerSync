@@ -4,7 +4,7 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), patch: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -460,5 +460,211 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     resolvePatch({ data: { success: true } })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('filters Kanban lanes client-side by search query and source filter without extra API calls', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 1, job_id: 42, is_external: false, job_title: 'Platform Intern', company: 'Acme Corp', status: 'applied' },
+              { application_id: 2, job_id: null, is_external: true, job_title: 'Backend Engineer', company: 'Stripe', status: 'applied' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderApplications()
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    expect(within(appliedLane).getByText('Platform Intern')).toBeInTheDocument()
+    expect(within(appliedLane).getByText('Backend Engineer')).toBeInTheDocument()
+
+    // Filter to External only
+    fireEvent.click(screen.getByRole('button', { name: 'External' }))
+    expect(within(appliedLane).queryByText('Platform Intern')).not.toBeInTheDocument()
+    expect(within(appliedLane).getByText('Backend Engineer')).toBeInTheDocument()
+
+    // Filter to Internal only
+    fireEvent.click(screen.getByRole('button', { name: 'Internal' }))
+    expect(within(appliedLane).getByText('Platform Intern')).toBeInTheDocument()
+    expect(within(appliedLane).queryByText('Backend Engineer')).not.toBeInTheDocument()
+
+    // Reset to All and search by company
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: /search applications/i }), {
+      target: { value: 'stripe' },
+    })
+    expect(within(appliedLane).queryByText('Platform Intern')).not.toBeInTheDocument()
+    expect(within(appliedLane).getByText('Backend Engineer')).toBeInTheDocument()
+
+    // Zero extra network requests for filtering.
+    expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(1)
+  })
+
+  it('adds an external job via modal, invalidates cache, and renders it with External badge', async () => {
+    let created = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: created
+              ? [
+                  {
+                    application_id: 99,
+                    job_id: null,
+                    is_external: true,
+                    job_title: 'Backend Engineer',
+                    company: 'Stripe',
+                    status: 'interviewing',
+                    interview_date: '2026-12-18T00:00:00',
+                    salary_range: '$140k - $160k',
+                    external_url: 'https://stripe.com/jobs',
+                    student_notes: 'Review API design',
+                  },
+                ]
+              : [],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation(() => {
+      created = true
+      return Promise.resolve({ data: { application_id: 99 } })
+    })
+
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Job Title'), { target: { value: 'Backend Engineer' } })
+    fireEvent.change(within(dialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    fireEvent.change(within(dialog).getByLabelText('Stage'), { target: { value: 'interviewing' } })
+    fireEvent.change(within(dialog).getByLabelText('Interview Date'), { target: { value: '2026-12-18' } })
+    fireEvent.change(within(dialog).getByLabelText('Salary Range'), { target: { value: '$140k - $160k' } })
+    fireEvent.change(within(dialog).getByLabelText('External Job URL'), { target: { value: 'https://stripe.com/jobs' } })
+    fireEvent.change(within(dialog).getByLabelText('Student Notes'), { target: { value: 'Review API design' } })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/student/applications/external', {
+        external_title: 'Backend Engineer',
+        external_company: 'Stripe',
+        status: 'interviewing',
+        interview_date: '2026-12-18',
+        salary_range: '$140k - $160k',
+        external_url: 'https://stripe.com/jobs',
+        student_notes: 'Review API design',
+      })
+    )
+
+    const interviewingLane = screen.getByRole('region', { name: 'Interviewing' })
+    expect(await within(interviewingLane).findByText('Backend Engineer')).toBeInTheDocument()
+    expect(within(interviewingLane).getByText('External')).toBeInTheDocument()
+  })
+
+  it('edits details & notes via modal and deletes an external application after confirmation', async () => {
+    let deleted = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: deleted
+              ? []
+              : [
+                  {
+                    application_id: 55,
+                    job_id: null,
+                    is_external: true,
+                    job_title: 'Software Engineer',
+                    company: 'Linear',
+                    status: 'interviewing',
+                    interview_date: '2026-12-18T00:00:00',
+                    salary_range: '$135k - $155k',
+                    external_url: 'https://linear.app/careers',
+                    student_notes: 'Initial notes',
+                  },
+                ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockResolvedValue({ data: { application_id: 55 } })
+    api.delete.mockImplementation(() => {
+      deleted = true
+      return Promise.resolve({ data: { status: 'success', deleted_id: 55 } })
+    })
+
+    renderApplications()
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Application Details — Linear')
+    fireEvent.change(within(dialog).getByLabelText('Student Notes'), {
+      target: { value: 'Focus on React state architecture' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/55', {
+        status: 'interviewing',
+        interview_date: '2026-12-18',
+        salary_range: '$135k - $155k',
+        student_notes: 'Focus on React state architecture',
+        external_title: 'Software Engineer',
+        external_company: 'Linear',
+        external_url: 'https://linear.app/careers',
+      })
+    )
+
+    // Re-open and delete external application
+    fireEvent.click(await within(interviewingLane).findByRole('button', { name: /details & notes/i }))
+    const editDialog = await screen.findByRole('dialog')
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Delete' }))
+
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirmDialog = dialogs[dialogs.length - 1]
+    expect(confirmDialog).toHaveTextContent('Delete external application?')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/student/applications/55'))
+    await waitFor(() =>
+      expect(within(interviewingLane).queryByText('Software Engineer')).not.toBeInTheDocument()
+    )
+  })
+
+  it('sorts Upcoming Interviews by soonest interview_date first and formats dates', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 1, job_id: 10, is_external: false, job_title: 'Unscheduled Role', company: 'NoDateCo', status: 'interviewing', interview_date: null },
+              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: '2026-12-20T00:00:00' },
+              { application_id: 3, job_id: null, is_external: true, job_title: 'Software Engineer', company: 'Linear', status: 'interviewing', interview_date: '2026-12-18T00:00:00' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderApplications()
+    await screen.findByText('Upcoming Interviews')
+    const aside = screen.getByText('Upcoming Interviews').closest('aside')
+    const items = within(aside).getAllByRole('heading', { level: 4 })
+    expect(items.map((el) => el.textContent)).toEqual([
+      'Software Engineer',
+      'Full-Stack Developer',
+      'Unscheduled Role',
+    ])
+    expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
+    expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
   })
 })
