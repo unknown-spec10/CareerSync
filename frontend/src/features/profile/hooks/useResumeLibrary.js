@@ -27,6 +27,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [mutatingId, setMutatingId] = useState(null)
+  const [generating, setGenerating] = useState(false)
 
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
@@ -132,15 +133,45 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     [onPrimaryChanged]
   )
 
+  const generateResume = useCallback(
+    async (payload) => {
+      setGenerating(true)
+      try {
+        const response = await api.post('/api/student/resumes/generate', payload)
+        const created = response?.data
+        if (created) {
+          setResumes((prev) => {
+            const withoutDup = prev.filter((item) => item.id !== created.id)
+            const normalized = created.is_primary
+              ? withoutDup.map((item) => ({ ...item, is_primary: false }))
+              : withoutDup
+            return sortResumes([created, ...normalized])
+          })
+          if (created.is_primary) {
+            await onPrimaryChanged?.()
+          }
+        }
+        return { ok: true, data: created }
+      } catch (err) {
+        return { ok: false, error: getApiError(err, 'Could not generate PDF resume.') }
+      } finally {
+        setGenerating(false)
+      }
+    },
+    [onPrimaryChanged]
+  )
+
   return {
     resumes,
     maxResumes,
     loading,
     error,
     mutatingId,
+    generating,
     refresh,
     renameResume,
     setPrimaryResume,
     deleteResume,
+    generateResume,
   }
 }

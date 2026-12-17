@@ -642,6 +642,53 @@ class StudentProfileResponse(BaseModel):
     recommendations_refresh_needed: bool = False
 
 
+class ResumeGenerateOverrides(BaseModel):
+    """Optional per-version section overrides for tailored PDF generation."""
+
+    personal: StudentPersonalInfoInput | None = None
+    summary: str | None = Field(None, max_length=3000)
+    skills: list[str | dict[str, Any]] | None = Field(None, max_length=100)
+    education: list[StudentEducationEntry] | None = Field(None, max_length=20)
+    experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
+    projects: list[dict[str, Any]] | None = Field(None, max_length=30)
+    certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
+
+
+class ResumeGenerateRequest(BaseModel):
+    """Request payload for POST /api/student/resumes/generate."""
+
+    template: str = Field("classic", max_length=32)
+    label: str | None = Field(None, max_length=120)
+    file_name: str | None = Field(None, max_length=120)
+    set_as_primary: bool | None = None
+    overrides: ResumeGenerateOverrides | None = None
+
+    @field_validator("template")
+    @classmethod
+    def _validate_template(cls, value: str) -> str:
+        cleaned = (value or "classic").strip().lower()
+        if cleaned not in {"classic", "technical", "clean_modern"}:
+            raise ValueError("Template must be one of: classic, technical, clean_modern")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def _normalize_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        return cleaned or None
+
+
+class LinkedInImportResponse(BaseModel):
+    """Response payload for POST /api/student/resumes/import-linkedin."""
+
+    status: str = "ok"
+    profile: StudentProfileResponse
+    imported_sections: list[str] = Field(default_factory=list)
+    generated_resume: ResumeItemResponse | None = None
+
+
 # Recommendation triage schemas
 class RecommendationSaveRequest(BaseModel):
     """Toggle saved/bookmarked state on a job recommendation."""

@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
-  Briefcase, Clock, CheckCircle, Upload, MapPin,
-  Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
+  Briefcase, Clock, CheckCircle, Upload, MapPin, FileText,
+  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
 } from 'lucide-react'
 
+import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
+import { getApiError } from '../../../shared/utils/apiError'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
@@ -81,6 +83,8 @@ export default function StudentDashboard() {
   // Upload State
   const [showUploadForm, setShowUploadForm] = useState(false)
   const [refreshingRecommendations, setRefreshingRecommendations] = useState(false)
+  const [importingLinkedIn, setImportingLinkedIn] = useState(false)
+  const linkedInInputRef = useRef(null)
 
   const { refetch: refetchApplicant } = applicantQuery
   const { refetch: refetchProfile } = profileQuery
@@ -209,6 +213,33 @@ export default function StudentDashboard() {
       ? `Some dashboard data could not be loaded: ${failures.join(', ')}. Refresh to try again.`
       : ''
 
+  const handleLinkedInImport = async (event) => {
+    const file = event.target?.files?.[0]
+    if (event.target) event.target.value = ''
+    if (!file || importingLinkedIn) return
+    setImportingLinkedIn(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('generate_pdf', 'true')
+      formData.append('template', 'classic')
+      const response = await api.post('/api/student/resumes/import-linkedin', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      const generated = response?.data?.generated_resume
+      toast.success(
+        generated
+          ? 'LinkedIn profile imported and primary PDF resume created!'
+          : 'LinkedIn profile imported.'
+      )
+      await refreshDashboard()
+    } catch (err) {
+      toast.error(getApiError(err, 'Could not import LinkedIn PDF.'))
+    } finally {
+      setImportingLinkedIn(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="min-h-[40vh] pt-8 px-4">
@@ -265,12 +296,15 @@ export default function StudentDashboard() {
     {
       key: 'resume',
       label: 'Upload your resume',
-      hint: 'Upload a resume or build your profile manually for matching, ATS checks and interview prep.',
+      hint: 'Upload a file, import a LinkedIn PDF, or start from a role template to generate an ATS-ready PDF.',
       done: hasProfile || scoreTotal !== null,
       onClick: () => openUploadForm(),
       actionLabel: 'Upload',
       secondaryTo: '/student/profile?setup=manual',
       secondaryLabel: 'Build Manually',
+      templateTo: '/student/profile?setup=manual&template=software_engineer',
+      templateLabel: 'Use Starter Template',
+      onImportLinkedIn: () => linkedInInputRef.current?.click(),
     },
     {
       key: 'matches',
@@ -430,7 +464,33 @@ export default function StudentDashboard() {
                   </div>
                 </div>
                 {!step.done && (
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                    {step.onImportLinkedIn && (
+                      <>
+                        <input
+                          ref={linkedInInputRef}
+                          type="file"
+                          accept=".pdf"
+                          onChange={handleLinkedInImport}
+                          className="sr-only"
+                          aria-label="Import LinkedIn PDF"
+                        />
+                        <button
+                          type="button"
+                          onClick={step.onImportLinkedIn}
+                          disabled={importingLinkedIn}
+                          className="app-btn-secondary app-btn-sm inline-flex items-center gap-1 shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{importingLinkedIn ? 'Importing…' : 'Import LinkedIn PDF'}</span>
+                        </button>
+                      </>
+                    )}
+                    {step.templateTo && (
+                      <Link to={step.templateTo} className="app-btn-secondary app-btn-sm shrink-0">
+                        {step.templateLabel}
+                      </Link>
+                    )}
                     {step.secondaryTo && (
                       <Link to={step.secondaryTo} className="app-btn-secondary app-btn-sm shrink-0">
                         {step.secondaryLabel}

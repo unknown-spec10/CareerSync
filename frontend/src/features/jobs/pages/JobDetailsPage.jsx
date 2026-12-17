@@ -877,6 +877,14 @@ export default function JobDetailsPage() {
         resumes={resumes}
         selectedUploadId={selectedUploadId}
         onUploadIdChange={setSelectedUploadId}
+        onResumeGenerated={(created) => {
+          if (!created) return
+          setResumes((prev) => [
+            created,
+            ...prev.filter((r) => r.id !== created.id).map((r) => ({ ...r, is_primary: false })),
+          ])
+          setSelectedUploadId(String(created.id))
+        }}
         isSubmitting={applying}
         onClose={() => setShowApplyModal(false)}
         onSubmit={(coverLetter) => handleApply(coverLetter)}

@@ -44,6 +44,7 @@ charset-normalizer==3.5.3
     # via
     #   -c requirements.lock
     #   pdfminer-six
+    #   reportlab
     #   requests
 click==8.5.1
     # via
@@ -225,6 +226,7 @@ pillow==13.0.0
     #   pdf2image
     #   pdfplumber
     #   pytesseract
+    #   reportlab
 platformdirs==4.15.0
     # via virtualenv
 pluggy==1.7.0
@@ -310,6 +312,10 @@ pyyaml==6.0.4
     #   pre-commit
     #   uvicorn
 rapidfuzz==3.14.7
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+reportlab==5.1.3
     # via
     #   -c requirements.lock
     #   -r requirements.txt
