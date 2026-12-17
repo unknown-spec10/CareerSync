@@ -431,46 +431,18 @@ def _existing_path_for_job(db, applicant_id: int, job_id: int) -> LearningPath |
 
 def _skill_matches(candidate_skills: list[str], required_skill: str) -> bool:
     """Case-insensitive skill matcher mirroring frontend ``checkSkillMatch``."""
-    req_name = required_skill.lower().strip()
-    if not req_name:
-        return False
-    req_pattern = re.compile(rf"\b{re.escape(req_name)}\b", re.IGNORECASE)
-    for cand in candidate_skills:
-        cand_name = str(cand or "").lower().strip()
-        if not cand_name:
-            continue
-        if cand_name == req_name:
-            return True
-        if len(req_name) >= 3 or len(cand_name) >= 3:
-            cand_pattern = re.compile(rf"\b{re.escape(cand_name)}\b", re.IGNORECASE)
-            if req_pattern.search(cand_name) or cand_pattern.search(req_name):
-                return True
-    return False
+    from ..recommendation.presentation import skill_matches
+
+    return skill_matches(candidate_skills, required_skill)
 
 
 def _compute_missing_job_skills(job: Job, applicant: Applicant) -> list[str]:
     """Compute up to 5 missing required skills for ``job`` against ``applicant``'s profile."""
+    from ..recommendation.presentation import compute_missing_job_skills
     from ..resume.profile_view import skills as _profile_skills
 
     candidate_skills = _profile_skills(applicant.parsed_record)
-    missing: list[str] = []
-    seen: set[str] = set()
-    for raw in job.required_skills or []:
-        if isinstance(raw, dict):
-            name = str(raw.get("name") or "").strip()
-        else:
-            name = str(raw or "").strip()
-        if not name:
-            continue
-        key = name.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        if not _skill_matches(candidate_skills, name):
-            missing.append(name)
-        if len(missing) >= 5:
-            break
-    return missing
+    return compute_missing_job_skills(job.required_skills, candidate_skills)
 
 
 def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
