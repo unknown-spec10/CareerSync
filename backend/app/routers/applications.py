@@ -175,8 +175,8 @@ def apply_to_job(
 @router.post("/api/student/applications/external", status_code=201)
 def create_external_job_application(
     payload: ExternalJobApplicationCreate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Log an external (off-platform) job application for the current student."""
     applicant = latest_applicant_for_user(db, current_user.id)

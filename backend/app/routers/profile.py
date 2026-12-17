@@ -40,7 +40,6 @@ from ..db.helpers import (
     latest_applicant_for_user,
     primary_active_resume_for_applicant,
 )
-from ..recommendation.locking import get_applicant_lock
 from ..resume import profile_view
 from ..resume.pdf_generator import generate_resume_pdf
 from ..resume.pointer import METADATA_FILE_NAME
@@ -571,8 +570,8 @@ _TEMPLATE_LABELS = {
 def generate_student_resume(
     request: Request,
     payload: ResumeGenerateRequest,
-    current_user: User = Depends(require_role("student")),
-    db: Session = Depends(get_db),
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Render an ATS-friendly PDF resume from the student's profile and store it in the library."""
     rate_limit(request, max_requests=10, window=300, key=f"user:{current_user.id}")
@@ -1123,7 +1122,7 @@ def update_student_job_application_status(
 def update_student_job_application(
     application_id: int,
     payload: StudentApplicationUpdate,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     """Update student tracking fields (interview date, salary, notes, stage) and external metadata."""
@@ -1204,7 +1203,7 @@ def update_student_job_application(
 @router.delete("/api/student/applications/{application_id}")
 def delete_external_job_application(
     application_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     """Delete an external job application owned by the current student."""

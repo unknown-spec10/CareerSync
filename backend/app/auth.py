@@ -229,7 +229,7 @@ def get_password_hash(password: str) -> str:
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token (embeds issued-at for revocation checks)."""
     to_encode = data.copy()
-    now = utcnow().replace(tzinfo=timezone.utc)
+    now = utcnow().replace(tzinfo=UTC)
     to_encode.setdefault("iat", now)
     if expires_delta:
         expire = now + expires_delta

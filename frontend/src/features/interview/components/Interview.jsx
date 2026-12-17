@@ -379,6 +379,7 @@ export default function Interview({
   }, [isPaused])
 
   useEffect(() => {
+    if (!isReadyWorkspace) return
     const el = workspaceContainerRef.current
     if (!el) return
     el.inert = isPaused
@@ -387,10 +388,10 @@ export default function Interview({
     } else {
       el.removeAttribute('inert')
     }
-  }, [hasSession, isPaused])
+  }, [isReadyWorkspace, hasSession, isPaused])
 
   useEffect(() => {
-    if (!hasSession) return
+    if (!isReadyWorkspace || !hasSession) return
     if (isPaused) {
       wasPausedRef.current = true
       if (!showEndModal) {
@@ -402,7 +403,7 @@ export default function Interview({
       wasPausedRef.current = false
       pauseToggleButtonRef.current?.focus()
     }
-  }, [hasSession, isPaused, showEndModal])
+  }, [isReadyWorkspace, hasSession, isPaused, showEndModal])
 
   const handlePauseDialogKeyDown = useCallback((e) => {
     if (e.key !== 'Tab') return

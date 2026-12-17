@@ -139,7 +139,7 @@ def test_hs256_wire_compatibility_and_invalid_token_401(env):
         sig = hmac.new(secret.encode(), f"{header}.{body}".encode(), hashlib.sha256).digest()
         return f"{header}.{body}.{_b64url(sig)}"
 
-    now_epoch = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    now_epoch = int(datetime.datetime.now(datetime.UTC).timestamp())
     legacy_token = _sign_hs256(
         {"sub": "71", "role": "student", "iat": now_epoch, "exp": now_epoch + 600},
         auth_module._active_secret_key(),

@@ -225,6 +225,9 @@ describe('dashboard shared loaders', () => {
     api.get.mockResolvedValueOnce({ data: null })
     await expect(loadLiveInterviewHistory()).resolves.toEqual([])
 
+    api.get.mockRejectedValueOnce({ response: { status: 404 } })
+    await expect(loadLiveInterviewHistory()).resolves.toEqual([])
+
     api.get.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'history error' } } })
     const failure = await loadLiveInterviewHistory().catch((err) => err)
     expect(failure.message).toBe('history error')

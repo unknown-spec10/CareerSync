@@ -51,7 +51,7 @@ const USERS = {
 // Mirrors src/app/App.jsx (lazy routes + catch-all). Role null = public route.
 const ROUTES = [
   ['/', null], ['/login', null], ['/register', null], ['/verify-code', null],
-  ['/forgot-password', null], ['/reset-password', null],
+  ['/forgot-password', null], ['/reset-password', null], ['/cancel-account-deletion', null],
   ['/jobs', 'student'], ['/job/11', 'student'],
   ['/student/dashboard', 'student'], ['/student/ai-guru', 'student'],
   ['/student/profile', 'student'], ['/student/applications', 'student'],
@@ -126,10 +126,14 @@ async function startServer() {
   // Poll HTTP instead of parsing the ANSI-colored stdout banner.
   return new Promise((resolve, reject) => {
     const started = Date.now()
+    const fail = (message) => {
+      killServer(proc)
+      reject(new Error(message))
+    }
     const tick = async () => {
-      if (exited !== null) return reject(new Error(`vite exited (${exited}): ${stderrTail.trim()}`))
+      if (exited !== null) return fail(`vite exited (${exited}): ${stderrTail.trim()}`)
       try { if ((await fetch(BASE)).ok) return resolve(proc) } catch { /* not up yet */ }
-      if (Date.now() - started > 60000) return reject(new Error('vite dev server timed out on :3993'))
+      if (Date.now() - started > 60000) return fail('vite dev server timed out on :3993')
       setTimeout(tick, 500)
     }
     tick()
@@ -353,7 +357,18 @@ function printTable(rows) {
 
 let server = null
 let browser = null
+let auditAborted = false
 const results = []
+
+// `startServer` spawns Vite detached on POSIX so the whole process group can be
+// killed; an unhandled Ctrl-C would otherwise leave :3993 bound for the next run.
+const handleSignal = (signal) => {
+  killServer(server)
+  process.exit(signal === 'SIGINT' ? 130 : 143)
+}
+process.once('SIGINT', () => handleSignal('SIGINT'))
+process.once('SIGTERM', () => handleSignal('SIGTERM'))
+
 try {
   server = await startServer()
   console.error(`vite up on ${BASE} (concurrency=${CONCURRENCY})`)
@@ -380,6 +395,7 @@ try {
   const workerCount = Math.min(CONCURRENCY, tasks.length)
   await Promise.all(Array.from({ length: workerCount }, () => worker()))
 } catch (err) {
+  auditAborted = true
   console.error('AUDIT ABORTED:', err)
 } finally {
   if (browser) await browser.close().catch(() => {})
@@ -411,4 +427,4 @@ console.log(`\nRun command: node scripts/audit-failure-modes.mjs  (vite :3993, u
 // fetch() keep-alive sockets and the killed child's stdio pipes can keep Node's
 // event loop alive after the audit is done, so flush stdout and exit explicitly.
 await new Promise((resolve) => process.stdout.write('', resolve))
-process.exit(0)
+process.exit(auditAborted ? 1 : 0)

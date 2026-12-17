@@ -2,12 +2,14 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
 import asyncio
+import copy
 import io
+import json
 import logging
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
@@ -254,15 +256,81 @@ async def upload_resume(
     )
 
 
+def _is_blank_value(value: object) -> bool:
+    return value is None or value == "" or value == [] or value == {}
+
+
+def _merge_override_item_key(section: str, item: object) -> str:
+    if section == "skills":
+        if isinstance(item, str):
+            return item.strip().lower()
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("skill") or item.get("title")
+            if isinstance(name, str) and name.strip():
+                return name.strip().lower()
+    if isinstance(item, str):
+        return item.strip().lower()
+    return json.dumps(item, sort_keys=True, default=str, ensure_ascii=False).lower()
+
+
+def _merge_linkedin_normalized(
+    existing: dict[str, Any],
+    imported: dict[str, Any],
+) -> dict[str, Any]:
+    """Fill gaps from a LinkedIn export without discarding existing profile data."""
+    merged: dict[str, Any] = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+
+    existing_personal = merged.get("personal")
+    personal_out: dict[str, Any] = (
+        dict(existing_personal) if isinstance(existing_personal, dict) else {}
+    )
+    imported_personal = imported.get("personal")
+    if isinstance(imported_personal, dict):
+        for field, value in imported_personal.items():
+            if _is_blank_value(personal_out.get(field)) and not _is_blank_value(value):
+                personal_out[field] = value
+    if personal_out:
+        merged["personal"] = personal_out
+
+    list_sections = {
+        "education",
+        "experience",
+        "skills",
+        "projects",
+        "certifications",
+        "awards",
+        "languages_spoken",
+        "publications",
+        "volunteer",
+    }
+    for section, imported_value in imported.items():
+        if section == "personal" or _is_blank_value(imported_value):
+            continue
+        existing_value = merged.get(section)
+        if section in list_sections:
+            existing_list = list(existing_value) if isinstance(existing_value, list) else []
+            seen = {_merge_override_item_key(section, item) for item in existing_list}
+            for item in imported_value if isinstance(imported_value, list) else [imported_value]:
+                key = _merge_override_item_key(section, item)
+                if key not in seen:
+                    existing_list.append(copy.deepcopy(item))
+                    seen.add(key)
+            if existing_list:
+                merged[section] = existing_list
+        elif _is_blank_value(existing_value):
+            merged[section] = copy.deepcopy(imported_value)
+    return merged
+
+
 @router.post("/api/student/resumes/import-linkedin", response_model=LinkedInImportResponse)
 async def import_linkedin_pdf(
     request: Request,
-    file: UploadFile = File(...),
-    generate_pdf: bool = Form(False),
-    template: str = Form("classic"),
-    label: str | None = Form(None),
-    current_user: User = Depends(require_role("student")),
-    db: Session = Depends(get_db),
+    file: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
+    generate_pdf: Annotated[bool, Form()] = False,
+    template: Annotated[str, Form()] = "classic",
+    label: Annotated[str | None, Form()] = None,
 ):
     """Import a LinkedIn 'Save to PDF' export into the student's structured profile.
 
@@ -331,10 +399,11 @@ async def import_linkedin_pdf(
     if parsed_personal.get("name"):
         imported_name = str(parsed_personal["name"]).strip()[:200]
         if imported_name:
-            applicant.display_name = imported_name
+            if not (applicant.display_name or "").strip():
+                applicant.display_name = imported_name
             if not (user.name or "").strip():
                 user.name = imported_name
-    if parsed_personal.get("location"):
+    if parsed_personal.get("location") and not (applicant.location_city or "").strip():
         city, state = _split_location(str(parsed_personal["location"]))
         if city:
             applicant.location_city = city[:100]
@@ -361,35 +430,38 @@ async def import_linkedin_pdf(
 
     now = utcnow()
     parsed = applicant.parsed_record
+    existing_normalized = (
+        dict(parsed.normalized)
+        if parsed is not None and isinstance(parsed.normalized, dict)
+        else {}
+    )
+    merged_normalized = _merge_linkedin_normalized(existing_normalized, imported_normalized)
+    provenance = {
+        "source": "linkedin_pdf_import",
+        "imported_at": now.isoformat(),
+        "imported_sections": imported_sections,
+        "merged_into_existing": bool(existing_normalized),
+    }
     if parsed is None:
         parsed = LLMParsedRecord(
             applicant_id=applicant.id,
-            raw_llm_output={"source": "linkedin_pdf_import"},
-            normalized=imported_normalized,
+            raw_llm_output=provenance,
+            normalized=merged_normalized,
             parse_status=PARSE_STATUS_ACCEPTED,
             needs_review=False,
-            llm_provenance={
-                "source": "linkedin_pdf_import",
-                "imported_at": now.isoformat(),
-                "imported_sections": imported_sections,
-            },
+            llm_provenance=provenance,
             updated_at=now,
         )
         db.add(parsed)
     else:
-        parsed.normalized = imported_normalized
+        parsed.normalized = merged_normalized
+        parsed.raw_llm_output = provenance
         parsed.parse_status = PARSE_STATUS_ACCEPTED
         parsed.needs_review = False
         existing_prov = (
             dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
         )
-        existing_prov.update(
-            {
-                "source": "linkedin_pdf_import",
-                "imported_at": now.isoformat(),
-                "imported_sections": imported_sections,
-            }
-        )
+        existing_prov.update(provenance)
         parsed.llm_provenance = existing_prov
         parsed.updated_at = now
 
@@ -422,7 +494,8 @@ async def import_linkedin_pdf(
         )
         resolved_label = (label or "").strip() or "LinkedIn Imported Resume"
         try:
-            upload = store_generated_resume(
+            upload = await asyncio.to_thread(
+                store_generated_resume,
                 db=db,
                 applicant=applicant,
                 pdf_bytes=pdf_bytes,

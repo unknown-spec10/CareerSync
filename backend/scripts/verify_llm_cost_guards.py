@@ -9,9 +9,9 @@ Checks, in order:
   1. every entry outside the top N gets the deterministic offline sentence, so no
      NULL explanation is persisted and no post-insert retry exists;
   2. the top N reuses a cached v2 explanation and makes exactly one call when it
-     is missing;
-  3. employer-side analysis is not generated on the refresh path (unused by this
-     profile) and a cached non-fallback analysis is carried forward;
+     is missing; a cached non-fallback employer analysis is carried forward
+     without another call;
+  3. the digest/lightweight pass buys no explanation and uses offline text;
   4. the daily LLM budget raises past its limit and 0 means unlimited.
 """
 

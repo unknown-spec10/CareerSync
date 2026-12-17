@@ -428,6 +428,63 @@ def test_import_linkedin_pdf_populates_normalized_profile_and_generates_pdf(
     assert "fastapi" in skill_names
 
 
+def test_import_linkedin_merges_into_existing_profile_without_replacing_fields(
+    make_client, db_session
+):
+    client = make_client(4101)  # Existing applicant 5101 with SAMPLE_NORMALIZED profile
+    linkedin_pdf = _build_linkedin_sample_pdf()
+
+    with patch("app.recommendation.precompute.ensure_applicant_embeddings", return_value=None):
+        resp = client.post(
+            "/api/student/resumes/import-linkedin",
+            files={"file": ("Profile.pdf", linkedin_pdf, "application/pdf")},
+        )
+
+    assert resp.status_code == 200, resp.text
+    applicant = db_session.scalars(select(Applicant).where(Applicant.id == 5101)).first()
+    assert applicant is not None
+    assert applicant.display_name == "Aarav Sharma"
+    assert applicant.location_city == "Bengaluru"
+    parsed = db_session.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == 5101)
+    ).first()
+    assert parsed is not None
+    # Existing curated values win; new imported entries are added.
+    assert parsed.normalized["summary"] == SAMPLE_NORMALIZED["summary"]
+    assert parsed.normalized["personal"]["name"] == "Aarav Sharma"
+    assert parsed.normalized["personal"]["email"] == "aarav.sharma@example.com"
+    assert len(parsed.normalized["education"]) >= len(SAMPLE_NORMALIZED["education"])
+    assert parsed.normalized["education"][0]["institution"] == "IIT Bombay"
+    skill_names = {
+        (s["name"] if isinstance(s, dict) else str(s)).lower() for s in parsed.normalized["skills"]
+    }
+    assert {"python", "fastapi", "react", "c++", "postgresql"}.issubset(skill_names)
+    assert len(skill_names) > len(SAMPLE_NORMALIZED["skills"])
+    assert parsed.llm_provenance["merged_into_existing"] is True
+
+
+def test_generate_resume_rejects_unbounded_or_deeply_nested_overrides(make_client):
+    client = make_client(4101)
+    too_many = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "overrides": {"skills": ["x"] * 101}},
+    )
+    assert too_many.status_code == 422
+
+    too_long = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "overrides": {"skills": ["x" * 2001]}},
+    )
+    assert too_long.status_code == 422
+
+    nested = {"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}
+    too_deep = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "overrides": {"projects": [nested]}},
+    )
+    assert too_deep.status_code == 422
+
+
 def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
     student_client = make_client(4102)
     bad_ext = student_client.post(

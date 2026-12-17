@@ -385,20 +385,13 @@ def test_a_baseline_only_database_is_upgraded_to_head(tmp_path):
     assert result.returncode == 0, result.stderr
 
     engine = create_engine(f"sqlite:///{db_path}")
-    Session = sessionmaker(bind=engine)
-    with Session() as db:
-        db.add(
-            User(
-                id=2,
-                email="baseline@example.com",
-                password_hash="x",
-                role="student",
-                name="Baseline",
-                is_active=True,
-                is_verified=True,
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, name, is_active, is_verified) "
+                "VALUES (2, 'baseline@example.com', 'x', 'student', 'Baseline', 1, 1)"
             )
         )
-        db.commit()
     engine.dispose()
 
     result = _bootstrap(db_path)
@@ -534,5 +527,99 @@ def test_upgrade_0011_multi_resume_library_backfills_primary(tmp_path):
             assert bool(rows[101]) is False
             assert bool(rows[102]) is True
             assert bool(rows[103]) is False
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_0013_adds_saved_searches_and_job_alerts(tmp_path):
+    """Upgrading from 0012 creates both alert tables and their indexes."""
+    db_path = tmp_path / "alerts_0013.db"
+    before = _run(
+        db_path,
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0012",
+    )
+    assert before.returncode == 0, before.stderr
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
+        assert {"saved_searches", "job_alert_notifications"}.issubset(tables)
+        saved_cols = {c["name"] for c in inspector.get_columns("saved_searches")}
+        assert {
+            "user_id",
+            "name",
+            "q",
+            "location",
+            "work_type",
+            "sort",
+            "alerts_enabled",
+        } <= saved_cols
+        alert_cols = {c["name"] for c in inspector.get_columns("job_alert_notifications")}
+        assert {"user_id", "job_id", "saved_search_id", "title", "body", "is_read"} <= alert_cols
+        alert_indexes = {idx["name"] for idx in inspector.get_indexes("job_alert_notifications")}
+        assert "uq_job_alert_notifications_user_job" in alert_indexes
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_0014_adds_deletion_grace_columns_without_losing_users(tmp_path):
+    """Upgrading from 0013 adds nullable deletion columns and preserves existing rows."""
+    db_path = tmp_path / "deletion_0014.db"
+    before = _run(
+        db_path,
+        "-m",
+        "alembic",
+        "-c",
+        str(BACKEND / "alembic.ini"),
+        "upgrade",
+        "0013",
+    )
+    assert before.returncode == 0, before.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, name, is_active, is_verified) "
+                "VALUES (7, 'grace@example.com', 'x', 'student', 'Grace', 1, 1)"
+            )
+        )
+    engine.dispose()
+
+    result = _upgrade(db_path)
+    assert result.returncode == 0, result.stderr
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        assert _version(engine) == SCHEMA_HEAD
+        inspector = inspect(engine)
+        columns = {c["name"]: c for c in inspector.get_columns("users")}
+        for name in (
+            "deletion_requested_at",
+            "deletion_scheduled_for",
+            "deletion_cancel_token_hash",
+        ):
+            assert name in columns
+            assert columns[name]["nullable"] is True
+        indexes = {idx["name"] for idx in inspector.get_indexes("users")}
+        assert "ix_users_deletion_scheduled_for" in indexes
+        with engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT email, deletion_requested_at, deletion_scheduled_for, "
+                    "deletion_cancel_token_hash FROM users WHERE id = 7"
+                )
+            ).first()
+            assert row == ("grace@example.com", None, None, None)
     finally:
         engine.dispose()

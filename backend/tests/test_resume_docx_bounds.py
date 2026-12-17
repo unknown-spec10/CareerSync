@@ -51,7 +51,7 @@ def _build_valid_docx(text: str = "Ada Lovelace\nPython, Distributed Systems") -
             (
                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
                 f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
-            ).encode("utf-8"),
+            ).encode(),
         )
         archive.writestr("[Content_Types].xml", b"<Types/>")
     return buf.getvalue()

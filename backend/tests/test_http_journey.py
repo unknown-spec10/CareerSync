@@ -729,7 +729,7 @@ def test_apply_handler_is_synchronous():
     assert inspect.iscoroutinefunction(apply_to_job) is False
 
 
-def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch):
+def test_apply_does_not_block_the_event_loop(env, monkeypatch):
     """Apply returns immediately without invoking recommendation precompute or blocking."""
     import app.recommendation.ranking as ranking_module
 

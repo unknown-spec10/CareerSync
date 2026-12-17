@@ -14,9 +14,12 @@ queue.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
+import secrets
 import tempfile
+import urllib.parse
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -27,7 +30,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .auth import has_password
 from .config import resolve_storage_path, settings
-from .core.storage import get_storage_client
+from .core.storage import StorageObjectTooLarge, get_storage_client
 from .core.time import utcnow
 from .db import (
     Applicant,
@@ -38,11 +41,13 @@ from .db import (
     Employer,
     InterviewSession,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobRecommendation,
     LearningPath,
     LiveSession,
     LLMParsedRecord,
+    SavedSearch,
     Upload,
     User,
     UserFeedback,
@@ -141,6 +146,13 @@ def delete_user_rows_and_commit(
                 .execution_options(synchronize_session=False)
             )
 
+    for model in (JobAlertNotification, SavedSearch):
+        db.execute(
+            delete(model)
+            .where(model.user_id == user.id)
+            .execution_options(synchronize_session=False)
+        )
+
     db.delete(user)
     if before_commit is not None:
         before_commit()
@@ -190,6 +202,102 @@ def cleanup_user_storage_objects(
             logger.warning("Failed to delete avatar object %s from storage: %s", avatar_key, exc)
 
 
+def _hash_deletion_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def build_account_deletion_cancel_url(token: str) -> str:
+    """Frontend cancellation link included in the scheduled-deletion email."""
+    base = (settings.FRONTEND_URL or "").rstrip("/")
+    query = urllib.parse.urlencode({"token": token})
+    return f"{base}/cancel-account-deletion?{query}"
+
+
+def schedule_account_deletion(db: Session, user: User) -> tuple[str, dt.datetime]:
+    """Deactivate ``user`` now and schedule permanent purge after the grace window.
+
+    Returns ``(raw_cancel_token, scheduled_for)``. Only the token hash is stored;
+    the raw token is emailed to the account address so the link can cancel the
+    deletion without an active session.
+    """
+    grace_days = max(1, int(settings.ACCOUNT_DELETION_GRACE_DAYS or 7))
+    now = utcnow()
+    scheduled_for = now + dt.timedelta(days=grace_days)
+    raw_token = secrets.token_urlsafe(32)
+    user.is_active = False
+    user.deletion_requested_at = now
+    user.deletion_scheduled_for = scheduled_for
+    user.deletion_cancel_token_hash = _hash_deletion_token(raw_token)
+    db.commit()
+    return raw_token, scheduled_for
+
+
+def cancel_scheduled_deletion(db: Session, token: str) -> User | None:
+    """Cancel a pending deletion by its emailed token and reactivate the account."""
+    cleaned = (token or "").strip()
+    if not cleaned:
+        return None
+    user = db.scalars(
+        select(User).where(User.deletion_cancel_token_hash == _hash_deletion_token(cleaned))
+    ).first()
+    if user is None or user.deletion_scheduled_for is None:
+        return None
+    if user.deletion_scheduled_for <= utcnow():
+        return None
+    user.is_active = True
+    user.deletion_requested_at = None
+    user.deletion_scheduled_for = None
+    user.deletion_cancel_token_hash = None
+    db.commit()
+    return user
+
+
+def purge_due_scheduled_deletions(
+    db: Session,
+    *,
+    now: dt.datetime | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Permanently delete accounts whose grace period has elapsed.
+
+    Runs inside the request or script that calls it (Cloud Run throttles
+    post-response CPU, so there is no background task). Admin accounts and
+    employers that still own job listings are skipped and logged.
+    """
+    cutoff = now or utcnow()
+    due = db.scalars(
+        select(User)
+        .where(
+            User.deletion_scheduled_for.is_not(None),
+            User.deletion_scheduled_for <= cutoff,
+        )
+        .order_by(User.deletion_scheduled_for.asc(), User.id.asc())
+        .limit(max(1, limit))
+    ).all()
+    purged: list[dict[str, Any]] = []
+    for user in due:
+        if (user.role or "").lower() == "admin":
+            logger.warning("Skipping scheduled purge of admin account %s", user.id)
+            continue
+        if count_employer_owned_jobs(db, user):
+            logger.warning(
+                "Skipping scheduled purge of user %s: employer still owns job listings", user.id
+            )
+            continue
+        user_id = user.id
+        email = user.email
+        try:
+            upload_paths, avatar_key = delete_user_rows_and_commit(db, user)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            logger.error("Failed to purge scheduled account %s: %s", user_id, type(exc).__name__)
+            continue
+        cleanup_user_storage_objects(db, upload_paths, avatar_key)
+        logger.info("Permanently purged scheduled account %s (%s)", user_id, email)
+        purged.append({"user_id": user_id, "email": email})
+    return purged
+
+
 def _iso(value: dt.datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
@@ -198,16 +306,47 @@ def _json_bytes(payload: Any) -> bytes:
     return json.dumps(payload, indent=2, default=str, ensure_ascii=False).encode("utf-8")
 
 
-def _read_storage_file_bytes(storage_client: Any, raw_path: str) -> bytes | None:
-    """Read a stored object safely through ``FileStorage.read_bytes``."""
+def _read_storage_file_bytes(
+    storage_client: Any,
+    raw_path: str,
+    *,
+    max_bytes: int | None = None,
+) -> tuple[bytes | None, str | None]:
+    """Read a stored object without loading oversized files into memory.
+
+    Returns ``(content, skip_reason)``. Uses ``read_bytes_limited`` when the
+    client provides it (both shipped storage backends do), falling back to a
+    post-read length check for simple test doubles.
+    """
+    if max_bytes is None:
+        max_bytes = MAX_EXPORT_FILE_BYTES
     key = _normalize_storage_key(raw_path)
     if not key:
-        return None
+        return None, "not_found"
+    limited_reader = getattr(type(storage_client), "read_bytes_limited", None)
+    if limited_reader is not None:
+        try:
+            content = limited_reader(storage_client, key, max_bytes)
+        except StorageObjectTooLarge:
+            return None, "file_too_large"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not read storage object %s for data export: %s", key, exc)
+            return None, "not_found"
+        if content is None:
+            return None, "not_found"
+        if len(content) > max_bytes:
+            return None, "file_too_large"
+        return content, None
     try:
-        return storage_client.read_bytes(key)
+        content = storage_client.read_bytes(key)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not read storage object %s for data export: %s", key, exc)
-        return None
+        return None, "not_found"
+    if content is None:
+        return None, "not_found"
+    if len(content) > max_bytes:
+        return None, "file_too_large"
+    return content, None
 
 
 def build_user_data_export_archive(
@@ -426,6 +565,7 @@ def build_user_data_export_archive(
                     "role_source": live.role_source,
                     "role_title": live.role_title,
                     "role_context": live.role_context,
+                    "notepad": live.notepad,
                     "overall_score": live.overall_score,
                     "started_at": _iso(live.started_at),
                     "ended_at": _iso(live.ended_at),
@@ -609,18 +749,16 @@ def build_user_data_export_archive(
             for up in uploads_rows:
                 if not up.storage_path:
                     continue
-                content = _read_storage_file_bytes(storage_client, up.storage_path)
+                content, skip_reason = _read_storage_file_bytes(storage_client, up.storage_path)
                 if content is None:
                     skipped_files.append(
-                        {"file": up.file_name or f"upload_{up.id}", "reason": "not_found"}
+                        {
+                            "file": up.file_name or f"upload_{up.id}",
+                            "reason": skip_reason or "not_found",
+                        }
                     )
                     continue
                 size = len(content)
-                if size > MAX_EXPORT_FILE_BYTES:
-                    skipped_files.append(
-                        {"file": up.file_name or f"upload_{up.id}", "reason": "file_too_large"}
-                    )
-                    continue
                 if total_binary_bytes + size > MAX_EXPORT_ARCHIVE_BYTES:
                     skipped_files.append(
                         {"file": up.file_name or f"upload_{up.id}", "reason": "archive_limit"}
@@ -637,13 +775,10 @@ def build_user_data_export_archive(
             if user.profile_picture_url:
                 avatar_key = avatar_object_key(user.profile_picture_url, user.id)
                 if avatar_key:
-                    avatar_bytes = _read_storage_file_bytes(storage_client, avatar_key)
+                    avatar_bytes, skip_reason = _read_storage_file_bytes(storage_client, avatar_key)
                     if avatar_bytes is not None:
                         size = len(avatar_bytes)
-                        if (
-                            size <= MAX_EXPORT_FILE_BYTES
-                            and total_binary_bytes + size <= MAX_EXPORT_ARCHIVE_BYTES
-                        ):
+                        if total_binary_bytes + size <= MAX_EXPORT_ARCHIVE_BYTES:
                             safe_avatar = sanitize_filename(Path(avatar_key).name or "avatar.png")
                             arc_path = f"files/avatar/{safe_avatar}"
                             zf.writestr(arc_path, avatar_bytes)
@@ -653,6 +788,13 @@ def build_user_data_export_archive(
                             skipped_files.append(
                                 {"file": Path(avatar_key).name, "reason": "archive_limit"}
                             )
+                    else:
+                        skipped_files.append(
+                            {
+                                "file": Path(avatar_key).name,
+                                "reason": skip_reason or "not_found",
+                            }
+                        )
 
         manifest = {
             "exported_at": _iso(exported_at),

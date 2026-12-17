@@ -106,7 +106,7 @@
    ranking order but defers the fourth and later jobs from one employer; `digest` is truncated to
    5. The interview score arrives from step 5 and is only recorded
    (`breakdown["interview_blended"]`) — the actual blend happened in step 7.
-9. **Explanations** (`backend/app/recommendation/reranking.py`, `attach_explanations`): one query
+9. **Explanations** (`backend/app/recommendation/reranking.py`, `attach_explanations`): one query loads the previous run's rows for all candidate jobs (not one per entry). The top 5 entries (unless the purpose is `digest`) reuse a cached v2 explanation or generate all uncached top-N explanations in a single structured JSON `opencode` call (6 s timeout, 750 tokens when 2+ entries are uncached, or 150 tokens for a single uncached entry, temperature 0.7, skipped when credentials are missing or the limiter's breaker is open), then fall back per job to a deterministic matched/missing-skill sentence with `explanation_source = "offline_fallback"`. **Every other entry gets that same deterministic sentence**, so no row is persisted with a NULL explanation. Employer-side analysis (`employer_reasons`/`employer_gaps`) is not generated here: no route or page in this profile consumes it, and buying it for the top 5 doubled the LLM calls. A non-fallback analysis already cached on the previous row is carried forward for free; `ensure_applicant_job_recommendation` (the explicit on-demand single-job scorer, not called by apply) generates the candidate explanation and employer analysis together in one combined JSON `opencode` call (350 tokens).
    loads the previous run's rows for all candidate jobs (not one per entry). The top 5 entries
    (unless the purpose is `digest`) reuse a cached v2 explanation or generate all uncached top-N
    explanations in a single structured JSON `opencode` call (6 s timeout, 750 tokens when 2+
@@ -206,7 +206,8 @@ encoder's own name, so that label cannot affect cache validity.
   `is_fallback`/`fallback_source` say whether that text came from the offline generator. Outside
   the top 5, a cached LLM explanation is reused when present; otherwise the text is offline by
   design.
-- Employer-side analysis is not generated on the refresh path. A cached non-fallback analysis is
+- Applying to a job (`POST /api/jobs/{job_id}/apply`) writes only the application and feedback: it neither calls `ensure_applicant_job_recommendation` nor scans the jobs table, so the apply request stays fast and off the event loop.
+- Employer-side analysis is not generated on the refresh path.
   carried forward; the on-demand `ensure_applicant_job_recommendation` may still generate one.
 - The cooldown clock is `max(computed_at)` per applicant and only a full `jobs` run writes it. The
   on-demand per-job writer inserts its row with `computed_at = NULL`, so ad-hoc scoring can

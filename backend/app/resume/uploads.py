@@ -491,7 +491,6 @@ def store_generated_resume(
     return upload
 
 
-
 def _disambiguate_file_name(
     file_name: str,
     resume_hash: str,

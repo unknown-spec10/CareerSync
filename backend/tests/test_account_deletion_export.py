@@ -6,8 +6,10 @@ Covers:
 - GET /api/auth/export returns a valid ZIP archive with all user-owned JSON tables,
   uploaded resume files, and avatar file, omits sensitive secrets, and rate-limits per user
 - DELETE /api/auth/account for password accounts (wrong password 400; right password 200,
-  full DB cascade including ApplicantEmbedding & UserFeedback, storage cleanup, JWT invalidation)
-- DELETE /api/auth/account for OAuth accounts (email + DELETE phrase validation, full deletion)
+  immediate deactivation + 7-day schedule, emailed cancellation link, JWT invalidation)
+- Cancellation by emailed token (single-use, expired rejected) and purge due via
+  login sweep and the admin purge endpoint (full cascade + storage cleanup)
+- DELETE /api/auth/account for OAuth accounts (email + DELETE phrase validation, scheduling)
 - DELETE /api/auth/account refuses admin accounts (400) and employers with active jobs (409)
 - DELETE /api/admin/users/{user_id}?force=true reuses the shared storage cleanup helper
   for both LocalFileStorage and GCSFileStorage and survives storage deletion errors gracefully
@@ -18,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import urllib.parse
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -52,6 +55,7 @@ from app.db import (  # noqa: E402
     InterviewQuestion,
     InterviewSession,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobRecommendation,
     LearningPath,
@@ -61,6 +65,7 @@ from app.db import (  # noqa: E402
     LiveSessionEvent,
     LiveTurn,
     LLMParsedRecord,
+    SavedSearch,
     Upload,
     User,
     UserFeedback,
@@ -86,6 +91,18 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("app.core.storage.get_storage_client", lambda: storage)
     monkeypatch.setattr("app.config.settings.STORAGE_BACKEND", "local")
     monkeypatch.setattr("app.config.settings.FILE_STORAGE_PATH", str(tmp_path))
+    monkeypatch.setattr("app.config.settings.FRONTEND_URL", "https://app.example.test")
+
+    sent_deletion_emails: list[dict] = []
+
+    def _capture_deletion_email(**kwargs):
+        sent_deletion_emails.append(kwargs)
+        return True
+
+    monkeypatch.setattr(
+        "app.email_verification.send_account_deletion_scheduled_email",
+        _capture_deletion_email,
+    )
 
     db = TestingSessionLocal()
 
@@ -99,7 +116,13 @@ def env(tmp_path, monkeypatch):
     app.dependency_overrides[get_db] = override_db
     client = TestClient(app)
     try:
-        yield {"db": db, "client": client, "storage": storage, "tmp_path": tmp_path}
+        yield {
+            "db": db,
+            "client": client,
+            "storage": storage,
+            "tmp_path": tmp_path,
+            "sent_deletion_emails": sent_deletion_emails,
+        }
     finally:
         app.dependency_overrides.clear()
         rate_limiting_storage.clear()
@@ -245,6 +268,13 @@ def _seed_full_student(
         problem_id=problem.id,
         status="ready",
         overall_score=0.8,
+        notepad={
+            "phase": "design",
+            "whiteboard_state": {
+                "scene_json": '{"elements":[{"type":"box","text":"API"}]}',
+                "summary": "API -> queue -> worker",
+            },
+        },
     )
     db.add(live_session)
     db.commit()
@@ -291,6 +321,13 @@ def _seed_full_student(
                 target_id=1,
                 user_id=user.id,
                 details={},
+            ),
+            SavedSearch(user_id=user.id, name="Backend roles", q="backend"),
+            JobAlertNotification(
+                user_id=user.id,
+                job_id=job.id,
+                title="New match",
+                body="Software Engineer at Acme Corp",
             ),
         ]
     )
@@ -426,6 +463,10 @@ def test_export_returns_complete_zip_archive_with_json_and_files(env):
         assert len(live_interviews) == 1
         assert len(live_interviews[0]["turns"]) == 1
         assert live_interviews[0]["debrief"]["payload"] == {"summary": "Strong"}
+        notepad = live_interviews[0]["notepad"]
+        assert notepad["phase"] == "design"
+        assert notepad["whiteboard_state"]["summary"] == "API -> queue -> worker"
+        assert "API" in notepad["whiteboard_state"]["scene_json"]
 
         learning_paths = json.loads(zf.read("learning_paths.json"))
         assert len(learning_paths) == 1
@@ -461,9 +502,15 @@ def test_export_is_rate_limited_per_user(env):
     assert throttled.status_code == 429
 
 
-def test_password_account_self_deletion_verifies_password_cleans_db_and_storage_and_invalidates_jwt(
-    env,
-):
+def _extract_cancel_token(email_body: dict) -> str:
+    parsed = urllib.parse.urlparse(email_body["cancel_url"])
+    assert parsed.path == "/cancel-account-deletion"
+    token = urllib.parse.parse_qs(parsed.query)["token"][0]
+    assert token
+    return token
+
+
+def test_password_account_self_deletion_deactivates_immediately_and_schedules_purge(env):
     db = env["db"]
     storage = env["storage"]
     seeded = _seed_full_student(db, storage, password="MySecretPassword1!")
@@ -481,9 +528,139 @@ def test_password_account_self_deletion_verifies_password_cleans_db_and_storage_
     assert bad.status_code == 400
     assert db.scalars(select(User).where(User.id == user.id)).first() is not None
     assert storage.read_bytes(seeded["resume_key"]) == seeded["resume_bytes"]
+
+    # Correct password schedules deletion: account is deactivated now, data stays
+    # until the grace period elapses.
+    before = utcnow()
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["status"] == "success"
+    assert body["cancellation_email_sent"] is True
+    scheduled_for = utcnow() + timedelta(days=7)
+    assert body["deletion_scheduled_for"]
+
+    db.expire_all()
+    refreshed = db.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed is not None
+    assert refreshed.is_active is False
+    assert refreshed.deletion_requested_at is not None
+    assert refreshed.deletion_requested_at >= before - timedelta(seconds=1)
+    assert refreshed.deletion_cancel_token_hash
+    assert refreshed.deletion_scheduled_for is not None
+    assert abs((refreshed.deletion_scheduled_for - scheduled_for).total_seconds()) < 120
+
+    # Data and storage objects remain during the grace period.
+    assert db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first() is not None
+    assert storage.read_bytes(seeded["resume_key"]) == seeded["resume_bytes"]
     assert storage.read_bytes(seeded["avatar_key"]) == seeded["avatar_bytes"]
 
-    # Correct password permanently deletes account, dependent rows, and storage files
+    # Email carries the cancellation link, and existing JWTs are rejected immediately.
+    assert len(env["sent_deletion_emails"]) == 1
+    email = env["sent_deletion_emails"][0]
+    assert email["to_email"] == user.email
+    assert email["cancel_url"].startswith("https://app.example.test/cancel-account-deletion?token=")
+    assert email["grace_days"] == 7
+    _extract_cancel_token(email)
+
+    after = env["client"].get("/api/auth/me", headers=headers)
+    assert after.status_code == 403
+
+    # Login is refused while deletion is pending.
+    login = env["client"].post(
+        "/api/auth/login",
+        data={"username": user.email, "password": "MySecretPassword1!"},
+    )
+    assert login.status_code == 403
+    assert login.json()["code"] == "account_deactivated"
+
+
+def test_scheduled_deletion_can_be_cancelled_with_emailed_token_and_cannot_be_reused(env):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage, password="MySecretPassword1!")
+    user = seeded["user"]
+    headers = _auth_headers(user)
+
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok.status_code == 200, ok.text
+    token = _extract_cancel_token(env["sent_deletion_emails"][-1])
+
+    assert (
+        env["client"]
+        .post("/api/auth/account/deletion/cancel", json={"token": "not-a-real-token"})
+        .status_code
+        == 400
+    )
+
+    cancelled = env["client"].post("/api/auth/account/deletion/cancel", json={"token": token})
+    assert cancelled.status_code == 200, cancelled.text
+
+    db.expire_all()
+    refreshed = db.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed is not None
+    assert refreshed.is_active is True
+    assert refreshed.deletion_requested_at is None
+    assert refreshed.deletion_scheduled_for is None
+    assert refreshed.deletion_cancel_token_hash is None
+
+    # The account works again and the token is single-use.
+    assert env["client"].get("/api/auth/me", headers=headers).status_code == 200
+    login = env["client"].post(
+        "/api/auth/login",
+        data={"username": user.email, "password": "MySecretPassword1!"},
+    )
+    assert login.status_code == 200
+    assert (
+        env["client"].post("/api/auth/account/deletion/cancel", json={"token": token}).status_code
+        == 400
+    )
+
+
+def test_expired_cancel_token_is_rejected(env):
+    db = env["db"]
+    seeded = _seed_full_student(db, env["storage"], password="MySecretPassword1!")
+    user = seeded["user"]
+    headers = _auth_headers(user)
+
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok.status_code == 200, ok.text
+    token = _extract_cancel_token(env["sent_deletion_emails"][-1])
+    user.deletion_scheduled_for = utcnow() - timedelta(seconds=1)
+    db.commit()
+
+    res = env["client"].post("/api/auth/account/deletion/cancel", json={"token": token})
+    assert res.status_code == 400
+    db.expire_all()
+    refreshed = db.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed.is_active is False
+    assert refreshed.deletion_scheduled_for is not None
+
+
+def test_due_scheduled_deletion_is_purged_on_authenticated_request_and_admin_purge(env):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage, password="MySecretPassword1!")
+    user = seeded["user"]
+    user_id = user.id
+    applicant_id = seeded["applicant"].id
+    headers = _auth_headers(user)
+
     ok = env["client"].request(
         "DELETE",
         "/api/auth/account",
@@ -492,7 +669,35 @@ def test_password_account_self_deletion_verifies_password_cleans_db_and_storage_
     )
     assert ok.status_code == 200, ok.text
 
-    assert db.scalars(select(User).where(User.id == user.id)).first() is None
+    # Before the deadline, a purge leaves the scheduled account untouched.
+    from app.account_lifecycle import purge_due_scheduled_deletions
+
+    assert purge_due_scheduled_deletions(db) == []
+    assert db.scalars(select(User).where(User.id == user_id)).first() is not None
+
+    # Move the deadline into the past; another user's successful login sweeps it.
+    user.deletion_scheduled_for = utcnow() - timedelta(minutes=1)
+    db.commit()
+
+    other = User(
+        email="other@example.com",
+        password_hash=get_password_hash("OtherPass123!"),
+        role="student",
+        name="Other User",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(other)
+    db.commit()
+
+    login = env["client"].post(
+        "/api/auth/login",
+        data={"username": "other@example.com", "password": "OtherPass123!"},
+    )
+    assert login.status_code == 200, login.text
+
+    db.expire_all()
+    assert db.scalars(select(User).where(User.id == user_id)).first() is None
     assert db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first() is None
     assert (
         db.scalars(
@@ -511,17 +716,51 @@ def test_password_account_self_deletion_verifies_password_cleans_db_and_storage_
         ).first()
         is None
     )
-
-    # Both resume and avatar objects are gone from storage
+    assert db.scalars(select(SavedSearch).where(SavedSearch.user_id == user_id)).first() is None
+    assert (
+        db.scalars(
+            select(JobAlertNotification).where(JobAlertNotification.user_id == user_id)
+        ).first()
+        is None
+    )
     assert storage.read_bytes(seeded["resume_key"]) is None
     assert storage.read_bytes(seeded["avatar_key"]) is None
-
-    # Employer's job listing is untouched
     assert db.scalars(select(Job).where(Job.id == seeded["job"].id)).first() is not None
 
-    # Existing JWT is immediately invalid
-    after = env["client"].get("/api/auth/me", headers=headers)
-    assert after.status_code == 401
+    # Admin purge endpoint sweeps another due account and reports what it removed.
+    seeded2 = _seed_full_student(
+        db, storage, email="second@example.com", password="MySecretPassword1!"
+    )
+    user2 = seeded2["user"]
+    user2_id = user2.id
+    ok2 = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=_auth_headers(user2),
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok2.status_code == 200, ok2.text
+    user2.deletion_scheduled_for = utcnow() - timedelta(minutes=1)
+    db.commit()
+
+    admin = User(
+        email="purge.admin@example.com",
+        password_hash=get_password_hash("AdminPass123!"),
+        role="admin",
+        name="Purge Admin",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(admin)
+    db.commit()
+
+    purge_res = env["client"].post("/api/admin/users/purge-deleted", headers=_auth_headers(admin))
+    assert purge_res.status_code == 200, purge_res.text
+    payload = purge_res.json()
+    assert payload["count"] == 1
+    assert payload["purged"] == [{"user_id": user2_id, "email": "second@example.com"}]
+    db.expire_all()
+    assert db.scalars(select(User).where(User.id == user2_id)).first() is None
 
 
 def test_oauth_account_self_deletion_requires_email_and_confirmation_phrase(env):
@@ -556,7 +795,7 @@ def test_oauth_account_self_deletion_requires_email_and_confirmation_phrase(env)
     assert wrong_phrase.status_code == 400
     assert db.scalars(select(User).where(User.id == user.id)).first() is not None
 
-    # Matching email (case-insensitive) + DELETE succeeds
+    # Matching email (case-insensitive) + DELETE succeeds and schedules deletion
     ok = env["client"].request(
         "DELETE",
         "/api/auth/account",
@@ -564,10 +803,14 @@ def test_oauth_account_self_deletion_requires_email_and_confirmation_phrase(env)
         json={"confirm_email": "OAUTH.STUDENT@EXAMPLE.COM", "confirmation_phrase": "DELETE"},
     )
     assert ok.status_code == 200, ok.text
-    assert db.scalars(select(User).where(User.id == user.id)).first() is None
-    assert storage.read_bytes(seeded["resume_key"]) is None
-    assert storage.read_bytes(seeded["avatar_key"]) is None
-    assert env["client"].get("/api/auth/me", headers=headers).status_code == 401
+    db.expire_all()
+    refreshed = db.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed is not None
+    assert refreshed.is_active is False
+    assert refreshed.deletion_scheduled_for is not None
+    assert storage.read_bytes(seeded["resume_key"]) == seeded["resume_bytes"]
+    assert storage.read_bytes(seeded["avatar_key"]) == seeded["avatar_bytes"]
+    assert env["client"].get("/api/auth/me", headers=headers).status_code == 403
 
 
 def test_admin_self_deletion_is_blocked_with_400(env):
@@ -633,7 +876,11 @@ def test_employer_with_jobs_is_blocked_with_409_and_employer_without_jobs_can_de
         json={"password": "EmployerPass2!"},
     )
     assert allowed.status_code == 200, allowed.text
-    assert db.scalars(select(User).where(User.id == emp_only.id)).first() is None
+    db.expire_all()
+    scheduled = db.scalars(select(User).where(User.id == emp_only.id)).first()
+    assert scheduled is not None
+    assert scheduled.is_active is False
+    assert scheduled.deletion_scheduled_for is not None
 
 
 def test_forced_admin_delete_removes_stored_resumes_and_avatars(env):
@@ -699,3 +946,21 @@ def test_forced_admin_delete_calls_gcs_delete_file_and_logs_without_failing_on_s
     deleted_keys = {call.args[0] for call in mock_gcs.delete_file.call_args_list}
     assert seeded["resume_key"] in deleted_keys
     assert seeded["avatar_key"] in deleted_keys
+
+
+def test_export_skips_oversized_files_without_reading_them_into_archive(env, monkeypatch):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage)
+    user = seeded["user"]
+
+    monkeypatch.setattr("app.account_lifecycle.MAX_EXPORT_FILE_BYTES", 8)
+
+    response = env["client"].get("/api/auth/export", headers=_auth_headers(user))
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content), "r") as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+        names = set(zf.namelist())
+    assert "files/resumes/" not in " ".join(names)
+    reasons = {row["reason"] for row in manifest["skipped_files"]}
+    assert "file_too_large" in reasons

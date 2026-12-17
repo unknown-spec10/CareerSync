@@ -16,9 +16,7 @@ export default function AdminPagination({ page, pageSize, total, onPageChange, l
   return (
     <div className="flex flex-col gap-3 border-t border-hairline px-4 py-3 text-caption text-ink-muted sm:flex-row sm:items-center sm:justify-between">
       <LiveRegion message={statusMessage} />
-      <span>
-        Showing {from}–{to} of {total}
-      </span>
+      <span>{loading ? 'Loading…' : `Showing ${from}–${to} of ${total}`}</span>
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -30,7 +28,7 @@ export default function AdminPagination({ page, pageSize, total, onPageChange, l
           Previous
         </button>
         <span className="px-1 font-semibold text-ink">
-          Page {page + 1} of {totalPages}
+          {loading ? 'Loading…' : `Page ${page + 1} of ${totalPages}`}
         </span>
         <button
           type="button"

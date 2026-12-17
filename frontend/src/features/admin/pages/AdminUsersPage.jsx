@@ -424,7 +424,10 @@ export default function AdminUsersPage() {
             page={page}
             pageSize={PAGE_SIZE}
             total={total}
-            onPageChange={(next) => setPage(Math.max(0, next))}
+            onPageChange={(next) => {
+              setLoading(true)
+              setPage(Math.max(0, next))
+            }}
             loading={loading}
           />
         )}

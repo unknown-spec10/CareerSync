@@ -201,13 +201,14 @@ def test_pipeline_runs_against_real_sql(db, monkeypatch):
     assert all(row.score_breakdown for row in persisted)
 
 
-def test_apply_precompute_does_not_reset_the_cooldown(db, monkeypatch):
-    """The per-job writer adds a row without touching the 24-hour clock or the scale.
+def test_on_demand_single_job_writer_does_not_reset_the_cooldown(db, monkeypatch):
+    """The on-demand per-job writer adds a row without touching the 24-hour clock or scale.
 
-    ``ensure_applicant_job_recommendation`` runs on every apply. It used to stamp
-    ``computed_at=utcnow()`` on the new row, so applying to a job that was not in
-    the persisted set started a paid cooldown for the whole applicant, and it stored
-    the raw 0-100 score next to calibrated rows.
+    ``ensure_applicant_job_recommendation`` is the explicit single-job scoring helper
+    (the apply route no longer calls it). It used to stamp ``computed_at=utcnow()`` on
+    the new row, so scoring a job that was not in the persisted set started a paid
+    cooldown for the whole applicant, and it stored the raw 0-100 score next to the
+    calibrated rows.
     """
     applicant, jobs = _seed(db)
     # A previous full run at a fixed T0.

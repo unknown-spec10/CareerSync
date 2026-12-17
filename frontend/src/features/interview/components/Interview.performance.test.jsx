@@ -718,6 +718,31 @@ describe('Interview typing isolation, debounced draft writes, and panel memoizat
   })
 })
 
+function buildMultiBlockTokens(targetCount = 300) {
+  const sections = [
+    '## Complexity Overview\n\n',
+    'An LRU cache combines a hash map with a doubly linked list so every lookup and eviction runs in **O(1)** time.\n\n',
+    '- `get(key)` promotes the node to the head.\n- `put(key, value)` inserts at the head and evicts the tail when full.\n\n',
+    '| Operation | Time | Space |\n| --- | --- | --- |\n| get | O(1) | O(1) |\n| put | O(1) | O(1) |\n\n',
+    '```python\nclass Node:\n    def __init__(self, key, val):\n        self.key = key\n        self.val = val\n\n    def detach(self):\n        self.prev.next = self.next\n        self.next.prev = self.prev\n```\n\n',
+    'Make sure sentinel head and tail nodes are linked at initialization so edge cases around empty lists vanish cleanly.\n\n',
+    '~~~javascript\nfunction evictTail(tail) {\n  const lru = tail.prev;\n\n  lru.prev.next = tail;\n  tail.prev = lru.prev;\n  return lru.key;\n}\n~~~\n\n',
+  ]
+  const fullText = sections.join('')
+  const chunkSize = Math.max(1, Math.floor(fullText.length / targetCount))
+  const tokens = []
+  let pos = 0
+  while (pos < fullText.length && tokens.length < targetCount - 1) {
+    tokens.push(fullText.slice(pos, pos + chunkSize))
+    pos += chunkSize
+  }
+  if (pos < fullText.length) tokens.push(fullText.slice(pos))
+  while (tokens.length < targetCount) {
+    tokens.push(' note')
+  }
+  return { tokens, fullText: tokens.join('') }
+}
+
 describe('Frame-batched streaming store and block-level Markdown', () => {
   it('benchmark: 300-token SSE stream keeps Interview root renders at 0, drops parsed chars from O(T^2) to O(T), and bounds scrollHeight reads by frame count', async () => {
     vi.useFakeTimers()

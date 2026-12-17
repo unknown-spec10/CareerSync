@@ -165,6 +165,7 @@ export const loadLiveInterviewHistory = async () => {
     const response = await api.get('/api/live-interview/history')
     return Array.isArray(response.data) ? response.data : []
   } catch (err) {
+    if (err?.response?.status === 404) return []
     throw readFailure(err, 'Failed to load your interview history')
   }
 }

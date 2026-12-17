@@ -282,9 +282,12 @@ export default function MyApplicationsPage() {
 
   const handleOpenDetails = (app) => {
     const normalized = String(app.status || 'applied').toLowerCase()
-    const mappedStatus = ['interview', 'reviewing', 'under_review', 'shortlisted'].includes(normalized)
-      ? 'interviewing'
-      : normalized
+    const mappedStatus =
+      normalized === 'interview'
+        ? 'interviewing'
+        : normalized === 'reviewing'
+          ? 'under_review'
+          : normalized
     setDetailTarget(app)
     setDetailForm({
       external_title: app.job_title || app.title || '',
@@ -302,8 +305,15 @@ export default function MyApplicationsPage() {
     if (!detailTarget || savingDetails) return
     const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
 
+    const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
+    const normalizedCurrentStatus =
+      currentStatus === 'interview'
+        ? 'interviewing'
+        : currentStatus === 'reviewing'
+          ? 'under_review'
+          : currentStatus
     const payload = {
-      status: detailForm.status || detailTarget.status,
+      status: detailForm.status || normalizedCurrentStatus,
       interview_date: detailForm.interview_date || null,
       salary_range: detailForm.salary_range.trim() || null,
       student_notes: detailForm.student_notes.trim() || null,
@@ -897,6 +907,12 @@ export default function MyApplicationsPage() {
               >
                 {detailNormalizedStatus === 'accepted' && <option value="accepted">Accepted</option>}
                 {detailNormalizedStatus === 'declined' && <option value="declined">Offer declined</option>}
+                {detailNormalizedStatus === 'under_review' && (
+                  <option value="under_review">Under review</option>
+                )}
+                {detailNormalizedStatus === 'shortlisted' && (
+                  <option value="shortlisted">Shortlisted</option>
+                )}
                 <option value="applied">Applied</option>
                 <option value="interviewing">Interviewing</option>
                 <option value="offered">Offered</option>

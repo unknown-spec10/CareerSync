@@ -307,7 +307,7 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
-  const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes } = useStudentResumes({
+  const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes, addResume } = useStudentResumes({
     enabled: isStudent && !needsResume,
   })
 
@@ -1394,14 +1394,7 @@ export default function JobsPage() {
         resumes={resumes}
         selectedUploadId={selectedUploadId}
         onUploadIdChange={setSelectedUploadId}
-        onResumeGenerated={(created) => {
-          if (!created) return
-          setResumes((prev) => [
-            created,
-            ...prev.filter((r) => r.id !== created.id).map((r) => ({ ...r, is_primary: false })),
-          ])
-          setSelectedUploadId(String(created.id))
-        }}
+        onResumeGenerated={addResume}
         isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
         onClose={() => setApplyReviewJob(null)}
         onSubmit={(coverLetter) => {

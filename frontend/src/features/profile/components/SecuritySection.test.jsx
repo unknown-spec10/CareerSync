@@ -253,7 +253,7 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Too many requests'))
   })
 
-  it('verifies password, deletes account, logs out, and navigates to /login', async () => {
+  it('verifies password, schedules deletion, logs out, and navigates to /login', async () => {
     const user = userEvent.setup()
     api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
 
@@ -262,14 +262,14 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     await user.click(screen.getByRole('button', { name: /^delete account$/i }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(/^current password$/i), 'MyPassword123!')
-    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
 
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
     expect(api.delete).toHaveBeenCalledWith('/api/auth/account', {
       data: { password: 'MyPassword123!' },
     })
     expect(
-      await screen.findByText('Your account has been permanently deleted.')
+      await screen.findByText('Your account is scheduled for deletion. Check your email for a link to cancel.')
     ).toBeInTheDocument()
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
   })
@@ -285,7 +285,7 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     await user.click(screen.getByRole('button', { name: /^delete account$/i }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(/^current password$/i), 'wrong')
-    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
 
     const alert = await within(dialog).findByRole('alert')
     expect(alert).toHaveTextContent('Current password is incorrect')
@@ -293,7 +293,7 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     expect(mocks.logout).not.toHaveBeenCalled()
   })
 
-  it('prompts OAuth users for email and DELETE phrase before permanent deletion', async () => {
+  it('prompts OAuth users for email and DELETE phrase before scheduling deletion', async () => {
     const user = userEvent.setup()
     api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
 
@@ -303,7 +303,7 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(/confirm your email address/i), 'oauth@example.com')
     await user.type(within(dialog).getByLabelText(/type delete to confirm/i), 'DELETE')
-    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
 
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
     expect(api.delete).toHaveBeenCalledWith('/api/auth/account', {

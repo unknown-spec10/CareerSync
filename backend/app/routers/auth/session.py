@@ -28,10 +28,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...account_lifecycle import (
+    build_account_deletion_cancel_url,
     build_user_data_export_archive,
-    cleanup_user_storage_objects,
+    cancel_scheduled_deletion,
     count_employer_owned_jobs,
-    delete_user_rows_and_commit,
+    purge_due_scheduled_deletions,
+    schedule_account_deletion,
 )
 from ...api_deps import get_db
 from ...auth import (
@@ -45,6 +47,7 @@ from ...config import settings
 from ...db.helpers import latest_applicant_for_user
 from ...schemas import (
     AccountDeleteRequest,
+    AccountDeletionCancelRequest,
     Token,
     UserRegister,
     UserRegisterResponse,
@@ -236,6 +239,11 @@ def login(
 
     from ...db import User
 
+    # Opportunistic sweep for accounts whose deletion grace period elapsed.
+    # Cloud Run throttles post-response CPU, so purges run inside requests
+    # (or the admin purge endpoint / offline script), never a background task.
+    purge_due_scheduled_deletions(db)
+
     # Registration and OAuth both store a normalised email; normalise here too
     # or a user who types "Deep@Gmail.com" gets a 401 for an account that exists.
     email = (form_data.username or "").strip().lower()
@@ -368,8 +376,8 @@ def deactivate_account(
 @router.get("/api/auth/export")
 def export_account_data(
     request: Request,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Download a ZIP archive of the authenticated user's personal data and files."""
     rate_limit(request, max_requests=5, window=3600, key=f"export:user:{current_user.id}")
@@ -401,17 +409,19 @@ def export_account_data(
 @router.delete("/api/auth/account")
 def delete_own_account(
     request: Request,
-    payload: AccountDeleteRequest = Body(...),
+    payload: Annotated[AccountDeleteRequest, Body()],
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
-    """Permanently delete the authenticated user's account, rows, and stored files.
+    """Deactivate the account now and schedule permanent deletion after a grace period.
 
     Requires explicit re-authentication: current password for password accounts,
     or matching account email plus the confirmation phrase ``DELETE`` for OAuth
     accounts. Admin accounts (400) and employers that still own job listings
     (409) are refused so privileged accounts and other applicants' data stay
-    protected.
+    protected. A cancellation link is emailed to the account address; the
+    cleanup is swept by :func:`purge_due_scheduled_deletions` once the grace
+    period elapses.
     """
     rate_limit(request, max_requests=10, window=300, key=f"delete-account:user:{current_user.id}")
 
@@ -469,22 +479,69 @@ def delete_own_account(
     user_id = user.id
     email = user.email
     try:
-        upload_paths, avatar_key = delete_user_rows_and_commit(db, user)
+        raw_token, scheduled_for = schedule_account_deletion(db, user)
     except IntegrityError:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Account could not be deleted because linked records remain.",
+            detail="Account could not be scheduled for deletion because linked records remain.",
         )
     except Exception:
         db.rollback()
         raise
 
     _clear_code_attempts(db, attempt_key)
-    cleanup_user_storage_objects(db, upload_paths, avatar_key)
 
-    logger.info("User %s (%s) permanently deleted their account", user_id, email)
-    return {"status": "success", "message": "Account permanently deleted"}
+    cancel_url = build_account_deletion_cancel_url(raw_token)
+    email_sent = False
+    try:
+        from ...email_verification import send_account_deletion_scheduled_email
+
+        email_sent = bool(
+            send_account_deletion_scheduled_email(
+                to_email=email,
+                user_name=user.name or "",
+                cancel_url=cancel_url,
+                scheduled_for=scheduled_for,
+                grace_days=max(1, int(settings.ACCOUNT_DELETION_GRACE_DAYS or 7)),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Error sending account deletion email: %s", type(exc).__name__)
+
+    logger.info(
+        "User %s (%s) scheduled account deletion for %s", user_id, email, scheduled_for.isoformat()
+    )
+    return {
+        "status": "success",
+        "message": (
+            "Your account has been deactivated and is scheduled for permanent deletion on "
+            f"{scheduled_for.date().isoformat()}. Check your email for a link to cancel."
+        ),
+        "deletion_scheduled_for": scheduled_for.isoformat(),
+        "cancellation_email_sent": email_sent,
+    }
+
+
+@router.post("/api/auth/account/deletion/cancel")
+def cancel_account_deletion(
+    request: Request,
+    payload: Annotated[AccountDeletionCancelRequest, Body()],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Cancel a pending account deletion using the emailed token and reactivate it."""
+    rate_limit(request, max_requests=20, window=300, key="cancel-account-deletion")
+    user = cancel_scheduled_deletion(db, payload.token)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired account deletion cancellation link.",
+        )
+    logger.info("User %s cancelled scheduled account deletion", user.id)
+    return {
+        "status": "success",
+        "message": "Account deletion cancelled. You can sign in again.",
+    }
 
 
 @router.post("/api/auth/profile/picture")

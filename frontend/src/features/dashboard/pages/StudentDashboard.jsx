@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   Briefcase, Clock, CheckCircle, Upload, MapPin, FileText,
-  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
+  Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
 } from 'lucide-react'
 
 import api from '../../../shared/api/api'

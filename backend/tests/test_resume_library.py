@@ -607,8 +607,8 @@ def test_active_resume_db_helpers_order_and_filter(env):
     assert active_resumes_for_applicant(db, applicant.id) == []
     assert primary_active_resume_for_applicant(db, applicant.id) is None
 
-    t1 = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
-    t2 = dt.datetime(2026, 1, 2, tzinfo=dt.timezone.utc)
+    t1 = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    t2 = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
     older_primary = Upload(
         applicant_id=applicant.id,
         file_name="older_primary.pdf",

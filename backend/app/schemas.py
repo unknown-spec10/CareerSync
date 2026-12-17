@@ -2,7 +2,7 @@
 Pydantic models for API request/response schemas
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -56,13 +56,21 @@ class UserRegisterResponse(UserResponse):
 
 
 class AccountDeleteRequest(BaseModel):
-    """Explicit re-authentication payload for permanent self-service account deletion."""
+    """Explicit re-authentication payload for self-service account deletion."""
 
     model_config = ConfigDict(extra="forbid")
 
     password: str | None = Field(default=None, max_length=256)
     confirm_email: str | None = Field(default=None, max_length=255)
     confirmation_phrase: str | None = Field(default=None, max_length=64)
+
+
+class AccountDeletionCancelRequest(BaseModel):
+    """Token from the emailed cancellation link for a scheduled deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=256)
 
 
 # Job application schemas
@@ -137,7 +145,7 @@ def _parse_optional_interview_date(value: Any) -> datetime | None:
         return None
     if isinstance(value, datetime):
         if value.tzinfo is not None:
-            return value.astimezone(timezone.utc).replace(tzinfo=None)
+            return value.astimezone(UTC).replace(tzinfo=None)
         return value
     if isinstance(value, str):
         cleaned = value.strip()
@@ -147,7 +155,7 @@ def _parse_optional_interview_date(value: Any) -> datetime | None:
             return datetime.strptime(cleaned, "%Y-%m-%d")
         parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
         if parsed.tzinfo is not None:
-            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed.astimezone(UTC).replace(tzinfo=None)
         return parsed
     return value
 
@@ -652,6 +660,36 @@ class ResumeGenerateOverrides(BaseModel):
     experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
     projects: list[dict[str, Any]] | None = Field(None, max_length=30)
     certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
+
+    @field_validator("skills", "projects", "certifications")
+    @classmethod
+    def _bound_override_items(cls, value):
+        if value is None:
+            return None
+
+        def check(item, depth=0):
+            if depth > 4:
+                raise ValueError("Override content is nested too deeply")
+            if isinstance(item, str):
+                if len(item) > 2000:
+                    raise ValueError("Override text exceeds 2000 characters")
+            elif isinstance(item, dict):
+                if len(item) > 50:
+                    raise ValueError("Override object has too many fields")
+                for key, nested in item.items():
+                    if len(str(key)) > 100:
+                        raise ValueError("Override field name is too long")
+                    check(nested, depth + 1)
+            elif isinstance(item, list):
+                if len(item) > 200:
+                    raise ValueError("Override list has too many items")
+                for nested in item:
+                    check(nested, depth + 1)
+            elif item is not None and not isinstance(item, (int, float, bool)):
+                raise ValueError("Unsupported override value type")
+
+        check(value)
+        return value
 
 
 class ResumeGenerateRequest(BaseModel):

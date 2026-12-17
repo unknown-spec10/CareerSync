@@ -64,5 +64,16 @@ export function useStudentResumes({ enabled = true } = {}) {
     }
   }, [enabled, selectDefault])
 
-  return { resumes, selectedUploadId, setSelectedUploadId, refresh }
+  const addResume = useCallback((created) => {
+    if (!created) return
+    setResumes((prev) => [
+      created,
+      ...prev
+        .filter((r) => r.id !== created.id)
+        .map((r) => ({ ...r, is_primary: false })),
+    ])
+    setSelectedUploadId(String(created.id))
+  }, [])
+
+  return { resumes, selectedUploadId, setSelectedUploadId, refresh, addResume }
 }

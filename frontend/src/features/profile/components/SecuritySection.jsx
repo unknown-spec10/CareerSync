@@ -21,7 +21,7 @@ function parseExportFilename(disposition) {
 
 /**
  * Security and account: account status, the change-password form, personal
- * data export, and the danger zone (deactivate or permanently delete).
+ * data export, and the danger zone (deactivate or schedule deletion).
  *
  * The password, export, deactivate, and delete flows own their own form/dialog
  * state because nothing outside this section reads it; the single toast queue
@@ -176,7 +176,7 @@ export default function SecuritySection({
         return
       }
       if (deletePhrase.trim().toUpperCase() !== 'DELETE') {
-        setDeleteError('Please type "DELETE" to confirm permanent account deletion')
+        setDeleteError('Please type "DELETE" to confirm account deletion')
         return
       }
     }
@@ -191,11 +191,14 @@ export default function SecuritySection({
             confirm_email: deleteEmail.trim(),
             confirmation_phrase: deletePhrase.trim(),
           }
-      await api.delete('/api/auth/account', { data: payload })
+      const response = await api.delete('/api/auth/account', { data: payload })
+      const message =
+        response?.data?.message ||
+        'Your account is scheduled for deletion. Check your email for a link to cancel.'
       setDeleteDialogOpen(false)
       logout()
       navigate('/login', {
-        state: { message: 'Your account has been permanently deleted.' },
+        state: { message },
       })
     } catch (err) {
       logApiFailure('Error deleting account:', err)
@@ -348,7 +351,9 @@ export default function SecuritySection({
             <h4 className="font-bold text-error-ink mb-2">Danger Zone</h4>
             <p className="text-caption text-ink-muted mb-4">
               Deactivating pauses access until support reactivates your account. Deleting
-              permanently erases your account, resumes, and all activity.
+              deactivates your account immediately and permanently erases your account, resumes,
+              and all activity after a 7-day grace period. We&apos;ll email you a link to cancel
+              during that window.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
@@ -400,7 +405,7 @@ export default function SecuritySection({
       <Modal
         isOpen={deleteDialogOpen}
         onClose={closeDeleteDialog}
-        title="Permanently delete your account?"
+        title="Schedule account deletion?"
         size="sm"
         closeOnOverlayClick={!deletingAccount}
         closeOnEscape={!deletingAccount}
@@ -411,9 +416,10 @@ export default function SecuritySection({
               <AlertTriangle className="w-5 h-5 text-error-ink" aria-hidden="true" />
             </div>
             <p className="text-sm text-ink-muted leading-relaxed">
-              This action is permanent and cannot be undone. Your profile, uploaded resumes,
-              applications, interviews, learning paths, and credit history will be erased
-              immediately.
+              Your account will be deactivated immediately. After a 7-day grace period, your
+              profile, uploaded resumes, applications, interviews, learning paths, and credit
+              history will be permanently erased. We&apos;ll email you a link to cancel the
+              deletion during that window.
             </p>
           </div>
 
@@ -494,7 +500,7 @@ export default function SecuritySection({
               aria-busy={deletingAccount}
               className="app-btn-danger app-btn-sm inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <span>{deletingAccount ? 'Deleting…' : 'Permanently Delete Account'}</span>
+              <span>{deletingAccount ? 'Scheduling…' : 'Schedule Account Deletion'}</span>
             </button>
           </div>
         </form>

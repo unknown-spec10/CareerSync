@@ -48,6 +48,7 @@ describe('AdminPagination', () => {
       <AdminPagination page={0} pageSize={20} total={45} onPageChange={onPageChange} loading />
     )
     expect(status).toHaveTextContent('')
+    expect(screen.getAllByText(/loading/i).length).toBeGreaterThanOrEqual(2)
 
     rerender(
       <AdminPagination page={1} pageSize={20} total={45} onPageChange={onPageChange} loading={false} />

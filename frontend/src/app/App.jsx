@@ -29,6 +29,9 @@ const RegisterPage = lazy(() => import('../features/auth/pages/RegisterPage'))
 const VerifyCodePage = lazy(() => import('../features/auth/pages/VerifyCodePage'))
 const ForgotPasswordPage = lazy(() => import('../features/auth/pages/ForgotPasswordPage'))
 const ResetPasswordPage = lazy(() => import('../features/auth/pages/ResetPasswordPage'))
+const CancelAccountDeletionPage = lazy(() =>
+  import('../features/auth/pages/CancelAccountDeletionPage')
+)
 const NoPortalPage = lazy(() => import('../features/auth/pages/NoPortalPage'))
 const StudentDashboard = lazy(() => import('../features/dashboard/pages/StudentDashboard'))
 const StudentProfile = lazy(() => import('../features/profile/pages/StudentProfile'))
@@ -114,7 +117,7 @@ function AppContent() {
                           location.pathname.startsWith('/results') || 
                           (user && (location.pathname === '/jobs' || location.pathname.startsWith('/job/')))
   
-  const hideNavbarPaths = ['/login', '/register', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password']
+  const hideNavbarPaths = ['/login', '/register', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password', '/cancel-account-deletion']
   const showNavbar = !hideNavbarPaths.includes(location.pathname) && !isDashboardPath
 
   const mainRoutes = (
@@ -130,6 +133,7 @@ function AppContent() {
           <Route path="/resend-verification" element={<Navigate to="/verify-code" replace />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/cancel-account-deletion" element={<CancelAccountDeletionPage />} />
           {/* A signed-in role with no portal (e.g. employer) lands here instead
               of a student route its guard would reject. Any authenticated role
               may see it; the page explains the gap and offers sign-out. */}

@@ -201,7 +201,7 @@ export default function JobDetailsPage() {
 
   // Load active resumes for the resume picker on apply (optional enrichment —
   // failure falls back cleanly to the backend's primary-resume default).
-  const { resumes, selectedUploadId, setSelectedUploadId } = useStudentResumes({
+  const { resumes, selectedUploadId, setSelectedUploadId, addResume } = useStudentResumes({
     enabled: isStudentSession,
   })
 
@@ -843,7 +843,7 @@ export default function JobDetailsPage() {
                           : 'Build Learning Path for Missing Skills'}
                       </span>
                       {!buildingPath && (
-                        <span className="text-caption font-normal opacity-80">(10 credits)</span>
+                        <span className="text-caption font-normal text-ink-muted">(10 credits)</span>
                       )}
                     </button>
                     {learningPathError && (
@@ -877,14 +877,7 @@ export default function JobDetailsPage() {
         resumes={resumes}
         selectedUploadId={selectedUploadId}
         onUploadIdChange={setSelectedUploadId}
-        onResumeGenerated={(created) => {
-          if (!created) return
-          setResumes((prev) => [
-            created,
-            ...prev.filter((r) => r.id !== created.id).map((r) => ({ ...r, is_primary: false })),
-          ])
-          setSelectedUploadId(String(created.id))
-        }}
+        onResumeGenerated={addResume}
         isSubmitting={applying}
         onClose={() => setShowApplyModal(false)}
         onSubmit={(coverLetter) => handleApply(coverLetter)}

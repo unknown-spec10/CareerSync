@@ -87,19 +87,33 @@ def upgrade() -> None:
     if missing_cols or needs_nullable_job_id or has_old_uq:
         fk_names = _job_id_fk_names(bind)
         recreate = "always" if dialect == "sqlite" else "auto"
-        with op.batch_alter_table("job_applications", schema=None, recreate=recreate) as batch_op:
+        # SQLite reflects the legacy FK from 0001 as unnamed; a naming convention
+        # gives the reflected constraint a stable name so batch drop_constraint can
+        # replace the old ON DELETE CASCADE with SET NULL instead of keeping both.
+        sqlite_unnamed_fk = dialect == "sqlite" and needs_nullable_job_id and not fk_names
+        batch_kwargs = {"schema": None, "recreate": recreate}
+        if sqlite_unnamed_fk:
+            batch_kwargs["naming_convention"] = {
+                "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"
+            }
+        with op.batch_alter_table("job_applications", **batch_kwargs) as batch_op:
             if has_old_uq:
                 batch_op.drop_constraint("uq_applicant_job_application", type_="unique")
             if needs_nullable_job_id:
-                for fk_name in fk_names:
-                    batch_op.drop_constraint(fk_name, type_="foreignkey")
+                if sqlite_unnamed_fk:
+                    batch_op.drop_constraint(
+                        "fk_job_applications_job_id_jobs", type_="foreignkey"
+                    )
+                else:
+                    for fk_name in fk_names:
+                        batch_op.drop_constraint(fk_name, type_="foreignkey")
                 batch_op.alter_column(
                     "job_id",
                     existing_type=sa.Integer(),
                     nullable=True,
                 )
                 batch_op.create_foreign_key(
-                    "fk_job_applications_job_id",
+                    "fk_job_applications_job_id_jobs",
                     "jobs",
                     ["job_id"],
                     ["id"],
@@ -130,19 +144,28 @@ def downgrade() -> None:
 
     fk_names = _job_id_fk_names(bind)
     recreate = "always" if dialect == "sqlite" else "auto"
-    with op.batch_alter_table("job_applications", schema=None, recreate=recreate) as batch_op:
+    sqlite_unnamed_fk = dialect == "sqlite" and not fk_names
+    batch_kwargs = {"schema": None, "recreate": recreate}
+    if sqlite_unnamed_fk:
+        batch_kwargs["naming_convention"] = {
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"
+        }
+    with op.batch_alter_table("job_applications", **batch_kwargs) as batch_op:
         for name, _ in reversed(_NEW_COLUMNS):
             if _has_column(bind, "job_applications", name):
                 batch_op.drop_column(name)
-        for fk_name in fk_names:
-            batch_op.drop_constraint(fk_name, type_="foreignkey")
+        if sqlite_unnamed_fk:
+            batch_op.drop_constraint("fk_job_applications_job_id_jobs", type_="foreignkey")
+        else:
+            for fk_name in fk_names:
+                batch_op.drop_constraint(fk_name, type_="foreignkey")
         batch_op.alter_column(
             "job_id",
             existing_type=sa.Integer(),
             nullable=False,
         )
         batch_op.create_foreign_key(
-            "fk_job_applications_job_id",
+            "fk_job_applications_job_id_jobs",
             "jobs",
             ["job_id"],
             ["id"],

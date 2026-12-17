@@ -1321,7 +1321,7 @@ def coach_ai_guru(
 @router.get("/{session_id}")
 def get_session(
     session_id: str,
-    db: DBSession = Depends(get_db),
+    db: Annotated[DBSession, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     """Full UI hydration state for a specific applicant-owned session by ID."""

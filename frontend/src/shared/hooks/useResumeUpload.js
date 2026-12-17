@@ -10,6 +10,7 @@ const invalidateDashboardResumeQueries = () => {
   invalidate(CACHE_KEYS.studentProfile)
   invalidate(CACHE_KEYS.resumeScorecard)
   invalidate(CACHE_KEYS.dashboardRecommendations)
+  invalidate(CACHE_KEYS.liveInterviewHistory)
 }
 
 // Poll for up to ~60 seconds while the parser updates the student profile.

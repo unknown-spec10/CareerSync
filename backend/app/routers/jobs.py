@@ -433,8 +433,8 @@ def get_job_details(
 
 @router.get("/api/student/saved-searches")
 def list_saved_searches(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """List the authenticated student's saved job searches."""
     rows = db.scalars(
@@ -451,8 +451,8 @@ def list_saved_searches(
 @router.post("/api/student/saved-searches", status_code=status.HTTP_201_CREATED)
 def create_saved_search(
     payload: SavedSearchCreate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Create a named saved job search for the authenticated student."""
     existing_count = (
@@ -494,8 +494,8 @@ def create_saved_search(
 def update_saved_search(
     search_id: int,
     payload: SavedSearchUpdate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Update a saved search's name, criteria, or alert subscription."""
     row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
@@ -527,8 +527,8 @@ def update_saved_search(
 @router.delete("/api/student/saved-searches/{search_id}")
 def delete_saved_search(
     search_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Delete a student's saved search."""
     row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
@@ -544,10 +544,10 @@ def delete_saved_search(
 
 @router.get("/api/student/notifications")
 def list_student_notifications(
-    limit: int = Query(20, ge=1, le=50),
-    unread_only: bool = Query(False),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    unread_only: Annotated[bool, Query()] = False,
 ):
     """Return persisted in-app job alert notifications for the authenticated student."""
     filters = [JobAlertNotification.user_id == current_user.id]
@@ -582,8 +582,8 @@ def list_student_notifications(
 @router.post("/api/student/notifications/{notification_id}/read")
 def mark_student_notification_read(
     notification_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Mark a single student job alert notification as read."""
     row = db.scalars(
@@ -605,8 +605,8 @@ def mark_student_notification_read(
 
 @router.post("/api/student/notifications/read-all")
 def mark_all_student_notifications_read(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Mark all unread job alert notifications for the authenticated student as read."""
     now = utcnow()

@@ -137,9 +137,9 @@ export default function DashboardLayout({ children }) {
   // Theme lives in one place: the shared hook owns the class, the
   // <meta name="color-scheme"> hint, persistence and cross-tab sync.
   const { theme, toggleTheme } = useTheme()
-  // Notifications derived from the shared `applications` read below, never
-  // fetched here (the endpoint and its normalisation are owned by
-  // `shared/api/queries.js`).
+  // Notifications combine persisted job alerts (loaded through the shared
+  // `notifications` cache entry owned by `shared/api/queries.js`) with the
+  // client-derived application/credit notices below.
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
@@ -285,10 +285,11 @@ export default function DashboardLayout({ children }) {
     () => serverNotificationsData?.notifications ?? [],
     [serverNotificationsData]
   )
-  const serverUnreadAlertsCount = useMemo(
-    () => serverJobAlerts.filter((item) => !item.is_read).length,
-    [serverJobAlerts]
-  )
+  const serverUnreadAlertsCount = useMemo(() => {
+    const serverCount = serverNotificationsData?.unread_count
+    if (typeof serverCount === 'number') return serverCount
+    return serverJobAlerts.filter((item) => !item.is_read).length
+  }, [serverNotificationsData, serverJobAlerts])
 
   const readSeenFingerprint = (uid) => {
     if (!uid) return null
@@ -311,8 +312,9 @@ export default function DashboardLayout({ children }) {
     }
   }
 
-  // Notifications are derived, never fetched: a credits or applications change
-  // only rebuilds this list from the cached reads. Seen state is persisted per
+  // Derived notices rebuild when the cached credits or applications reads
+  // change; persisted job alerts arrive through the notifications cache entry.
+  // Seen state is persisted per
   // user by fingerprint so remounting or revalidating equal data never
   // resurrects the unread dot until the derived items genuinely change.
   useEffect(() => {

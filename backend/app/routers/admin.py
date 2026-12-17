@@ -19,6 +19,7 @@ from ..account_lifecycle import (
     cleanup_user_storage_objects,
     count_employer_owned_jobs,
     delete_user_rows_and_commit,
+    purge_due_scheduled_deletions,
 )
 from ..api_deps import get_db
 from ..auth import require_role
@@ -475,6 +476,11 @@ def admin_update_user(
         # the extra commit is pointless. Return the current state untouched.
         return _user_dict(user)
     setattr(user, "is_active", payload.is_active)
+    if payload.is_active and getattr(user, "deletion_scheduled_for", None) is not None:
+        # Reactivating an account in its deletion grace period cancels the pending purge.
+        user.deletion_requested_at = None
+        user.deletion_scheduled_for = None
+        user.deletion_cancel_token_hash = None
     _write_audit(
         db,
         action="admin_user_active_update",
@@ -492,6 +498,17 @@ def admin_update_user(
     db.refresh(user)
     logger.info(f"Admin {current_user.email} set user {user.id} is_active={payload.is_active}")
     return _user_dict(user)
+
+
+@router.post("/api/admin/users/purge-deleted")
+def admin_purge_scheduled_deleted_users(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("admin")),
+):
+    """Permanently purge accounts whose self-service deletion grace period elapsed."""
+    purged = purge_due_scheduled_deletions(db)
+    logger.info(f"Admin {current_user.email} purged {len(purged)} scheduled deleted account(s)")
+    return {"purged": purged, "count": len(purged)}
 
 
 @router.delete("/api/admin/users/{user_id}")

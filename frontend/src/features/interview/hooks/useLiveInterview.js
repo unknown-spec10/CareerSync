@@ -330,23 +330,28 @@ export default function useLiveInterview() {
     setInterim('')
   }, [])
 
+  const buildLocalDraftPayload = useCallback(() => {
+    const payload = {
+      code: codeRef.current,
+      language: languageRef.current,
+      updatedAt: Date.now(),
+    }
+    if (modeRef.current === 'discussion') {
+      payload.whiteboardScene = whiteboardSceneRef.current
+      payload.whiteboardSummary = whiteboardSummaryRef.current
+      payload.whiteboardElementCount = whiteboardElementCountRef.current
+    }
+    return payload
+  }, [])
+
   const persistLocalDraft = useCallback(
     (sid) => {
       if (!sid) return
-      const payload = {
-        code: codeRef.current,
-        language: languageRef.current,
-        updatedAt: Date.now(),
-      }
-      if (modeRef.current === 'discussion') {
-        payload.whiteboardScene = whiteboardSceneRef.current
-        payload.whiteboardSummary = whiteboardSummaryRef.current
-        payload.whiteboardElementCount = whiteboardElementCountRef.current
-      }
-      scheduleLocalDraft(sid, payload)
+      scheduleLocalDraft(sid, buildLocalDraftPayload())
     },
-    [scheduleLocalDraft]
+    [buildLocalDraftPayload, scheduleLocalDraft]
   )
+
 
   const flushSnapshot = useCallback(async () => {
     clearSnapshotTimer()
@@ -1020,7 +1025,7 @@ export default function useLiveInterview() {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [clearSnapshotTimer, ensureTTS, flushLocalDraft, notify, setClockRemaining, stopVoiceCapture])
+  }, [clearSnapshotTimer, ensureTTS, flushLocalDraft, setClockRemaining, stopVoiceCapture])
 
   const resumeSession = useCallback(async () => {
     const sid = sessionRef.current
@@ -1400,11 +1405,19 @@ export default function useLiveInterview() {
       setWhiteboardScene(sceneJson)
       whiteboardDirtyRef.current = true
       updateSaveStatus('idle')
-      persistLocalDraft(sessionRef.current)
+      scheduleLocalDraft(sessionRef.current, buildLocalDraftPayload())
+      flushLocalDraft()
       scheduleSnapshot()
       activity()
     },
-    [activity, persistLocalDraft, scheduleSnapshot, updateSaveStatus]
+    [
+      activity,
+      buildLocalDraftPayload,
+      flushLocalDraft,
+      scheduleLocalDraft,
+      scheduleSnapshot,
+      updateSaveStatus,
+    ]
   )
 
   const selectLanguage = useCallback(
@@ -1418,6 +1431,7 @@ export default function useLiveInterview() {
         return
       }
       if (!lang || lang === languageRef.current) return
+      const hadPendingDraft = pendingDraftRef.current !== null
       flushLocalDraft()
       const nextCode = codeByLangRef.current[lang] ?? ''
       languageRef.current = lang
@@ -1426,11 +1440,14 @@ export default function useLiveInterview() {
       notifyCode()
       dirtyRef.current = true
       updateSaveStatus('idle')
-      scheduleLocalDraft(sessionRef.current, {
-        code: nextCode,
-        language: lang,
-        updatedAt: Date.now(),
-      })
+      if (!hadPendingDraft) {
+        scheduleLocalDraft(sessionRef.current, {
+          code: nextCode,
+          language: lang,
+          updatedAt: Date.now(),
+        })
+        flushLocalDraft()
+      }
       scheduleSnapshot()
       activity()
     },
