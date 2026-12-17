@@ -3,14 +3,14 @@ Pydantic models for API request/response schemas
 """
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 # Auth schemas
-class UserRole(str, Enum):
+class UserRole(StrEnum):
     STUDENT = "student"
     EMPLOYER = "employer"
     ADMIN = "admin"

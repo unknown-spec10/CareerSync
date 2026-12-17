@@ -5,7 +5,7 @@ import inspect
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import bcrypt
@@ -258,7 +258,7 @@ def _token_is_revoked(payload: dict, user) -> bool:
         # Truncating changed_at to whole seconds + `<=` closes the sub-second
         # window (a token issued in the same wall-second as the change is
         # revoked; the client simply logs in again).
-        issued = datetime.fromtimestamp(int(iat), tz=timezone.utc).replace(tzinfo=None)
+        issued = datetime.fromtimestamp(int(iat), tz=UTC).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return True  # malformed iat on a password-changed account → fail closed
     return issued <= changed_at.replace(microsecond=0)

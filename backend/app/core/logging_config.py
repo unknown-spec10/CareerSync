@@ -43,9 +43,7 @@ class JsonFormatter(logging.Formatter):
             # already omit query strings.
             message = re.sub(r"\?[^\s\"']+", "?<redacted>", message)
         payload = {
-            "timestamp": datetime.datetime.now(datetime.timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z"),
+            "timestamp": datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z"),
             "severity": record.levelname,
             "logger": record.name,
             "message": message,

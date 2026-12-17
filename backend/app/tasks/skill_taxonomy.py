@@ -214,10 +214,10 @@ class SkillTaxonomyBuilder:
         existing_meta: dict[str, dict] = {}
 
         if mapping_file.exists():
-            with open(mapping_file, "r") as f:
+            with open(mapping_file) as f:
                 existing_map = json.load(f)
         if meta_file.exists():
-            with open(meta_file, "r") as f:
+            with open(meta_file) as f:
                 existing_meta = json.load(f)
 
         # Normalize keys for existence check
@@ -308,7 +308,7 @@ class SkillTaxonomyBuilder:
         # Load existing taxonomy if provided
         existing = {}
         if existing_taxonomy_path and Path(existing_taxonomy_path).exists():
-            with open(existing_taxonomy_path, "r") as f:
+            with open(existing_taxonomy_path) as f:
                 existing = json.load(f)
 
         # Only search for new skills not in existing taxonomy
