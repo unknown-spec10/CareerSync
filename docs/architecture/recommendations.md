@@ -117,8 +117,8 @@
    explanation. Employer-side analysis (`employer_reasons`/`employer_gaps`) is not generated here:
    no route or page in this profile consumes it, and buying it for the top 5 doubled the LLM calls.
    A non-fallback analysis already cached on the previous row is carried forward for free;
-   `ensure_applicant_job_recommendation` (the apply path) generates the candidate explanation and
-   employer analysis together in one combined JSON `opencode` call (350 tokens).
+   `ensure_applicant_job_recommendation` (the on-demand single-job scorer) generates the candidate
+   explanation and employer analysis together in one combined JSON `opencode` call (350 tokens).
 10. **Persistence** (`backend/app/recommendation/reranking.py`, `persist_recommendations`): only
     the `jobs` run calls this. It maps each entry's 0–100 rerank score through the fixed
     `display_score` curve (`backend/app/recommendation/scoring.py`), deletes the applicant's rows
@@ -207,9 +207,9 @@ encoder's own name, so that label cannot affect cache validity.
   the top 5, a cached LLM explanation is reused when present; otherwise the text is offline by
   design.
 - Employer-side analysis is not generated on the refresh path. A cached non-fallback analysis is
-  carried forward; the apply-time `ensure_applicant_job_recommendation` may still generate one.
+  carried forward; the on-demand `ensure_applicant_job_recommendation` may still generate one.
 - The cooldown clock is `max(computed_at)` per applicant and only a full `jobs` run writes it. The
-  apply-time per-job writer inserts its row with `computed_at = NULL`, so applying to a job can
+  on-demand per-job writer inserts its row with `computed_at = NULL`, so ad-hoc scoring can
   never start a paid cooldown; it also uses the same `display_score` scale as a full run.
 - A bypass is charged before the work, stamped `reservation="reserved"`, and settled to
   `committed` on success or `released` after a refund on failure (including `BaseException`, such
@@ -230,8 +230,8 @@ encoder's own name, so that label cannot affect cache validity.
   path, not an automatic one (Cloud Run cannot run work after the response).
 - Employer-side analysis is no longer produced by a refresh: `explain.employer_reasons` stays
   null for those rows. No route or page consumes it today; `ensure_applicant_job_recommendation`
-  can still generate it for one applied job. Restoring it to the refresh path needs a real employer
-  consumer first.
+  can still generate it on demand for a single job. Restoring it to the refresh path needs a real
+  employer consumer first.
 - A refresh that finds no candidates is a success with zero rows: it keeps the charge (the run did
   happen) and keeps the rows already persisted. An empty result is a no-op for data, never a
   reason to empty the list. A failed generation likewise leaves the previous rows in place — a
