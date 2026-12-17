@@ -7,6 +7,7 @@ Read endpoints aggregate existing models; write endpoints record an
 """
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -308,8 +309,8 @@ def _user_dict(
 
 @router.get("/api/admin/overview")
 def admin_overview(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Counts of users/applicants/uploads, jobs grouped by status, credit
     totals, plus the latest audit rows and recent security attempts.
@@ -399,11 +400,11 @@ def admin_overview(
 
 @router.get("/api/admin/users")
 def admin_list_users(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    search: str | None = Query(default=None),
+    search: Annotated[str | None, Query()] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated user list with optional email/name search."""
     skip, limit = _clamp_pagination(skip, limit)
@@ -430,8 +431,8 @@ def admin_list_users(
 def admin_update_user(
     user_id: int,
     payload: AdminUserUpdate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Set ``is_active`` only. Self-deactivation is rejected; role changes
     are rejected by the request schema (extra fields → 422)."""
@@ -472,16 +473,18 @@ def admin_update_user(
 @router.delete("/api/admin/users/{user_id}")
 def admin_delete_user(
     user_id: int,
-    force: bool = Query(
-        default=False,
-        description=(
-            "Delete the account even when it still owns applications, recommendations, "
-            "uploads, interviews, learning paths, parsed records, embeddings, feedback, "
-            "reviews, credit rows or audit entries."
+    db: Annotated[Session, Depends(get_db)],
+    force: Annotated[
+        bool,
+        Query(
+            description=(
+                "Delete the account even when it still owns applications, recommendations, "
+                "uploads, interviews, learning paths, parsed records, embeddings, feedback, "
+                "reviews, credit rows or audit entries."
+            )
         ),
-    ),
+    ] = False,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Delete a user account, refusing while it still owns dependent rows.
 
@@ -588,11 +591,11 @@ def admin_delete_user(
 
 @router.get("/api/admin/jobs")
 def admin_list_jobs(
-    status_filter: str = Query(default="pending", alias="status"),
+    db: Annotated[Session, Depends(get_db)],
+    status_filter: Annotated[str, Query(alias="status")] = "pending",
     skip: int = 0,
     limit: int = 20,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated jobs filtered by status (default pending), including the
     employer's company name."""
@@ -635,8 +638,8 @@ def admin_list_jobs(
 @router.get("/api/admin/jobs/{job_id}")
 def admin_get_job_detail(
     job_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Full job listing and employer trust details for admin moderation review."""
     job = db.scalars(
@@ -730,8 +733,8 @@ def _transition_job_from_pending(
 @router.post("/api/admin/jobs/{job_id}/approve")
 def admin_approve_job(
     job_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Approve a pending job."""
     job = _transition_job_from_pending(db, job_id, "approved", current_user)
@@ -741,9 +744,9 @@ def admin_approve_job(
 @router.post("/api/admin/jobs/{job_id}/reject")
 def admin_reject_job(
     job_id: int,
-    payload: JobRejectBody | None = Body(default=None),
+    db: Annotated[Session, Depends(get_db)],
+    payload: Annotated[JobRejectBody | None, Body()] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Reject a pending job (optional ``{"reason": ...}`` body)."""
     raw_reason = payload.reason.strip() if payload and payload.reason else ""
@@ -759,13 +762,13 @@ def admin_reject_job(
 
 @router.get("/api/admin/credits/transactions")
 def admin_list_credit_transactions(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    search: str | None = Query(default=None, description="Filter by user email"),
-    applicant_id: int | None = Query(default=None, description="Filter by exact applicant ID"),
-    user_id: int | None = Query(default=None, description="Filter by exact user ID"),
+    search: Annotated[str | None, Query(description="Filter by user email")] = None,
+    applicant_id: Annotated[int | None, Query(description="Filter by exact applicant ID")] = None,
+    user_id: Annotated[int | None, Query(description="Filter by exact user ID")] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated credit transactions, newest first, with optional exact
     applicant/user ID or user-email search filter."""
@@ -832,8 +835,8 @@ def admin_list_credit_transactions(
 @router.post("/api/admin/credits/adjust")
 def admin_adjust_credits(
     payload: AdminCreditAdjustment,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Manual credit adjustment for a user.
 
@@ -931,8 +934,8 @@ def admin_adjust_credits(
 
 @router.get("/api/admin/config")
 def admin_list_config(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Read-only list of SystemConfiguration key/value entries."""
     entries = db.scalars(select(SystemConfiguration).order_by(SystemConfiguration.key.asc())).all()
@@ -952,12 +955,12 @@ def admin_list_config(
 
 @router.get("/api/admin/audit-logs")
 def admin_list_audit_logs(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    actor: int | None = Query(default=None, description="Filter by user id"),
-    action: str | None = Query(default=None, description="Filter by action name"),
+    actor: Annotated[int | None, Query(description="Filter by user id")] = None,
+    action: Annotated[str | None, Query(description="Filter by action name")] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated audit logs, newest first, filterable by actor or action."""
     skip, limit = _clamp_pagination(skip, limit)

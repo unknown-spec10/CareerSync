@@ -6,7 +6,7 @@ import io
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
@@ -278,7 +278,10 @@ def _build_student_profile_response(
 
 
 @router.get("/api/student/profile")
-def get_student_profile(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def get_student_profile(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
+):
     """Get student resume profile with parsed data.
 
     Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
@@ -314,8 +317,8 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
 def update_student_profile(
     request: Request,
     payload: StudentProfileUpdateRequest,
-    current_user: User = Depends(require_role("student")),
-    db: Session = Depends(get_db),
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Create or update the student's profile sections in ``LLMParsedRecord.normalized``.
 
@@ -491,9 +494,9 @@ def update_student_profile(
 
 @router.get("/api/student/resume/scorecard")
 def get_student_resume_scorecard(
+    db: Annotated[Session, Depends(get_db)],
     job_id: int | None = None,
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Calculate and return the student's ATS Resume Score Card"""
     from ..resume.ats_scorer import score_resume
@@ -539,8 +542,8 @@ def get_student_resume_scorecard(
 
 @router.get("/api/student/resumes", response_model=ResumeListResponse)
 def list_student_resumes(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """List all active resumes in the current student's document library."""
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -581,8 +584,8 @@ def list_student_resumes(
 def update_student_resume(
     upload_id: int,
     payload: ResumeUpdateRequest,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Rename a resume label and/or promote it to be the student's primary resume."""
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -655,8 +658,8 @@ def _retarget_resume_metadata_pointer(applicant: Applicant, replacement: Upload 
 @router.delete("/api/student/resumes/{upload_id}", response_model=ResumeDeleteResponse)
 def delete_student_resume(
     upload_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Remove a resume from the active library.
 
@@ -745,9 +748,9 @@ def delete_student_resume(
 
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
-    upload_id: int | None = Query(None),
+    db: Annotated[Session, Depends(get_db)],
+    upload_id: Annotated[int | None, Query()] = None,
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
 
@@ -785,11 +788,11 @@ def mint_resume_preview_token(
 @router.get("/api/student/resume/preview")
 def preview_resume(
     request: Request,
-    token: str | None = Query(None),
-    download: bool = Query(False),
-    upload_id: int | None = Query(None),
+    db: Annotated[Session, Depends(get_db)],
+    token: Annotated[str | None, Query()] = None,
+    download: Annotated[bool, Query()] = False,
+    upload_id: Annotated[int | None, Query()] = None,
     current_user=Depends(get_current_user_allow_preview),
-    db: Session = Depends(get_db),
 ):
     """Get a preview of the student's uploaded resume (GCS redirect or local file response)
 
@@ -917,7 +920,8 @@ def preview_resume(
 
 @router.get("/api/student/applicant")
 def get_current_student_applicant(
-    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
 ):
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
@@ -944,7 +948,8 @@ def get_current_student_applicant(
 
 @router.get("/api/student/applications/jobs")
 def get_student_job_applications(
-    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
 ):
     """Get all job applications by current student"""
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -986,8 +991,8 @@ def get_student_job_applications(
 @router.patch("/api/student/applications/{application_id}/status")
 def update_student_job_application_status(
     application_id: int,
-    status: str = Body(...),
-    db: Session = Depends(get_db),
+    status: Annotated[str, Body()],
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     """Allows students to accept/decline offers or withdraw their applications"""

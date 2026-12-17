@@ -139,14 +139,14 @@ def _format_description_preview(
 
 @router.get("/api/jobs")
 def get_jobs(
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    db: Annotated[Session, Depends(get_db)],
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
     location: Annotated[str | None, Query(max_length=120)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     work_type: Annotated[str | None, Query(max_length=50)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
     sort: str | None = "recent",
-    db: Session = Depends(get_db),
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
 
@@ -272,7 +272,7 @@ def get_jobs(
 @router.get("/api/job/{job_id}")
 def get_job_details(
     job_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user_optional),
 ):
     """Get detailed job information.

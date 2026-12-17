@@ -6,6 +6,7 @@ voice path. Mounted on the legacy ``/api/interview`` prefix by router.py.
 """
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -28,7 +29,7 @@ TRANSCRIBE_RATE_LIMIT_WINDOW_SECONDS = 60
 @router.post("/transcribe")
 async def transcribe_audio(
     request: Request,
-    audio: UploadFile = File(...),
+    audio: Annotated[UploadFile, File()],
     current_user=Depends(require_role("student")),
 ):
     """

@@ -5,7 +5,7 @@ import asyncio
 import datetime
 import logging
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -315,12 +315,12 @@ def _apply_triage_update(
 @router.get("/api/recommendations/{applicant_id}")
 def get_applicant_recommendations(
     applicant_id: str,
+    db: Annotated[Session, Depends(get_db)],
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
     include_recommended: bool = True,
     saved_only: bool = False,
-    db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Get job recommendations for an applicant.
@@ -504,7 +504,7 @@ def toggle_saved_recommendation(
     applicant_id: str,
     job_id: int,
     payload: RecommendationSaveRequest,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
 ):
     """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
@@ -526,7 +526,7 @@ def toggle_dismissed_recommendation(
     applicant_id: str,
     job_id: int,
     payload: RecommendationDismissRequest,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
 ):
     """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
@@ -544,7 +544,8 @@ def toggle_dismissed_recommendation(
 async def generate_recommendations_for_applicant(
     applicant_id: int,
     bypass_cooldown: bool = False,
-    db: Session = Depends(get_db),
+    *,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
 ):
     """Generate or refresh job recommendations for an applicant with a 24-hour hybrid cooldown.

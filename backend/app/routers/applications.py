@@ -2,6 +2,7 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, update
@@ -41,8 +42,8 @@ router = APIRouter()
 def apply_to_job(
     job_id: int,
     application_data: JobApplicationCreate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Student applies to a job.
 

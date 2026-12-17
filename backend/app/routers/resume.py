@@ -6,6 +6,7 @@ import io
 import logging
 import zipfile
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -119,20 +120,20 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
 async def upload_resume(
     request: Request,
     background_tasks: BackgroundTasks,
-    resume: UploadFile = File(...),
-    jee_rank: int | None = Form(None),
-    location: str | None = Form(None),
-    preferences: str | None = Form(None),
-    marksheets: list[UploadFile] | None = File(None),
-    upload_type: str = Form("resume"),  # "resume" or "marksheet"
-    twelfth_percentage: float | None = Form(None),
-    twelfth_board: str | None = Form(None),
-    twelfth_subjects: str | None = Form(None),  # JSON string
-    label: str | None = Form(None),
-    sync_profile: bool | None = Form(None),
-    set_as_primary: bool | None = Form(None),
+    resume: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
+    jee_rank: Annotated[int | None, Form()] = None,
+    location: Annotated[str | None, Form()] = None,
+    preferences: Annotated[str | None, Form()] = None,
+    marksheets: Annotated[list[UploadFile] | None, File()] = None,
+    upload_type: Annotated[str, Form()] = "resume",  # "resume" or "marksheet"
+    twelfth_percentage: Annotated[float | None, Form()] = None,
+    twelfth_board: Annotated[str | None, Form()] = None,
+    twelfth_subjects: Annotated[str | None, Form()] = None,  # JSON string
+    label: Annotated[str | None, Form()] = None,
+    sync_profile: Annotated[bool | None, Form()] = None,
+    set_as_primary: Annotated[bool | None, Form()] = None,
     current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
-    db: Session = Depends(get_db),
 ):
     logger.info(
         f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}"
@@ -251,8 +252,8 @@ async def parse_applicant(
     applicant_id: str,
     request: Request,
     background_tasks: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
     sync: bool = False,
-    db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     from ..db import Applicant, LLMParsedRecord
@@ -393,7 +394,9 @@ async def parse_applicant(
 
 @router.get("/api/applicant/{applicant_id}")
 def get_applicant_details(
-    applicant_id: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)
+    applicant_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
 ):
     """Get detailed applicant information.
 

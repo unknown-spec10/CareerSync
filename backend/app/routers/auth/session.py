@@ -90,6 +90,8 @@ def _looks_like_image(content: bytes, file_ext: str) -> bool:
 
 
 # Login refusals live in one shared module so OAuth answers the same vocabulary.
+from typing import Annotated
+
 from ...core.time import utcnow
 from .refusals import (  # noqa: E402  (grouped with the router construction below)
     CodedRefusalRoute,
@@ -105,7 +107,7 @@ router = APIRouter(route_class=CodedRefusalRoute)
 
 
 @router.post("/api/auth/register", response_model=UserRegisterResponse)
-def register(user_data: UserRegister, request: Request, db: Session = Depends(get_db)):
+def register(user_data: UserRegister, request: Request, db: Annotated[Session, Depends(get_db)]):
     """Register a new user and send verification email"""
 
     from ...db import User
@@ -211,8 +213,8 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 @router.post("/api/auth/login", response_model=Token)
 def login(
     request: Request,
-    form_data: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db),
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Login and receive access token"""
     rate_limit(request, max_requests=10, window=60)
@@ -299,11 +301,11 @@ def get_current_user_info(current_user=Depends(get_current_user)):
 
 @router.patch("/api/auth/profile")
 def update_profile(
-    name: str | None = Body(None, embed=True),
-    phone: str | None = Body(None, embed=True),
-    location: str | None = Body(None, embed=True),
+    db: Annotated[Session, Depends(get_db)],
+    name: Annotated[str | None, Body(embed=True)] = None,
+    phone: Annotated[str | None, Body(embed=True)] = None,
+    location: Annotated[str | None, Body(embed=True)] = None,
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Update user profile (name, phone, location).
 
@@ -330,7 +332,10 @@ def update_profile(
 
 
 @router.patch("/api/auth/deactivate")
-def deactivate_account(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def deactivate_account(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
+):
     """Deactivate currently authenticated user account."""
 
     user = get_user_or_404(db, current_user.id)
@@ -347,9 +352,9 @@ def deactivate_account(current_user=Depends(get_current_user), db: Session = Dep
 @router.post("/api/auth/profile/picture")
 async def upload_profile_picture(
     request: Request,
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
@@ -437,7 +442,10 @@ async def upload_profile_picture(
 
 
 @router.delete("/api/auth/profile/picture")
-def delete_profile_picture(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_profile_picture(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
+):
     """Delete the profile picture for the current user"""
     from ...core.storage import get_storage_client
     from ..media import avatar_object_key
