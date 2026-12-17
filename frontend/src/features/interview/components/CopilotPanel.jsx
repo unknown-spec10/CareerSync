@@ -43,9 +43,13 @@ export default function CopilotPanel({ iv }) {
     if (el) el.scrollTop = el.scrollHeight
   }, [iv.copilot, typing])
 
+  const isLocked = Boolean(iv.interactionLocked ?? (iv.paused || iv.wrapUp || iv.ended))
+  const lockReason = iv.lockReason ?? (iv.paused ? 'paused' : iv.wrapUp ? 'wrap_up' : null)
+  const inputDisabled = Boolean(iv.copilotBusy) || isLocked
+
   const handleDismissNotice = () => {
     iv.setCopilotNotice?.('')
-    if (!iv.copilotBusy && promptInputRef.current) {
+    if (!inputDisabled && promptInputRef.current) {
       promptInputRef.current.focus()
     } else {
       panelRef.current?.focus()
@@ -121,9 +125,16 @@ export default function CopilotPanel({ iv }) {
         <form
           className="flex items-center gap-xs"
           onSubmit={(e) => {
-            e.preventDefault();
-            void iv.askCopilot(prompt);
-            iv.setCopilotDraft?.('');
+            e.preventDefault()
+            if (inputDisabled) return
+            const result = iv.askCopilot(prompt)
+            if (result && typeof result.then === 'function') {
+              void result.then((accepted) => {
+                if (accepted === true) iv.setCopilotDraft?.('')
+              })
+            } else if (result === true) {
+              iv.setCopilotDraft?.('')
+            }
           }}
         >
           <FormField
@@ -134,18 +145,24 @@ export default function CopilotPanel({ iv }) {
             type="text"
             value={prompt}
             onChange={(e) => {
-              iv.setCopilotDraft?.(e.target.value);
-              iv.activity();
+              iv.setCopilotDraft?.(e.target.value)
+              iv.activity()
             }}
-            disabled={iv.copilotBusy}
-            placeholder="Ask AI Assistant about syntax or edge cases..."
-            className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60"
+            disabled={inputDisabled}
+            placeholder={
+              lockReason === 'paused'
+                ? 'AI Assistant locked while paused'
+                : lockReason === 'wrap_up' || isLocked
+                  ? 'Interview complete — submit for evaluation'
+                  : 'Ask AI Assistant about syntax or edge cases...'
+            }
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <button
             type="submit"
-            disabled={iv.copilotBusy}
+            disabled={inputDisabled}
             aria-label="Send prompt to AI Assistant"
-            className="inline-flex items-center justify-center w-9 h-9 rounded bg-interactive-purple text-white hover:opacity-90 transition-opacity disabled:opacity-60"
+            className="inline-flex items-center justify-center w-9 h-9 rounded bg-interactive-purple text-white hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <Send size={16} aria-hidden="true" />
           </button>

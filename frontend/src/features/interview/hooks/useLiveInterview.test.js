@@ -1038,5 +1038,146 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     })
     expect(expiredHook.current.wrapUp).toBe(true)
     expect(expiredHook.current.wrapUpReason).toBe('time_expired')
+    expect(expiredHook.current.interactionLocked).toBe(true)
+    expect(expiredHook.current.lockReason).toBe('wrap_up')
+  })
+
+  it('exposes centralized interactionLocked and lockReason and returns booleans from send and askCopilot', async () => {
+    api.post.mockResolvedValue({ data: { session_id: 'sess-9', status: 'paused', remaining_sec: 1694 } })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+    expect(result.current.interactionLocked).toBe(false)
+    expect(result.current.lockReason).toBeNull()
+
+    // Active state accepts sends and copilot prompts.
+    let sendAccepted
+    await act(async () => {
+      sendAccepted = result.current.send('Here is my approach')
+      await Promise.resolve()
+    })
+    expect(sendAccepted).toBe(true)
+
+    let copilotAccepted
+    await act(async () => {
+      copilotAccepted = await result.current.askCopilot('What is the time complexity?')
+    })
+    expect(copilotAccepted).toBe(true)
+
+    // Paused state locks interaction and rejects sends/copilot prompts with false.
+    await act(async () => {
+      await result.current.pauseSession()
+    })
+    expect(result.current.interactionLocked).toBe(true)
+    expect(result.current.lockReason).toBe('paused')
+    expect(result.current.send('Should be blocked')).toBe(false)
+    await expect(result.current.askCopilot('Should be blocked')).resolves.toBe(false)
+  })
+
+  it('awaits POST /pause before aborting active streams and routes failure to pauseError instead of notice', async () => {
+    let capturedTurnSignal
+    let resolveTurnStream
+    streamNamedSse.mockImplementationOnce(
+      (_name, _params, _body, { signal }) =>
+        new Promise((resolve) => {
+          capturedTurnSignal = signal
+          resolveTurnStream = resolve
+        })
+    )
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    // Start an in-flight interviewer turn stream.
+    act(() => {
+      result.current.send('Streaming answer')
+    })
+    expect(result.current.presence).toBe('thinking')
+    expect(capturedTurnSignal.aborted).toBe(false)
+
+    // Fail POST /pause: stream must NOT be aborted, session stays active, and pauseError is populated.
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Pause endpoint temporarily unavailable.' } },
+    })
+    let pauseOk
+    await act(async () => {
+      pauseOk = await result.current.pauseSession()
+    })
+    expect(pauseOk).toBe(false)
+    expect(capturedTurnSignal.aborted).toBe(false)
+    expect(result.current.paused).toBe(false)
+    expect(result.current.pauseError).toBe('Pause endpoint temporarily unavailable.')
+    expect(result.current.notice).toBe('')
+
+    // Succeed POST /pause: stream is aborted only after server confirmation.
+    api.post.mockResolvedValueOnce({
+      data: { session_id: 'sess-9', status: 'paused', remaining_sec: 2600 },
+    })
+    await act(async () => {
+      pauseOk = await result.current.pauseSession()
+    })
+    expect(pauseOk).toBe(true)
+    expect(capturedTurnSignal.aborted).toBe(true)
+    expect(result.current.paused).toBe(true)
+    expect(result.current.pauseError).toBe('')
+
+    await act(async () => {
+      resolveTurnStream?.()
+      await Promise.resolve()
+    })
+  })
+
+  it('persists selectLanguage to local draft and CODE_SNAPSHOT and restores language on reload before snapshot lands', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+      const { result, unmount } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+      expect(result.current.language).toBe('python')
+
+      // Switch to JavaScript without editing code.
+      act(() => {
+        result.current.selectLanguage('javascript')
+      })
+      expect(result.current.language).toBe('javascript')
+      expect(result.current.saveStatus).toBe('idle')
+      const storedDraft = JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))
+      expect(storedDraft).toMatchObject({ language: 'javascript', code: 'js' })
+      expect(api.post).not.toHaveBeenCalled()
+
+      // Simulate immediate page reload before the 2s debounce snapshot fires.
+      unmount()
+      const { result: reloaded } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await reloaded.current.resumeFrom(activeState('active'))
+      })
+      expect(reloaded.current.language).toBe('javascript')
+      expect(reloaded.current.codeByLang.javascript).toBe('js')
+
+      // Advance 2 seconds: debounced CODE_SNAPSHOT persists the new language to the server.
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          expect.objectContaining({
+            type: 'CODE_SNAPSHOT',
+            language: 'javascript',
+            code: 'js',
+          }),
+        ],
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

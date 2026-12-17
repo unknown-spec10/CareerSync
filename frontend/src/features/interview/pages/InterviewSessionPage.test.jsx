@@ -367,4 +367,151 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
     expect(endInterview).toHaveBeenCalledTimes(1)
   })
+
+  it('renders paused overlay as a modal dialog with focus trap, inert background, and focus restoration on resume', async () => {
+    const user = userEvent.setup()
+    const baseState = liveState({
+      paused: true,
+      interactionLocked: true,
+      lockReason: 'paused',
+      executionEnabled: true,
+      remainingSec: 1694,
+      saveStatus: 'saved',
+      refreshActive: vi.fn().mockResolvedValue(activeState('paused')),
+    })
+    useLiveInterview.mockReturnValue(baseState)
+
+    const { container, rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const pauseDialog = await screen.findByRole('dialog', { name: 'Interview paused' })
+    expect(pauseDialog).toHaveAttribute('aria-modal', 'true')
+
+    const resumeBtn = within(pauseDialog).getByRole('button', { name: 'Resume interview' })
+    const endBtn = within(pauseDialog).getByRole('button', { name: 'End & Evaluate' })
+    expect(resumeBtn).toHaveFocus()
+
+    // Background workspace and sidebar wrapper is marked inert and aria-hidden.
+    const inertWrapper = container.querySelector('[inert]')
+    expect(inertWrapper).not.toBeNull()
+    expect(inertWrapper).toHaveAttribute('aria-hidden', 'true')
+
+    // Language selector and Run Code button are disabled while paused.
+    expect(container.querySelector('select[aria-label="Programming language"]')).toBeDisabled()
+    expect(container.querySelector('button[aria-label="Send message"]')).toBeDisabled()
+
+    // Tab cycles strictly between buttons inside the paused dialog.
+    await user.tab()
+    expect(endBtn).toHaveFocus()
+    await user.tab()
+    expect(resumeBtn).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(endBtn).toHaveFocus()
+
+    // Resuming restores focus deterministically to the header Pause button.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        paused: false,
+        interactionLocked: false,
+        lockReason: null,
+        executionEnabled: true,
+        remainingSec: 1694,
+      })
+    )
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.queryByRole('dialog', { name: 'Interview paused' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pause' })).toHaveFocus()
+  })
+
+  it('displays dismissible workspace-wide pauseError banner even while viewing the AI Assistant tab', async () => {
+    const user = userEvent.setup()
+    const setPauseError = vi.fn()
+    useLiveInterview.mockReturnValue(
+      liveState({
+        pauseError: 'Could not pause the interview. Please try again.',
+        setPauseError,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    // Switch to the AI Assistant tab.
+    await user.click(await screen.findByRole('tab', { name: /AI Assistant/i }))
+    expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Could not pause the interview. Please try again.')
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss session error' }))
+    expect(setPauseError).toHaveBeenCalledWith('')
+  })
+
+  it('shows persistent wrap-up banner after dismissing the end modal while keeping mutation controls locked', async () => {
+    const user = userEvent.setup()
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        wrapUp: true,
+        wrapUpReason: 'time_expired',
+        interactionLocked: true,
+        lockReason: 'wrap_up',
+        executionEnabled: true,
+        remainingSec: 0,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('open')
+
+    // Dismiss the wrap-up modal to review work.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(dialog).not.toHaveAttribute('open')
+
+    // Persistent wrap-up banner appears with Submit for Evaluation button.
+    const submitBtn = screen.getByRole('button', { name: 'Submit for Evaluation' })
+    expect(submitBtn).toBeInTheDocument()
+
+    // Mutation controls stay visibly disabled during wrap-up review.
+    expect(screen.getByLabelText('Programming language')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Run Code/ })).toBeDisabled()
+    expect(screen.getByLabelText('Interview response')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+
+    // Clicking Submit for Evaluation reopens the end dialog.
+    await user.click(submitBtn)
+    expect(dialog).toHaveAttribute('open')
+  })
 })

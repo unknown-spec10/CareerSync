@@ -1,8 +1,9 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX, X } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import StatusBanner from '../../../shared/components/StatusBanner'
 import { getApiError } from '../../../shared/utils/apiError'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
@@ -209,21 +210,90 @@ export default function Interview({ iv, onEnded }) {
   const [showEndModal, setShowEndModal] = useState(false)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState('')
+  const [pausedBannerDismissed, setPausedBannerDismissed] = useState(false)
   const endDialogRef = useRef(null)
   const wrapUpOpenedRef = useRef(false)
+  const workspaceContainerRef = useRef(null)
+  const pauseDialogRef = useRef(null)
+  const resumeButtonRef = useRef(null)
+  const pauseToggleButtonRef = useRef(null)
+  const wasPausedRef = useRef(false)
+
+  const hasSession = Boolean(iv.session)
+  const isPaused = Boolean(iv.paused)
+  const isWrapUp = Boolean(iv.wrapUp)
+  const isLocked = Boolean(iv.interactionLocked ?? (isPaused || isWrapUp || iv.ended))
 
   useEffect(() => {
-    if (iv.wrapUp && !wrapUpOpenedRef.current) {
+    if (isWrapUp && !wrapUpOpenedRef.current) {
       wrapUpOpenedRef.current = true
       setShowEndModal(true)
-    } else if (!iv.wrapUp) {
+    } else if (!isWrapUp) {
       wrapUpOpenedRef.current = false
     }
-  }, [iv.wrapUp])
+  }, [isWrapUp])
 
   useEffect(() => {
-    if (showEndModal) endDialogRef.current?.showModal()
-  }, [showEndModal])
+    if (!isPaused) setPausedBannerDismissed(false)
+  }, [isPaused])
+
+  useEffect(() => {
+    const el = workspaceContainerRef.current
+    if (!el) return
+    el.inert = isPaused
+    if (isPaused) {
+      el.setAttribute('inert', '')
+    } else {
+      el.removeAttribute('inert')
+    }
+  }, [hasSession, isPaused])
+
+  useEffect(() => {
+    if (!hasSession) return
+    if (isPaused) {
+      wasPausedRef.current = true
+      if (!showEndModal) {
+        resumeButtonRef.current?.focus()
+      }
+      return
+    }
+    if (wasPausedRef.current) {
+      wasPausedRef.current = false
+      pauseToggleButtonRef.current?.focus()
+    }
+  }, [hasSession, isPaused, showEndModal])
+
+  const handlePauseDialogKeyDown = useCallback((e) => {
+    if (e.key !== 'Tab') return
+    const dialog = pauseDialogRef.current
+    if (!dialog) return
+    const focusable = Array.from(
+      dialog.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    )
+    if (focusable.length === 0) {
+      e.preventDefault()
+      return
+    }
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (e.shiftKey) {
+      if (document.activeElement === first || !dialog.contains(document.activeElement)) {
+        e.preventDefault()
+        last.focus()
+      }
+    } else if (document.activeElement === last || !dialog.contains(document.activeElement)) {
+      e.preventDefault()
+      first.focus()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (hasSession && showEndModal && !endDialogRef.current?.open) {
+      endDialogRef.current?.showModal()
+    }
+  }, [hasSession, showEndModal])
 
   useEffect(() => {
     const el = endDialogRef.current
@@ -234,7 +304,7 @@ export default function Interview({ iv, onEnded }) {
     }
     el.addEventListener('close', onClose)
     return () => el.removeEventListener('close', onClose)
-  }, [])
+  }, [hasSession])
 
   const onConfirmEnd = async () => {
     if (ending) return
@@ -269,10 +339,8 @@ export default function Interview({ iv, onEnded }) {
   const cases = iv.runResult?.cases ?? []
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
-  const isPaused = Boolean(iv.paused)
-  const isWrapUp = Boolean(iv.wrapUp)
   const pauseBusy = Boolean(iv.pauseBusy)
-  const micDisabled = voiceBusy || isPaused || isWrapUp
+  const micDisabled = voiceBusy || isLocked
   const micToggleLabel =
     isPaused
       ? 'Microphone paused'
@@ -342,7 +410,7 @@ export default function Interview({ iv, onEnded }) {
             type="button"
             aria-label={micToggleLabel}
             title={micToggleLabel}
-            disabled={isPaused || isWrapUp}
+            disabled={isLocked}
             aria-pressed={!micDisabled && iv.micOn}
             aria-busy={voiceBusy}
             aria-disabled={micDisabled}
@@ -366,6 +434,7 @@ export default function Interview({ iv, onEnded }) {
           {!isWrapUp && (
             isPaused ? (
               <button
+                ref={pauseToggleButtonRef}
                 type="button"
                 disabled={pauseBusy}
                 onClick={() => void iv.resumeSession?.()}
@@ -375,6 +444,7 @@ export default function Interview({ iv, onEnded }) {
               </button>
             ) : (
               <button
+                ref={pauseToggleButtonRef}
                 type="button"
                 disabled={pauseBusy}
                 onClick={() => void iv.pauseSession?.()}
@@ -395,7 +465,82 @@ export default function Interview({ iv, onEnded }) {
         </div>
       </header>
 
+      {iv.pauseError && (
+        <StatusBanner
+          tone="warning"
+          unstyled
+          className="shrink-0 border-b border-warning/40 bg-warning/10 px-md py-2 flex items-center justify-between gap-sm font-body text-caption text-warning-ink"
+        >
+          <div className="flex items-center gap-sm min-w-0">
+            <AlertTriangle size={16} className="shrink-0 text-warning-ink" aria-hidden="true" />
+            <span className="font-medium text-pretty">{iv.pauseError}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss session error"
+            onClick={() => iv.setPauseError?.('')}
+            className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded text-warning-ink hover:bg-warning/20 transition-colors"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </StatusBanner>
+      )}
+
+      {isPaused && !iv.pauseError && !pausedBannerDismissed && (
+        <StatusBanner
+          tone="warning"
+          role="status"
+          unstyled
+          className="shrink-0 border-b border-warning/40 bg-warning/10 px-md py-2 flex items-center justify-between gap-sm font-body text-caption text-warning-ink"
+        >
+          <div className="flex items-center gap-sm min-w-0">
+            <AlertTriangle size={16} className="shrink-0 text-warning-ink" aria-hidden="true" />
+            <span className="font-medium text-pretty">
+              Session paused — workspace controls are locked until you resume.
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notice"
+            onClick={() => setPausedBannerDismissed(true)}
+            className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded text-warning-ink hover:bg-warning/20 transition-colors"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </StatusBanner>
+      )}
+
+      {isWrapUp && !showEndModal && (
+        <StatusBanner
+          tone="info"
+          role="status"
+          unstyled
+          className="shrink-0 border-b border-warning/40 bg-warning/10 px-md py-2 flex items-center justify-between gap-sm font-body text-caption text-ink"
+        >
+          <div className="flex items-center gap-sm min-w-0">
+            <AlertTriangle size={16} className="shrink-0 text-warning-ink" aria-hidden="true" />
+            <span className="font-medium text-pretty">
+              {iv.wrapUpReason === 'time_expired'
+                ? 'Interview time is up — workspace controls are locked while you review your work.'
+                : 'Interview complete — workspace controls are locked while you review your work.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowEndModal(true)}
+            className="shrink-0 inline-flex items-center justify-center px-sm py-1 rounded bg-primary text-white font-body text-caption font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+          >
+            Submit for Evaluation
+          </button>
+        </StatusBanner>
+      )}
+
       <div className="flex-1 min-h-0 overflow-hidden flex relative">
+        <div
+          ref={workspaceContainerRef}
+          aria-hidden={isPaused || undefined}
+          className={`flex-1 min-h-0 flex overflow-hidden ${isPaused ? 'blur-[2px] opacity-85 pointer-events-none select-none' : ''}`}
+        >
         <section
           className="flex flex-col border-r border-hairline min-h-0 overflow-hidden bg-canvas"
           style={{ flexBasis: `${mainPct}%` }}
@@ -462,8 +607,9 @@ export default function Interview({ iv, onEnded }) {
                   <select
                     aria-label="Programming language"
                     value={iv.language}
+                    disabled={isLocked}
                     onChange={(e) => iv.selectLanguage(e.target.value)}
-                    className="rounded bg-surface-raised border border-control-border px-sm py-0.5 font-mono text-caption text-ink hover:border-control-border-hover focus-visible:border-primary"
+                    className="rounded bg-surface-raised border border-control-border px-sm py-0.5 font-mono text-caption text-ink hover:border-control-border-hover focus-visible:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {LANGS.map((l) => (
                       <option key={l.value} value={l.value}>{l.label}</option>
@@ -512,6 +658,7 @@ export default function Interview({ iv, onEnded }) {
                   <ScratchpadPane
                     code={iv.codeByLang.notes || ''}
                     onChange={iv.onCodeChange}
+                    disabled={isLocked}
                   />
                 ) : (
                   <Suspense
@@ -521,7 +668,12 @@ export default function Interview({ iv, onEnded }) {
                       </div>
                     }
                   >
-                    <EditorPane language={iv.language} code={iv.codeByLang[iv.language]} onChange={iv.onCodeChange} />
+                    <EditorPane
+                      language={iv.language}
+                      code={iv.codeByLang[iv.language]}
+                      onChange={iv.onCodeChange}
+                      readOnly={isLocked}
+                    />
                   </Suspense>
                 )}
               </TabPanel>
@@ -559,8 +711,8 @@ export default function Interview({ iv, onEnded }) {
                     <button
                       type="button"
                       onClick={() => void iv.runCode()}
-                      disabled={iv.running}
-                      className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+                      disabled={iv.running || isLocked}
+                      className="inline-flex items-center justify-center gap-xs px-md py-xs rounded bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <Play size={16} aria-hidden="true" />
                       <span>{iv.running ? 'Running…' : 'Run Code'}</span>
@@ -698,14 +850,18 @@ export default function Interview({ iv, onEnded }) {
             </TabPanel>
           </Tabs>
         </aside>
+        </div>
 
         {isPaused && (
-          <div
-            role="region"
-            aria-labelledby="paused-overlay-title"
-            className="absolute inset-0 z-20 flex items-center justify-center bg-canvas/70 backdrop-blur-[2px] p-lg"
-          >
-            <div className="w-full max-w-md rounded-xl border border-hairline bg-surface-raised p-xl shadow-soft-lg">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-canvas/50 p-lg">
+            <div
+              ref={pauseDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="paused-overlay-title"
+              onKeyDown={handlePauseDialogKeyDown}
+              className="w-full max-w-md rounded-xl border border-hairline bg-surface-raised p-xl shadow-soft-lg"
+            >
               <h2 id="paused-overlay-title" className="font-display text-title-lg text-ink mb-sm">
                 Interview paused
               </h2>
@@ -726,21 +882,21 @@ export default function Interview({ iv, onEnded }) {
                   Session status: <span className="font-semibold text-warning-ink ml-1">Paused</span>
                 </div>
               </div>
-              {iv.pauseError && <ErrorNotice className="mb-md" message={iv.pauseError} />}
               <div className="flex items-center justify-end gap-sm">
                 <button
                   type="button"
                   disabled={pauseBusy}
                   onClick={() => setShowEndModal(true)}
-                  className="px-md py-sm rounded-lg bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60"
+                  className="px-md py-sm rounded-lg bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-raised"
                 >
                   End &amp; Evaluate
                 </button>
                 <button
+                  ref={resumeButtonRef}
                   type="button"
                   disabled={pauseBusy}
                   onClick={() => void iv.resumeSession?.()}
-                  className="px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+                  className="px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface-raised"
                 >
                   {pauseBusy ? 'Resuming…' : 'Resume interview'}
                 </button>
