@@ -184,6 +184,64 @@ def send_password_reset_code_email(
     return True
 
 
+def send_account_deletion_scheduled_email(
+    to_email: str,
+    user_name: str,
+    cancel_url: str,
+    scheduled_for: datetime,
+    grace_days: int = 7,
+) -> bool:
+    """Email a cancellation link for a pending scheduled account deletion."""
+    safe_name = _html.escape(user_name or "there")
+    safe_url = _html.escape(cancel_url, quote=True)
+    deadline = scheduled_for.strftime("%Y-%m-%d %H:%M UTC")
+
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #dc2626;">Your account is scheduled for deletion</h2>
+                <p>Hello {safe_name},</p>
+                <p>Your CareerSync account has been deactivated and is scheduled for permanent
+                deletion on <strong>{deadline}</strong> (a {grace_days}-day grace period).</p>
+                <p>If this was a mistake, cancel the deletion before then:</p>
+                <p style="margin: 24px 0;">
+                    <a href="{safe_url}" style="display: inline-block; padding: 12px 20px; background: #6366f1; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">Cancel account deletion</a>
+                </p>
+                <p style="color: #666; font-size: 14px;">Or paste this link into your browser:<br>
+                <span style="word-break: break-all;">{safe_url}</span></p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">If you did not request this, cancel the
+                deletion using the link above and change your password.</p>
+            </div>
+        </body>
+    </html>
+    """
+
+    text = f"""
+    Hello {user_name or "there"},
+
+    Your CareerSync account has been deactivated and is scheduled for permanent deletion on {deadline} (a {grace_days}-day grace period).
+
+    If this was a mistake, cancel the deletion before then:
+    {cancel_url}
+
+    If you did not request this, cancel the deletion and change your password.
+    """
+
+    if not _send(
+        "Your CareerSync account is scheduled for deletion",
+        html,
+        to_email=to_email,
+        text=text,
+        what="account deletion cancellation link",
+    ):
+        return False
+
+    logger.info("Account deletion cancellation email sent to %s", to_email)
+    return True
+
+
 def is_code_expired(created_at: datetime, ttl_minutes: int = 30) -> bool:
     """Check if verification code has expired"""
     expiry_time = created_at + timedelta(minutes=ttl_minutes)

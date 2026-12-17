@@ -1,9 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
+
+const require = createRequire(import.meta.url)
+const tailwindConfig = require('../../tailwind.config.js')
 
 const INDEX_CSS_PATH = path.resolve('src/app/index.css')
 const WCAG_AA_NORMAL = 4.5
+const WCAG_AA_LARGE = 3.0
+const WCAG_AA_NON_TEXT = 3.0
+
+const TAILWIND_COLORS = tailwindConfig.theme.extend.colors
 
 function parseHex(hex) {
   const clean = hex.trim().replace(/^#/, '')
@@ -76,9 +84,9 @@ const TEXT_INKS = [
 ]
 
 const STATUS_WASHES = [
-  { token: '--color-success-ink', washHex: '#10b981' },
-  { token: '--color-warning-ink', washHex: '#f59e0b' },
-  { token: '--color-error-ink', washHex: '#f43f5e' },
+  { token: '--color-success-ink', swatch: 'success', washHex: TAILWIND_COLORS.success },
+  { token: '--color-warning-ink', swatch: 'warning', washHex: TAILWIND_COLORS.warning },
+  { token: '--color-error-ink', swatch: 'error', washHex: TAILWIND_COLORS.error },
 ]
 
 describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
@@ -86,9 +94,9 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
   const lightTokens = parseCssTokens(css, ':root')
   const darkTokens = parseCssTokens(css, '.dark')
 
-  for (const [themeName, tokens] of [
-    ['light (:root)', lightTokens],
-    ['dark (.dark)', darkTokens],
+  for (const [themeName, tokens, isDark] of [
+    ['light (:root)', lightTokens, false],
+    ['dark (.dark)', darkTokens, true],
   ]) {
     it(`meets >= ${WCAG_AA_NORMAL}:1 for all neutral ink tokens on all surfaces in ${themeName}`, () => {
       for (const ink of TEXT_INKS) {
@@ -104,9 +112,43 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
       }
     })
 
-    it(`meets >= ${WCAG_AA_NORMAL}:1 for status ink tokens on surfaces and 10% washes in ${themeName}`, () => {
-      for (const { token, washHex } of STATUS_WASHES) {
+    it(`meets >= ${WCAG_AA_NORMAL}:1 (and >= ${WCAG_AA_LARGE}:1 large) for --color-primary on all surfaces in ${themeName}`, () => {
+      expect(tokens['--color-primary'], `${themeName} missing --color-primary`).toBeDefined()
+      for (const surface of SURFACES) {
+        const ratio = contrastRatio(tokens['--color-primary'], tokens[surface])
+        expect(
+          ratio,
+          `${themeName} --color-primary (${tokens['--color-primary']}) on ${surface} (${tokens[surface]}) = ${ratio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
+        expect(ratio).toBeGreaterThanOrEqual(WCAG_AA_LARGE)
+      }
+    })
+
+    it(`meets >= ${WCAG_AA_NORMAL}:1 for --color-ink-muted and active primary text on 10% primary-500 wash in ${themeName}`, () => {
+      const primaryWashRgb = parseHex(TAILWIND_COLORS.primary[500])
+      const activePrimaryHex = isDark ? TAILWIND_COLORS.primary[300] : TAILWIND_COLORS.primary[700]
+
+      for (const surface of SURFACES) {
+        const tintedBg = compositeOver(primaryWashRgb, 0.1, parseHex(tokens[surface]))
+
+        const mutedRatio = contrastRatio(tokens['--color-ink-muted'], tintedBg)
+        expect(
+          mutedRatio,
+          `${themeName} --color-ink-muted (${tokens['--color-ink-muted']}) on bg-primary-500/10 over ${surface} = ${mutedRatio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
+
+        const activeRatio = contrastRatio(activePrimaryHex, tintedBg)
+        expect(
+          activeRatio,
+          `${themeName} active primary (${activePrimaryHex}) on bg-primary-500/10 over ${surface} = ${activeRatio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
+      }
+    })
+
+    it(`meets >= ${WCAG_AA_NORMAL}:1 for status ink tokens on surfaces and 10% washes, and >= ${WCAG_AA_NON_TEXT}:1 on 20% hover washes in ${themeName}`, () => {
+      for (const { token, swatch, washHex } of STATUS_WASHES) {
         expect(tokens[token], `${themeName} missing ${token}`).toBeDefined()
+        expect(washHex, `tailwind.config.js missing ${swatch} swatch`).toBeDefined()
         const washRgb = parseHex(washHex)
         for (const surface of SURFACES) {
           const surfaceRgb = parseHex(tokens[surface])
@@ -120,8 +162,15 @@ describe('CSS contrast tokens meet WCAG 2.2 AA', () => {
           const washRatio = contrastRatio(tokens[token], tintedBg)
           expect(
             washRatio,
-            `${themeName} ${token} (${tokens[token]}) on 10% ${washHex} over ${surface} (${tokens[surface]}) = ${washRatio.toFixed(2)}:1`
+            `${themeName} ${token} (${tokens[token]}) on 10% ${swatch} (${washHex}) over ${surface} (${tokens[surface]}) = ${washRatio.toFixed(2)}:1`
           ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL)
+
+          const hoverTintedBg = compositeOver(washRgb, 0.2, surfaceRgb)
+          const hoverRatio = contrastRatio(tokens[token], hoverTintedBg)
+          expect(
+            hoverRatio,
+            `${themeName} ${token} (${tokens[token]}) on 20% ${swatch} (${washHex}) hover wash over ${surface} = ${hoverRatio.toFixed(2)}:1`
+          ).toBeGreaterThanOrEqual(WCAG_AA_NON_TEXT)
         }
       }
     })

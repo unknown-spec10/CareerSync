@@ -7,8 +7,10 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
 import CreateLearningPathDrawer from '../components/CreateLearningPathDrawer'
+import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import {
@@ -152,8 +154,9 @@ const MyLearningPathsPage = () => {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center min-h-screen">
-                <div className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
+            <div role="status" className="flex items-center justify-center min-h-screen">
+                <span className="sr-only">Loading learning paths...</span>
+                <div aria-hidden="true" className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
             </div>
         )
     }
@@ -185,9 +188,24 @@ const MyLearningPathsPage = () => {
     })
 
     const hasActiveFilters = Boolean(normalizedQuery) || statusFilter !== 'all'
+    const activeStatusLabel = STATUS_FILTERS.find((opt) => opt.value === statusFilter)?.label || ''
+    const pathsStatusMessage = loadError
+        ? ''
+        : activePaths.length === 0
+            ? 'No active learning paths yet.'
+            : filteredActivePaths.length === 0
+                ? statusFilter !== 'all' && normalizedQuery
+                    ? `No matching ${activeStatusLabel.toLowerCase()} learning paths for "${searchQuery.trim()}".`
+                    : statusFilter !== 'all'
+                        ? `No matching ${activeStatusLabel.toLowerCase()} learning paths.`
+                        : normalizedQuery
+                            ? `No matching learning paths for "${searchQuery.trim()}".`
+                            : 'No matching learning paths.'
+                : `Showing ${filteredActivePaths.length} ${filteredActivePaths.length === 1 ? 'learning path' : 'learning paths'}.`
 
     return (
         <div className="max-w-6xl mx-auto px-4 py-8">
+            <LiveRegion message={pathsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8 border-b border-hairline pb-6">
                 <div>
                     <p className="eyebrow mb-2">Learning</p>
@@ -380,7 +398,7 @@ const MyLearningPathsPage = () => {
                                                             aria-label="Mark learning path as completed"
                                                             disabled={pendingPathIds.has(path.id)}
                                                             aria-busy={pendingPathIds.has(path.id)}
-                                                            className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success hover:text-success transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                                                            className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success-ink hover:text-success-ink transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                                                         >
                                                             <Check className="w-4 h-4" />
                                                         </button>
@@ -389,7 +407,7 @@ const MyLearningPathsPage = () => {
                                                         onClick={(e) => handleDeletePath(e, path.id)}
                                                         title="Delete learning path"
                                                         aria-label="Delete learning path"
-                                                        className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error hover:text-error transition-colors"
+                                                        className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error-ink hover:text-error-ink transition-colors"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>

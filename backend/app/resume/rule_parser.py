@@ -317,21 +317,6 @@ class RuleBasedParserService:
             merged = (merged + "\n\n" + ocr_text).strip()
         return merged, ocr.mean_confidence
 
-    def run_parse_file(self, file_path: str, applicant_id: str = "golden") -> dict:
-        """Parse a single file directly (golden-set / debugging helper)."""
-        self._last_path = file_path
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dest = Path(tmpdir) / Path(file_path).name
-            import shutil
-
-            shutil.copy(file_path, dest)
-            self._last_path = str(dest)
-            res = self.run_parse(tmpdir, applicant_id)
-            self._last_path = file_path
-            return res
-
     def _state_machine(self, overall: float, result: dict) -> tuple:
         if overall >= RULE_AUTO_ACCEPT_THRESHOLD:
             logger.info(f"rule_parser: AUTO_ACCEPT ({overall:.3f})")

@@ -64,7 +64,7 @@ def _sign_stripe_payload(
     payload: bytes, secret: str = WEBHOOK_SECRET, ts: int | None = None
 ) -> str:
     timestamp = int(time.time()) if ts is None else ts
-    signed = f"{timestamp}.".encode("utf-8") + payload
+    signed = f"{timestamp}.".encode() + payload
     sig = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
     return f"t={timestamp},v1={sig}"
 

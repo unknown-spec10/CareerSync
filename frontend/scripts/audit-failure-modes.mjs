@@ -21,8 +21,10 @@
  * chars); apiCalls and finalPath (0 calls = not applicable; a changed path means
  * redirected, which is not scored).
  *
- * Exit is always 0. Vite and Chromium are torn down in a finally block.
- * Usage: node scripts/audit-failure-modes.mjs
+ * Exit is always 0 on normal audit runs (non-zero on invalid CLI/env options).
+ * Vite and Chromium are torn down in a finally block.
+ * Usage: node scripts/audit-failure-modes.mjs [--concurrency=<n>]
+ *        AUDIT_CONCURRENCY=<n> sets worker pool size (default 4, range 1-16);
  *        AUDIT_DEBUG=1 prints body/toast text; AUDIT_ONLY=/jobs,/login narrows.
  */
 import { chromium } from 'playwright'
@@ -34,6 +36,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = 3993
 const BASE = `http://localhost:${PORT}`
 const FAIL_TEXT = 'AUDIT_UNIQUE_FAILURE_TEXT'
+const DEFAULT_CONCURRENCY = 4
+const MIN_CONCURRENCY = 1
+const MAX_CONCURRENCY = 16
+const POLL_INTERVAL_MS = 150
+const NO_API_IDLE_MS = 600
+const NET_ABORT_SETTLE_MS = 800
+const SERVER_500_SETTLE_MS = 1800
 const enc = (v) => Buffer.from(JSON.stringify(v)).toString('base64')
 const USERS = {
   student: { id: 5, email: 'student@example.com', role: 'student', name: 'Maya Chen' },
@@ -42,7 +51,7 @@ const USERS = {
 // Mirrors src/app/App.jsx (lazy routes + catch-all). Role null = public route.
 const ROUTES = [
   ['/', null], ['/login', null], ['/register', null], ['/verify-code', null],
-  ['/forgot-password', null], ['/reset-password', null],
+  ['/forgot-password', null], ['/reset-password', null], ['/cancel-account-deletion', null],
   ['/jobs', 'student'], ['/job/11', 'student'],
   ['/student/dashboard', 'student'], ['/student/ai-guru', 'student'],
   ['/student/profile', 'student'], ['/student/applications', 'student'],
@@ -58,13 +67,58 @@ const SCENARIOS = [['server-500', 11000], ['net-abort', 3500], ['unauthorized-40
 const EMPTY_RE = /\b(?:no\s+[a-z][\w'’-]*(?:\s+[a-z][\w'’-]*){0,3}\s+yet|nothing here|create your profile|no recommendations|no transactions|no active)\b/i
 const ONLY = (process.env.AUDIT_ONLY || '').split(',').filter(Boolean)
 
+function parseConcurrencyValue(raw, source) {
+  const trimmed = String(raw).trim()
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid concurrency "${raw}" from ${source}: expected an integer between ${MIN_CONCURRENCY} and ${MAX_CONCURRENCY}`)
+  }
+  const value = Number.parseInt(trimmed, 10)
+  if (value < MIN_CONCURRENCY || value > MAX_CONCURRENCY) {
+    throw new Error(`Invalid concurrency "${raw}" from ${source}: expected an integer between ${MIN_CONCURRENCY} and ${MAX_CONCURRENCY}`)
+  }
+  return value
+}
+
+function resolveConcurrency(argv = process.argv.slice(2), env = process.env) {
+  let cliRaw = null
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg.startsWith('--concurrency=')) {
+      cliRaw = arg.slice('--concurrency='.length)
+    } else if (arg === '--concurrency') {
+      if (i + 1 >= argv.length) {
+        throw new Error(`Missing value for --concurrency: expected an integer between ${MIN_CONCURRENCY} and ${MAX_CONCURRENCY}`)
+      }
+      cliRaw = argv[++i]
+    }
+  }
+  if (cliRaw !== null) return parseConcurrencyValue(cliRaw, '--concurrency')
+  if (env.AUDIT_CONCURRENCY !== undefined && String(env.AUDIT_CONCURRENCY).trim() !== '') {
+    return parseConcurrencyValue(env.AUDIT_CONCURRENCY, 'AUDIT_CONCURRENCY')
+  }
+  return DEFAULT_CONCURRENCY
+}
+
+let CONCURRENCY
+try {
+  CONCURRENCY = resolveConcurrency()
+} catch (err) {
+  console.error(err.message)
+  process.exit(1)
+}
+
 async function startServer() {
   // A stray server on :3993 would answer the poll, be credited as "ready", then
   // die mid-sweep and turn every page into a phantom BLANK row. Refuse to start.
   if (await fetch(BASE).then((r) => r.ok).catch(() => false)) {
     throw new Error(`port ${PORT} is already serving; stop that process so --strictPort can bind`)
   }
-  const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: 'pipe', shell: true })
+  const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
+    cwd: ROOT,
+    stdio: 'pipe',
+    shell: true,
+    detached: process.platform !== 'win32',
+  })
   let exited = null
   let stderrTail = ''
   proc.on('exit', (code) => { exited = code })
@@ -72,10 +126,14 @@ async function startServer() {
   // Poll HTTP instead of parsing the ANSI-colored stdout banner.
   return new Promise((resolve, reject) => {
     const started = Date.now()
+    const fail = (message) => {
+      killServer(proc)
+      reject(new Error(message))
+    }
     const tick = async () => {
-      if (exited !== null) return reject(new Error(`vite exited (${exited}): ${stderrTail.trim()}`))
+      if (exited !== null) return fail(`vite exited (${exited}): ${stderrTail.trim()}`)
       try { if ((await fetch(BASE)).ok) return resolve(proc) } catch { /* not up yet */ }
-      if (Date.now() - started > 60000) return reject(new Error('vite dev server timed out on :3993'))
+      if (Date.now() - started > 60000) return fail('vite dev server timed out on :3993')
       setTimeout(tick, 500)
     }
     tick()
@@ -88,6 +146,8 @@ function killServer(proc) {
   // proc.kill() orphans node/vite and leaves :3993 bound for the next run.
   if (process.platform === 'win32' && proc.pid) {
     try { spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* best effort */ }
+  } else if (proc.pid) {
+    try { process.kill(-proc.pid, 'SIGTERM') } catch { /* already gone */ }
   }
   try { proc.kill('SIGTERM') } catch { /* already gone */ }
 }
@@ -116,72 +176,159 @@ function installSampler(text) {
   setInterval(scan, 150)
 }
 
+async function waitForScenario(page, route, scenario, maxWaitMs, tracker) {
+  const deadline = Date.now() + maxWaitMs
+  let noApiIdleSince = null
+
+  while (Date.now() < deadline) {
+    const remaining = deadline - Date.now()
+    await page.waitForTimeout(Math.min(POLL_INTERVAL_MS, Math.max(0, remaining)))
+
+    let probe = null
+    try {
+      probe = await page.evaluate(() => ({
+        path: window.location.pathname,
+        rootLen: (document.querySelector('#root')?.innerHTML || '').length,
+      }))
+    } catch {
+      // Execution context destroyed during a hard navigation (e.g. 401 redirect);
+      // keep polling until the destination document renders or the cap expires.
+      noApiIdleSince = null
+      continue
+    }
+
+    const now = Date.now()
+    const rendered = probe.rootLen > 200
+    const localIdle = tracker.inFlightLocal === 0
+
+    if (scenario === 'unauthorized-401') {
+      if (route !== '/login' && probe.path === '/login' && rendered && localIdle) {
+        await page.waitForTimeout(Math.min(POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())))
+        break
+      }
+      if (tracker.apiCalls === 0) {
+        if (rendered && localIdle) {
+          if (noApiIdleSince === null) noApiIdleSince = now
+          if (now - noApiIdleSince >= NO_API_IDLE_MS) break
+        } else {
+          noApiIdleSince = null
+        }
+      }
+      continue
+    }
+
+    if (tracker.apiCalls === 0) {
+      if (rendered && localIdle) {
+        if (noApiIdleSince === null) noApiIdleSince = now
+        if (now - noApiIdleSince >= NO_API_IDLE_MS) break
+      } else {
+        noApiIdleSince = null
+      }
+      continue
+    }
+
+    const settleMs = scenario === 'server-500' ? SERVER_500_SETTLE_MS : NET_ABORT_SETTLE_MS
+    if (tracker.inFlightApi === 0 && localIdle && rendered && now - tracker.lastApiActivityAt >= settleMs) {
+      break
+    }
+  }
+}
+
 async function runScenario(browser, route, role, scenario, waitMs) {
   const context = await browser.newContext()
-  const page = await context.newPage()
-  const pageErrors = []
-  const consoleErrors = new Set()
-  let apiCalls = 0
-  page.on('pageerror', (err) => pageErrors.push(String(err.message || err).slice(0, 200)))
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.add(msg.text().slice(0, 200)) })
-  page.on('request', (req) => {
-    try { if (new URL(req.url()).pathname.startsWith('/api/')) apiCalls += 1 } catch { /* unparsable */ }
-  })
-
-  const session = role ? {
-    token: enc('h.' + enc({ exp: Math.floor(Date.now() / 1000) + 3600 }) + '.s'),
-    user: enc(USERS[role]), login_time: enc(Date.now()), db_applicant_id: enc(7),
-  } : null
-  await page.addInitScript(({ session }) => {
-    if (session) for (const [k, v] of Object.entries(session)) sessionStorage.setItem(`_secure_${k}`, v)
-  }, { session })
-  await page.addInitScript(installSampler, FAIL_TEXT)
-
-  // Real API calls only: a '**/api/**' glob also catches Vite's module URL
-  // /src/shared/api/api.js and mocks the app's own API client.
-  const respond = {
-    'server-500': (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: FAIL_TEXT }) }),
-    'net-abort': (r) => r.abort('failed'),
-    'unauthorized-401': (r) => r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'AUDIT_UNAUTHORIZED' }) }),
-  }[scenario]
-  await page.route((url) => url.pathname.startsWith('/api/'), respond)
-
-  let navFailed = null
-  try { await page.goto(BASE + route, { waitUntil: 'domcontentloaded', timeout: 30000 }) }
-  catch (err) { navFailed = String(err.message || err).slice(0, 120) }
-  await page.waitForTimeout(waitMs)
-  let snap = { peak: 0, toastOpen: false, toastText: '', inline: false, occurrences: 0, rootLen: 0, path: null, bodyText: '' }
   try {
-    snap = await page.evaluate((text) => {
-      const state = window.__audit || { peak: 0, toastOpen: false, toastText: '', inline: false }
-      const bodyText = document.body ? document.body.innerText : ''
-      const last = bodyText ? bodyText.split(text).length - 1 : 0
-      return {
-        peak: state.peak, toastOpen: state.toastOpen, toastText: state.toastText, inline: state.inline,
-        occurrences: Math.max(state.peak, last),
-        rootLen: (document.querySelector('#root')?.innerHTML || '').length,
-        path: window.location.pathname, bodyText: bodyText.slice(0, 4000),
+    const page = await context.newPage()
+    const pageErrors = []
+    const consoleErrors = new Set()
+    const tracker = { apiCalls: 0, inFlightApi: 0, inFlightLocal: 0, lastApiActivityAt: 0 }
+    const classifyRequest = (req) => {
+      try {
+        const parsed = new URL(req.url())
+        return { isApi: parsed.pathname.startsWith('/api/'), isLocal: parsed.origin === BASE }
+      } catch {
+        return { isApi: false, isLocal: false }
       }
-    }, FAIL_TEXT)
-  } catch { /* context destroyed by a hard redirect; defaults stand */ }
-  await context.close().catch(() => {})
+    }
+    const onRequestDone = (req) => {
+      const { isApi, isLocal } = classifyRequest(req)
+      if (isApi) {
+        tracker.inFlightApi = Math.max(0, tracker.inFlightApi - 1)
+        tracker.lastApiActivityAt = Date.now()
+      }
+      if (isLocal) tracker.inFlightLocal = Math.max(0, tracker.inFlightLocal - 1)
+    }
+    page.on('pageerror', (err) => pageErrors.push(String(err.message || err).slice(0, 200)))
+    page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.add(msg.text().slice(0, 200)) })
+    page.on('request', (req) => {
+      const { isApi, isLocal } = classifyRequest(req)
+      if (isApi) {
+        tracker.apiCalls += 1
+        tracker.inFlightApi += 1
+        tracker.lastApiActivityAt = Date.now()
+      }
+      if (isLocal) tracker.inFlightLocal += 1
+    })
+    page.on('requestfinished', onRequestDone)
+    page.on('requestfailed', onRequestDone)
 
-  const emptyMatch = scenario === 'server-500' ? snap.bodyText.match(EMPTY_RE) : null
-  return {
-    route, scenario,
-    occurrences: snap.occurrences,
-    inlineError: snap.inline,
-    toast: { open: snap.toastOpen, text: snap.toastText },
-    emptyStateWhileFailing: !!emptyMatch,
-    emptyPhrase: emptyMatch ? emptyMatch[0].slice(0, 60) : '',
-    rendered: snap.rootLen > 200,
-    apiCalls,
-    finalPath: snap.path,
-    redirected: !!snap.path && snap.path !== route,
-    excerpt: snap.bodyText.replace(/\s+/g, ' ').slice(0, 400),
-    pageErrors: pageErrors.slice(0, 3),
-    consoleErrors: [...consoleErrors].slice(0, 3),
-    navFailed,
+    const session = role ? {
+      token: enc('h.' + enc({ exp: Math.floor(Date.now() / 1000) + 3600 }) + '.s'),
+      user: enc(USERS[role]), login_time: enc(Date.now()), db_applicant_id: enc(7),
+    } : null
+    await page.addInitScript(({ session }) => {
+      if (session) for (const [k, v] of Object.entries(session)) sessionStorage.setItem(`_secure_${k}`, v)
+    }, { session })
+    await page.addInitScript(installSampler, FAIL_TEXT)
+
+    // Real API calls only: a '**/api/**' glob also catches Vite's module URL
+    // /src/shared/api/api.js and mocks the app's own API client.
+    const respond = {
+      'server-500': (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: FAIL_TEXT }) }),
+      'net-abort': (r) => r.abort('failed'),
+      'unauthorized-401': (r) => r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'AUDIT_UNAUTHORIZED' }) }),
+    }[scenario]
+    await page.route((url) => url.pathname.startsWith('/api/'), respond)
+
+    let navFailed = null
+    try { await page.goto(BASE + route, { waitUntil: 'domcontentloaded', timeout: 30000 }) }
+    catch (err) { navFailed = String(err.message || err).slice(0, 120) }
+    if (!navFailed) {
+      await waitForScenario(page, route, scenario, waitMs, tracker)
+    }
+    let snap = { peak: 0, toastOpen: false, toastText: '', inline: false, occurrences: 0, rootLen: 0, path: null, bodyText: '' }
+    try {
+      snap = await page.evaluate((text) => {
+        const state = window.__audit || { peak: 0, toastOpen: false, toastText: '', inline: false }
+        const bodyText = document.body ? document.body.innerText : ''
+        const last = bodyText ? bodyText.split(text).length - 1 : 0
+        return {
+          peak: state.peak, toastOpen: state.toastOpen, toastText: state.toastText, inline: state.inline,
+          occurrences: Math.max(state.peak, last),
+          rootLen: (document.querySelector('#root')?.innerHTML || '').length,
+          path: window.location.pathname, bodyText: bodyText.slice(0, 4000),
+        }
+      }, FAIL_TEXT)
+    } catch { /* context destroyed by a hard redirect; defaults stand */ }
+
+    const emptyMatch = scenario === 'server-500' ? snap.bodyText.match(EMPTY_RE) : null
+    return {
+      route, scenario,
+      occurrences: snap.occurrences,
+      inlineError: snap.inline,
+      toast: { open: snap.toastOpen, text: snap.toastText },
+      emptyStateWhileFailing: !!emptyMatch,
+      emptyPhrase: emptyMatch ? emptyMatch[0].slice(0, 60) : '',
+      rendered: snap.rootLen > 200,
+      apiCalls: tracker.apiCalls,
+      finalPath: snap.path,
+      redirected: !!snap.path && snap.path !== route,
+      excerpt: snap.bodyText.replace(/\s+/g, ' ').slice(0, 400),
+      pageErrors: pageErrors.slice(0, 3),
+      consoleErrors: [...consoleErrors].slice(0, 3),
+      navFailed,
+    }
+  } finally {
+    await context.close().catch(() => {})
   }
 }
 
@@ -210,14 +357,33 @@ function printTable(rows) {
 
 let server = null
 let browser = null
+let auditAborted = false
 const results = []
+
+// `startServer` spawns Vite detached on POSIX so the whole process group can be
+// killed; an unhandled Ctrl-C would otherwise leave :3993 bound for the next run.
+const handleSignal = (signal) => {
+  killServer(server)
+  process.exit(signal === 'SIGINT' ? 130 : 143)
+}
+process.once('SIGINT', () => handleSignal('SIGINT'))
+process.once('SIGTERM', () => handleSignal('SIGTERM'))
+
 try {
   server = await startServer()
-  console.error(`vite up on ${BASE}`)
+  console.error(`vite up on ${BASE} (concurrency=${CONCURRENCY})`)
   browser = await chromium.launch()
+  const tasks = []
   for (const [route, role] of ROUTES) {
     if (ONLY.length && !ONLY.includes(route)) continue
     for (const [scenario, waitMs] of SCENARIOS) {
+      tasks.push({ route, role, scenario, waitMs })
+    }
+  }
+  let nextIndex = 0
+  const worker = async () => {
+    while (nextIndex < tasks.length) {
+      const { route, role, scenario, waitMs } = tasks[nextIndex++]
       const row = await runScenario(browser, route, role, scenario, waitMs)
       results.push(row)
       console.error(`${scenario.padEnd(10)} ${route.padEnd(38)} occ=${row.occurrences} inline=${row.inlineError ? 'y' : '-'} ` +
@@ -226,7 +392,10 @@ try {
       if (process.env.AUDIT_DEBUG) console.error(`    toast="${row.toast.text}"\n    text="${row.excerpt}"`)
     }
   }
+  const workerCount = Math.min(CONCURRENCY, tasks.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
 } catch (err) {
+  auditAborted = true
   console.error('AUDIT ABORTED:', err)
 } finally {
   if (browser) await browser.close().catch(() => {})
@@ -258,4 +427,4 @@ console.log(`\nRun command: node scripts/audit-failure-modes.mjs  (vite :3993, u
 // fetch() keep-alive sockets and the killed child's stdio pipes can keep Node's
 // event loop alive after the audit is done, so flush stdout and exit explicitly.
 await new Promise((resolve) => process.stdout.write('', resolve))
-process.exit(0)
+process.exit(auditAborted ? 1 : 0)

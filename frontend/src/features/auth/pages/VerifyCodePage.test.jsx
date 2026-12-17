@@ -1,23 +1,44 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
+
+const mocks = vi.hoisted(() => ({
+  clearApiReadCache: vi.fn(),
+}))
 
 vi.mock('../../../shared/api/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
+    defaults: { headers: { common: {} } },
   },
+  clearApiReadCache: mocks.clearApiReadCache,
 }))
 
 import api from '../../../shared/api/api'
+import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
 import VerifyCodePage from './VerifyCodePage'
+
+function LoginMarker() {
+  const location = useLocation()
+  return (
+    <div>
+      <div>LOGIN_MARKER</div>
+      <div data-testid="login-state-email">{location.state?.email || ''}</div>
+      <div data-testid="login-state-message">{location.state?.message || ''}</div>
+    </div>
+  )
+}
 
 function verifyRoutes() {
   return (
     <Routes>
       <Route path="/verify-code" element={<VerifyCodePage />} />
-      <Route path="/login" element={<div>LOGIN_MARKER</div>} />
+      <Route path="/login" element={<LoginMarker />} />
+      <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
+      <Route path="/student/applications" element={<div>STUDENT_APPS</div>} />
+      <Route path="/no-portal" element={<div>NO_PORTAL</div>} />
     </Routes>
   )
 }
@@ -40,7 +61,9 @@ const resendButton = () => screen.getByRole('button', { name: /resend code/i })
 
 describe('VerifyCodePage — email verification contract', () => {
   beforeEach(() => {
+    __resetAuthTokenForTests()
     sessionStorage.clear()
+    api.defaults.headers.common = {}
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -100,6 +123,57 @@ describe('VerifyCodePage — email verification contract', () => {
       () => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument(),
       { timeout: 3000 }
     )
+    expect(screen.getByTestId('login-state-email')).toHaveTextContent('student@example.com')
+    expect(screen.getByTestId('login-state-message')).toHaveTextContent(/verified/i)
+  })
+
+  it('opens a session and routes directly to the dashboard when verify-code returns a token', async () => {
+    const user = userEvent.setup()
+    const verifiedUser = {
+      id: 12,
+      email: 'student@example.com',
+      name: 'Verified Student',
+      role: 'student',
+      is_verified: true,
+    }
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        message: 'Email verified successfully',
+        access_token: 'direct-tok-456',
+        token_type: 'bearer',
+        user: verifiedUser,
+      },
+    })
+    renderVerify()
+
+    await user.type(codeField(), '123456')
+    await user.click(verifyButton())
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('direct-tok-456')
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual(verifiedUser)
+    expect(api.defaults.headers.common.Authorization).toBe('Bearer direct-tok-456')
+    expect(mocks.clearApiReadCache).toHaveBeenCalled()
+  })
+
+  it('honours a safe post_login_redirect when verify-code returns a token', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '/student/applications')
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        access_token: 'direct-tok-789',
+        user: { id: 13, email: 'student@example.com', role: 'student', is_verified: true },
+      },
+    })
+    renderVerify()
+
+    await user.type(codeField(), '654321')
+    await user.click(verifyButton())
+
+    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
   it('POSTs the email to /api/auth/resend-verification when resend is clicked', async () => {

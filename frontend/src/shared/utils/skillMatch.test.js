@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest'
-import { checkSkillMatch } from './skillMatch'
+import { checkSkillMatch, normalizeMatchScore } from './skillMatch'
+
+describe('normalizeMatchScore', () => {
+  it('returns null for missing or non-finite inputs instead of fabricating 0', () => {
+    expect(normalizeMatchScore(null)).toBeNull()
+    expect(normalizeMatchScore(undefined)).toBeNull()
+    expect(normalizeMatchScore('')).toBeNull()
+    expect(normalizeMatchScore(NaN)).toBeNull()
+    expect(normalizeMatchScore('not-a-number')).toBeNull()
+  })
+
+  it('normalizes 0-1 decimals and preserves 0-100 percentages', () => {
+    expect(normalizeMatchScore(0)).toBe(0)
+    expect(normalizeMatchScore(0.924)).toBeCloseTo(92.4)
+    expect(normalizeMatchScore(88)).toBe(88)
+  })
+})
 
 describe('checkSkillMatch', () => {
   it('returns false for missing or empty inputs', () => {

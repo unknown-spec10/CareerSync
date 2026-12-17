@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import JobsPage from './JobsPage'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
@@ -31,7 +31,7 @@ function installBrowserDialog() {
 }
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -122,6 +122,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     api.post.mockResolvedValue({ data: {} })
     api.patch.mockResolvedValue({ data: {} })
+    api.delete.mockResolvedValue({ data: {} })
   })
 
   afterEach(() => {
@@ -884,12 +885,14 @@ describe('JobsPage — job listing & application contract', () => {
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
 
     // Removed: card title, subtitle, auto-update hint, skills field, and the
-    // old second button row (exactly one button — the reset icon — remains
-    // inside the sticky bar).
+    // old second button row. Student toolbar keeps the compact trailing actions
+    // (Saved searches picker, Save search, and Reset filters) in one track.
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
     expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText(/skills \(react, python\)/i)).not.toBeInTheDocument()
-    expect(within(toolbar).getAllByRole('button')).toHaveLength(1)
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(3)
+    expect(within(toolbar).getByRole('button', { name: 'Saved searches' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: 'Save search' })).toBeInTheDocument()
 
     // Single keyword input covers titles, companies, and skills.
     expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toBeInTheDocument()
@@ -1011,8 +1014,8 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     await screen.findByText('React Developer')
 
-    // Every card exposes a direct anchor link to /job/:jobId for students too.
-    const cardLink = screen.getByRole('link', { name: /view full job details/i })
+    // Every card exposes a direct anchor link to /job/:jobId via the job title for students too.
+    const cardLink = screen.getByRole('link', { name: 'React Developer' })
     expect(cardLink).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
@@ -1054,7 +1057,7 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     await screen.findByText('React Developer')
 
-    expect(screen.getByRole('link', { name: /view full job details/i })).toHaveAttribute('href', '/job/11')
+    expect(screen.getByRole('link', { name: 'React Developer' })).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
     const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
@@ -1440,8 +1443,7 @@ describe('JobsPage — job listing & application contract', () => {
 
       const locationInput = within(uploadDialog).getByLabelText('Preferred Location')
       expect(locationInput).toHaveAttribute('name', 'location')
-      const jeeRankInput = within(uploadDialog).getByLabelText('JEE Rank (Optional)')
-      expect(jeeRankInput).toHaveAttribute('name', 'jee_rank')
+      expect(within(uploadDialog).queryByLabelText('JEE Rank (Optional)')).not.toBeInTheDocument()
 
       const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
       expect(fileInput).toHaveAttribute('id', 'jobs-resume-file')
@@ -1456,6 +1458,77 @@ describe('JobsPage — job listing & application contract', () => {
       expect(fileInput).toHaveAttribute('aria-invalid', 'true')
       expect(fileInput).toHaveAttribute('aria-describedby', 'jobs-resume-file-error')
       expect(fileInput).toHaveFocus()
+    })
+
+    it('closes the upload modal and shows a confirmation toast with View in Library action on library-only save', async () => {
+      seedNewStudentWithoutResume()
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applications/jobs') {
+          return Promise.resolve({ data: { applications: [] } })
+        }
+        if (url === '/api/student/applicant') {
+          return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+        }
+        if (url === '/api/student/profile') {
+          return Promise.resolve({ data: { skills: [], personal_info: {} } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        if (url === '/api/jobs') {
+          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      api.post.mockImplementation((url) => {
+        if (url === '/api/upload/resume') {
+          return Promise.resolve({
+            data: {
+              ok: true,
+              applicant_id: 'app_1234',
+              upload_id: 42,
+              profile_synced: false,
+            },
+          })
+        }
+        return Promise.reject(new Error(`unexpected POST ${url}`))
+      })
+
+      let latestLocation = null
+      function ProfileDestination() {
+        latestLocation = useLocation()
+        return <div>Student Profile Destination</div>
+      }
+
+      render(
+        <MemoryRouter initialEntries={['/jobs']}>
+          <Routes>
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/student/profile" element={<ProfileDestination />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(await screen.findByText('React Developer')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /upload resume/i }))
+      const uploadDialog = await screen.findByRole('dialog', { name: 'Upload Resume' })
+
+      const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+      await userEvent.upload(fileInput, new File(['resume'], 'tailored_cv.pdf', { type: 'application/pdf' }))
+      await userEvent.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Upload Resume' })).not.toBeInTheDocument()
+      })
+
+      expect(
+        await screen.findByText('Resume added to your library. Your master profile was not modified.')
+      ).toBeInTheDocument()
+      fireEvent.click(screen.getByText('View in Library').closest('button'))
+      expect(await screen.findByText('Student Profile Destination')).toBeInTheDocument()
+      expect(latestLocation?.pathname).toBe('/student/profile')
+      expect(latestLocation?.hash).toBe('#resume')
     })
 
     it('omits filter copy and Clear All Filters when zero jobs exist with no active filters, and shows Clear All Filters when filters are active', async () => {
@@ -1779,5 +1852,254 @@ describe('JobsPage — job listing & application contract', () => {
       </MemoryRouter>
     )
     expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
+  })
+
+  it('renders rounded match percentage badges with score color tiers, deduplicates Remote chips, links titles, and limits footer to two buttons', async () => {
+    const remoteDuplicateJob = {
+      id: 21,
+      title: 'FastAPI & Vue Full Stack Engineer',
+      company: 'Netflix',
+      location_city: 'Remote',
+      work_type: 'remote',
+      min_experience_years: 2,
+      min_cgpa: 6.5,
+      description: 'Build studio tooling.',
+      required_skills: [{ name: 'Python' }],
+    }
+    const emptyLocRemoteJob = {
+      id: 22,
+      title: 'FastAPI Web Services Engineer',
+      company: 'Apple',
+      location_city: '',
+      work_type: 'remote',
+      min_experience_years: 2,
+      description: 'Build web services.',
+      required_skills: [{ name: 'Python' }],
+    }
+    const cityRemoteJob = {
+      id: 23,
+      title: 'Platform Engineer',
+      company: 'Stripe',
+      location_city: 'Hyderabad',
+      work_type: 'remote',
+      description: 'Build payments.',
+      required_skills: [{ name: 'Go' }],
+    }
+    const noScoreJob = {
+      id: 24,
+      title: 'Unscored Role',
+      company: 'NoScore Inc',
+      location_city: 'Pune',
+      work_type: 'onsite',
+      description: 'General role.',
+      required_skills: [],
+    }
+
+    const recs = [
+      { job: remoteDuplicateJob, match_score: 0.924, experience_met: true, academic_met: true, matched_skills: ['Python'], partial_skills: [] },
+      { job: emptyLocRemoteJob, match_score: 87.6, experience_met: true, academic_met: false, matched_skills: ['Python'], partial_skills: [] },
+      { job: cityRemoteJob, match_score: 68.2, experience_met: false, academic_met: false, matched_skills: [], partial_skills: [] },
+      { job: noScoreJob, match_score: null, experience_met: false, academic_met: false, matched_skills: [], partial_skills: [] },
+    ]
+
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: recs,
+            more_matches: [],
+            cooldown_active: true,
+            cooldown_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+            bypass_cost: 5,
+          },
+        })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+
+    // 1. Match percentage badges and color tiers (>=90 success, >=75 primary, <75 warning)
+    const highBadge = await screen.findByText('92% Match')
+    expect(highBadge.className).toContain('text-success-ink')
+    const midBadge = screen.getByText('88% Match')
+    expect(midBadge.className).toContain('text-primary-700')
+    const lowBadge = screen.getByText('68% Match')
+    expect(lowBadge.className).toContain('text-warning-ink')
+
+    // Missing score must never fabricate a percentage
+    const unscoredCard = screen.getByRole('link', { name: 'Unscored Role' }).closest('.surface-card')
+    expect(within(unscoredCard).queryByText(/% Match/i)).not.toBeInTheDocument()
+
+    // 2. Deduplicated Remote chip for location_city='Remote' and location_city=''
+    const netflixCard = screen.getByRole('link', { name: 'FastAPI & Vue Full Stack Engineer' }).closest('.surface-card')
+    expect(within(netflixCard).getAllByText(/^remote$/i)).toHaveLength(1)
+    expect(within(netflixCard).getByText(/^remote$/i).closest('div').className).toContain('text-success-ink')
+
+    const appleCard = screen.getByRole('link', { name: 'FastAPI Web Services Engineer' }).closest('.surface-card')
+    expect(within(appleCard).getAllByText(/^remote$/i)).toHaveLength(1)
+
+    // Distinct city + remote work_type keeps both chips
+    const stripeCard = screen.getByRole('link', { name: 'Platform Engineer' }).closest('.surface-card')
+    expect(within(stripeCard).getByText('Hyderabad')).toBeInTheDocument()
+    expect(within(stripeCard).getAllByText(/^remote$/i)).toHaveLength(1)
+
+    // 3. Card title links to /job/:id and footer has only Quick View + Easy Apply (no third link)
+    expect(screen.getByRole('link', { name: 'FastAPI & Vue Full Stack Engineer' })).toHaveAttribute('href', '/job/21')
+    expect(screen.queryByText(/view full job details/i)).not.toBeInTheDocument()
+    expect(within(netflixCard).getByRole('button', { name: /^quick view$/i })).toBeInTheDocument()
+    expect(within(netflixCard).getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+
+    // 4. Cooldown-locked Refresh Matches (5 credits) uses secondary button styling
+    const refreshBtn = screen.getByRole('button', { name: /refresh matches \(5 credits\)/i })
+    expect(refreshBtn.className).toContain('app-btn-secondary')
+    expect(refreshBtn.className).not.toContain('app-btn-primary')
+  })
+
+  it('ignores external applications with null job_id when computing appliedJobIds', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 101, job_id: null, is_external: true, job_title: 'External Role', company: 'Stripe', status: 'applied' },
+            ],
+          },
+        })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+  })
+
+  it('saves, reapplies, toggles alerts on, and deletes a student saved search', async () => {
+    const restoreDialog = installBrowserDialog()
+    const savedList = [
+      {
+        id: 10,
+        name: 'Kolkata Remote',
+        q: 'React',
+        location: 'Kolkata',
+        work_type: 'remote',
+        sort: 'title',
+        alerts_enabled: true,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: savedList, limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({
+          data: {
+            saved_search: { id: 11, ...body },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.patch.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches/10') {
+        return Promise.resolve({
+          data: {
+            saved_search: { ...savedList[0], ...body },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.delete.mockResolvedValue({ data: { deleted: true, id: 10 } })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      expect(await screen.findByTestId('saved-searches-count')).toHaveTextContent('1')
+
+      // Open Saved searches menu and apply existing saved search
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const menu = screen.getByTestId('saved-searches-menu')
+      await user.click(within(menu).getByRole('button', { name: /^kolkata remote/i }))
+
+      expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toHaveValue('React')
+      expect(screen.getByPlaceholderText(/^location$/i)).toHaveValue('Kolkata')
+      expect(screen.getByLabelText(/work type filter/i)).toHaveValue('remote')
+      expect(screen.getByLabelText(/sort jobs/i)).toHaveValue('title')
+
+      // Save current search with a new name
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.clear(nameInput)
+      await user.type(nameInput, 'React Alert')
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/student/saved-searches',
+          expect.objectContaining({
+            name: 'React Alert',
+            q: 'React',
+            location: 'Kolkata',
+            work_type: 'remote',
+            sort: 'title',
+            alerts_enabled: true,
+          })
+        )
+      )
+      expect(screen.getByTestId('saved-searches-count')).toHaveTextContent('2')
+
+      // Toggle alerts off and delete the original saved search
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const updatedMenu = screen.getByTestId('saved-searches-menu')
+      await user.click(within(updatedMenu).getByRole('button', { name: 'Disable alerts for Kolkata Remote' }))
+      await waitFor(() =>
+        expect(api.patch).toHaveBeenCalledWith('/api/student/saved-searches/10', { alerts_enabled: false })
+      )
+
+      await user.click(within(updatedMenu).getByRole('button', { name: 'Delete saved search Kolkata Remote' }))
+      await waitFor(() =>
+        expect(api.delete).toHaveBeenCalledWith('/api/student/saved-searches/10')
+      )
+      expect(screen.getByTestId('saved-searches-count')).toHaveTextContent('1')
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('hides saved-search controls for non-student sessions', async () => {
+    sessionStorage.clear()
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    expect(screen.queryByRole('button', { name: 'Saved searches' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save search' })).not.toBeInTheDocument()
   })
 })

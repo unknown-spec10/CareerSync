@@ -273,7 +273,7 @@ def verify_stripe_signature(
     if tolerance_seconds > 0 and abs(current - timestamp) > tolerance_seconds:
         return False
 
-    signed_payload = f"{timestamp}.".encode("utf-8") + payload
+    signed_payload = f"{timestamp}.".encode() + payload
     expected = hmac.new(
         webhook_secret.encode("utf-8"),
         signed_payload,

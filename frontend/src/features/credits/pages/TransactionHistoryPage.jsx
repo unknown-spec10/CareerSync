@@ -15,6 +15,7 @@ import {
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useToast } from '../../../shared/hooks/useToast'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -182,8 +183,9 @@ const TransactionHistoryPage = () => {
   if (loading && transactions.length === 0 && !loadError) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="surface-card p-6">
-          <div className="animate-pulse space-y-4">
+        <div role="status" className="surface-card p-6">
+          <span className="sr-only">Loading credit transactions...</span>
+          <div aria-hidden="true" className="animate-pulse space-y-4">
             <div className="h-6 bg-surface-sunken rounded-card w-1/4"></div>
             {[...Array(5)].map((_, i) => (
               <div key={i} className="h-20 bg-surface-sunken rounded-card"></div>
@@ -194,10 +196,20 @@ const TransactionHistoryPage = () => {
     )
   }
 
+  const transactionsStatusMessage = loadError || loading
+    ? ''
+    : transactions.length === 0
+      ? filter === 'all'
+        ? 'No transactions found.'
+        : `No ${filter} transactions found.`
+      : filter === 'all'
+        ? `Showing ${transactions.length} ${transactions.length === 1 ? 'transaction' : 'transactions'}.`
+        : `Showing ${transactions.length} ${filter} ${transactions.length === 1 ? 'transaction' : 'transactions'}.`
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 text-ink font-body">
+      <LiveRegion message={transactionsStatusMessage} />
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
-
       <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="eyebrow mb-2">Credits</p>

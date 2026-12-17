@@ -327,7 +327,7 @@ APPLICANT_PROFILE = {
 
 def _fake_embed(self, text: str, instruction: str | None = None) -> list[float]:
     """Deterministic 384-dim vector: no ONNX session, no weights, no network."""
-    seed = hashlib.sha256(f"{instruction or ''}|{text}".encode("utf-8")).digest()
+    seed = hashlib.sha256(f"{instruction or ''}|{text}".encode()).digest()
     return [byte / 255.0 for byte in (seed * 12)[:EMBEDDING_DIM]]
 
 

@@ -17,7 +17,17 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.core.time import utcnow
-from app.db import Applicant, Base, Employer, Job, JobApplication, JobRecommendation, User
+from app.db import (
+    Applicant,
+    Base,
+    Employer,
+    Job,
+    JobApplication,
+    JobRecommendation,
+    LLMParsedRecord,
+    User,
+)
+from app.learning.generator import _compute_missing_job_skills
 from app.recommendation import presentation as presentation_module
 from app.recommendation import service as service_module
 from app.recommendation.service import (
@@ -378,6 +388,7 @@ def test_route_entry_has_the_exact_public_key_set():
         "academic_met",
         "matched_skills",
         "partial_skills",
+        "missing_skills",
         "explanation",
         "explain",
         "status",
@@ -753,3 +764,74 @@ def test_route_serializes_job_timestamps_as_iso():
     assert rec_by_job_id[jobs[0].id]["expires_at"] == expires_top.isoformat()
     assert rec_by_job_id[jobs[20].id]["created_at"] == created_more.isoformat()
     assert rec_by_job_id[jobs[20].id]["expires_at"] is None
+
+
+def test_route_serializes_missing_skills_matching_generator_rules():
+    """GET /api/recommendations exposes missing_skills matching _compute_missing_job_skills."""
+    db, applicant, user, jobs = _seed_route_db(3)
+    jobs[0].required_skills = [
+        {"name": "Python"},
+        {"name": "System Design"},
+        "Docker",
+        {"name": "docker"},
+        {"name": "Kubernetes"},
+        "Redis",
+        "Kafka",
+        "Go",
+    ]
+    jobs[1].required_skills = [{"name": "Python"}, {"name": "React"}]
+    jobs[2].required_skills = [{"name": "PostgreSQL"}, {"name": "Airflow"}]
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized={
+                "skills": [
+                    {"name": "Python 3"},
+                    {"name": "React.js"},
+                    {"name": "SQL"},
+                ]
+            },
+        )
+    )
+    db.commit()
+    db.expire_all()
+
+    payload = _get_route(db, applicant, user, purpose="browse")
+    entries = {
+        entry["job"]["id"]: entry for entry in payload["recommended"] + payload["more_matches"]
+    }
+
+    # Word-boundary match excludes Python ("Python 3"), deduplicates Docker, and caps at 5.
+    assert entries[jobs[0].id]["missing_skills"] == [
+        "System Design",
+        "Docker",
+        "Kubernetes",
+        "Redis",
+        "Kafka",
+    ]
+    # All required skills matched -> empty missing_skills list.
+    assert entries[jobs[1].id]["missing_skills"] == []
+    # Partial word ("SQL") must NOT falsely match "PostgreSQL" via word boundaries.
+    assert entries[jobs[2].id]["missing_skills"] == ["PostgreSQL", "Airflow"]
+
+    # Parity with generator._compute_missing_job_skills across all seeded jobs.
+    db.refresh(applicant)
+    for job in jobs:
+        assert entries[job.id]["missing_skills"] == _compute_missing_job_skills(job, applicant)
+
+
+def test_route_missing_skills_without_parsed_record_returns_required_skills_up_to_five():
+    db, applicant, user, jobs = _seed_route_db(1)
+    jobs[0].required_skills = ["Python", "SQL", "Docker", "Kubernetes", "Redis", "Kafka"]
+    db.commit()
+    db.expire_all()
+
+    payload = _get_route(db, applicant, user, purpose="browse")
+    assert payload["recommended"][0]["missing_skills"] == [
+        "Python",
+        "SQL",
+        "Docker",
+        "Kubernetes",
+        "Redis",
+    ]

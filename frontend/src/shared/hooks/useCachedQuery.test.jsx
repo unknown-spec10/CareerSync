@@ -246,6 +246,18 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     // One entry for the student's tracked applications; writes invalidate it,
     // so the minute is a backstop for a change made in another tab/device.
     expect(CACHE_KEYS.applications).toEqual({ key: 'applications', ttlMs: 60_000 })
+    expect(CACHE_KEYS.studentApplicant).toEqual({ key: 'studentApplicant', ttlMs: 2 * 60_000 })
+    expect(CACHE_KEYS.studentProfile).toEqual({ key: 'studentProfile', ttlMs: 2 * 60_000 })
+    expect(CACHE_KEYS.resumeScorecard).toEqual({ key: 'resumeScorecard', ttlMs: 2 * 60_000 })
+    expect(CACHE_KEYS.dashboardRecommendations).toEqual({
+      key: 'dashboardRecommendations',
+      ttlMs: 60_000,
+    })
+    expect(CACHE_KEYS.liveInterviewHistory).toEqual({ key: 'liveInterviewHistory', ttlMs: 60_000 })
+    for (const entry of Object.values(CACHE_KEYS)) {
+      expect(entry.ttlMs).toBeGreaterThanOrEqual(30_000)
+      expect(entry.ttlMs).toBeLessThanOrEqual(300_000)
+    }
   })
 
   it('takes a registry entry as the key and applies the registry TTL', async () => {

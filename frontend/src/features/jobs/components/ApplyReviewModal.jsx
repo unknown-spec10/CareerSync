@@ -6,10 +6,12 @@ import {
   FileText,
   Loader2,
   Send,
+  Sparkles,
   Upload,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import Modal from '../../../shared/components/Modal'
+import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const MAX_COVER_LETTER_LENGTH = 5000
@@ -49,22 +51,29 @@ export default function ApplyReviewModal({
   resumes = [],
   selectedUploadId = '',
   onUploadIdChange,
+  onResumeGenerated,
   isSubmitting = false,
   onClose,
   onSubmit,
 }) {
   const coverLetterId = useId()
+  const profileSkillsHeadingId = useId()
   const [coverLetter, setCoverLetter] = useState('')
   const [profile, setProfile] = useState(initialProfile)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [reloadCount, setReloadCount] = useState(0)
+  const [generatingPdf, setGeneratingPdf] = useState(false)
+  const [generateError, setGenerateError] = useState('')
+  const [generatedResume, setGeneratedResume] = useState(null)
 
   const jobId = job?.id ?? null
 
   useEffect(() => {
     if (!isOpen) return
     setCoverLetter('')
+    setGenerateError('')
+    setGeneratedResume(null)
   }, [isOpen, jobId])
 
   useEffect(() => {
@@ -115,8 +124,20 @@ export default function ApplyReviewModal({
     .join(' · ')
 
   const selectedResume =
-    resumes.find((resume) => String(resume.id) === String(selectedUploadId)) || null
-  const resumeFilename = selectedResume?.file_name || profile?.resume_filename || ''
+    resumes.find((resume) => String(resume.id) === String(selectedUploadId)) ||
+    resumes[0] ||
+    generatedResume ||
+    null
+  const selectedResumeLabel =
+    typeof selectedResume?.label === 'string' ? selectedResume.label.trim() : ''
+  const resumeFilename =
+    (typeof selectedResume?.file_name === 'string' ? selectedResume.file_name.trim() : '') ||
+    (typeof profile?.resume_filename === 'string' ? profile.resume_filename.trim() : '')
+  const resumeHeading = selectedResumeLabel || resumeFilename
+  const showFilenameSubline = Boolean(
+    selectedResumeLabel && resumeFilename && selectedResumeLabel !== resumeFilename
+  )
+  const isPrimaryResume = Boolean(selectedResume?.is_primary)
   const missingApplicantProfile = profile?.applicant_id === null
   const profileReady =
     Boolean(profile) && !profileLoading && !profileError && !missingApplicantProfile
@@ -128,6 +149,45 @@ export default function ApplyReviewModal({
     .filter(Boolean)
     .join(' · ')
   const parsedSkills = extractSkillNames(profile?.skills)
+  const hasStructuredProfile =
+    profileReady &&
+    (parsedSkills.length > 0 ||
+      (Array.isArray(profile?.experience) && profile.experience.length > 0) ||
+      (Array.isArray(profile?.education) && profile.education.length > 0) ||
+      Boolean(contactSummary))
+
+  const handleGenerateFromProfile = async () => {
+    if (generatingPdf || isSubmitting) return
+    setGeneratingPdf(true)
+    setGenerateError('')
+    try {
+      const label = job?.title ? `${job.title} Resume`.slice(0, 120) : 'CareerSync Profile Resume'
+      const response = await api.post('/api/student/resumes/generate', {
+        template: 'classic',
+        label,
+        set_as_primary: true,
+      })
+      const created = response?.data
+      if (created) {
+        setGeneratedResume(created)
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                resume_filename: created.file_name,
+                primary_resume_id: created.id,
+              }
+            : prev
+        )
+        onUploadIdChange?.(String(created.id))
+        onResumeGenerated?.(created)
+      }
+    } catch (err) {
+      setGenerateError(getApiError(err, 'Could not generate a PDF resume from your profile.'))
+    } finally {
+      setGeneratingPdf(false)
+    }
+  }
 
   const handleSubmit = () => {
     if (isSubmitting || !profileReady) return
@@ -186,7 +246,7 @@ export default function ApplyReviewModal({
         {/* Active Resume Section */}
         <div>
           <p className="app-label mb-2">Active Resume</p>
-          {resumes.length > 0 && (
+          {resumes.length > 1 && (
             <div className="mb-3">
               <label htmlFor="apply-resume-select" className="app-label mb-1.5 block">
                 Resume to attach
@@ -234,8 +294,11 @@ export default function ApplyReviewModal({
                 Retry
               </button>
             </div>
-          ) : resumeFilename ? (
-            <div className="flex items-start justify-between gap-4 rounded-card border border-hairline bg-surface-raised p-4">
+          ) : resumeHeading ? (
+            <div
+              data-testid="attached-resume-card"
+              className="flex items-start justify-between gap-4 rounded-card border border-hairline bg-surface-raised p-4"
+            >
               <div className="flex min-w-0 items-start gap-3.5">
                 <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-success/10 text-success-ink">
                   <FileText className="h-5 w-5" aria-hidden="true" />
@@ -245,23 +308,27 @@ export default function ApplyReviewModal({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-ink" title={resumeFilename}>
-                    {resumeFilename}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p
+                      className="truncate text-sm font-semibold text-ink"
+                      title={resumeHeading}
+                    >
+                      {resumeHeading}
+                    </p>
+                    {isPrimaryResume && (
+                      <StatusBadge size="md" tone="info" label="Primary" />
+                    )}
+                  </div>
+                  {showFilenameSubline && (
+                    <p
+                      className="mt-0.5 truncate text-caption text-ink-muted"
+                      title={resumeFilename}
+                    >
+                      {resumeFilename}
+                    </p>
+                  )}
                   {contactSummary && (
                     <p className="mt-0.5 text-caption text-ink-muted">{contactSummary}</p>
-                  )}
-                  {parsedSkills.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {parsedSkills.map((skill) => (
-                        <span
-                          key={skill}
-                          className="rounded-pill border border-hairline bg-surface-sunken px-2.5 py-0.5 text-xs font-medium text-ink"
-                        >
-                          {skill}
-                        </span>
-                      ))}
-                    </div>
                   )}
                 </div>
               </div>
@@ -274,45 +341,99 @@ export default function ApplyReviewModal({
               </Link>
             </div>
           ) : (
-            <div className="flex items-start justify-between gap-4 rounded-card border border-warning/25 bg-warning/10 p-4">
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-warning/15 text-warning-ink">
-                  <Upload className="h-5 w-5" aria-hidden="true" />
+            <div className="space-y-2.5 rounded-card border border-warning/25 bg-warning/10 p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-warning/15 text-warning-ink">
+                    <Upload className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-ink">No resume uploaded yet</p>
+                    <p className="mt-0.5 text-caption text-ink-muted">
+                      {missingApplicantProfile
+                        ? 'Upload your resume in your profile before submitting an application.'
+                        : hasStructuredProfile
+                          ? 'Generate an ATS-ready PDF directly from your profile or upload an external file.'
+                          : 'Upload a resume on your profile so employers can review your latest qualifications.'}
+                    </p>
+                    {contactSummary && (
+                      <p className="mt-1 text-caption text-ink-muted">{contactSummary}</p>
+                    )}
+                    {parsedSkills.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {parsedSkills.map((skill) => (
+                          <span
+                            key={skill}
+                            className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink">No resume uploaded yet</p>
-                  <p className="mt-0.5 text-caption text-ink-muted">
-                    {missingApplicantProfile
-                      ? 'Upload your resume in your profile before submitting an application.'
-                      : 'Upload a resume on your profile so employers can review your latest qualifications.'}
-                  </p>
-                  {contactSummary && (
-                    <p className="mt-1 text-caption text-ink-muted">{contactSummary}</p>
-                  )}
-                  {parsedSkills.length > 0 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {parsedSkills.map((skill) => (
-                        <span
-                          key={skill}
-                          className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
-                        >
-                          {skill}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <Link
+                  to="/student/profile"
+                  onClick={onClose}
+                  className="shrink-0 whitespace-nowrap text-xs font-semibold text-primary-600 transition-colors hover:text-primary-700 hover:underline dark:text-primary-400"
+                >
+                  Upload Resume
+                </Link>
               </div>
-              <Link
-                to="/student/profile"
-                onClick={onClose}
-                className="shrink-0 whitespace-nowrap text-xs font-semibold text-primary-600 transition-colors hover:text-primary-700 hover:underline dark:text-primary-400"
-              >
-                Upload Resume
-              </Link>
+              {hasStructuredProfile && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleGenerateFromProfile}
+                    disabled={generatingPdf || isSubmitting}
+                    aria-busy={generatingPdf}
+                    className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {generatingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{generatingPdf ? 'Generating PDF…' : 'Generate PDF from Profile'}</span>
+                  </button>
+                </div>
+              )}
+              {generateError && (
+                <p role="alert" className="text-caption text-error-ink">
+                  {generateError}
+                </p>
+              )}
             </div>
           )}
         </div>
+
+        {/* Master Profile Skills Section */}
+        {!profileLoading && !profileError && parsedSkills.length > 0 && (
+          <section
+            aria-labelledby={profileSkillsHeadingId}
+            className="rounded-card border border-hairline bg-surface-sunken px-4 py-3"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p id={profileSkillsHeadingId} className="app-label">
+                Profile skills
+              </p>
+              <span className="text-xs text-ink-muted">
+                From your CareerSync profile
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {parsedSkills.map((skill) => (
+                <span
+                  key={skill}
+                  className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                >
+                  {skill}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Cover Letter Section */}
         <div>

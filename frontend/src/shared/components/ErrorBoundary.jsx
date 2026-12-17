@@ -177,7 +177,7 @@ class ErrorBoundary extends React.Component {
           >
             {/* Header */}
             <div className="flex items-start gap-4">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-pill bg-error/10 text-error">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-pill bg-error/10 text-error-ink">
                 <AlertTriangle className="h-6 w-6" aria-hidden="true" />
               </span>
               <div className="min-w-0">
@@ -280,7 +280,7 @@ class ErrorBoundary extends React.Component {
               </p>
 
               {/* Stack Trace (Development Only) */}
-              {process.env.NODE_ENV === 'development' && this.state.error?.stack && (
+              {import.meta.env.DEV && this.state.error?.stack && (
                 <details className="rounded-card border border-hairline bg-surface-sunken p-4">
                   <summary className="cursor-pointer font-semibold text-ink-muted hover:text-ink">
                     Show Technical Details

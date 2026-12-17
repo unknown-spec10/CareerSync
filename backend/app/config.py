@@ -271,6 +271,9 @@ class Settings(BaseSettings):
     # Password-reset codes are higher-risk (6 digits, account takeover): shorter
     # validity than email-verification codes.
     PASSWORD_RESET_CODE_TTL_MINUTES: int = 10
+    # Self-service account deletion is deactivated immediately and permanently
+    # purged after this grace window; the user can cancel via the emailed link.
+    ACCOUNT_DELETION_GRACE_DAYS: int = 7
 
     # ============================================================================
     # RECOMMENDATIONS

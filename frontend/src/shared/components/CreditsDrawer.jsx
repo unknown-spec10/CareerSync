@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowDown, Gift, RefreshCw, RotateCcw } from 'lucide-react'
 import ErrorNotice from './ErrorNotice'
@@ -33,33 +33,50 @@ export default function CreditsDrawer({
 }) {
   const [transactions, setTransactions] = useState(null)
   const [historyError, setHistoryError] = useState('')
+  const [historyRefreshing, setHistoryRefreshing] = useState(false)
+  const [refreshNonce, setRefreshNonce] = useState(0)
+  const requestSeqRef = useRef(0)
   const dailyUsageLabelId = useId()
 
   const isReady = Boolean(credits) && !creditsError
+  // Primitive balance signature so revalidating `credits` with an equal-valued
+  // object does not trigger duplicate transaction fetches while genuine
+  // balance, plan, or daily-usage updates refresh recent activity in place.
+  const balanceSignature = isReady
+    ? `${credits?.current_credits ?? ''}|${credits?.weekly_limit ?? ''}|${Boolean(credits?.is_premium)}|${credits?.usage_today?.credits ?? ''}`
+    : null
   // `useCachedQuery` stores the thrown Error, not a string.
   const creditsErrorMessage = creditsError
     ? (creditsError.message || String(creditsError))
     : ''
 
   useEffect(() => {
-    if (!isOpen || !isReady || transactions !== null || historyError) return undefined
+    if (!isOpen || !isReady || balanceSignature === null) return undefined
+    const requestId = ++requestSeqRef.current
     let alive = true
+    setHistoryRefreshing(true)
+    setHistoryError('')
     api
-      .get('/api/credits/transactions', { params: { limit: PREVIEW_ROWS } })
+      .get('/api/credits/transactions', { params: { limit: PREVIEW_ROWS }, cacheFor: 0 })
       .then(({ data }) => {
-        if (alive) setTransactions(Array.isArray(data) ? data : [])
+        if (!alive || requestSeqRef.current !== requestId) return
+        setTransactions(Array.isArray(data) ? data : [])
       })
       .catch((err) => {
-        if (alive) setHistoryError(getApiError(err, 'Could not load your credit history.'))
+        if (!alive || requestSeqRef.current !== requestId) return
+        setHistoryError(getApiError(err, 'Could not load your credit history.'))
+      })
+      .finally(() => {
+        if (!alive || requestSeqRef.current !== requestId) return
+        setHistoryRefreshing(false)
       })
     return () => {
       alive = false
     }
-  }, [isOpen, isReady, transactions, historyError])
+  }, [isOpen, isReady, balanceSignature, refreshNonce])
 
-  const retryHistory = () => {
-    setHistoryError('')
-    setTransactions(null)
+  const refreshHistory = () => {
+    setRefreshNonce((count) => count + 1)
   }
 
   const balance = credits?.current_credits ?? 0
@@ -207,7 +224,26 @@ export default function CreditsDrawer({
 
         <div>
           <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="app-label">Recent activity</p>
+            <div className="flex items-center gap-2">
+              <p className="app-label">Recent activity</p>
+              <button
+                type="button"
+                onClick={refreshHistory}
+                disabled={historyRefreshing}
+                aria-label="Refresh recent activity"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-pill text-ink-subtle transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 ${historyRefreshing ? 'animate-spin' : ''}`}
+                />
+              </button>
+              {historyRefreshing && transactions !== null && (
+                <span role="status" aria-live="polite" className="text-[11px] text-ink-subtle">
+                  Refreshing…
+                </span>
+              )}
+            </div>
             <Link
               to="/dashboard/credits/transactions"
               onClick={onClose}
@@ -217,23 +253,28 @@ export default function CreditsDrawer({
             </Link>
           </div>
 
-          {historyError ? (
+          {historyError && (
             <ErrorNotice
               message={historyError}
-              onRetry={retryHistory}
-              className="p-3"
+              onRetry={refreshHistory}
+              className={transactions !== null ? 'mb-3 p-3' : 'p-3'}
             />
-          ) : transactions === null ? (
+          )}
+
+          {transactions === null && !historyError ? (
             <div role="status" className="flex flex-col gap-3">
               <span className="sr-only">Loading recent credit activity...</span>
               {[0, 1, 2].map((row) => (
                 <div key={row} aria-hidden="true" className="h-9 animate-pulse rounded-card bg-surface-sunken" />
               ))}
             </div>
-          ) : transactions.length === 0 ? (
+          ) : transactions === null ? null : transactions.length === 0 ? (
             <p className="text-caption text-ink-muted">No credit activity yet.</p>
           ) : (
-            <ul className="divide-y divide-hairline">
+            <ul
+              aria-busy={historyRefreshing || undefined}
+              className={`divide-y divide-hairline transition-opacity ${historyRefreshing ? 'opacity-70' : ''}`}
+            >
               {transactions.slice(0, PREVIEW_ROWS).map((tx, index) => {
                 const debit = isCreditDebit(tx)
                 const amount = Math.abs(creditAmount(tx))

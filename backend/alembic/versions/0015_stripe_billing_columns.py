@@ -9,8 +9,8 @@ Idempotent: guarded with column/index checks so a database created via
 ``create_all`` from the current models can still be stamped and upgraded.
 Uses ``op.batch_alter_table`` for SQLite and PostgreSQL compatibility.
 
-Revision ID: 0012
-Revises: 0011
+Revision ID: 0015
+Revises: 0014
 Create Date: 2026-12-17 00:00:00.000000
 
 """
@@ -20,8 +20,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0012"
-down_revision: str | Sequence[str] | None = "0011"
+revision: str = "0015"
+down_revision: str | Sequence[str] | None = "0014"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

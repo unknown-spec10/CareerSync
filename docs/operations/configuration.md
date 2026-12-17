@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (72 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (73 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -134,6 +134,7 @@ in-memory SQLite stub). Test-only.
 | `VERIFICATION_CODE_LENGTH` | `6` | Digits per verification code. Read as `settings.VERIFICATION_CODE_LENGTH or 6`, so `0` means 6. |
 | `VERIFICATION_CODE_TTL_MINUTES` | `30` | Validity of a verification code (`or 30`). Used by both the resend and verify paths. |
 | `PASSWORD_RESET_CODE_TTL_MINUTES` | `10` | Validity of a reset code (`or 10`). Deliberately shorter than the verification TTL. |
+| `ACCOUNT_DELETION_GRACE_DAYS` | `7` | Days between self-service deletion scheduling (the account is deactivated immediately and a cancellation link is emailed) and permanent purge. Sweeps run inside login requests, the admin purge endpoint and `backend/scripts/purge_deleted_accounts.py` — never a background task. |
 
 ---
 
@@ -144,7 +145,7 @@ in-memory SQLite stub). Test-only.
 | `GOOGLE_CLIENT_ID` | `(empty)` | `[degrades]` Google OAuth client id. If it or the secret is empty, both `/api/auth/google/login` and the callback redirect to `$FRONTEND_URL/login?error=Google OAuth is not configured on this server.` |
 | `GOOGLE_CLIENT_SECRET` | `(empty)` | `[degrades]` Google OAuth client secret. Trimmed at import. |
 | `BACKEND_URL` | `http://localhost:8000` | Base for the OAuth `redirect_uri` (`{BACKEND_URL}/api/auth/google/callback`, built verbatim with no trailing-slash strip) and for avatar URLs in `backend/app/routers/media.py`. Must match the authorised redirect URI exactly, scheme and host included. |
-| `FRONTEND_URL` | `http://localhost:5173` | Where OAuth success/failure redirects land (`/login?exchange=…`, `/login?error=…`). Verification is code-based (`/verify-code`), so no email link points here. Worthless if it is not the URL users actually browse. |
+| `FRONTEND_URL` | `http://localhost:5173` | Where OAuth success/failure redirects land (`/login?exchange=.`, `/login?error=.`) and the base of the emailed account-deletion cancellation link (`/cancel-account-deletion?token=.`). Verification is code-based (`/verify-code`). Worthless if it is not the URL users actually browse. |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Comma-separated browser origins, split and stripped in `backend/app/main.py`; credentials are allowed, so wildcards are not an option. An origin must match exactly (scheme + host + port, no trailing slash). Missing web origin → browser blocks the API while `curl` keeps working. Compose sets `:8090`; `deploy/cloudrun/deploy.sh` sets the web service URL. |
 
 ---
@@ -371,10 +372,10 @@ Notes:
 | `SECRET_KEY` under 32 chars, production | Startup aborts with `Critical environment variables missing or invalid`; revision never becomes ready | `backend/app/routers/deps.py`, `backend/app/auth.py` |
 | `SECRET_KEY` under 32 chars, development | Boots with a per-boot key; every restart invalidates all sessions; one warning line | `backend/app/auth.py` |
 | `OPENCODE_API_KEY` | Chat/explanation raise; live interviewer/copilot/debrief calls fail cleanly (SSE error frame / retryable debrief); explanations become `offline_fallback`; endpoints without a fallback return 5xx | `backend/app/core/llm_router.py`, `backend/app/live_interview/turns.py`, `backend/app/live_interview/debrief.py`, `backend/app/recommendation/explainer.py` |
-| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No verification or reset mail; codes are generated and stored but never delivered; API still answers success | `backend/app/email_verification.py` |
+| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No verification, reset or account-deletion cancellation mail; codes/tokens are generated and stored but never delivered; API still answers success | `backend/app/email_verification.py` |
 | Web origin missing from `CORS_ORIGINS` | Browser blocks every `/api` call (preflight rejected); `curl` and server-side calls still work | `backend/app/main.py` |
 | `BACKEND_URL` wrong or with a trailing slash | Google returns `redirect_uri_mismatch` (`//api/auth/google/callback`) | `backend/app/routers/auth/oauth.py` |
-| `FRONTEND_URL` wrong | Verification links and OAuth redirects land on the wrong host | `backend/app/email_verification.py`, `backend/app/routers/auth/oauth.py` |
+| `FRONTEND_URL` wrong | OAuth redirects and emailed account-deletion cancellation links land on the wrong host | `backend/app/email_verification.py`, `backend/app/routers/auth/oauth.py` |
 | `STORAGE_BACKEND=gcs` with a bad bucket or missing IAM | `/health/deep` → 503 `storage`; uploads 5xx | `backend/app/core/storage.py`, `backend/app/main.py` |
 | `SQLITE_PATH` in a directory that does not exist | Boot crash from SQLAlchemy: `unable to open database file` | `backend/app/db/helpers.py` |
 | `ASYNC_PARSE_ENABLED=true` on Cloud Run | Parse row stays `processing`; no recommendations appear | `backend/app/tasks/dispatch.py`, `backend/app/embedding_tasks.py` |

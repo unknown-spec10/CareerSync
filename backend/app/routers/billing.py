@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -31,8 +32,8 @@ router = APIRouter()
 def post_billing_checkout_session(
     body: BillingCheckoutRequest,
     request: Request,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Create a hosted Stripe Checkout session for Practice Pro or a one-time credit pack."""
     rate_limit(request, max_requests=10, window=300, key=f"billing_checkout:{current_user.id}")
@@ -57,8 +58,8 @@ def post_billing_checkout_session(
 @router.post("/api/billing/portal-session", response_model=BillingSessionResponse)
 def post_billing_portal_session(
     request: Request,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Create a hosted Stripe Customer Portal session for an existing customer."""
     rate_limit(request, max_requests=10, window=300, key=f"billing_portal:{current_user.id}")
@@ -76,7 +77,7 @@ def post_billing_portal_session(
 @router.post("/api/billing/webhook")
 async def post_billing_webhook(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Verify Stripe webhook signature and fulfill subscription/pack events idempotently."""
     webhook_secret = (settings.STRIPE_WEBHOOK_SECRET or "").strip()

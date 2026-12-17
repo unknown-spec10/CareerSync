@@ -2,8 +2,9 @@
 
 The old counter was process-local: a Cloud Run cold start reset it, so a crash
 loop could spend past ``LLM_MAX_CALLS_PER_DAY`` without anyone noticing. The
-counter now lives in ``llm_call_budget`` and is consumed with one conditional
-UPDATE, which is also the concurrency guard across threads and instances.
+counter now lives in ``llm_call_budget`` and is consumed with one atomic
+conditional upsert, which is also the concurrency guard across threads and
+instances.
 
 The budget is a cost ceiling, not a cache: if the database cannot answer, the
 call is refused (fail closed) rather than allowed without a ceiling.
@@ -32,9 +33,9 @@ class LLMCallBudgetExceeded(RuntimeError):
 def consume_llm_call(limit: int) -> int:
     """Consume one call and return the new daily count.
 
-    ``limit <= 0`` means unlimited and performs no database work. A zero-row
-    conditional UPDATE means the limit was reached; a database error is also
-    reported as ``LLMCallBudgetExceeded`` (fail closed).
+    ``limit <= 0`` means unlimited and performs no database work. An empty
+    conditional upsert result means the limit was reached; a database error is
+    also reported as ``LLMCallBudgetExceeded`` (fail closed).
     """
     try:
         limit = int(limit or 0)
@@ -54,30 +55,41 @@ def consume_llm_call(limit: int) -> int:
         ) from exc
     try:
         dialect = db.get_bind().dialect.name
-        if dialect == "sqlite":
+        if dialect in ("sqlite", "postgresql"):
+            insert_fn = sqlite_insert if dialect == "sqlite" else pg_insert
             statement = (
-                sqlite_insert(LlmCallBudget)
-                .values(day=day, calls=0, updated_at=now)
-                .on_conflict_do_nothing(index_elements=["day"])
+                insert_fn(LlmCallBudget)
+                .values(day=day, calls=1, updated_at=now)
+                .on_conflict_do_update(
+                    index_elements=[LlmCallBudget.day],
+                    set_={
+                        "calls": LlmCallBudget.calls + 1,
+                        "updated_at": now,
+                    },
+                    where=LlmCallBudget.calls < limit,
+                )
+                .returning(LlmCallBudget.calls)
             )
-        elif dialect == "postgresql":
-            statement = (
-                pg_insert(LlmCallBudget)
-                .values(day=day, calls=0, updated_at=now)
-                .on_conflict_do_nothing(index_elements=["day"])
-            )
-        else:
-            # Portable fallback for a dialect without ON CONFLICT.
-            if db.scalars(select(LlmCallBudget).where(LlmCallBudget.day == day)).first() is None:
-                db.add(LlmCallBudget(day=day, calls=0, updated_at=now))
-                db.flush()
-            statement = None
+            used = db.scalar(statement)
+            if used is None:
+                current = (
+                    db.scalar(select(LlmCallBudget.calls).where(LlmCallBudget.day == day)) or 0
+                )
+                db.rollback()
+                raise LLMCallBudgetExceeded(
+                    f"LLM_MAX_CALLS_PER_DAY={limit} reached ({current}/{limit}); "
+                    "refusing further LLM calls today."
+                )
+            db.commit()
+            return int(used)
 
-        if statement is not None:
-            db.execute(statement)
+        # Portable fallback for a dialect without ON CONFLICT.
+        if db.scalars(select(LlmCallBudget).where(LlmCallBudget.day == day)).first() is None:
+            db.add(LlmCallBudget(day=day, calls=0, updated_at=now))
+            db.flush()
 
-        # Atomic conditional increment: the loser waits on the row (or SQLite's
-        # write lock), re-evaluates the predicate, and updates zero rows.
+        # Atomic conditional increment: the loser waits on the row,
+        # re-evaluates the predicate, and updates zero rows.
         updated = db.execute(
             update(LlmCallBudget)
             .where(

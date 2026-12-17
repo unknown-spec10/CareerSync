@@ -146,6 +146,14 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     )
   }
 
+  const whiteboardSummary =
+    isDiscussion && typeof debrief?.whiteboard?.summary === 'string'
+      ? debrief.whiteboard.summary.trim()
+      : ''
+  if (whiteboardSummary) {
+    lines.push('## Architecture Whiteboard Summary', '', whiteboardSummary, '')
+  }
+
   const transcript = Array.isArray(debrief?.transcript) ? debrief.transcript : []
   lines.push('## Session Transcript', '')
   if (transcript.length > 0) {

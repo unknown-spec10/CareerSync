@@ -5,6 +5,9 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
 vi.mock('../components/EditorPane', () => ({ default: () => <div>EDITOR_PANE</div> }))
+vi.mock('../components/WhiteboardPane', () => ({
+  default: ({ sceneJson }) => <div data-testid="mock-whiteboard">{sceneJson || 'EMPTY_BOARD'}</div>,
+}))
 vi.mock('../components/CopilotPanel', () => ({ default: () => <div>COPILOT_PANEL</div> }))
 
 import useLiveInterview from '../hooks/useLiveInterview'
@@ -59,6 +62,7 @@ function liveState(overrides = {}) {
     selectLanguage: vi.fn(),
     endInterview: vi.fn().mockResolvedValue('sess-9'),
     refreshActive: vi.fn().mockResolvedValue(activeState('created')),
+    fetchSession: overrides.fetchSession || overrides.refreshActive || vi.fn().mockResolvedValue(activeState('created')),
     resumeFrom: vi.fn().mockResolvedValue(undefined),
     sendGreeting: vi.fn(),
     ...overrides,
@@ -163,6 +167,67 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
     expect(screen.getByText(/ML \/ AI Engineer/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Whiteboard' })).toBeInTheDocument()
+  })
+
+  it('switches between Problem Statement, Scratchpad, and Whiteboard in discussion mode without losing state, and hides Whiteboard in coding mode', async () => {
+    const user = userEvent.setup()
+    const savedScene = '{"version":1,"elements":[{"id":"r1","type":"rectangle"}]}'
+
+    // Coding mode never renders the Whiteboard tab.
+    useLiveInterview.mockReturnValue(liveState())
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('EDITOR_PANE')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Whiteboard' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('mock-whiteboard')).not.toBeInTheDocument()
+    unmount()
+
+    // Discussion mode switches across Problem Statement, Scratchpad, and Whiteboard cleanly.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'discussion',
+        language: 'notes',
+        codeByLang: { notes: 'API -> Queue -> Worker' },
+        whiteboardScene: savedScene,
+        onWhiteboardChange: vi.fn(),
+        session: {
+          session_id: 'sess-9',
+          problem: {
+            id: 'notification-webhook-system',
+            title: 'Notification & Webhook System',
+            statement: 'Design a reliable webhook delivery system.',
+            difficulty: 'medium',
+            mode: 'discussion',
+          },
+          duration_sec: 2700,
+          mode: 'discussion',
+        },
+      })
+    )
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+
+    await user.click(screen.getByRole('tab', { name: 'Whiteboard' }))
+    expect(await screen.findByTestId('mock-whiteboard')).toHaveTextContent(savedScene)
+
+    await user.click(screen.getByRole('tab', { name: 'Problem Statement' }))
+    expect(screen.getByText(/reliable webhook delivery system/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Scratchpad' }))
+    expect(screen.getByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
   })
 
   it('keeps end dialog open with inline error and retry button when endInterview fails', async () => {
@@ -366,5 +431,378 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
     expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
     expect(endInterview).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders paused overlay as a modal dialog with focus trap, inert background, and focus restoration on resume', async () => {
+    const user = userEvent.setup()
+    const baseState = liveState({
+      paused: true,
+      interactionLocked: true,
+      lockReason: 'paused',
+      executionEnabled: true,
+      remainingSec: 1694,
+      saveStatus: 'saved',
+      refreshActive: vi.fn().mockResolvedValue(activeState('paused')),
+    })
+    useLiveInterview.mockReturnValue(baseState)
+
+    const { container, rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const pauseDialog = await screen.findByRole('dialog', { name: 'Interview paused' })
+    expect(pauseDialog).toHaveAttribute('aria-modal', 'true')
+
+    const resumeBtn = within(pauseDialog).getByRole('button', { name: 'Resume interview' })
+    const endBtn = within(pauseDialog).getByRole('button', { name: 'End & Evaluate' })
+    expect(resumeBtn).toHaveFocus()
+
+    // Background workspace and sidebar wrapper is marked inert and aria-hidden.
+    const inertWrapper = container.querySelector('[inert]')
+    expect(inertWrapper).not.toBeNull()
+    expect(inertWrapper).toHaveAttribute('aria-hidden', 'true')
+
+    // Language selector and Run Code button are disabled while paused.
+    expect(container.querySelector('select[aria-label="Programming language"]')).toBeDisabled()
+    expect(container.querySelector('button[aria-label="Send message"]')).toBeDisabled()
+
+    // Tab cycles strictly between buttons inside the paused dialog.
+    await user.tab()
+    expect(endBtn).toHaveFocus()
+    await user.tab()
+    expect(resumeBtn).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(endBtn).toHaveFocus()
+
+    // Resuming restores focus deterministically to the header Pause button.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        paused: false,
+        interactionLocked: false,
+        lockReason: null,
+        executionEnabled: true,
+        remainingSec: 1694,
+      })
+    )
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.queryByRole('dialog', { name: 'Interview paused' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pause' })).toHaveFocus()
+  })
+
+  it('displays dismissible workspace-wide pauseError banner even while viewing the AI Assistant tab', async () => {
+    const user = userEvent.setup()
+    const setPauseError = vi.fn()
+    useLiveInterview.mockReturnValue(
+      liveState({
+        pauseError: 'Could not pause the interview. Please try again.',
+        setPauseError,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    // Switch to the AI Assistant tab.
+    await user.click(await screen.findByRole('tab', { name: /AI Assistant/i }))
+    expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Could not pause the interview. Please try again.')
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss session error' }))
+    expect(setPauseError).toHaveBeenCalledWith('')
+  })
+
+  it('shows persistent wrap-up banner after dismissing the end modal while keeping mutation controls locked', async () => {
+    const user = userEvent.setup()
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        wrapUp: true,
+        wrapUpReason: 'time_expired',
+        interactionLocked: true,
+        lockReason: 'wrap_up',
+        executionEnabled: true,
+        remainingSec: 0,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('open')
+
+    // Dismiss the wrap-up modal to review work.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(dialog).not.toHaveAttribute('open')
+
+    // Persistent wrap-up banner appears with Submit for Evaluation button.
+    const submitBtn = screen.getByRole('button', { name: 'Submit for Evaluation' })
+    expect(submitBtn).toBeInTheDocument()
+
+    // Mutation controls stay visibly disabled during wrap-up review.
+    expect(screen.getByLabelText('Programming language')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Run Code/ })).toBeDisabled()
+    expect(screen.getByLabelText('Interview response')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+
+    // Clicking Submit for Evaluation reopens the end dialog.
+    await user.click(submitBtn)
+    expect(dialog).toHaveAttribute('open')
+  })
+
+  it('shows the workspace loading skeleton while session is null and never flashes the dead-end message', async () => {
+    let resolveFetch
+    const fetchSession = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    const resumeFrom = vi.fn().mockResolvedValue(undefined)
+    const sendGreeting = vi.fn()
+    const state = liveState({
+      session: null,
+      fetchSession,
+      resumeFrom,
+      sendGreeting,
+    })
+    useLiveInterview.mockReturnValue(state)
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Loading interview workspace…')).toBeInTheDocument()
+    expect(screen.queryByText(/No active session/i)).not.toBeInTheDocument()
+    expect(fetchSession).toHaveBeenCalledWith('sess-9')
+
+    // Once hydration resolves and the hook populates session, the live workspace renders cleanly.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+    resolveFetch(activeState('active'))
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(screen.queryByText(/No active session/i)).not.toBeInTheDocument()
+    expect(resumeFrom).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'sess-9', status: 'active' }))
+    expect(sendGreeting).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays on the session route with a recovery card on transient 500 error and recovers on Retry connection', async () => {
+    const user = userEvent.setup()
+    const fetchSession = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Internal Server Error' } } })
+      .mockResolvedValueOnce(activeState('active'))
+    const resumeFrom = vi.fn().mockResolvedValue(undefined)
+    const sendGreeting = vi.fn()
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: "Couldn't reconnect to your interview" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText('LOBBY_MARKER')).not.toBeInTheDocument()
+    expect(screen.queryByText(/\b500\b/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to lobby' })).toBeInTheDocument()
+
+    // Prepare hydrated session state for retry success.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Retry connection' }))
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(fetchSession).toHaveBeenCalledTimes(2)
+    expect(resumeFrom).toHaveBeenCalledTimes(1)
+  })
+
+  it('redirects ready and evaluating sessions directly to the results debrief route', async () => {
+    for (const terminalStatus of ['ready', 'evaluating']) {
+      useLiveInterview.mockReturnValue(
+        liveState({
+          session: null,
+          fetchSession: vi.fn().mockResolvedValue(activeState(terminalStatus)),
+        })
+      )
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+          <Routes>
+            <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+            <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_DEBRIEF</div>} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(await screen.findByText('RESULTS_DEBRIEF')).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('renders the unavailable state for 404 and abandoned sessions with Back to lobby and optional active resume', async () => {
+    const user = userEvent.setup()
+
+    // 404 with no other active session -> unavailable card with Back to lobby.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession: vi.fn().mockRejectedValueOnce({ response: { status: 404 } }),
+        refreshActive: vi.fn().mockResolvedValueOnce({ status: 'none' }),
+      })
+    )
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/missing-1']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'Interview session unavailable' })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to lobby' }))
+    expect(await screen.findByText('LOBBY_MARKER')).toBeInTheDocument()
+    unmount()
+
+    // Abandoned session when another active session exists -> offers Resume active interview.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession: vi.fn().mockResolvedValueOnce({
+          ...activeState('abandoned'),
+          session_id: 'old-sess',
+        }),
+        refreshActive: vi.fn().mockResolvedValueOnce({
+          ...activeState('active'),
+          session_id: 'live-sess-2',
+        }),
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/old-sess']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'This interview session has ended' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume active interview' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to lobby' })).toBeInTheDocument()
+  })
+
+  it('triggers sendGreeting once when resuming a session paused before the opening greeting', async () => {
+    const user = userEvent.setup()
+    const sendGreeting = vi.fn()
+    const resumeSession = vi.fn(async () => {
+      sendGreeting()
+      return true
+    })
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        paused: true,
+        transcript: [],
+        fetchSession: vi.fn().mockResolvedValue(activeState('paused')),
+        resumeSession,
+        sendGreeting,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Interview paused' })).toBeInTheDocument()
+    expect(sendGreeting).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Resume interview' }))
+    expect(resumeSession).toHaveBeenCalledTimes(1)
+    expect(sendGreeting).toHaveBeenCalledTimes(1)
   })
 })

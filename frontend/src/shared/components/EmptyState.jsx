@@ -19,6 +19,7 @@ export default function EmptyState({
   title,
   description,
   action,
+  announce = false,
   titleAs: Title = 'p',
   className = DEFAULTS.className,
   iconClassName = DEFAULTS.iconClassName,
@@ -26,7 +27,7 @@ export default function EmptyState({
   descriptionClassName = DEFAULTS.descriptionClassName,
 }) {
   return (
-    <div className={className}>
+    <div className={className} role={announce ? 'status' : undefined}>
       {Icon && <Icon className={iconClassName} aria-hidden="true" />}
       {title && <Title className={titleClassName || undefined}>{title}</Title>}
       {description && <p className={descriptionClassName || undefined}>{description}</p>}
