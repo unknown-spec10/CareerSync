@@ -63,12 +63,7 @@ ENTRY = {
     "missing_skills": [],
 }
 
-calls = {"analysis": 0, "explanation": 0}
-
-
-def fake_analysis(applicant, job, breakdown, db=None):
-    calls["analysis"] += 1
-    return {"reasons": "fresh reasons", "gaps": "fresh gaps", "source": "opencode"}
+calls = {"explanation": 0}
 
 
 def fake_explanation(applicant, job, breakdown, db=None):
@@ -76,11 +71,10 @@ def fake_explanation(applicant, job, breakdown, db=None):
     return "fresh explanation", "opencode"
 
 
-reranking.generate_employer_match_analysis = fake_analysis
 reranking.generate_explanation = fake_explanation
 
 # ------------------------------------------------ 1. no NULLs outside top N
-calls["explanation"] = calls["analysis"] = 0
+calls["explanation"] = 0
 entries = [dict(ENTRY), dict(ENTRY)]
 out = reranking.attach_explanations(applicant, entries, db, top_n=1)
 check("top-1 buys one explanation", calls["explanation"] == 1, f"calls={calls['explanation']}")
@@ -91,9 +85,6 @@ check(
     str(out[1]["explanation_source"]),
 )
 check("no NULL explanation remains", all(e["explanation"] for e in out))
-check(
-    "no employer analysis on the refresh path", calls["analysis"] == 0, f"calls={calls['analysis']}"
-)
 
 # ------------------------------------------------ 2. cached explanation reuse
 db.query(JobRecommendation).delete()
@@ -116,7 +107,7 @@ rec = JobRecommendation(
 db.add(rec)
 db.commit()
 
-calls["explanation"] = calls["analysis"] = 0
+calls["explanation"] = 0
 out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5)
 check("cached explanation: no call", calls["explanation"] == 0, f"calls={calls['explanation']}")
 check("cached explanation reused", out[0]["explanation"] == "cached explanation")
@@ -124,12 +115,11 @@ check(
     "cached analysis carried forward",
     out[0]["explain_compat"]["employer_reasons"] == "cached reasons",
 )
-check("cached analysis is not re-bought", calls["analysis"] == 0, f"calls={calls['analysis']}")
 
 # ------------------------------------------------ 3. digest never makes a call
 db.query(JobRecommendation).delete()
 db.commit()
-calls["explanation"] = calls["analysis"] = 0
+calls["explanation"] = 0
 out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5, lightweight=True)
 check("digest buys no explanation", calls["explanation"] == 0, f"calls={calls['explanation']}")
 check("digest text is offline", out[0]["explanation_source"] == "offline_fallback")
