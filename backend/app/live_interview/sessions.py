@@ -1220,30 +1220,36 @@ def _ai_guru_profile(db: DBSession, current_user):
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
 
+    initial_generated_from = profile.get("generated_from_session_id")
+
     # Release the read transaction before waiting on the per-applicant lock so
     # concurrent requests do not hold database pool connections while blocked.
     db.commit()
 
     _guru_handle, lock = ai_guru_locks.acquire_handle(str(applicant_id))
     with lock:
-        # Re-query inside the lock: another concurrent request may have
-        # already regenerated and committed the fresh profile while we waited.
+        # Re-read the applicant inside the lock: another concurrent request may
+        # have already regenerated and committed the fresh profile while we
+        # waited. Reuse the pre-lock scored_sessions scan unless the stored
+        # provenance changed while waiting so the uncontended stale path does
+        # not scan live_sessions twice.
         applicant = db.get(Applicant, applicant_id)
         if applicant is None:
             raise HTTPException(status_code=404, detail="Applicant profile not found.")
-        scored_sessions = fetch_scored_session_summaries(db, applicant_id)
-        latest = scored_sessions[-1] if scored_sessions else None
         profile = applicant.candidate_profile or {}
-        fresh = bool(profile) and (
-            latest is None or profile.get("generated_from_session_id") == latest.id
-        )
-        if fresh:
+        current_generated_from = profile.get("generated_from_session_id")
+        if bool(profile) and current_generated_from == latest.id:
             return _enrich_ai_guru_profile(profile, scored_sessions)
-        if latest is None:
-            return {
-                "status": "no_sessions",
-                "message": "Complete at least one live interview session to unlock AI Guru.",
-            }
+        if current_generated_from != initial_generated_from:
+            scored_sessions = fetch_scored_session_summaries(db, applicant_id)
+            latest = scored_sessions[-1] if scored_sessions else None
+            if latest is None:
+                return {
+                    "status": "no_sessions",
+                    "message": "Complete at least one live interview session to unlock AI Guru.",
+                }
+            if bool(profile) and current_generated_from == latest.id:
+                return _enrich_ai_guru_profile(profile, scored_sessions)
 
         regenerated = _call_generate_live_ai_guru_profile(
             applicant_id,

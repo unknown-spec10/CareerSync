@@ -246,10 +246,11 @@ the debrief via the adapters) is unchanged in shape.
   `GET /debrief` fast and within its polling timeout. Stale regeneration is
   serialized per applicant with `ai_guru_locks` in
   `backend/app/live_interview/common.py`; the read transaction is committed
-  before waiting on the lock or calling the LLM, and the applicant/session
-  rows are re-queried inside the lock so concurrent requests never trigger
-  duplicate LLM calls. Failure is best-effort and falls back to any existing
-  stored profile. `sessions_count`, `last_updated` and
+  before waiting on the lock or calling the LLM, and the applicant profile is
+  re-checked inside the lock (refreshing scored sessions only if the stored
+  provenance changed while waiting) so concurrent requests never trigger
+  duplicate LLM calls and stale regeneration scans `live_sessions` once.
+  Failure is best-effort and falls back to any existing stored profile. `sessions_count`, `last_updated` and
   `generated_from_session_id` are **server-derived** — the provider used to be
   asked for the first two, copied the previous date and incremented the seeded
   counter, which is how a profile stayed "last analyzed June" across graded
