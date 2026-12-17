@@ -58,9 +58,7 @@ def _log(message: str, severity: str = "INFO") -> None:
     print(
         json.dumps(
             {
-                "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                .isoformat()
-                .replace("+00:00", "Z"),
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z"),
                 "severity": severity,
                 "logger": "entrypoint",
                 "message": message,
@@ -70,7 +68,7 @@ def _log(message: str, severity: str = "INFO") -> None:
     )
 
 
-def _fail(message: str) -> "None":
+def _fail(message: str) -> None:
     _log(f"FATAL: {message}", severity="ERROR")
     raise SystemExit(1)
 
@@ -310,7 +308,7 @@ def _seed_problem_bank() -> None:
     _log(f"problem bank seeded ({count} problem(s))")
 
 
-def main(argv: Sequence[str]) -> "None":
+def main(argv: Sequence[str]) -> None:
     command = list(argv)
     if not command:
         _fail("no command supplied to entrypoint (expected uvicorn ...)")

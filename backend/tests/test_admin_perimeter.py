@@ -60,6 +60,7 @@ ADMIN_ROUTES = _admin_routes()
 ADMIN_HANDLER_CODES = {
     ("GET", "/api/admin/overview"): 200,
     ("GET", "/api/admin/users"): 200,
+    ("POST", "/api/admin/users/purge-deleted"): 200,
     ("PATCH", "/api/admin/users/99"): 422,
     ("DELETE", "/api/admin/users/99"): 200,
     ("GET", "/api/admin/jobs"): 200,

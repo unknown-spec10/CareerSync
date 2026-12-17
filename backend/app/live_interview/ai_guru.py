@@ -8,8 +8,11 @@ payload + transcript tail instead of per-answer grades. Returns None (and
 persists nothing) when the provider is unavailable — never a fake profile.
 """
 
+import datetime
 import json
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
@@ -17,7 +20,7 @@ from sqlalchemy.orm import Session as DBSession
 from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
 from ..core.time import utcnow
-from ..db import Applicant, LiveDebrief, LiveSession, LiveTurn
+from ..db import Applicant, LiveDebrief, LiveProblem, LiveSession, LiveTurn
 from .adapters import debrief_missing_concepts, debrief_weak_skills
 from .evaluation import parse_json_object
 from .problems import CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
@@ -118,8 +121,57 @@ def _evaluate_with_llm(
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class ScoredSessionSummary:
+    """Scalar projection of a READY scored LiveSession row (omits JSON blobs)."""
+
+    id: str
+    problem_id: str
+    mode: str | None
+    overall_score: float | None
+    completed_at: datetime.datetime | None
+    created_at: datetime.datetime
+    role_title: str | None
+
+
+def fetch_scored_session_summaries(db: DBSession, applicant_id: int) -> list[ScoredSessionSummary]:
+    """Chronological list (oldest first) of projected READY scored live sessions."""
+    rows = db.execute(
+        select(
+            LiveSession.id,
+            LiveSession.problem_id,
+            LiveSession.mode,
+            LiveSession.overall_score,
+            LiveSession.completed_at,
+            LiveSession.created_at,
+            LiveSession.role_title,
+        )
+        .where(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.status == "ready",
+            LiveSession.overall_score.isnot(None),
+        )
+        .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
+    ).all()
+    return [
+        ScoredSessionSummary(
+            id=row.id,
+            problem_id=row.problem_id,
+            mode=row.mode,
+            overall_score=row.overall_score,
+            completed_at=row.completed_at,
+            created_at=row.created_at,
+            role_title=row.role_title,
+        )
+        for row in rows
+    ]
+
+
 def generate_live_ai_guru_profile(
-    applicant_id: int, db: DBSession, latest_session_id: str | None = None
+    applicant_id: int,
+    db: DBSession,
+    latest_session_id: str | None = None,
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession] | None = None,
 ) -> dict | None:
     """Regenerate the cumulative profile from READY live sessions.
 
@@ -146,21 +198,35 @@ def generate_live_ai_guru_profile(
             "projects": fields["projects"],
         }
 
-        sessions = db.scalars(
-            select(LiveSession)
-            .where(
-                LiveSession.applicant_id == applicant_id,
-                LiveSession.status == "ready",
-                LiveSession.overall_score.isnot(None),
-            )
-            .order_by(LiveSession.created_at.asc())
-        ).all()
+        sessions = (
+            list(scored_sessions)
+            if scored_sessions is not None
+            else fetch_scored_session_summaries(db, applicant_id)
+        )
         if not sessions:
             logger.warning("Live AI Guru: no READY scored sessions for applicant %d", applicant_id)
             return None
 
         latest = next((s for s in sessions if s.id == latest_session_id), sessions[-1])
         past_sessions = [s for s in sessions if s.id != latest.id]
+
+        latest_details = db.execute(
+            select(
+                LiveSession.role_context,
+                LiveProblem.title.label("problem_title"),
+                LiveProblem.difficulty.label("problem_difficulty"),
+            )
+            .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+            .where(LiveSession.id == latest.id)
+            .limit(1)
+        ).first()
+        latest_role_context = latest_details.role_context if latest_details else None
+        latest_problem_title = (
+            latest_details.problem_title
+            if latest_details and latest_details.problem_title is not None
+            else latest.problem_id
+        )
+        latest_problem_difficulty = latest_details.problem_difficulty if latest_details else None
 
         debrief_row = db.get(LiveDebrief, latest.id)
         payload = (debrief_row.payload or {}) if debrief_row else {}
@@ -174,16 +240,16 @@ def generate_live_ai_guru_profile(
 
         latest_session_data = {
             "session_id": latest.id,
-            "problem": latest.problem.title if latest.problem else latest.problem_id,
-            "difficulty": latest.problem.difficulty if latest.problem else None,
+            "problem": latest_problem_title,
+            "difficulty": latest_problem_difficulty,
             # Mode and role shape what the debrief graded: a discussion round
             # says nothing about code quality, and a role says which stack the
             # candidate was measured against.
             "mode": latest.mode or "coding",
-            "role": (latest.role_context or {}).get("title")
-            if latest.role_context
+            "role": (latest_role_context or {}).get("title")
+            if latest_role_context
             else latest.role_title,
-            "role_skills": role_skills(latest.role_context),
+            "role_skills": role_skills(latest_role_context),
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),
             "rubric": payload.get("rubric"),
@@ -356,8 +422,10 @@ def build_practice_links(weaknesses: list[str]) -> list[dict]:
     return links
 
 
-def build_session_links(scored_sessions: list[LiveSession]) -> list[dict]:
-    """Build chronological debrief links from scored READY LiveSession rows."""
+def build_session_links(
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> list[dict]:
+    """Build chronological debrief links from scored READY session summaries or rows."""
     links: list[dict] = []
     for s in scored_sessions:
         completed = s.completed_at or s.created_at
@@ -403,8 +471,15 @@ def answer_ai_guru_question(
         return None
 
     profile = dict(applicant.candidate_profile or {})
-    latest = db.scalars(
-        select(LiveSession)
+    latest = db.execute(
+        select(
+            LiveSession.id,
+            LiveSession.problem_id,
+            LiveSession.mode,
+            LiveSession.overall_score,
+            LiveProblem.title.label("problem_title"),
+        )
+        .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
         .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.status == "ready",
@@ -419,7 +494,7 @@ def answer_ai_guru_question(
         payload = (debrief_row.payload or {}) if debrief_row else {}
         latest_debrief_data = {
             "session_id": latest.id,
-            "problem": latest.problem.title if latest.problem else latest.problem_id,
+            "problem": latest.problem_title or latest.problem_id,
             "mode": latest.mode or CODING,
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),

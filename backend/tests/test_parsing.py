@@ -739,3 +739,114 @@ def test_rule_parser_ingest_and_numeric():
     assert snippets2["jee_rank"] == "5432"
 
     print("[OK] Ingest signals and numeric snippets work")
+
+
+def test_extract_skills_uses_cached_taxonomy_without_disk_reads():
+    """After warmup, repeated extract_skills calls must not re-open or re-parse taxonomy JSON."""
+    import builtins
+    import json as json_mod
+    from unittest.mock import patch
+
+    # Warm up the taxonomy cache for the current SKILL_TAXONOMY_PATH.
+    warmup = extract_skills("Python, SQL, UnknownToken123")
+    by_name = {s["name"].lower(): s for s in warmup["skills"]}
+    assert by_name["python"]["canonical_id"] == "skill_001"
+    assert by_name["sql"]["canonical_id"] == "skill_008"
+
+    with (
+        patch.object(builtins, "open", side_effect=AssertionError("unexpected disk read")),
+        patch.object(json_mod, "load", side_effect=AssertionError("unexpected json.load")),
+    ):
+        res_section = extract_skills("Python: built APIs\nFastAPI, Docker, UnrecognizedTool")
+        res_fallback = extract_skills(
+            "",
+            fallback_text="Worked extensively with Python, SQL, and Docker in production.",
+        )
+
+    section_names = {s["name"].lower(): s for s in res_section["skills"]}
+    assert section_names["python"]["canonical_id"] == "skill_001"
+    assert section_names["fastapi"]["canonical_id"] == "skill_047"
+    assert section_names["docker"]["canonical_id"] == "skill_009"
+    assert section_names["unrecognizedtool"]["match_type"] == "unrecognized"
+    assert section_names["unrecognizedtool"]["canonical_id"] is None
+
+    fallback_names = {s["name"].lower(): s for s in res_fallback["skills"]}
+    assert {"python", "sql", "docker"}.issubset(fallback_names.keys())
+    assert fallback_names["python"]["canonical_id"] == "skill_001"
+
+
+def test_extract_skills_fallback_overlapping_and_short_skills_parity():
+    """Fallback mode preserves overlapping skill matches and exact <3 vs >=3 boundary rules."""
+    from app.resume.extractors import _skill_in_text
+
+    fallback_text = (
+        "Managed Amazon RDS databases, ran Alembic migrations, wrote SQL queries, "
+        "and maintained C++ services."
+    )
+    result = extract_skills("", fallback_text=fallback_text)
+    skills = result["skills"]
+    names = [s["name"].lower() for s in skills]
+
+    # Overlapping taxonomy entries must all be preserved (not collapsed by a single alternation).
+    assert "amazon rds" in names
+    assert "rds" in names
+    assert "alembic migrations" in names
+    assert "alembic" in names
+    assert "sql" in names
+    # 'c++' has length 3, so word-boundary regex \bc\+\+\b does not match 'C++ ' in fallback mode.
+    assert "c++" not in names
+
+    by_name = {s["name"].lower(): s for s in skills}
+    assert by_name["amazon rds"]["canonical_id"] == "skill_110"
+    assert by_name["rds"]["canonical_id"] == "skill_110"
+    assert by_name["alembic migrations"]["canonical_id"] == "skill_108"
+    assert by_name["alembic"]["canonical_id"] == "skill_108"
+    assert by_name["sql"]["canonical_id"] == "skill_008"
+    assert all(s["match_type"] == "exact" and s["match_confidence"] == 1.0 for s in skills)
+
+    # Direct skills section still matches 'C++' exactly via display_map lookup.
+    direct = extract_skills("C++, SQL")
+    direct_by_name = {s["name"].lower(): s for s in direct["skills"]}
+    assert direct_by_name["c++"]["canonical_id"] == "skill_013"
+    assert direct_by_name["c++"]["match_type"] == "exact"
+    assert direct_by_name["sql"]["canonical_id"] == "skill_008"
+
+    # Short (< 3 chars) skills outside the taxonomy fall back to dynamic compilation cleanly.
+    assert _skill_in_text("go", "Built services in Go and Python") is True
+    assert _skill_in_text("go", "Built services in golang") is False
+    assert _skill_in_text("c", "C") is True
+
+
+def test_extract_skills_respects_patched_taxonomy_path_and_missing_fallback(tmp_path):
+    """Cache is keyed by resolved SKILL_TAXONOMY_PATH; missing files use 5-skill fallback."""
+    from unittest.mock import patch
+
+    from app.config import settings
+
+    custom_path = tmp_path / "custom_taxonomy.json"
+    custom_path.write_text(
+        json.dumps({"Rust": "custom_001", "Go": "custom_002"}),
+        encoding="utf-8",
+    )
+
+    with patch.object(settings, "SKILL_TAXONOMY_PATH", str(custom_path)):
+        res = extract_skills("Rust, Go")
+        by_name = {s["name"].lower(): s for s in res["skills"]}
+        assert by_name["rust"]["canonical_id"] == "custom_001"
+        assert by_name["go"]["canonical_id"] == "custom_002"
+
+        fallback = extract_skills("", fallback_text="Experience with Go and Rust.")
+        fb_names = {s["name"].lower() for s in fallback["skills"]}
+        assert fb_names == {"rust", "go"}
+
+    missing_path = tmp_path / "does_not_exist.json"
+    with (
+        patch.object(settings, "SKILL_TAXONOMY_PATH", str(missing_path)),
+        patch.object(Path, "exists", return_value=False),
+    ):
+        res_missing = extract_skills("Python, C++")
+        by_name = {s["name"].lower(): s for s in res_missing["skills"]}
+        assert by_name["python"]["match_type"] == "exact"
+        assert by_name["python"]["canonical_id"] is None
+        assert by_name["c++"]["match_type"] == "exact"
+        assert by_name["c++"]["canonical_id"] is None

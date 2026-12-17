@@ -295,6 +295,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       // holds the pre-spend balance, so mark it stale and let every consumer —
       // this modal, the header wallet, the profile card — revalidate together.
       invalidate(CACHE_KEYS.credits)
+      invalidate(CACHE_KEYS.dashboardRecommendations)
 
       if (response.data?.cooldown_active) {
         setCooldownActive(true)
@@ -414,6 +415,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         `/api/recommendations/${appDbId}/jobs/${jobId}/save`,
         { is_saved: nextSaved }
       )
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       if (typeof res.data?.saved_count === 'number') {
         setSavedCount(res.data.saved_count)
       }
@@ -475,6 +477,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
         { dismissed: false }
       )
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       if (typeof res.data?.saved_count === 'number') {
         setSavedCount(res.data.saved_count)
       }
@@ -537,6 +540,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         `/api/recommendations/${appDbId}/jobs/${jobId}/dismiss`,
         { dismissed: true }
       )
+      invalidate(CACHE_KEYS.dashboardRecommendations)
       if (typeof res.data?.saved_count === 'number') {
         setSavedCount(res.data.saved_count)
       }

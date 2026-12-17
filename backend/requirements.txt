@@ -20,7 +20,7 @@ email-validator>=2.3.0
 
 # Authentication & Security
 bcrypt>=4.2.0,<6
-python-jose[cryptography]>=3.5.0
+PyJWT[crypto]>=2.10.0
 
 # Document Processing
 pytesseract>=0.3.13
@@ -28,6 +28,7 @@ pdfminer.six>=20251107
 pdf2image>=1.17.0
 pdfplumber>=0.11.8
 Pillow>=12.0.0
+reportlab>=4.2.0
 
 # Local embeddings (MiniLM via ONNX Runtime; no deep-learning framework, no FAISS)
 # ONNX Runtime is pinned below 1.32 on Windows only: 1.32 crashes the interpreter (access

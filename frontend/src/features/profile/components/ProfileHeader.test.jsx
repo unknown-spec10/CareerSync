@@ -15,7 +15,7 @@ const baseProps = {
   onSaveProfile: vi.fn(),
   uploadingResume: false,
   parsingResume: false,
-  onResumeUpload: vi.fn(),
+  onOpenUploadModal: vi.fn(),
   statusMessage: '',
   statusType: 'info',
   completion: 0,
@@ -113,5 +113,16 @@ describe('ProfileHeader completeness guidance', () => {
     const icon = removeButton.querySelector('svg')
     expect(icon).not.toBeNull()
     expect(icon).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('invokes onOpenUploadModal when Upload Resume is clicked instead of rendering a raw resume file input', async () => {
+    const user = userEvent.setup()
+    const onOpenUploadModal = vi.fn()
+
+    render(<ProfileHeader {...baseProps} onOpenUploadModal={onOpenUploadModal} />)
+
+    expect(document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    expect(onOpenUploadModal).toHaveBeenCalledTimes(1)
   })
 })

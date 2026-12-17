@@ -55,7 +55,7 @@ def notepad_handle(sid: str) -> _LockHandle:
 
 
 @contextmanager
-def edit_notepad(db: DBSession, sid: str) -> Iterator[tuple[LiveSession, "Notepad"]]:
+def edit_notepad(db: DBSession, sid: str) -> Iterator[tuple[LiveSession, Notepad]]:
     """The single doorway for mutating a session's Notepad.
 
     Takes the notepad lock, loads a *fresh* row (refresh defeats the
@@ -121,6 +121,14 @@ class ExecutionState(BaseModel):
 
 
 COPILOT_RESPONSE_MAX_CHARS = 8_000
+WHITEBOARD_SCENE_MAX_BYTES = 100_000
+WHITEBOARD_SUMMARY_MAX_CHARS = 1_500
+
+
+class WhiteboardState(BaseModel):
+    scene_json: str = ""
+    summary: str = ""
+    element_count: int = 0
 
 
 class CopilotEntry(BaseModel):
@@ -141,6 +149,7 @@ class Notepad(BaseModel):
         default_factory=lambda: {s: "PENDING" for s in RUBRIC_SIGNALS}
     )
     code_state: CodeState = Field(default_factory=CodeState)
+    whiteboard_state: WhiteboardState = Field(default_factory=WhiteboardState)
     execution_state: ExecutionState = Field(default_factory=ExecutionState)
     copilot_log: list[CopilotEntry] = Field(default_factory=list)
 

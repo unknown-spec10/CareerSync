@@ -217,7 +217,7 @@ export default function ResultsPage() {
                       <p className="text-caption text-ink-muted">{edu.degree}</p>
                       {edu.cgpa && (
                         <div className="flex items-center space-x-2 mt-2">
-                          <Award className="w-4 h-4 text-primary-400" />
+                          <Award className="w-4 h-4 text-primary" />
                           <p className="text-caption text-ink">CGPA: {edu.cgpa}</p>
                         </div>
                       )}
@@ -241,7 +241,7 @@ export default function ResultsPage() {
                 <h2 className="app-section-title">Analysis Confidence</h2>
               </div>
               <div className="text-center">
-                <div className="font-display text-display-lg font-bold text-primary-400 mb-2">
+                <div className="font-display text-display-lg font-bold text-primary mb-2">
                   {confidence ?? '—'}
                 </div>
                 <p className="text-caption text-ink-muted">

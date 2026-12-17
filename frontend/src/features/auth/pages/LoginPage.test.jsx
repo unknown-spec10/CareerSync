@@ -682,4 +682,28 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
     ).toBeInTheDocument()
     expect(screen.queryByText(/candidates and employers/i)).not.toBeInTheDocument()
   })
+
+  it('prefills email from sanitized location.state.email before remembered_email', () => {
+    localStorage.setItem('remembered_email', 'old@example.com')
+    renderLogin({
+      pathname: '/login',
+      state: {
+        email: '  Verified@Example.COM  ',
+        message: 'Email verified! Please login.',
+      },
+    })
+
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('verified@example.com')
+    expect(screen.getByText('Email verified! Please login.')).toBeInTheDocument()
+  })
+
+  it('falls back to remembered_email when location.state.email is invalid', () => {
+    localStorage.setItem('remembered_email', 'saved@example.com')
+    renderLogin({
+      pathname: '/login',
+      state: { email: 'not-an-email' },
+    })
+
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('saved@example.com')
+  })
 })

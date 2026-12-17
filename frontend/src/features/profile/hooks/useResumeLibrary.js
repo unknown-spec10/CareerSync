@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../../shared/api/api'
+import { fetchStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const DEFAULT_MAX_RESUMES = 10
@@ -26,18 +27,19 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [mutatingId, setMutatingId] = useState(null)
+  const [generating, setGenerating] = useState(false)
 
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
       if (!enabled) return []
       if (!silent) setLoading(true)
       try {
-        const response = await api.get('/api/student/resumes')
-        const data = response?.data ?? {}
-        const items = Array.isArray(data.resumes) ? sortResumes(data.resumes) : []
+        const { resumes: fetchedResumes, maxResumes: fetchedMaxResumes } =
+          await fetchStudentResumes()
+        const items = sortResumes(fetchedResumes)
         setResumes(items)
-        if (typeof data.max_resumes === 'number' && data.max_resumes > 0) {
-          setMaxResumes(data.max_resumes)
+        if (fetchedMaxResumes !== null) {
+          setMaxResumes(fetchedMaxResumes)
         }
         setError('')
         return items
@@ -131,15 +133,45 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     [onPrimaryChanged]
   )
 
+  const generateResume = useCallback(
+    async (payload) => {
+      setGenerating(true)
+      try {
+        const response = await api.post('/api/student/resumes/generate', payload)
+        const created = response?.data
+        if (created) {
+          setResumes((prev) => {
+            const withoutDup = prev.filter((item) => item.id !== created.id)
+            const normalized = created.is_primary
+              ? withoutDup.map((item) => ({ ...item, is_primary: false }))
+              : withoutDup
+            return sortResumes([created, ...normalized])
+          })
+          if (created.is_primary) {
+            await onPrimaryChanged?.()
+          }
+        }
+        return { ok: true, data: created }
+      } catch (err) {
+        return { ok: false, error: getApiError(err, 'Could not generate PDF resume.') }
+      } finally {
+        setGenerating(false)
+      }
+    },
+    [onPrimaryChanged]
+  )
+
   return {
     resumes,
     maxResumes,
     loading,
     error,
     mutatingId,
+    generating,
     refresh,
     renameResume,
     setPrimaryResume,
     deleteResume,
+    generateResume,
   }
 }

@@ -73,23 +73,6 @@ def get_owned_live_session(
     return session
 
 
-def require_live_session(
-    session_id: str,
-    applicant: Applicant,
-    db: DBSession,
-    *,
-    statuses: tuple[str, ...] = ("active",),
-) -> LiveSession:
-    """Owned session that must currently be in one of ``statuses`` (409 else)."""
-    session = get_owned_live_session(session_id, applicant, db)
-    assert session is not None  # required=True never returns None
-    if session.status not in statuses:
-        raise HTTPException(
-            status_code=409, detail=f"Live session is {session.status}, not {'/'.join(statuses)}."
-        )
-    return session
-
-
 # --- lock registries ---------------------------------------------------------
 # A paid start is not idempotent, and a turn stream holds its lock for the
 # whole SSE response. Both serialize per id in-process (single instance).

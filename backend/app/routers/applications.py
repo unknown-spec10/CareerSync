@@ -2,6 +2,7 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, update
@@ -21,8 +22,9 @@ from ..db import (
     UserFeedback,
     active_job_criteria,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import latest_applicant_for_user, primary_active_resume_for_applicant
 from ..schemas import (
+    ExternalJobApplicationCreate,
     JobApplicationCreate,
     JobApplicationResponse,
 )
@@ -41,17 +43,15 @@ router = APIRouter()
 def apply_to_job(
     job_id: int,
     application_data: JobApplicationCreate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Student applies to a job.
 
-    Deliberately a synchronous handler: the recommendation pre-compute below can call
-    the explanation provider (two 6s-timeout calls), and an ``async def`` with no
-    ``await`` would run that work on the event loop, blocking every concurrent
-    request. Starlette offloads a plain ``def`` to its threadpool. The request
-    session stays on one sequential path, so it is not passed to
-    ``asyncio.to_thread`` (SQLAlchemy sessions must not be used concurrently).
+    Deliberately a synchronous handler: Starlette offloads a plain ``def`` to its
+    threadpool so synchronous SQLAlchemy calls never block the async event loop.
+    The request session stays on one sequential path (SQLAlchemy sessions must not
+    be used concurrently).
     """
 
     # Public-visibility predicate, shared with the listings: approved *and* unexpired.
@@ -99,16 +99,7 @@ def apply_to_job(
             )
         chosen_upload_id = selected_upload.id
     else:
-        primary_upload = db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-            .limit(1)
-        ).first()
+        primary_upload = primary_active_resume_for_applicant(db, applicant.id)
         if primary_upload is not None:
             chosen_upload_id = primary_upload.id
 
@@ -163,6 +154,10 @@ def apply_to_job(
     feedback = UserFeedback(applicant_id=applicant.id, job_id=job_id, action_type="apply")
     db.add(feedback)
 
+    # Capture log fields before commit expires ORM instances.
+    applicant_display_name = applicant.display_name
+    job_title = job.title
+
     try:
         db.commit()
     except IntegrityError:
@@ -173,22 +168,72 @@ def apply_to_job(
         raise HTTPException(status_code=409, detail="You have already applied to this job")
     db.refresh(application)
 
-    # Pre-compute recommendation for immediate employer dashboard visibility.
-    # Best-effort: the application is already committed, so a failure here must not
-    # fail the request — but it is logged with its traceback so a scoring defect does
-    # not hide behind the routine "recommendation will be computed on demand" path.
-    try:
-        from ..recommendation.ranking import ensure_applicant_job_recommendation
-
-        ensure_applicant_job_recommendation(applicant.id, job_id, db)
-    except Exception:
-        logger.error(
-            "Pre-compute recommendation failed for applicant_id=%s job_id=%s; the "
-            "application is committed and the recommendation will be computed on demand.",
-            applicant.id,
-            job_id,
-            exc_info=True,
-        )
-
-    logger.info(f"Student {applicant.display_name} applied to job {job.title}")
+    logger.info(f"Student {applicant_display_name} applied to job {job_title}")
     return application
+
+
+@router.post("/api/student/applications/external", status_code=201)
+def create_external_job_application(
+    payload: ExternalJobApplicationCreate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Log an external (off-platform) job application for the current student."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Please upload your resume first")
+
+    now = utcnow()
+    application = JobApplication(
+        applicant_id=applicant.id,
+        job_id=None,
+        external_title=payload.external_title,
+        external_company=payload.external_company,
+        external_url=payload.external_url,
+        salary_range=payload.salary_range,
+        interview_date=payload.interview_date,
+        student_notes=payload.student_notes,
+        status=payload.status,
+        applied_at=now,
+        updated_at=now,
+    )
+    db.add(application)
+    db.flush()
+
+    db.add(
+        AuditLog(
+            action="student_external_application_create",
+            target_type="JobApplication",
+            target_id=application.id,
+            user_id=current_user.id,
+            details={
+                "applicant_id": applicant.id,
+                "external_title": application.external_title,
+                "external_company": application.external_company,
+                "status": application.status,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(application)
+
+    return {
+        "application_id": application.id,
+        "job_id": None,
+        "is_external": True,
+        "job_title": application.external_title,
+        "company": application.external_company,
+        "cover_letter": application.cover_letter,
+        "status": application.status,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
+        "external_url": application.external_url,
+        "salary_range": application.salary_range,
+        "interview_date": (
+            application.interview_date.isoformat() if application.interview_date else None
+        ),
+        "student_notes": application.student_notes,
+        "upload_id": None,
+        "resume_label": None,
+        "resume_filename": None,
+    }

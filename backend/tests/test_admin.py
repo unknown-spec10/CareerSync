@@ -960,10 +960,10 @@ def test_credit_transactions_exact_applicant_and_user_filtering_avoids_email_col
 ):
     """Exact applicant_id/user_id filtering prevents substring email collisions
     and returns live current_credits even when an account has zero transactions."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     db = db_session["db"]
-    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+    next_refill = datetime.now(UTC) + timedelta(days=7)
 
     ann = User(
         id=701,
@@ -1075,10 +1075,10 @@ def test_credit_transactions_exact_applicant_and_user_filtering_avoids_email_col
 
 def test_credit_transactions_search_escapes_like_wildcards(auth_client, db_session):
     """% and _ in search must match literal characters, not act as SQL LIKE wildcards."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     db = db_session["db"]
-    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+    next_refill = datetime.now(UTC) + timedelta(days=7)
 
     # Seed a transaction for the default student (student@example.com)
     default_account = (

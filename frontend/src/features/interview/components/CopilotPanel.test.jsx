@@ -89,7 +89,7 @@ describe('CopilotPanel error banner and draft binding', () => {
   })
 
   it('binds the input to iv.copilotDraft and clears draft on submit', () => {
-    const askCopilot = vi.fn()
+    const askCopilot = vi.fn().mockReturnValue(true)
     const setCopilotDraft = vi.fn()
     const iv = makeIv({
       copilotDraft: 'Can I use collections.deque instead?',
@@ -123,5 +123,63 @@ describe('CopilotPanel error banner and draft binding', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'This live session has reached its copilot call limit.'
     )
+  })
+
+  it('disables composers and preserves drafts in InterviewerPanel and CopilotPanel when locked or rejected', () => {
+    const send = vi.fn().mockReturnValue(false)
+    const setDraft = vi.fn()
+    const askCopilot = vi.fn().mockReturnValue(false)
+    const setCopilotDraft = vi.fn()
+
+    const pausedIv = makeIv({
+      paused: true,
+      interactionLocked: true,
+      lockReason: 'paused',
+      draft: 'Unsent candidate message',
+      setDraft,
+      send,
+      copilotDraft: 'Unsent copilot prompt',
+      setCopilotDraft,
+      askCopilot,
+    })
+
+    const { rerender } = render(<InterviewerPanel iv={pausedIv} />)
+    const responseInput = screen.getByLabelText('Interview response')
+    const sendBtn = screen.getByRole('button', { name: 'Send message' })
+    expect(responseInput).toBeDisabled()
+    expect(responseInput).toHaveAttribute('placeholder', 'Input locked while paused')
+    expect(sendBtn).toBeDisabled()
+    fireEvent.submit(responseInput.closest('form'))
+    expect(send).not.toHaveBeenCalled()
+    expect(setDraft).not.toHaveBeenCalled()
+
+    rerender(<CopilotPanel iv={pausedIv} />)
+    const copilotInput = screen.getByLabelText('Prompt for AI Assistant')
+    const copilotBtn = screen.getByRole('button', { name: 'Send prompt to AI Assistant' })
+    expect(copilotInput).toBeDisabled()
+    expect(copilotInput).toHaveAttribute('placeholder', 'AI Assistant locked while paused')
+    expect(copilotBtn).toBeDisabled()
+    fireEvent.submit(copilotInput.closest('form'))
+    expect(askCopilot).not.toHaveBeenCalled()
+    expect(setCopilotDraft).not.toHaveBeenCalled()
+
+    // Even if unlocked, returning false from send/askCopilot preserves draft text.
+    const unlockedRejectedIv = makeIv({
+      draft: 'Keep this draft',
+      setDraft,
+      send,
+      copilotDraft: 'Keep this prompt',
+      setCopilotDraft,
+      askCopilot,
+    })
+    rerender(<InterviewerPanel iv={unlockedRejectedIv} />)
+    fireEvent.submit(screen.getByLabelText('Interview response').closest('form'))
+    expect(send).toHaveBeenCalledWith('Keep this draft')
+    expect(setDraft).not.toHaveBeenCalled()
+
+    rerender(<CopilotPanel iv={unlockedRejectedIv} />)
+    fireEvent.submit(screen.getByLabelText('Prompt for AI Assistant').closest('form'))
+    expect(askCopilot).toHaveBeenCalledWith('Keep this prompt')
+    expect(setCopilotDraft).not.toHaveBeenCalled()
   })
 })
