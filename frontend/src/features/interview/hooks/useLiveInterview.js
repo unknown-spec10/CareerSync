@@ -132,6 +132,7 @@ export default function useLiveInterview() {
   const phaseRef = useRef('INTRO')
   const languageRef = useRef('python')
   const codeRef = useRef('')
+  const codeByLangRef = useRef({ python: '', javascript: '', cpp: '' })
   const modeRef = useRef('coding')
   const streamingRef = useRef(false)
   const copilotBusyRef = useRef(false)
@@ -544,7 +545,7 @@ export default function useLiveInterview() {
       }
       const isPaused = state.status === 'paused'
       const sessionMode = state.mode || 'coding'
-      const resolvedLang = sessionMode === 'discussion' ? 'notes' : state.language
+      const serverLang = sessionMode === 'discussion' ? 'notes' : state.language
       modeRef.current = sessionMode
       setMode(sessionMode)
       setRole(state.role || null)
@@ -558,20 +559,29 @@ export default function useLiveInterview() {
       sessionRef.current = state.session_id
       durationRef.current = state.duration_sec
       setClockRemaining(state.remaining_sec, !isPaused && state.remaining_sec > 0)
-      languageRef.current = resolvedLang
       // The Notepad's current_code is '' until the first snapshot lands;
       // falling back to '' would blank the starter code on every fresh
       // join/resume (found by real run). Only a non-empty snapshot wins.
-      const serverCode = state.code || (state.initial_code || {})[state.language] || ''
+      const serverCode = state.code || (state.initial_code || {})[serverLang] || ''
       const localDraft = readLiveSessionDraft(state.session_id)
-      if (localDraft && localDraft.code === serverCode) {
+      const draftLang =
+        sessionMode === 'discussion'
+          ? 'notes'
+          : typeof localDraft?.language === 'string' && localDraft.language
+            ? localDraft.language
+            : serverLang
+      const draftMatchesServer =
+        localDraft !== null && draftLang === serverLang && localDraft.code === serverCode
+      if (draftMatchesServer) {
         clearLiveSessionDraft(state.session_id)
       }
       const hasLocalDraft =
         localDraft !== null &&
-        (localDraft.language === resolvedLang || sessionMode === 'discussion') &&
-        localDraft.code !== serverCode
+        !draftMatchesServer &&
+        (sessionMode === 'discussion' || draftLang !== serverLang || localDraft.code !== serverCode)
+      const resolvedLang = hasLocalDraft ? draftLang : serverLang
       const resumedCode = hasLocalDraft ? localDraft.code : serverCode
+      languageRef.current = resolvedLang
       codeRef.current = resumedCode
       lastSnapshotRef.current = serverCode
       dirtyRef.current = hasLocalDraft
@@ -591,11 +601,12 @@ export default function useLiveInterview() {
       })
       setExecutionEnabled(!!state.execution_enabled && sessionMode !== 'discussion')
       setLanguage(resolvedLang)
-      setCodeByLang(
+      const nextCodeByLang =
         sessionMode === 'discussion'
           ? { notes: resumedCode }
-          : { ...(state.initial_code || {}), [state.language]: resumedCode }
-      )
+          : { ...(state.initial_code || {}), [resolvedLang]: resumedCode }
+      codeByLangRef.current = nextCodeByLang
+      setCodeByLang(nextCodeByLang)
       setPhase(state.phase)
       setPresence('listening')
       setNotice('')
@@ -644,6 +655,7 @@ export default function useLiveInterview() {
       if (dirtyRef.current) {
         await flushSnapshotRef.current?.()
       }
+      const { data } = await api.post(`${LIVE_BASE}/${sid}/pause`)
       clearSnapshotTimer()
       turnAbortRef.current?.abort()
       copilotAbortRef.current?.abort()
@@ -655,7 +667,6 @@ export default function useLiveInterview() {
       stopVoiceCapture()
       ensureTTS().stop()
       setPresence('listening')
-      const { data } = await api.post(`${LIVE_BASE}/${sid}/pause`)
       pausedRef.current = true
       setPaused(true)
       const remaining =
@@ -665,13 +676,15 @@ export default function useLiveInterview() {
       setAnnouncement('Interview paused.')
       return true
     } catch (err) {
-      notify(getApiError(err, 'Could not pause the interview. Please try again.'))
+      const message = getApiError(err, 'Could not pause the interview. Please try again.')
+      setPauseError(message)
+      setAnnouncement(message)
       return false
     } finally {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [clearSnapshotTimer, ensureTTS, notify, setClockRemaining, stopVoiceCapture])
+  }, [clearSnapshotTimer, ensureTTS, setClockRemaining, stopVoiceCapture])
 
   const resumeSession = useCallback(async () => {
     const sid = sessionRef.current
@@ -696,7 +709,9 @@ export default function useLiveInterview() {
       setAnnouncement('Interview resumed.')
       return true
     } catch (err) {
-      setPauseError(getApiError(err, 'Could not resume the interview. Please try again.'))
+      const message = getApiError(err, 'Could not resume the interview. Please try again.')
+      setPauseError(message)
+      setAnnouncement(message)
       return false
     } finally {
       pauseBusyRef.current = false
@@ -707,15 +722,16 @@ export default function useLiveInterview() {
   const send = useCallback(
     (text) => {
       const trimmed = (text || '').trim()
-      if (!trimmed || endedRef.current || pausedRef.current || wrapUpRef.current) return
+      if (!trimmed || endedRef.current || pausedRef.current || wrapUpRef.current) return false
       activity()
       if (streamingRef.current) {
         queuedRef.current.push(trimmed)
         setQueuedCount(queuedRef.current.length)
         notify('Queued - your reply will send when the interviewer finishes.')
-        return
+        return true
       }
       void runTurn('USER_MESSAGE', trimmed)
+      return true
     },
     [activity, notify, runTurn]
   )
@@ -922,7 +938,7 @@ export default function useLiveInterview() {
       wrapUpRef.current ||
       modeRef.current === 'discussion'
     )
-      return
+      return false
     copilotBusyRef.current = true
     setCopilotBusy(true)
     setCopilotNotice('')
@@ -977,6 +993,7 @@ export default function useLiveInterview() {
       setCopilotBusy(false)
       lastActivityRef.current = Date.now()
     }
+    return !rolledBack
   }, [notifyCopilot])
 
   const copySnippet = useCallback(
@@ -1010,7 +1027,9 @@ export default function useLiveInterview() {
     (code) => {
       if (pausedRef.current || endedRef.current || wrapUpRef.current) return
       codeRef.current = code
-      setCodeByLang((m) => ({ ...m, [languageRef.current]: code }))
+      const nextCodeByLang = { ...codeByLangRef.current, [languageRef.current]: code }
+      codeByLangRef.current = nextCodeByLang
+      setCodeByLang(nextCodeByLang)
       dirtyRef.current = true
       setSaveStatus('idle')
       writeLiveSessionDraft(sessionRef.current, {
@@ -1026,16 +1045,30 @@ export default function useLiveInterview() {
 
   const selectLanguage = useCallback(
     (lang) => {
-      if (pausedRef.current || endedRef.current || wrapUpRef.current) return
+      if (
+        pausedRef.current ||
+        endedRef.current ||
+        wrapUpRef.current ||
+        modeRef.current === 'discussion'
+      ) {
+        return
+      }
+      if (!lang || lang === languageRef.current) return
+      const nextCode = codeByLangRef.current[lang] ?? ''
       languageRef.current = lang
+      codeRef.current = nextCode
       setLanguage(lang)
-      setCodeByLang((m) => {
-        codeRef.current = m[lang] || ''
-        return m
+      dirtyRef.current = true
+      setSaveStatus('idle')
+      writeLiveSessionDraft(sessionRef.current, {
+        code: nextCode,
+        language: lang,
+        updatedAt: Date.now(),
       })
+      scheduleSnapshot()
       activity()
     },
-    [activity]
+    [activity, scheduleSnapshot]
   )
 
   const endInterview = useCallback(async () => {
@@ -1078,6 +1111,8 @@ export default function useLiveInterview() {
     greetedRef.current = false
     dirtyRef.current = false
     lastSnapshotRef.current = ''
+    codeRef.current = ''
+    codeByLangRef.current = { python: '', javascript: '', cpp: '' }
     phaseRef.current = 'INTRO'
     modeRef.current = 'coding'
     stopVoiceCapture()
@@ -1206,6 +1241,9 @@ export default function useLiveInterview() {
     }
   }, [session, reconcileClock, clearSnapshotTimer])
 
+  const lockReason = paused ? 'paused' : wrapUp ? 'wrap_up' : null
+  const interactionLocked = Boolean(paused || wrapUp || ended)
+
   return {
     session,
     phase,
@@ -1230,8 +1268,11 @@ export default function useLiveInterview() {
     paused,
     pauseBusy,
     pauseError,
+    setPauseError,
     wrapUp,
     wrapUpReason,
+    interactionLocked,
+    lockReason,
     saveStatus,
     lastSavedAt,
     queuedCount,

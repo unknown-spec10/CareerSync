@@ -47,14 +47,17 @@ export default function InterviewerPanel({ iv }) {
 
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
-  const hardDisabled = Boolean(iv.paused) || Boolean(iv.wrapUp)
+  const isLocked = Boolean(iv.interactionLocked ?? (iv.paused || iv.wrapUp || iv.ended))
+  const lockReason = iv.lockReason ?? (iv.paused ? 'paused' : iv.wrapUp ? 'wrap_up' : null)
+  const hardDisabled = isLocked
   const micDisabled = voiceBusy || hardDisabled
 
-  const micButton = iv.paused
-    ? { label: 'Interview paused', Icon: Mic, spin: false, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
-    : iv.wrapUp
-      ? { label: 'Interview complete', Icon: Mic, spin: false, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
-      : voiceStatus === 'starting'
+  const micButton =
+    lockReason === 'paused'
+      ? { label: 'Interview paused', Icon: Mic, spin: false, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
+      : lockReason === 'wrap_up' || isLocked
+        ? { label: 'Interview complete', Icon: Mic, spin: false, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
+        : voiceStatus === 'starting'
         ? { label: 'Requesting mic…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
         : voiceStatus === 'transcribing'
           ? { label: 'Transcribing…', Icon: Loader2, spin: true, cls: 'text-ink-muted opacity-70 cursor-not-allowed' }
@@ -160,9 +163,11 @@ export default function InterviewerPanel({ iv }) {
         <form
           className="flex items-center gap-xs"
           onSubmit={(e) => {
-            e.preventDefault();
-            iv.send(iv.draft);
-            iv.setDraft('');
+            e.preventDefault()
+            if (isLocked) return
+            if (iv.send(iv.draft) === true) {
+              iv.setDraft('')
+            }
           }}
         >
           <FormField
@@ -171,17 +176,27 @@ export default function InterviewerPanel({ iv }) {
             wrapperClassName="flex-1"
             type="text"
             value={iv.draft}
+            disabled={isLocked}
             onChange={(e) => {
-              iv.setDraft(e.target.value);
-              iv.activity();
+              iv.setDraft(e.target.value)
+              iv.activity()
             }}
-            placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
-            className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
+            placeholder={
+              lockReason === 'paused'
+                ? 'Input locked while paused'
+                : lockReason === 'wrap_up' || isLocked
+                  ? 'Interview complete — submit for evaluation'
+                  : streaming
+                    ? 'Type to queue a reply…'
+                    : 'Type your response...'
+            }
+            className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <button
             type="submit"
+            disabled={isLocked}
             aria-label="Send message"
-            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
+            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-raised"
           >
             <Send size={16} aria-hidden="true" />
           </button>
