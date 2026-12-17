@@ -415,6 +415,14 @@ async def google_callback(
                 error_url = _login_error_url("oauth_no_email", "Google account email is required.")
                 return _callback_redirect(error_url)
 
+            if user_info.get("email_verified") is not True:
+                logger.warning("Rejecting Google OAuth callback: email is not verified by provider")
+                error_url = _login_error_url(
+                    "oauth_email_unverified",
+                    "Your Google account email must be verified to sign in.",
+                )
+                return _callback_redirect(error_url)
+
             name = user_info.get("name") or user_info.get("given_name") or email.split("@")[0]
 
             email = email.lower().strip()
