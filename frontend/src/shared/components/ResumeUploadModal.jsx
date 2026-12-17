@@ -23,7 +23,14 @@ export default function ResumeUploadModal({
   currentParseUpdatedAt = null,
   fileInputId = 'resume-file',
   includeJeeRank = false,
+  showLocationField = true,
   noValidate = false,
+  title = 'Upload Resume',
+  onSubmit,
+  uploading = false,
+  parsing = false,
+  statusMessage: controlledStatusMessage = '',
+  statusType: controlledStatusType = 'info',
 }) {
   const [selectedResume, setSelectedResume] = useState(null)
   const [error, setError] = useState(null)
@@ -32,13 +39,18 @@ export default function ResumeUploadModal({
   const [syncProfile, setSyncProfile] = useState(false)
   const resumeFileRef = useRef(null)
 
+  const isControlled = typeof onSubmit === 'function'
+
   const resumeUpload = useResumeUpload({
     refreshResume,
     refreshRecommendations,
     currentParseUpdatedAt,
   })
-  const { statusMessage, statusType } = resumeUpload.data
-  const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
+  const activeUploading = isControlled ? uploading : resumeUpload.uploading
+  const activeParsing = isControlled ? parsing : resumeUpload.parsing
+  const statusMessage = isControlled ? controlledStatusMessage : resumeUpload.data.statusMessage
+  const statusType = isControlled ? controlledStatusType : resumeUpload.data.statusType
+  const uploadBusy = activeUploading || activeParsing
 
   const resumeUploadRef = useRef(resumeUpload)
   resumeUploadRef.current = resumeUpload
@@ -49,8 +61,10 @@ export default function ResumeUploadModal({
     setLabel('')
     setLabelTouched(false)
     setSyncProfile(false)
-    resumeUploadRef.current.reset()
-  }, [])
+    if (!isControlled) {
+      resumeUploadRef.current.reset()
+    }
+  }, [isControlled])
 
   // A fresh open or close is a fresh attempt: the hook's last message and the
   // previously picked File must not be re-offered (or re-uploaded) next time.
@@ -81,11 +95,22 @@ export default function ResumeUploadModal({
     // Read the optional fields before the first await: React clears
     // `currentTarget` once the submit handler yields.
     const form = e.currentTarget
-    const fields = {}
     const trimmedLabel = label.trim()
+    const rawLocation = form.querySelector('input[name="location"]')?.value ?? ''
+
+    if (isControlled) {
+      await onSubmit({
+        file: selectedResume,
+        label: trimmedLabel,
+        location: rawLocation.trim(),
+        syncProfile: hasProfile ? syncProfile : true,
+      })
+      return
+    }
+
+    const fields = {}
     if (trimmedLabel) fields.label = trimmedLabel
-    const location = form.querySelector('input[name="location"]')?.value
-    if (location) fields.location = location
+    if (rawLocation) fields.location = rawLocation
     if (includeJeeRank) {
       const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
       if (jeeRank) fields.jee_rank = jeeRank
@@ -103,7 +128,7 @@ export default function ResumeUploadModal({
   }
 
   const submitLabel = uploadBusy
-    ? resumeUpload.parsing
+    ? activeParsing
       ? 'Parsing.'
       : 'Uploading.'
     : !hasProfile
@@ -117,7 +142,7 @@ export default function ResumeUploadModal({
       isOpen={isOpen}
       onClose={handleClose}
       size="md"
-      title="Upload Resume"
+      title={title}
     >
       <form onSubmit={handleSubmit} noValidate={noValidate} className="space-y-4">
         {error && (
@@ -143,9 +168,10 @@ export default function ResumeUploadModal({
             name="resume"
             required
             accept=".pdf,.docx,.txt"
+            disabled={uploadBusy}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? `${fileInputId}-error` : undefined}
-            className={`w-full bg-surface-sunken border border-dashed rounded-panel p-6 text-center focus:ring-2 cursor-pointer text-caption font-medium text-ink-muted transition-colors ${
+            className={`w-full bg-surface-sunken border border-dashed rounded-panel p-6 text-center focus:ring-2 cursor-pointer text-caption font-medium text-ink-muted transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
               error
                 ? 'border-error focus:ring-error/20 focus:border-error'
                 : 'border-hairline focus:ring-primary-500/20 focus:border-primary-500'
@@ -160,8 +186,8 @@ export default function ResumeUploadModal({
         </div>
         {selectedResume && (
           <div className="text-caption text-success-ink font-semibold flex items-center gap-1.5 bg-success/10 p-2.5 border border-success/20 rounded-card">
-            <CheckCircle className="w-4 h-4 text-success-ink" aria-hidden="true" />
-            <span>Selected: {selectedResume.name}</span>
+            <CheckCircle className="w-4 h-4 text-success-ink shrink-0" aria-hidden="true" />
+            <span className="truncate">Selected: {selectedResume.name}</span>
           </div>
         )}
         <FormField
@@ -177,7 +203,7 @@ export default function ResumeUploadModal({
           disabled={uploadBusy}
           className="app-input"
         />
-        {includeJeeRank ? (
+        {includeJeeRank && showLocationField ? (
           <div className="grid grid-cols-2 gap-4">
             <FormField
               label="Preferred Location"
@@ -193,14 +219,22 @@ export default function ResumeUploadModal({
               className="app-input"
             />
           </div>
-        ) : (
+        ) : includeJeeRank ? (
+          <FormField
+            label="JEE Rank (Optional)"
+            name="jee_rank"
+            type="number"
+            placeholder="JEE Rank (Optional)"
+            className="app-input"
+          />
+        ) : showLocationField ? (
           <FormField
             label="Preferred Location"
             name="location"
             placeholder="Preferred Location"
             className="app-input"
           />
-        )}
+        ) : null}
         {hasProfile && (
           <div className="rounded-card border border-success/25 bg-success/10 p-3.5">
             <label className="flex items-start gap-2.5 cursor-pointer select-none">

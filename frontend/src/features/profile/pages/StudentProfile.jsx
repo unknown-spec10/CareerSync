@@ -21,7 +21,7 @@ import PersonalSection from '../components/PersonalSection'
 import EducationSection from '../components/EducationSection'
 import ExperienceSection from '../components/ExperienceSection'
 import ResumeSection from '../components/ResumeSection'
-import ResumeUploadModal from '../components/ResumeUploadModal'
+import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import SkillsSection from '../components/SkillsSection'
 import SecuritySection from '../components/SecuritySection'
 
@@ -662,6 +662,7 @@ export default function StudentProfile() {
         statusMessage={showUploadModal ? resumeUpload.data.statusMessage : ''}
         statusType={resumeUpload.data.statusType}
         onSubmit={handleModalUploadSubmit}
+        showLocationField={false}
         title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
       />
 
