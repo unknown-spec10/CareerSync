@@ -6,12 +6,14 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 
 import logging
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
+from ...auth import create_access_token
 from ...config import settings
 from ...core.time import utcnow
 from ...schemas import VerifyCodeRequest
@@ -30,7 +32,7 @@ router = APIRouter()
 
 
 @router.post("/api/auth/verify-email")
-def verify_email_disabled(token: str = Body(..., embed=True)):
+def verify_email_disabled(token: Annotated[str, Body(embed=True)]):
     """Link-based verification disabled in this deployment."""
     raise HTTPException(
         status_code=410, detail="Link-based verification is disabled; use /api/auth/verify-code"
@@ -38,7 +40,9 @@ def verify_email_disabled(token: str = Body(..., embed=True)):
 
 
 @router.post("/api/auth/verify-code")
-def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depends(get_db)):
+def verify_code(
+    request: Request, payload: VerifyCodeRequest, db: Annotated[Session, Depends(get_db)]
+):
     """Verify user email using a short code sent via email.
 
     Brute-force protection: max 5 failed attempts per email per 15-minute
@@ -60,27 +64,40 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
     verify_key = f"verify:{email}"
 
     user = db.scalars(select(User).where(User.email == email)).first()
+
+    if _code_attempts_exceeded(db, verify_key):
+        # Lockout window reached — invalidate the code for unverified users so
+        # a fresh resend is required. Never mutate already-verified accounts.
+        if (
+            user is not None
+            and not user.is_verified  # type: ignore
+            and (
+                getattr(user, "verification_token", None) is not None
+                or getattr(user, "verification_token_created_at", None) is not None
+            )
+        ):
+            user.verification_token = None  # type: ignore
+            user.verification_token_created_at = None  # type: ignore
+            db.commit()
+        raise HTTPException(
+            status_code=429, detail="Too many incorrect attempts. Request a new verification code."
+        )
+
     if not user:
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     # A verified address answers the same generic 400 as an unknown one: a 200
     # here was an account-existence oracle.
     if user.is_verified:  # type: ignore
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
-
-    if _code_attempts_exceeded(db, verify_key):
-        # Lockout window reached — invalidate the code so a fresh resend is required.
-        user.verification_token = None  # type: ignore
-        user.verification_token_created_at = None  # type: ignore
-        db.commit()
-        raise HTTPException(
-            status_code=429, detail="Too many incorrect attempts. Request a new verification code."
-        )
 
     # Compare against stored verification_token (repurposed to store code)
     stored = getattr(user, "verification_token", None)
     created_at = getattr(user, "verification_token_created_at", None)
     if not stored or not created_at:
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     # Stored token is in format CODE-randomsuffix; compare only the CODE part
@@ -93,6 +110,7 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
         raise generic_error
 
     if is_code_expired(created_at, settings.VERIFICATION_CODE_TTL_MINUTES or 30):
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     _clear_code_attempts(db, verify_key)
@@ -102,12 +120,33 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
     db.commit()
 
     logger.info(f"Email verified via code for user: {user.email}")
-    return {"status": "success", "message": "Email verified successfully"}
+    response: dict = {
+        "status": "success",
+        "message": "Email verified successfully",
+    }
+    if getattr(user, "is_active", True):
+        access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
+        response.update(
+            {
+                "access_token": access_token,
+                "token_type": "bearer",
+                "user": {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "role": user.role,
+                    "is_verified": user.is_verified,
+                },
+            }
+        )
+    return response
 
 
 @router.post("/api/auth/resend-verification")
 def resend_verification_email(
-    request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)
+    request: Request,
+    email: Annotated[str, Body(embed=True)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Resend verification email.
 
@@ -133,13 +172,13 @@ def resend_verification_email(
 
     email = email.strip().lower()
 
-    # Per-email throttle: max 3 resends per hour.
+    # Per-email throttle: max 3 resends per hour. Return the same uniform 200
+    # response when capped so callers cannot distinguish unverified from
+    # unknown/verified addresses by probing the 4th request (CWE-204).
     email_key = f"resend:{email}"
     if _email_throttle_count(db, email_key) >= 3:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many requests. Try again later.",
-        )
+        logger.warning("Verification resend email throttled for %s (hourly cap reached)", email)
+        return generic_response
     user = db.scalars(select(User).where(User.email == email)).first()
     if not user or getattr(user, "is_verified", False):
         # Uniform response — no account-existence oracle, and no counter burned

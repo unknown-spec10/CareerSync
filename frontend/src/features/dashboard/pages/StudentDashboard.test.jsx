@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import StudentDashboard from './StudentDashboard'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -9,7 +10,7 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const enc = (v) => btoa(JSON.stringify(v))
 
@@ -292,6 +293,7 @@ describe('StudentDashboard — recommendation display', () => {
     const firstRender = renderDashboard()
     expect(await screen.findByText('Welcome back, Ada!')).toBeInTheDocument()
     firstRender.unmount()
+    clearQueryCache()
 
     api.get.mockImplementation((url) => {
       if (url.startsWith('/api/student/applicant')) {
@@ -568,6 +570,51 @@ describe('StudentDashboard — recommendation display', () => {
     expect(uploadBody.get('label')).toBe('Backend Intern CV')
     expect(uploadBody.get('sync_profile')).toBe('false')
     expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+
+    expect(
+      await screen.findByText('Resume added to your library. Your master profile was not modified.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('View in Library').closest('button')).not.toBeNull()
+  })
+
+  it('navigates to /student/profile#resume when View in Library is clicked on the post-upload toast', async () => {
+    const user = userEvent.setup()
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x', upload_id: 9, profile_synced: false },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    let latestLocation = null
+    function LocationCapture() {
+      latestLocation = useLocation()
+      return <div>Profile Resume Destination</div>
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <Routes>
+          <Route path="/student/dashboard" element={<StudentDashboard />} />
+          <Route path="/student/profile" element={<LocationCapture />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText(/Welcome back/)
+    await user.click(screen.getByRole('button', { name: /upload new resume/i }))
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'backend_cv.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
+
+    const viewLibraryBtn = (await screen.findByText('View in Library')).closest('button')
+    fireEvent.click(viewLibraryBtn)
+    expect(await screen.findByText('Profile Resume Destination')).toBeInTheDocument()
+    expect(latestLocation?.pathname).toBe('/student/profile')
+    expect(latestLocation?.hash).toBe('#resume')
   })
 })
 
@@ -847,5 +894,392 @@ describe('StudentDashboard — interview readiness card', () => {
     expect(screen.getByText('Under review')).toBeInTheDocument()
     expect(screen.queryByText('under_review')).not.toBeInTheDocument()
     expect(screen.queryByText('declined')).not.toBeInTheDocument()
+  })
+})
+
+describe('StudentDashboard — Resume Suitability state-aware actions', () => {
+  function ProfileRouteProbe() {
+    const loc = useLocation()
+    return (
+      <div data-testid="profile-probe">
+        {loc.pathname}
+        {loc.hash}|{loc.state?.from || ''}
+      </div>
+    )
+  }
+
+  const renderWithProfileProbe = () =>
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <Routes>
+          <Route path="/student/dashboard" element={<StudentDashboard />} />
+          <Route path="/student/profile" element={<ProfileRouteProbe />} />
+          <Route path="/jobs" element={<div>Jobs page marker</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+  const mockWithScorecard = (scorecardResponse) => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/student/applicant')) {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: {} })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [mkRec(1)], more_total: 0 } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url.startsWith('/api/student/resume/scorecard')) {
+        return typeof scorecardResponse === 'function' ? scorecardResponse() : scorecardResponse
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    clearQueryCache()
+    seedSession()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('shows Review Scorecard, Upload Updated Resume, and actionable checklist count when a scorecard exists', async () => {
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 57,
+          breakdown: { keyword_match: 72, contact_info: 15, formatting: 80 },
+          suggestions: [
+            'Excellent keyword coverage! Your skills perfectly match the target profile.',
+            'Include your contact email address directly on your resume.',
+            'Include a working mobile phone number.',
+            'Great job of quantifying impact with performance metrics in your roles!',
+            'Add a link to your LinkedIn or GitHub profile to provide online credibility.',
+          ],
+        },
+      })
+    )
+
+    renderWithProfileProbe()
+
+    expect(await screen.findByText('ATS scorecard ready')).toBeInTheDocument()
+    expect(screen.getByText(/scores 57\/100/i)).toBeInTheDocument()
+    expect(screen.getByText(/weakest section: contact info \(15\/100\)/i)).toBeInTheDocument()
+    expect(screen.getByText('3 actionable items are ready in your ATS checklist.')).toBeInTheDocument()
+
+    // No link on the card routes to /student/ai-guru or says Improve with AI.
+    expect(screen.queryByRole('link', { name: /improve with ai/i })).not.toBeInTheDocument()
+    expect(document.querySelector('a[href="/student/ai-guru"]')).toBeNull()
+
+    // Upload Updated Resume opens the upload modal.
+    fireEvent.click(screen.getByRole('button', { name: /upload updated resume/i }))
+    expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /close dialog/i }))
+
+    // Review Scorecard navigates to /student/profile#resume with dashboard state.
+    const reviewLink = screen.getByRole('link', { name: /review scorecard/i })
+    expect(reviewLink).toHaveAttribute('href', '/student/profile#resume')
+    fireEvent.click(reviewLink)
+    expect(await screen.findByTestId('profile-probe')).toHaveTextContent('/student/profile#resume|/student/dashboard')
+  })
+
+  it('uses singular checklist copy for 1 actionable suggestion and hides the line when only positive suggestions exist', async () => {
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 84,
+          breakdown: { formatting: 80 },
+          suggestions: [
+            'Great job of quantifying impact with performance metrics in your roles!',
+            'Use standard bullet point lists in your work history sections.',
+          ],
+        },
+      })
+    )
+
+    const first = renderWithProfileProbe()
+    expect(await screen.findByText('1 actionable item is ready in your ATS checklist.')).toBeInTheDocument()
+    first.unmount()
+
+    clearQueryCache()
+    mockWithScorecard(
+      Promise.resolve({
+        data: {
+          total: 95,
+          breakdown: { formatting: 100 },
+          suggestions: ['Excellent keyword coverage! Your skills perfectly match the target profile.'],
+        },
+      })
+    )
+
+    renderWithProfileProbe()
+    expect(await screen.findByText('ATS scorecard ready')).toBeInTheDocument()
+    expect(screen.queryByText(/actionable item/i)).not.toBeInTheDocument()
+  })
+
+  it('shows Upload Resume and Build Profile Manually when no ATS scorecard exists', async () => {
+    mockWithScorecard(() => Promise.reject({ response: { status: 404 } }))
+
+    renderWithProfileProbe()
+
+    expect(await screen.findByText('No ATS scorecard yet')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /review scorecard/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /improve with ai/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /upload updated resume/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/actionable item/i)).not.toBeInTheDocument()
+    expect(document.querySelector('a[href="/student/ai-guru"]')).toBeNull()
+
+    const manualLink = screen.getByRole('link', { name: /build profile manually/i })
+    expect(manualLink).toHaveAttribute('href', '/student/profile?setup=manual')
+
+    const uploadBtn = screen.getByRole('button', { name: /^upload resume$/i })
+    expect(uploadBtn.className).toMatch(/app-btn-primary/)
+    fireEvent.click(uploadBtn)
+    expect(await screen.findByLabelText(/resume file/i)).toBeInTheDocument()
+  })
+})
+
+describe('StudentDashboard — parallel cache and warm return navigation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    __resetAuthTokenForTests()
+    sessionStorage.clear()
+    clearQueryCache()
+    seedSession()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('starts all six reads including live-interview history and cached-ID recommendations in Wave 1 with zero ?t= params', async () => {
+    let releaseApplicant
+    const applicantGate = new Promise((resolve) => {
+      releaseApplicant = resolve
+    })
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return applicantGate.then(() => ({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        }))
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: {} })
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/resume/scorecard') {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/recommendations/7?more_limit=0') {
+        return Promise.resolve({ data: { recommended: [mkRec(1)], more_total: 0 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    // While /api/student/applicant is still pending, all other five reads —
+    // including /api/live-interview/history and cached-ID /api/recommendations/7?more_limit=0 —
+    // must already be in flight in Wave 1.
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/api/live-interview/history')
+      expect(api.get).toHaveBeenCalledWith('/api/recommendations/7?more_limit=0')
+    })
+    expect(api.get).toHaveBeenCalledWith('/api/student/applicant')
+    expect(api.get).toHaveBeenCalledWith('/api/student/profile')
+    expect(api.get).toHaveBeenCalledWith('/api/student/applications/jobs')
+    expect(api.get).toHaveBeenCalledWith('/api/student/resume/scorecard')
+    expect(api.get).toHaveBeenCalledTimes(6)
+
+    for (const [url] of api.get.mock.calls) {
+      expect(url).not.toMatch(/[?&]t=/)
+    }
+
+    releaseApplicant()
+    expect(await screen.findByText('Dash Job 1')).toBeInTheDocument()
+    // Resolving the same applicant id must not trigger a second wave.
+    expect(api.get).toHaveBeenCalledTimes(6)
+  })
+
+  it('starts live-interview history in Wave 1 without db_applicant_id and fetches recommendations after applicant resolves', async () => {
+    sessionStorage.removeItem('_secure_db_applicant_id')
+    let releaseApplicant
+    const applicantGate = new Promise((resolve) => {
+      releaseApplicant = resolve
+    })
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return applicantGate.then(() => ({
+          data: { id: 19, applicant_id: 'app_19', full_name: 'New Scholar', llm_confidence: 0.9 },
+        }))
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: {} })
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/resume/scorecard') {
+        return Promise.resolve({ data: { total: 80, breakdown: {}, suggestions: [] } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/recommendations/19?more_limit=0') {
+        return Promise.resolve({ data: { recommended: [mkRec(3)], more_total: 0 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/api/live-interview/history')
+    })
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/recommendations/'))
+
+    releaseApplicant()
+    expect(await screen.findByText('Dash Job 3')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/api/recommendations/19?more_limit=0')
+  })
+
+  it('reuses cached dashboard reads on unmount and remount within TTL with 0 extra GETs and 0 SkeletonStats renders', async () => {
+    mockDashboardApi(5)
+
+    const first = renderDashboard()
+    expect(await screen.findByText('Dash Job 1')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledTimes(6)
+
+    first.unmount()
+    api.get.mockClear()
+
+    // Remount within cache TTL: cached cards must render immediately on the
+    // very first tick with zero SkeletonStats and zero additional GET calls.
+    renderDashboard()
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument()
+    expect(screen.getByText('Dash Job 1')).toBeInTheDocument()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
+  it('keeps dashboard cards visible without SkeletonStats during manual refresh and post-upload revalidation', async () => {
+    let releaseRefresh
+    let recCalls = 0
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({
+          data: { id: 7, applicant_id: 'app_x', full_name: 'Test Scholar', llm_confidence: 0.85 },
+        })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: {
+            applicant_id: 'app_x',
+            skills: [{ name: 'React' }],
+            personal_info: { name: 'Ada Lovelace' },
+          },
+        })
+      }
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/resume/scorecard') {
+        return Promise.resolve({ data: { total: 78, breakdown: {}, suggestions: [] } })
+      }
+      if (url === '/api/live-interview/history') return Promise.resolve({ data: [] })
+      if (url === '/api/recommendations/7?more_limit=0') {
+        recCalls += 1
+        if (recCalls === 1) {
+          return Promise.resolve({ data: { recommended: [], more_total: 0 } })
+        }
+        if (recCalls === 2) {
+          return new Promise((resolve) => {
+            releaseRefresh = () => resolve({ data: { recommended: [mkRec(8)], more_total: 0 } })
+          })
+        }
+        return Promise.resolve({ data: { recommended: [mkRec(10)], more_total: 0 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({ data: { status: 'ok', applicant_id: 'app_x', profile_synced: true } })
+      }
+      if (url === '/parse/app_x') {
+        return Promise.resolve({ data: { status: 'accepted', applicant_id: 'app_x' } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderDashboard()
+    const refreshBtn = await screen.findByRole('button', { name: /refresh recommendations/i })
+
+    // Manual refresh: cards stay rendered and SkeletonStats never appears.
+    fireEvent.click(refreshBtn)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /refreshing/i })).toBeDisabled()
+    })
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument()
+    expect(screen.getByText('Welcome back, Ada!')).toBeInTheDocument()
+
+    releaseRefresh()
+    expect(await screen.findByText('Dash Job 8')).toBeInTheDocument()
+
+    // Resume upload completion: revalidates in background without SkeletonStats.
+    fireEvent.click(screen.getByRole('button', { name: /upload new resume/i }))
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'updated.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.click(screen.getByLabelText(/also update my master profile/i))
+    fireEvent.submit(screen.getByRole('button', { name: /upload & update profile/i }).closest('form'))
+
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument()
+    expect(await screen.findByText('Dash Job 10')).toBeInTheDocument()
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument()
+  })
+
+  it('revalidates invalidated keys in the background on return visit without flashing SkeletonStats', async () => {
+    mockDashboardApi(3)
+
+    const first = renderDashboard()
+    expect(await screen.findByText('Dash Job 1')).toBeInTheDocument()
+    first.unmount()
+
+    // Simulate a recommendation mutation on /jobs or /job/:id invalidating the key.
+    invalidate(CACHE_KEYS.dashboardRecommendations)
+    api.get.mockClear()
+
+    let releaseRevalidate
+    api.get.mockImplementation((url) => {
+      if (url === '/api/recommendations/7?more_limit=0') {
+        return new Promise((resolve) => {
+          releaseRevalidate = () => resolve({ data: { recommended: [mkRec(42)], more_total: 0 } })
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDashboard()
+    // Previous cached card stays visible immediately with zero SkeletonStats.
+    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument()
+    expect(screen.getByText('Dash Job 1')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledTimes(1)
+      expect(api.get).toHaveBeenCalledWith('/api/recommendations/7?more_limit=0')
+    })
+
+    releaseRevalidate()
+    expect(await screen.findByText('Dash Job 42')).toBeInTheDocument()
   })
 })

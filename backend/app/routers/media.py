@@ -17,6 +17,7 @@ bucket migration can never break an existing row.
 import hashlib
 import hmac
 from pathlib import Path
+from typing import Annotated
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Response
@@ -37,7 +38,7 @@ def _avatar_signature(user_id: int) -> str:
     from ..auth import _active_secret_key
 
     key = _active_secret_key().encode("utf-8")
-    return hmac.new(key, f"avatar:{user_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(key, f"avatar:{user_id}".encode(), hashlib.sha256).hexdigest()
 
 
 def _verify_avatar_signature(user_id: int, sig: str | None) -> bool:
@@ -55,7 +56,6 @@ def avatar_public_url(user_id: int) -> str:
     return f"{base}/api/media/avatar/{user_id}?sig={sig}"
 
 
-_AVATAR_MARKER = "avatars/"
 # The upload gate accepts these types. The same allowlist is applied on the read
 # side because a legacy row (or a direct bucket write) may point at any object.
 _AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -158,8 +158,8 @@ def _neutral_placeholder_response() -> Response:
 @router.get("/api/media/avatar/{user_id}")
 def get_avatar(
     user_id: int,
+    db: Annotated[Session, Depends(get_db)],
     sig: str | None = None,
-    db: Session = Depends(get_db),
 ):
     """Stream a user's avatar (HMAC-gated; only this user's avatar key is reachable)."""
     if not _verify_avatar_signature(user_id, sig):

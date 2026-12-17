@@ -182,11 +182,14 @@ class RateLimiter:
             return
 
         with self._sync_lock:
-            wait = self.min_interval - (time.monotonic() - self._last_call_time)
-            if wait > 0:
-                logger.debug(f"Rate limiter sleeping {wait:.1f}s")
-                time.sleep(wait)
-            self._last_call_time = time.monotonic()
+            now = time.monotonic()
+            next_slot = max(now, self._last_call_time + self.min_interval)
+            wait = next_slot - now
+            self._last_call_time = next_slot
+
+        if wait > 0:
+            logger.debug(f"Rate limiter sleeping {wait:.1f}s")
+            time.sleep(wait)
 
     # ------------------------------------------------------------------
     # Circuit Breaker API

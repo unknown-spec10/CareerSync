@@ -22,7 +22,7 @@ def main():
     taxonomy_path = Path(settings.SKILL_TAXONOMY_PATH)
 
     if sample_resume.exists():
-        with open(sample_resume, "r") as f:
+        with open(sample_resume) as f:
             resume_text = f.read()
 
         print("Building taxonomy from sample resume...")

@@ -1,6 +1,34 @@
+import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from .state import WHITEBOARD_SCENE_MAX_BYTES, WHITEBOARD_SUMMARY_MAX_CHARS
+
+
+def _validate_whiteboard_scene_json(value: str) -> str:
+    if not value:
+        return ""
+    if len(value.encode("utf-8")) > WHITEBOARD_SCENE_MAX_BYTES:
+        raise ValueError(f"whiteboard scene exceeds {WHITEBOARD_SCENE_MAX_BYTES} byte limit")
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("whiteboard scene must be valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("whiteboard scene must be a JSON object")
+    files = parsed.get("files")
+    if files is not None and (not isinstance(files, dict) or len(files) > 0):
+        raise ValueError("binary image files are not allowed on the whiteboard")
+    elements = parsed.get("elements")
+    if elements is not None:
+        if not isinstance(elements, list):
+            raise ValueError("whiteboard elements must be a list")
+        for el in elements:
+            if isinstance(el, dict) and el.get("type") == "image":
+                raise ValueError("image elements are not allowed on the whiteboard")
+    return value
+
 
 # --- Session lifecycle -----------------------------------------------------
 
@@ -65,8 +93,23 @@ class AiAssistUsedEvent(BaseModel):
     ts: str = Field(default="", max_length=64)
 
 
+class WhiteboardPayload(BaseModel):
+    scene_json: str = Field(default="", max_length=WHITEBOARD_SCENE_MAX_BYTES)
+    summary: str = Field(default="", max_length=WHITEBOARD_SUMMARY_MAX_CHARS)
+    element_count: int = Field(default=0, ge=0, le=5_000)
+
+    @field_validator("scene_json")
+    @classmethod
+    def validate_scene_json(cls, value: str) -> str:
+        return _validate_whiteboard_scene_json(value)
+
+
+class WhiteboardSnapshotEvent(WhiteboardPayload):
+    type: Literal["WHITEBOARD_SNAPSHOT"]
+
+
 SessionEventPayload = Annotated[
-    CodeSnapshotEvent | AiAssistUsedEvent,
+    CodeSnapshotEvent | AiAssistUsedEvent | WhiteboardSnapshotEvent,
     Field(discriminator="type"),
 ]
 
@@ -108,6 +151,7 @@ class ExecuteRequest(BaseModel):
 
 class EndRequest(BaseModel):
     final_code: str | None = Field(default=None, max_length=100_000)
+    final_whiteboard: WhiteboardPayload | None = None
 
 
 # --- Debrief payload (Plan §5.2) -------------------------------------------

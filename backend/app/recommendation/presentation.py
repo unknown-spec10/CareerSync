@@ -7,6 +7,7 @@ stays behind `app.recommendation.service`, imported when a handler generates
 rows.
 """
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -280,6 +281,53 @@ def _interview_factor(score: int) -> dict[str, Any]:
     }
 
 
+def skill_matches(candidate_skills: Sequence[str], required_skill: str) -> bool:
+    """Case-insensitive skill matcher mirroring frontend ``checkSkillMatch``."""
+    req_name = required_skill.lower().strip()
+    if not req_name:
+        return False
+    req_pattern = re.compile(rf"\b{re.escape(req_name)}\b", re.IGNORECASE)
+    for cand in candidate_skills:
+        cand_name = str(cand or "").lower().strip()
+        if not cand_name:
+            continue
+        if cand_name == req_name:
+            return True
+        if len(req_name) >= 3 or len(cand_name) >= 3:
+            cand_pattern = re.compile(rf"\b{re.escape(cand_name)}\b", re.IGNORECASE)
+            if req_pattern.search(cand_name) or cand_pattern.search(req_name):
+                return True
+    return False
+
+
+def compute_missing_job_skills(
+    required_skills: Any,
+    candidate_skills: Sequence[str] | None,
+    *,
+    max_skills: int = 5,
+) -> list[str]:
+    """Compute up to ``max_skills`` missing required skills against ``candidate_skills``."""
+    cand_list = list(candidate_skills or [])
+    missing: list[str] = []
+    seen: set[str] = set()
+    for raw in required_skills or []:
+        if isinstance(raw, dict):
+            name = str(raw.get("name") or "").strip()
+        else:
+            name = str(raw or "").strip()
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if not skill_matches(cand_list, name):
+            missing.append(name)
+        if len(missing) >= max_skills:
+            break
+    return missing
+
+
 def present_match_details(
     score_breakdown: dict[str, Any] | None,
     job: Any = None,
@@ -341,10 +389,17 @@ def present_match_details(
     if interview_pct is not None:
         match_factors.append(_interview_factor(interview_pct))
 
+    missing_skills = (
+        compute_missing_job_skills(getattr(job, "required_skills", None), candidate_skills)
+        if job is not None
+        else []
+    )
+
     return {
         "match_factors": match_factors,
         "experience_met": experience_met,
         "academic_met": academic_met,
         "matched_skills": matched_skills,
         "partial_skills": partial_skills,
+        "missing_skills": missing_skills,
     }

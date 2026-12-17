@@ -228,7 +228,7 @@ def _parse_deleted_at(raw) -> datetime.datetime | None:
     if deleted_at.tzinfo is not None:
         # The database stores naive UTC (see core.time); normalise an aware value so
         # a comparison cannot raise.
-        deleted_at = deleted_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        deleted_at = deleted_at.astimezone(datetime.UTC).replace(tzinfo=None)
     return deleted_at
 
 

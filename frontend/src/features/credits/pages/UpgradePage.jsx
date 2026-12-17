@@ -169,7 +169,7 @@ export default function UpgradePage() {
                   { text: `${freeDailyCap}-credit daily usage cap` },
                 ].map((f, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-caption text-ink-muted font-medium">
-                    <Check className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                    <Check className="w-4 h-4 text-success-ink shrink-0 mt-0.5" />
                     <span>{f.text}</span>
                   </div>
                 ))}
@@ -210,7 +210,7 @@ export default function UpgradePage() {
               <div className="mb-5">
                 <div className="flex items-center gap-1">
                   <span className="text-overline uppercase text-primary-200">Professional Tier</span>
-                  <Sparkles className="w-3.5 h-3.5 text-warning" />
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                 </div>
                 <h3 className="text-title-lg mt-1">Practice Pro</h3>
                 <div className="flex items-baseline gap-1.5 mt-3">

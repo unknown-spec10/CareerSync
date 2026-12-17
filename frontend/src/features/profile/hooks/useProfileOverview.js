@@ -223,6 +223,8 @@ export function useProfileOverview({ editing = false }) {
     data: {
       profile,
       accountActive: user ? user.is_active !== false : true,
+      userEmail: user?.email || '',
+      hasPassword: user ? user.has_password !== false : true,
       resumeData,
       recommendations,
       hasParsedResume: hasParsedResumeData(resumeData),

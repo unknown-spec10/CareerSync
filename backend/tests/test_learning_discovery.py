@@ -271,17 +271,33 @@ def _reference_fetch_leetcode_candidates(objectives, experience_level, exclude_p
     if not catalog or not objectives:
         return []
 
+    def _ref_tag_match(tags, token):
+        best = 0
+        for tag in tags:
+            if tag == token:
+                best = max(best, 2)
+            elif _re.search(rf"\b{_re.escape(token)}\b", tag):
+                best = max(best, 1)
+        return best
+
+    def _ref_text_match(text, token):
+        if not token:
+            return False
+        if " " in token:
+            return token in text
+        return _re.search(rf"\b{_re.escape(token)}\b", text) is not None
+
     def _ref_score(problem, tokens):
         slug = str(problem.get("slug") or "").lower().replace("-", " ")
         title = str(problem.get("title") or "").lower()
         tags = [discovery._normalise_tag(tag) for tag in (problem.get("tags") or [])]
         score = 0
         for token in tokens:
-            if discovery._text_hit(slug, token):
+            if _ref_text_match(slug, token):
                 score += 3
-            if discovery._text_hit(title, token):
+            if _ref_text_match(title, token):
                 score += 2
-            tag_hit = discovery._tag_hit_score(tags, token) if token else 0
+            tag_hit = _ref_tag_match(tags, token) if token else 0
             if tag_hit:
                 score += discovery._TAG_MATCH_BONUS + (
                     discovery._TAG_EXACT_BONUS if tag_hit == 2 else 0
@@ -504,20 +520,48 @@ def test_derived_catalog_index_rebuilds_when_catalog_cache_changes(monkeypatch):
     assert [p["slug"] for p in second_result] == ["beta-problem"]
 
 
-def test_padding_candidates_direct_caller_orders_by_score_tags_and_slug():
+def test_zero_match_padding_orders_by_tag_count_and_slug(monkeypatch):
     mini_catalog = [
-        {"slug": "z-many-tags", "title": "Z", "tags": ["a", "b", "c"]},
-        {"slug": "a-many-tags", "title": "A", "tags": ["a", "b", "c"]},
-        {"slug": "matched-slug", "title": "Array Basics", "tags": ["array"]},
-        {"slug": "few-tags", "title": "Few", "tags": ["x"]},
+        {
+            "slug": "z-many-tags",
+            "title": "Z",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["a", "b", "c"],
+        },
+        {
+            "slug": "a-many-tags",
+            "title": "A",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["a", "b", "c"],
+        },
+        {
+            "slug": "two-tags",
+            "title": "Two",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["x", "y"],
+        },
+        {
+            "slug": "few-tags",
+            "title": "Few",
+            "difficulty": "Easy",
+            "paid_only": False,
+            "tags": ["x"],
+        },
     ]
-    ranked = discovery._padding_candidates(mini_catalog, ["array"])
-    assert [problem["slug"] for _, _, problem in ranked] == [
-        "matched-slug",
+    monkeypatch.setattr(discovery, "_catalog_cache", mini_catalog)
+
+    padded = fetch_leetcode_candidates([_objective(["zzzznonexistent"])], "junior")
+
+    assert [problem["slug"] for problem in padded] == [
         "a-many-tags",
         "z-many-tags",
+        "two-tags",
         "few-tags",
     ]
+    assert all(problem["objective_id"] is None for problem in padded)
 
 
 def test_hot_path_avoids_re_search_and_re_findall_after_catalog_load(monkeypatch):

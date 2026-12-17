@@ -30,11 +30,19 @@ Public API:
 import json
 import logging
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..config import settings
 from .validators_numeric import SimpleNumericValidator
+
+try:
+    from rapidfuzz import fuzz as rf_fuzz  # type: ignore
+    from rapidfuzz import process as rf_process  # type: ignore
+except ImportError:
+    rf_fuzz = None
+    rf_process = None
 
 logger = logging.getLogger(__name__)
 
@@ -523,14 +531,27 @@ def extract_experience(section: str) -> dict:
 
 
 def extract_projects(section: str) -> dict:
-    tax = _load_taxonomy()
+    bundle = _load_taxonomy_bundle()
     out = []
     for lines in _split_entries(section or ""):
         name = _strip_bullet(lines[0]) or None
         body = [_strip_bullet(line) for line in lines[1:]]
         description = " ".join(b for b in body if b) or None
         blob = " ".join(lines)
-        tech = sorted({canonical for canonical in tax if _skill_in_text(canonical, blob)})
+        blob_lower = blob.lower()
+        tech = sorted(
+            {
+                canonical
+                for canonical in bundle.display_map
+                if canonical in blob_lower
+                and _skill_in_text(
+                    canonical,
+                    blob,
+                    text_lower=blob_lower,
+                    pattern=bundle.patterns[canonical],
+                )
+            }
+        )
         url_m = _URL_RE.search(blob)
         start, end = _entry_dates(lines)
         out.append(
@@ -551,50 +572,113 @@ def extract_projects(section: str) -> dict:
 # Skills: delimiter split matched against the canonical taxonomy
 # ─────────────────────────────────────────────────────────────
 
-_taxonomy_cache: dict[str, str] | None = None
+_FALLBACK_TAXONOMY_KEYS = ("python", "java", "c++", "machine learning", "data analysis")
 
 
-def _load_taxonomy() -> dict[str, str]:
-    """Canonical name-lower → display name. Mirrors the offline fuzzy matcher."""
-    global _taxonomy_cache
-    if _taxonomy_cache is not None:
-        return _taxonomy_cache
-    candidates = []
+@dataclass(frozen=True)
+class _TaxonomyBundle:
+    display_map: dict[str, str]
+    id_map: dict[str, Any]
+    keys: tuple[str, ...]
+    values: tuple[str, ...]
+    patterns: dict[str, re.Pattern[str]]
+
+
+_taxonomy_bundle_cache: dict[str | None, _TaxonomyBundle] = {}
+
+
+def _compile_skill_pattern(canonical_lower: str) -> re.Pattern[str]:
+    if len(canonical_lower) < 3:
+        return re.compile(
+            r"(?<![A-Za-z0-9+#])" + re.escape(canonical_lower) + r"(?![A-Za-z0-9+#])",
+            re.IGNORECASE,
+        )
+    return re.compile(r"\b" + re.escape(canonical_lower) + r"\b", re.IGNORECASE)
+
+
+def _build_taxonomy_bundle(display_map: dict[str, str], id_map: dict[str, Any]) -> _TaxonomyBundle:
+    return _TaxonomyBundle(
+        display_map=display_map,
+        id_map=id_map,
+        keys=tuple(display_map.keys()),
+        values=tuple(display_map.values()),
+        patterns={k: _compile_skill_pattern(k) for k in display_map},
+    )
+
+
+def _configured_taxonomy_path() -> Path | None:
     try:
-        if getattr(settings, "SKILL_TAXONOMY_PATH", None):
-            candidates.append(Path(settings.SKILL_TAXONOMY_PATH))
+        raw_path = getattr(settings, "SKILL_TAXONOMY_PATH", None)
+        if raw_path:
+            return Path(raw_path)
     except Exception:
         pass
+    return None
+
+
+def _load_taxonomy_bundle() -> _TaxonomyBundle:
+    """Load and cache the taxonomy index, IDs, fuzzy sequences, and compiled regexes."""
+    configured = _configured_taxonomy_path()
+    cache_key = str(configured.resolve()) if configured is not None else None
+    cached = _taxonomy_bundle_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    candidates: list[Path] = []
+    if configured is not None:
+        candidates.append(configured)
     candidates.append(Path(__file__).resolve().parent / "skill_taxonomy.json")
+
     for path in candidates:
         try:
             if path and path.exists():
                 with open(path) as f:
                     raw = json.load(f)
-                _taxonomy_cache = {str(k).lower(): str(k) for k in raw.keys()}
+                display_map = {str(k).lower(): str(k) for k in raw.keys()}
+                id_map = {str(k).lower(): v for k, v in raw.items()}
+                bundle = _build_taxonomy_bundle(display_map, id_map)
+                _taxonomy_bundle_cache[cache_key] = bundle
                 logger.info(
-                    f"extractors: loaded {len(_taxonomy_cache)} taxonomy skills from {path}"
+                    f"extractors: loaded {len(bundle.display_map)} taxonomy skills from {path}"
                 )
-                return _taxonomy_cache
+                return bundle
         except Exception as e:
             logger.warning(f"extractors: taxonomy load failed for {path}: {e}")
-    _taxonomy_cache = {k: k for k in ("python", "java", "c++", "machine learning", "data analysis")}
-    return _taxonomy_cache
+
+    fallback_display = {k: k for k in _FALLBACK_TAXONOMY_KEYS}
+    bundle = _build_taxonomy_bundle(fallback_display, {})
+    _taxonomy_bundle_cache[cache_key] = bundle
+    return bundle
 
 
-def _skill_in_text(canonical_lower: str, text: str) -> bool:
-    if len(canonical_lower) < 3:
-        return canonical_lower.lower() == text.lower().strip() or bool(
-            re.search(
-                r"(?<![A-Za-z0-9+#])" + re.escape(canonical_lower) + r"(?![A-Za-z0-9+#])",
-                text,
-                re.IGNORECASE,
-            )
-        )
-    return bool(re.search(r"\b" + re.escape(canonical_lower) + r"\b", text, re.IGNORECASE))
+def _load_taxonomy() -> dict[str, str]:
+    """Canonical name-lower → display name. Mirrors the offline fuzzy matcher."""
+    return _load_taxonomy_bundle().display_map
 
 
-def _match_skill(candidate: str, tax: dict[str, str]) -> tuple[str, str, float] | None:
+def _skill_in_text(
+    canonical_lower: str,
+    text: str,
+    *,
+    text_lower: str | None = None,
+    pattern: re.Pattern[str] | None = None,
+) -> bool:
+    key_lower = canonical_lower.lower()
+    haystack_lower = text_lower if text_lower is not None else text.lower()
+    if key_lower not in haystack_lower:
+        return False
+    if len(canonical_lower) < 3 and key_lower == haystack_lower.strip():
+        return True
+    if pattern is None:
+        pattern = _load_taxonomy_bundle().patterns.get(key_lower)
+        if pattern is None:
+            pattern = _compile_skill_pattern(canonical_lower)
+    return bool(pattern.search(text))
+
+
+def _match_skill(
+    candidate: str, tax: _TaxonomyBundle | dict[str, str]
+) -> tuple[str, str, float] | None:
     """(display_name, match_type, confidence) or None. rapidfuzz Pass-1 only.
 
     Order mirrors the existing matchers: exact → case-insensitive exact →
@@ -606,29 +690,29 @@ def _match_skill(candidate: str, tax: dict[str, str]) -> tuple[str, str, float] 
     cand = candidate.strip().strip("-•*·|").strip()
     if not cand or len(cand) > 60:
         return None
+    if isinstance(tax, _TaxonomyBundle):
+        display_map = tax.display_map
+        keys = tax.keys
+        values = tax.values
+    else:
+        display_map = tax
+        keys = tuple(tax.keys())
+        values = tuple(tax.values())
     low = cand.lower()
-    if low in tax:
-        return tax[low], "exact", 1.0
-    for key, display in tax.items():
-        if key == low:
-            return display, "exact", 1.0
+    if low in display_map:
+        return display_map[low], "exact", 1.0
     if len(cand) < 3:
         return None
-    try:
-        from rapidfuzz import fuzz as rf_fuzz  # type: ignore
-        from rapidfuzz import process as rf_process  # type: ignore
-    except ImportError:
+    if rf_fuzz is None or rf_process is None:
         return None
-    partial = rf_process.extractOne(
-        low, list(tax.keys()), scorer=rf_fuzz.partial_ratio, score_cutoff=90.0
-    )
+    partial = rf_process.extractOne(low, keys, scorer=rf_fuzz.partial_ratio, score_cutoff=90.0)
     if partial:
         key, score, _ = partial
         if len(key) >= 3:
-            return tax[key], "substring", 0.95
+            return display_map[key], "substring", 0.95
     match = rf_process.extractOne(
         cand,
-        list(tax.values()),
+        values,
         scorer=rf_fuzz.WRatio,
         score_cutoff=getattr(settings, "SKILL_FUZZY_THRESHOLD", 82.0),
     )
@@ -648,8 +732,8 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
     against the canonical taxonomy. When the section is empty, fall back
     to taxonomy word-boundary scan of the full resume text.
     """
-    tax = _load_taxonomy()
-    candidates: list[str] = []
+    bundle = _load_taxonomy_bundle()
+    candidates: list[tuple[str, tuple[str, str, float] | None]] = []
     for line in (skills_section or "").split("\n"):
         line = line.strip()
         if not line:
@@ -660,18 +744,18 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
             prefix, rhs = line.split(":", 1)[0], m.group(1)
             if "," in rhs or "|" in rhs:
                 line = rhs  # 'Category: a, b' → parse the list
-            elif _match_skill(prefix, tax):
+            elif prefix_hit := _match_skill(prefix, bundle):
                 # 'Python: prose...' → the prefix itself is the skill;
                 # the prose describes it and is not parsed further.
-                candidates.append(prefix)
+                candidates.append((prefix, prefix_hit))
                 continue
             # else: fall through and try the whole line as one candidate
-        candidates.extend(_DELIM_RE.split(line))
+        candidates.extend((part, None) for part in _DELIM_RE.split(line))
     # Also catch "Technologies: a, b" style inline lists anywhere in section.
     matched: dict[str, dict] = {}
     order: list[str] = []
-    for cand in candidates:
-        hit = _match_skill(cand, tax)
+    for cand, prematched in candidates:
+        hit = prematched if prematched is not None else _match_skill(cand, bundle)
         if hit:
             display, mtype, conf = hit
             if display.lower() not in matched:
@@ -701,8 +785,18 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
                 }
                 order.append(clean.lower())
     if not order and fallback_text:
-        for key, display in tax.items():
-            if _skill_in_text(key, fallback_text) and display.lower() not in matched:
+        fallback_lower = fallback_text.lower()
+        for key, display in bundle.display_map.items():
+            if (
+                key in fallback_lower
+                and display.lower() not in matched
+                and _skill_in_text(
+                    key,
+                    fallback_text,
+                    text_lower=fallback_lower,
+                    pattern=bundle.patterns[key],
+                )
+            ):
                 matched[display.lower()] = {
                     "name": display,
                     "canonical_id": None,
@@ -711,20 +805,9 @@ def extract_skills(skills_section: str, fallback_text: str = "") -> dict:
                 }
                 order.append(display.lower())
     skills = [matched[k] for k in order]
-    # Attach canonical ids from the taxonomy file values when available.
-    try:
-        candidates = []
-        if getattr(settings, "SKILL_TAXONOMY_PATH", None):
-            candidates.append(Path(settings.SKILL_TAXONOMY_PATH))
-        candidates.append(Path(__file__).resolve().parent / "skill_taxonomy.json")
-        path = next((p for p in candidates if p.exists()), None)
-        if path is not None:
-            with open(path) as f:
-                id_map = {str(k).lower(): v for k, v in json.load(f).items()}
-            for s in skills:
-                s["canonical_id"] = id_map.get(s["name"].lower())
-    except Exception:
-        pass
+    if bundle.id_map:
+        for s in skills:
+            s["canonical_id"] = bundle.id_map.get(s["name"].lower())
     return {"skills": skills}
 
 

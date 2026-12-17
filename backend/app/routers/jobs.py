@@ -3,14 +3,15 @@
 
 import logging
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, desc, func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import String, cast, desc, func, select, update
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
-from ..auth import get_current_user_optional
+from ..auth import get_current_user_optional, require_role
 from ..config import (
     API_MESSAGES,
 )
@@ -18,11 +19,14 @@ from ..core.time import utcnow
 from ..db import (
     Employer,
     Job,
+    JobAlertNotification,
     JobMetadata,
     JobRecommendation,
+    SavedSearch,
     active_job_criteria,
 )
 from ..db.helpers import escape_like, latest_applicant_for_user
+from ..services.job_alerts import build_job_filter_clauses
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +35,110 @@ router = APIRouter()
 DESCRIPTION_PREVIEW_MAX_CHARS = 300
 DESCRIPTION_SQL_PREFIX_LEN = 450
 MAX_SKILL_FILTERS = 10
+MAX_SAVED_SEARCHES_PER_USER = 10
+
+VALID_WORK_TYPES = ("", "remote", "on-site", "hybrid")
+VALID_SORTS = ("relevance", "recent", "title")
+
+
+class SavedSearchCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    q: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=120)
+    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    sort: Literal["relevance", "recent", "title"] | None = "recent"
+    alerts_enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Saved search name cannot be blank")
+        return cleaned
+
+    @field_validator("q", "location", mode="before")
+    @classmethod
+    def _clean_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @field_validator("work_type", mode="before")
+    @classmethod
+    def _clean_work_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+
+class SavedSearchUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    q: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=120)
+    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    sort: Literal["relevance", "recent", "title"] | None = None
+    alerts_enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Saved search name cannot be blank")
+        return cleaned
+
+    @field_validator("q", "location", mode="before")
+    @classmethod
+    def _clean_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @field_validator("work_type", mode="before")
+    @classmethod
+    def _clean_work_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+
+def _serialize_saved_search(item: SavedSearch) -> dict:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "q": item.q or "",
+        "location": item.location or "",
+        "work_type": item.work_type or "",
+        "sort": item.sort or "recent",
+        "alerts_enabled": bool(item.alerts_enabled),
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+    }
+
+
+def _serialize_job_alert(item: JobAlertNotification) -> dict:
+    return {
+        "id": item.id,
+        "job_id": item.job_id,
+        "saved_search_id": item.saved_search_id,
+        "title": item.title,
+        "body": item.body,
+        "is_read": bool(item.is_read),
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "read_at": item.read_at.isoformat() if item.read_at else None,
+    }
+
 
 _LEADING_HEADING_RE = re.compile(r"^(#{1,3}\s+[^\n]+)")
 _INCOMPLETE_LINK_URL_RE = re.compile(r"\[([^\]]*)\]\([^)]*$")
@@ -139,14 +247,14 @@ def _format_description_preview(
 
 @router.get("/api/jobs")
 def get_jobs(
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    db: Annotated[Session, Depends(get_db)],
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
     location: Annotated[str | None, Query(max_length=120)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     work_type: Annotated[str | None, Query(max_length=50)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
     sort: str | None = "recent",
-    db: Session = Depends(get_db),
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
 
@@ -163,36 +271,9 @@ def get_jobs(
     now = utcnow()
     filters = list(active_job_criteria(now))
 
-    # 1. Full-text search. The merged frontend keyword covers the former
-    # `q` field (title/description/company) AND the former `skills` field
-    # (required_skills) with UNION semantics: a keyword matches when EITHER
-    # the old title/desc/company check OR the old skills check would have
-    # matched, so required_skills is part of this OR clause and the frontend
-    # sends only `q` (no separate `skills` param).
-    if q:
-        search_pattern = f"%{escape_like(q)}%"
-        filters.append(
-            or_(
-                Job.title.ilike(search_pattern, escape="\\"),
-                Job.description.ilike(search_pattern, escape="\\"),
-                Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
-                cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
-            )
-        )
-
-    # 2. Location filter
-    if location:
-        loc_pattern = f"%{escape_like(location)}%"
-        filters.append(
-            or_(
-                Job.location_city.ilike(loc_pattern, escape="\\"),
-                Job.location_state.ilike(loc_pattern, escape="\\"),
-            )
-        )
-
-    # 3. Work Type filter
-    if work_type:
-        filters.append(Job.work_type == work_type)
+    # 1-3. Shared keyword, location, and work-type filters (also used by
+    # post-approval saved-search alert matching for exact parity).
+    filters.extend(build_job_filter_clauses(q=q, location=location, work_type=work_type))
 
     # 4. Skills filter
     if skills:
@@ -272,7 +353,7 @@ def get_jobs(
 @router.get("/api/job/{job_id}")
 def get_job_details(
     job_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user_optional),
 ):
     """Get detailed job information.
@@ -343,3 +424,199 @@ def get_job_details(
         else None,
         "recommendation_state": recommendation_state,
     }
+
+
+# ============================================================
+# STUDENT SAVED SEARCHES & JOB ALERTS
+# ============================================================
+
+
+@router.get("/api/student/saved-searches")
+def list_saved_searches(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """List the authenticated student's saved job searches."""
+    rows = db.scalars(
+        select(SavedSearch)
+        .where(SavedSearch.user_id == current_user.id)
+        .order_by(desc(SavedSearch.updated_at), desc(SavedSearch.id))
+    ).all()
+    return {
+        "saved_searches": [_serialize_saved_search(row) for row in rows],
+        "limit": MAX_SAVED_SEARCHES_PER_USER,
+    }
+
+
+@router.post("/api/student/saved-searches", status_code=status.HTTP_201_CREATED)
+def create_saved_search(
+    payload: SavedSearchCreate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Create a named saved job search for the authenticated student."""
+    existing_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(SavedSearch)
+            .where(SavedSearch.user_id == current_user.id)
+        )
+        or 0
+    )
+    if existing_count >= MAX_SAVED_SEARCHES_PER_USER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"You can save at most {MAX_SAVED_SEARCHES_PER_USER} searches. "
+                "Delete an existing search to add a new one."
+            ),
+        )
+
+    now = utcnow()
+    row = SavedSearch(
+        user_id=current_user.id,
+        name=payload.name,
+        q=payload.q,
+        location=payload.location,
+        work_type=payload.work_type,
+        sort=payload.sort or "recent",
+        alerts_enabled=payload.alerts_enabled,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"saved_search": _serialize_saved_search(row)}
+
+
+@router.patch("/api/student/saved-searches/{search_id}")
+def update_saved_search(
+    search_id: int,
+    payload: SavedSearchUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Update a saved search's name, criteria, or alert subscription."""
+    row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved search not found")
+    if row.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+    fields_set = payload.model_fields_set
+    if "name" in fields_set and payload.name is not None:
+        row.name = payload.name
+    if "q" in fields_set:
+        row.q = payload.q
+    if "location" in fields_set:
+        row.location = payload.location
+    if "work_type" in fields_set:
+        row.work_type = payload.work_type
+    if "sort" in fields_set and payload.sort is not None:
+        row.sort = payload.sort
+    if "alerts_enabled" in fields_set and payload.alerts_enabled is not None:
+        row.alerts_enabled = payload.alerts_enabled
+    row.updated_at = utcnow()
+
+    db.commit()
+    db.refresh(row)
+    return {"saved_search": _serialize_saved_search(row)}
+
+
+@router.delete("/api/student/saved-searches/{search_id}")
+def delete_saved_search(
+    search_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Delete a student's saved search."""
+    row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved search not found")
+    if row.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": search_id}
+
+
+@router.get("/api/student/notifications")
+def list_student_notifications(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    unread_only: Annotated[bool, Query()] = False,
+):
+    """Return persisted in-app job alert notifications for the authenticated student."""
+    filters = [JobAlertNotification.user_id == current_user.id]
+    if unread_only:
+        filters.append(JobAlertNotification.is_read.is_(False))
+
+    rows = db.scalars(
+        select(JobAlertNotification)
+        .where(*filters)
+        .order_by(desc(JobAlertNotification.created_at), desc(JobAlertNotification.id))
+        .limit(limit)
+    ).all()
+
+    unread_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(JobAlertNotification)
+            .where(
+                JobAlertNotification.user_id == current_user.id,
+                JobAlertNotification.is_read.is_(False),
+            )
+        )
+        or 0
+    )
+
+    return {
+        "notifications": [_serialize_job_alert(row) for row in rows],
+        "unread_count": unread_count,
+    }
+
+
+@router.post("/api/student/notifications/{notification_id}/read")
+def mark_student_notification_read(
+    notification_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Mark a single student job alert notification as read."""
+    row = db.scalars(
+        select(JobAlertNotification).where(JobAlertNotification.id == notification_id)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
+    if row.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+    if not row.is_read:
+        row.is_read = True
+        row.read_at = utcnow()
+        db.commit()
+        db.refresh(row)
+
+    return _serialize_job_alert(row)
+
+
+@router.post("/api/student/notifications/read-all")
+def mark_all_student_notifications_read(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Mark all unread job alert notifications for the authenticated student as read."""
+    now = utcnow()
+    result = db.execute(
+        update(JobAlertNotification)
+        .where(
+            JobAlertNotification.user_id == current_user.id,
+            JobAlertNotification.is_read.is_(False),
+        )
+        .values(is_read=True, read_at=now)
+    )
+    db.commit()
+    return {"updated": int(result.rowcount or 0)}

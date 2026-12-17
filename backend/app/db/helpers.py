@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import IS_SUPABASE, settings
 from .base import Base
-from .core import Applicant
+from .core import Applicant, Upload
 from .jobs import Job
 from .schema_version import SCHEMA_HEAD
 
@@ -405,6 +405,28 @@ def latest_applicant_ids_for_users(
         .group_by(Applicant.user_id)
     ).all()
     return {user_id: applicant_id for user_id, applicant_id in rows}
+
+
+def _active_resumes_stmt(applicant_id: int):
+    return (
+        select(Upload)
+        .where(
+            Upload.applicant_id == applicant_id,
+            Upload.file_type == "resume",
+            Upload.archived_at.is_(None),
+        )
+        .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
+    )
+
+
+def active_resumes_for_applicant(db: Session, applicant_id: int) -> list[Upload]:
+    """Return all active resumes for an applicant, primary-first then newest."""
+    return list(db.scalars(_active_resumes_stmt(applicant_id)).all())
+
+
+def primary_active_resume_for_applicant(db: Session, applicant_id: int) -> Upload | None:
+    """Return the applicant's primary active resume (newest active resume as fallback)."""
+    return db.scalars(_active_resumes_stmt(applicant_id).limit(1)).first()
 
 
 def active_job_criteria(now):

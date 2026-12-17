@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import ApplyReviewModal from './ApplyReviewModal'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -146,5 +146,156 @@ describe('ApplyReviewModal', () => {
     await waitFor(() => {
       expect(within(dialog).getByText('Aarav_Sharma_Resume_2026.pdf')).toBeInTheDocument()
     })
+  })
+
+  it('hides the resume selector for single-resume users and separates master profile skills from the attached resume card', async () => {
+    const singleResume = [
+      {
+        id: 10,
+        label: 'ML & Systems Resume',
+        file_name: 'aarav_ml_systems_2026.pdf',
+        is_primary: true,
+      },
+    ]
+
+    renderModal({
+      initialProfile: sampleProfile,
+      resumes: singleResume,
+      selectedUploadId: '10',
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByLabelText(/resume to attach/i)).not.toBeInTheDocument()
+
+    const resumeCard = within(dialog).getByTestId('attached-resume-card')
+    expect(within(resumeCard).getByText('ML & Systems Resume')).toBeInTheDocument()
+    expect(within(resumeCard).getByText('aarav_ml_systems_2026.pdf')).toBeInTheDocument()
+    expect(within(resumeCard).getByText('Primary')).toBeInTheDocument()
+    expect(within(resumeCard).queryByText('Python')).not.toBeInTheDocument()
+
+    const skillsSection = within(dialog).getByRole('region', { name: /profile skills/i })
+    expect(within(skillsSection).getByText(/from your careersync profile/i)).toBeInTheDocument()
+    expect(within(skillsSection).getByText('Python')).toBeInTheDocument()
+    expect(within(skillsSection).getByText('React')).toBeInTheDocument()
+    expect(within(skillsSection).getByText('SQL')).toBeInTheDocument()
+  })
+
+  it('shows the resume selector for multi-resume users and updates label, filename, and Primary badge on selection while keeping master profile skills separate', async () => {
+    const multipleResumes = [
+      {
+        id: 10,
+        label: 'ML & Systems Resume',
+        file_name: 'aarav_ml_systems_2026.pdf',
+        is_primary: true,
+      },
+      {
+        id: 11,
+        label: 'Infra & SRE Resume',
+        file_name: 'aarav_infra_sre_2026.pdf',
+        is_primary: false,
+      },
+    ]
+    const onUploadIdChange = vi.fn()
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ApplyReviewModal
+          isOpen
+          job={sampleJob}
+          initialProfile={sampleProfile}
+          resumes={multipleResumes}
+          selectedUploadId="10"
+          onUploadIdChange={onUploadIdChange}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      </MemoryRouter>
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const select = within(dialog).getByLabelText(/resume to attach/i)
+    expect(select).toHaveValue('10')
+
+    let resumeCard = within(dialog).getByTestId('attached-resume-card')
+    expect(within(resumeCard).getByText('ML & Systems Resume')).toBeInTheDocument()
+    expect(within(resumeCard).getByText('aarav_ml_systems_2026.pdf')).toBeInTheDocument()
+    expect(within(resumeCard).getByText('Primary')).toBeInTheDocument()
+
+    await userEvent.selectOptions(select, '11')
+    expect(onUploadIdChange).toHaveBeenCalledWith('11')
+
+    rerender(
+      <MemoryRouter>
+        <ApplyReviewModal
+          isOpen
+          job={sampleJob}
+          initialProfile={sampleProfile}
+          resumes={multipleResumes}
+          selectedUploadId="11"
+          onUploadIdChange={onUploadIdChange}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      </MemoryRouter>
+    )
+
+    resumeCard = within(dialog).getByTestId('attached-resume-card')
+    expect(within(resumeCard).getByText('Infra & SRE Resume')).toBeInTheDocument()
+    expect(within(resumeCard).getByText('aarav_infra_sre_2026.pdf')).toBeInTheDocument()
+    expect(within(resumeCard).queryByText('Primary')).not.toBeInTheDocument()
+    expect(within(resumeCard).queryByText('Python')).not.toBeInTheDocument()
+
+    const skillsSection = within(dialog).getByRole('region', { name: /profile skills/i })
+    expect(within(skillsSection).getByText(/from your careersync profile/i)).toBeInTheDocument()
+    expect(within(skillsSection).getByText('Python')).toBeInTheDocument()
+    expect(within(skillsSection).getByText('React')).toBeInTheDocument()
+    expect(within(skillsSection).getByText('SQL')).toBeInTheDocument()
+  })
+
+  it('allows manual-only students to generate and attach a PDF resume directly inside the modal', async () => {
+    const manualProfile = {
+      applicant_id: 'app_manual_99',
+      display_name: 'Meera Iyer',
+      resume_filename: null,
+      personal_info: { name: 'Meera Iyer', email: 'meera@college.edu' },
+      skills: [{ name: 'Python' }, { name: 'SQL' }],
+      education: [{ institution: 'NIT Trichy', degree: 'B.Tech' }],
+      experience: [],
+    }
+    const createdResume = {
+      id: 42,
+      label: 'Software Engineer Intern Resume',
+      file_name: 'Software_Engineer_Intern_Resume.pdf',
+      is_primary: true,
+      created_at: '2026-12-17T10:00:00Z',
+      application_count: 0,
+    }
+    api.post.mockResolvedValueOnce({ data: createdResume })
+
+    const onUploadIdChange = vi.fn()
+    const onResumeGenerated = vi.fn()
+
+    renderModal({
+      initialProfile: manualProfile,
+      resumes: [],
+      onUploadIdChange,
+      onResumeGenerated,
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/no resume uploaded yet/i)).toBeInTheDocument()
+
+    const generateBtn = within(dialog).getByRole('button', { name: /generate pdf from profile/i })
+    await userEvent.click(generateBtn)
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/resumes/generate',
+        expect.objectContaining({ template: 'classic', set_as_primary: true })
+      )
+    })
+    expect(onUploadIdChange).toHaveBeenCalledWith('42')
+    expect(onResumeGenerated).toHaveBeenCalledWith(createdResume)
+    expect(await within(dialog).findByText('Software_Engineer_Intern_Resume.pdf')).toBeInTheDocument()
   })
 })
