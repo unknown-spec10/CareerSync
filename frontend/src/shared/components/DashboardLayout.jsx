@@ -6,7 +6,7 @@ import {
   ShieldCheck, Users, ClipboardList, HelpCircle
 } from 'lucide-react'
 import api from '../api/api'
-import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
+import { loadCurrentUser, loadCredits, loadApplications, loadNotifications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
 import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
@@ -39,6 +39,7 @@ const NOTIFICATION_DOT_COLORS = {
   warning: 'bg-warning',
   success: 'bg-success',
   interview: 'bg-interactive-purple',
+  job_alert: 'bg-primary-600 dark:bg-primary-400',
 }
 
 function notificationFingerprint(list) {
@@ -70,6 +71,7 @@ export default function DashboardLayout({ children }) {
   // `shared/api/queries.js`).
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
   const [collapsed, setCollapsed] = useState(() => {
     return localStorage.getItem('sidebar-collapsed') === 'true'
   })
@@ -103,6 +105,14 @@ export default function DashboardLayout({ children }) {
   const { data: applicationsData, error: applicationsError } = useCachedQuery(
     CACHE_KEYS.applications,
     loadApplications,
+    { enabled: isStudent }
+  )
+  const {
+    data: serverNotificationsData,
+    refetch: refetchNotifications,
+  } = useCachedQuery(
+    CACHE_KEYS.notifications,
+    loadNotifications,
     { enabled: isStudent }
   )
 
@@ -177,11 +187,14 @@ export default function DashboardLayout({ children }) {
   useEffect(() => {
     if (!isStudent) return undefined
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') refetchCredits()
+      if (document.visibilityState === 'visible') {
+        refetchCredits()
+        refetchNotifications()
+      }
     }
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [isStudent, refetchCredits])
+  }, [isStudent, refetchCredits, refetchNotifications])
 
   // Primitive inputs for the bell. Depend on values, never objects: a cached
   // `credits` revalidation replaces it with an equal-valued object and
@@ -197,6 +210,14 @@ export default function DashboardLayout({ children }) {
   // Stable identity: a fresh `[]` per render would re-run the derivation
   // effect forever once the list is empty.
   const applicationsList = useMemo(() => applicationsData ?? [], [applicationsData])
+  const serverJobAlerts = useMemo(
+    () => serverNotificationsData?.notifications ?? [],
+    [serverNotificationsData]
+  )
+  const serverUnreadAlertsCount = useMemo(
+    () => serverJobAlerts.filter((item) => !item.is_read).length,
+    [serverJobAlerts]
+  )
 
   const readSeenFingerprint = (uid) => {
     if (!uid) return null
@@ -231,6 +252,7 @@ export default function DashboardLayout({ children }) {
       notificationFingerprintRef.current = ''
       setNotifications([])
       setHasNewNotifications(false)
+      setUnreadNotificationCount(0)
       return
     }
 
@@ -238,13 +260,13 @@ export default function DashboardLayout({ children }) {
     // assemble in one pass without flashing the unread dot or onboarding prompt.
     if (!applicationsLoaded || creditsLoading) return
 
-    const list = []
+    const derivedList = []
     const apps = applicationsList
 
     // Welcome notification: only for onboarding students with no applicant
     // wallet yet (404 -> null) and no tracked applications; never on server error.
     if (!creditsLoaded && !hasCreditsError && !creditsLoading && apps.length === 0) {
-      list.push({
+      derivedList.push({
         id: 'welcome',
         title: 'Welcome to CareerSync',
         body: 'Ready to accelerate your career? Upload your resume to begin!',
@@ -257,7 +279,7 @@ export default function DashboardLayout({ children }) {
     if (creditsLoaded) {
       const pct = creditLimit > 0 ? (creditBalance / creditLimit) * 100 : 0
       if (pct < 25) {
-        list.push({
+        derivedList.push({
           id: 'credits-low',
           title: 'Low Credits Warning',
           body: `Only ${creditBalance} credits left. Refill to avoid mock practice interruptions.`,
@@ -265,7 +287,7 @@ export default function DashboardLayout({ children }) {
           action: 'credits',
         })
       } else {
-        list.push({
+        derivedList.push({
           id: 'credits-good',
           title: 'Quota Available',
           body: `You have ${creditBalance} credits available for mock practice.`,
@@ -276,7 +298,7 @@ export default function DashboardLayout({ children }) {
     }
 
     if (apps.length > 0) {
-      list.push({
+      derivedList.push({
         id: 'apps-count',
         title: 'Application Pipeline Active',
         body: `You are currently tracking ${apps.length} active job applications.`,
@@ -286,7 +308,7 @@ export default function DashboardLayout({ children }) {
 
       const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
       if (interviewing) {
-        list.push({
+        derivedList.push({
           id: 'interviewing-status',
           title: 'Interview Scheduled',
           body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
@@ -296,10 +318,26 @@ export default function DashboardLayout({ children }) {
       }
     }
 
-    const fingerprint = notificationFingerprint(list)
+    const alertList = serverJobAlerts.map((alert) => ({
+      id: `job-alert-${alert.id}`,
+      alertId: alert.id,
+      jobId: alert.job_id,
+      title: alert.title,
+      body: alert.body,
+      type: 'job_alert',
+      action: 'job_alert',
+      isRead: Boolean(alert.is_read),
+    }))
+
+    const list = [...alertList, ...derivedList]
+    const fingerprint = notificationFingerprint(derivedList)
     notificationFingerprintRef.current = fingerprint
+    const derivedHasUnread = derivedList.length > 0 && fingerprint !== readSeenFingerprint(userId)
+    const unreadTotal = (derivedHasUnread ? derivedList.length : 0) + serverUnreadAlertsCount
+
     setNotifications(list)
-    setHasNewNotifications(list.length > 0 && fingerprint !== readSeenFingerprint(userId))
+    setHasNewNotifications(unreadTotal > 0)
+    setUnreadNotificationCount(unreadTotal)
   }, [
     userId,
     isStudent,
@@ -310,6 +348,8 @@ export default function DashboardLayout({ children }) {
     creditLimit,
     applicationsLoaded,
     applicationsList,
+    serverJobAlerts,
+    serverUnreadAlertsCount,
   ])
 
   // Track the notification popover's open state so the bell can expose
@@ -332,6 +372,17 @@ export default function DashboardLayout({ children }) {
       writeSeenFingerprint(userId, notificationFingerprintRef.current)
     }
     setHasNewNotifications(false)
+    setUnreadNotificationCount(0)
+    if (isStudent && serverUnreadAlertsCount > 0) {
+      api
+        .post('/api/student/notifications/read-all')
+        .then(() => {
+          invalidate(CACHE_KEYS.notifications)
+        })
+        .catch(() => {
+          // silent-ok: server read-all retries on next bell open or revalidation
+        })
+    }
   }
 
   const closeNotificationsPanel = () => {
@@ -347,7 +398,19 @@ export default function DashboardLayout({ children }) {
 
   const handleNotificationClick = (notif) => {
     closeNotificationsPanel()
-    if (notif.action === 'credits') {
+    if (notif.action === 'job_alert') {
+      if (!notif.isRead && notif.alertId) {
+        api
+          .post(`/api/student/notifications/${notif.alertId}/read`)
+          .then(() => {
+            invalidate(CACHE_KEYS.notifications)
+          })
+          .catch(() => {
+            // silent-ok: read-all or next sync reconciles individual read state
+          })
+      }
+      navigate(`/job/${notif.jobId}`)
+    } else if (notif.action === 'credits') {
       setCreditsOpen(true)
     } else if (notif.action === 'applications') {
       navigate('/student/applications')
@@ -424,8 +487,8 @@ export default function DashboardLayout({ children }) {
   const creditPct = Math.min(Math.max(rawPct, 0), 100)
   const walletColor = creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
   const notificationBellLabel = hasNewNotifications
-    ? (notifications.length > 0
-      ? `Notifications (${notifications.length} unread)`
+    ? (unreadNotificationCount > 0
+      ? `Notifications (${unreadNotificationCount} unread)`
       : 'Notifications (unread)')
     : 'Notifications'
 

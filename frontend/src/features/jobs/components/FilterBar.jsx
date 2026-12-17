@@ -1,38 +1,81 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Search,
-  FilterX
+  FilterX,
+  BookmarkPlus,
+  Bookmark,
+  Bell,
+  BellOff,
+  Trash2,
+  ChevronDown,
 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
+function formatSearchCriteria(search) {
+  const parts = []
+  if (search.q) parts.push(`"${search.q}"`)
+  if (search.location) parts.push(search.location)
+  if (search.work_type) parts.push(search.work_type)
+  if (parts.length === 0) return 'All open roles'
+  return parts.join(' · ')
+}
+
 // Compact single-row filter toolbar for the jobs listing.
-// Controlled entirely via props; owns no state.
+// Controlled entirely via props; owns only the saved-searches popover toggle.
 //
 // Layout: a grid, not a wrapping flex row. The old `flex flex-wrap` let the
 // flex-1 keyword field absorb the free space and push the reset button onto a
 // line of its own — an icon marooned under the search box. A grid cannot do
 // that: below lg it is two columns (search spans both, then location+type,
-// then sort+reset), and from lg it is one row of five tracks. The reset
-// button keeps its own auto-width track and aligns to the end.
-// The former Skills field is merged into the keyword input: a keyword
-// matches when EITHER the old title/company/description check OR the old
-// skills check would have matched (union — see JobsPage.matchesFilters
-// and GET /api/jobs `q`), so no separate skills param is sent anymore.
-// The Learning Paths link lived here before; it is navigation, not a
-// filter, so it now lives in the JobsPage header row next to Refresh.
+// then sort+actions), and from lg it is one row of tracks. The trailing
+// action group (saved searches picker, save search, reset) keeps its own
+// auto-width track and aligns to the end.
 export default function FilterBar({
   filters,
   updateFilter,
   resetFilters,
   activeFilterCount,
   showApplicantFeatures,
-  savedCount = 0
+  savedCount = 0,
+  isStudent = false,
+  savedSearches = [],
+  savedSearchesLimit = 10,
+  busySavedSearchIds = null,
+  onOpenSaveSearch = null,
+  onApplySavedSearch = null,
+  onToggleSavedSearchAlerts = null,
+  onDeleteSavedSearch = null,
 }) {
   const isSavedTab = Boolean(filters.saved_only)
   const toolbarRef = useRef(null)
+  const savedMenuRef = useRef(null)
+  const [savedMenuOpen, setSavedMenuOpen] = useState(false)
 
   useStickyScrollPadding(toolbarRef, { edge: 'top' })
+
+  useEffect(() => {
+    if (!savedMenuOpen) return undefined
+    const handlePointerDown = (event) => {
+      if (savedMenuRef.current && !savedMenuRef.current.contains(event.target)) {
+        setSavedMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setSavedMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [savedMenuOpen])
+
+  const showSavedSearchControls = Boolean(isStudent && onOpenSaveSearch)
+  const atSavedSearchLimit = savedSearches.length >= savedSearchesLimit
 
   return (
     // Sticky "curtain" wrapper: this outer div is the ONLY sticky element. It
@@ -58,10 +101,10 @@ export default function FilterBar({
       className="sticky -top-4 md:-top-8 z-20 bg-canvas pt-margin-mobile md:pt-margin-desktop pb-lg"
     >
       <div
-        className={`surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:items-center ${
+        className={`surface-card rounded-panel grid grid-cols-2 gap-2 p-3 lg:items-end ${
           showApplicantFeatures
-            ? 'lg:grid-cols-[auto_minmax(0,1fr)_8rem_9rem_10rem_auto]'
-            : 'lg:grid-cols-[minmax(0,1fr)_8rem_9rem_10rem_auto]'
+            ? 'lg:grid-cols-[auto_minmax(0,1fr)_8rem_9.5rem_9.5rem_auto]'
+            : 'lg:grid-cols-[minmax(0,1fr)_8rem_9.5rem_9.5rem_auto]'
         }`}
       >
         {showApplicantFeatures && (
@@ -160,27 +203,156 @@ export default function FilterBar({
           <option value="title">Sort: A-Z</option>
         </FormField>
 
-        {/* Reset: icon-button, always visible; disabled with no active
-            filters. The count badge is the compact active-filter indication
-            (replaces the old per-filter pills + "Reset Filters" button row). */}
-        <button
-          type="button"
-          onClick={resetFilters}
-          disabled={activeFilterCount === 0}
-          title={activeFilterCount > 0 ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}` : 'No active filters'}
-          aria-label="Reset filters"
-          className="relative col-span-1 inline-flex h-9 w-9 items-center justify-center justify-self-end rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <FilterX className="w-4 h-4" />
-          {activeFilterCount > 0 && (
-            <span
-              data-testid="filter-count-badge"
-              className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-pill bg-primary-600 text-white text-[10px] font-bold inline-flex items-center justify-center"
-            >
-              {activeFilterCount}
-            </span>
+        {/* Trailing actions: Saved searches picker + Save search (students) + Reset */}
+        <div className="col-span-1 flex items-center justify-end gap-1.5 self-end">
+          {showSavedSearchControls && (
+            <>
+              <div ref={savedMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setSavedMenuOpen((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={savedMenuOpen}
+                  aria-label="Saved searches"
+                  title="Saved searches"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-card border border-hairline bg-surface-raised px-2.5 text-xs font-semibold text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors whitespace-nowrap"
+                >
+                  <Bookmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden xl:inline">Searches</span>
+                  {savedSearches.length > 0 && (
+                    <span
+                      data-testid="saved-searches-count"
+                      className="min-w-[18px] h-[18px] px-1 rounded-pill bg-primary-600/15 text-primary-700 dark:text-primary-300 text-[10px] font-bold inline-flex items-center justify-center"
+                    >
+                      {savedSearches.length}
+                    </span>
+                  )}
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </button>
+
+                {savedMenuOpen && (
+                  <div
+                    role="region"
+                    aria-label="Saved searches menu"
+                    data-testid="saved-searches-menu"
+                    className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm z-40"
+                  >
+                    <div className="px-sm py-xs border-b border-hairline mb-xs flex items-center justify-between">
+                      <span className="font-body text-caption font-semibold text-ink">
+                        Saved Searches ({savedSearches.length}/{savedSearchesLimit})
+                      </span>
+                    </div>
+
+                    {savedSearches.length === 0 ? (
+                      <div className="p-3 text-center text-caption text-ink-muted">
+                        No saved searches yet. Save your current filters to reapply them or get alerts.
+                      </div>
+                    ) : (
+                      <div className="space-y-1 max-h-72 overflow-y-auto">
+                        {savedSearches.map((item) => {
+                          const isBusy = Boolean(busySavedSearchIds?.has(item.id))
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex items-center gap-1 rounded-card p-1.5 hov-surface transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onApplySavedSearch?.(item)
+                                  setSavedMenuOpen(false)
+                                }}
+                                className="flex-1 min-w-0 text-left px-1 py-0.5 rounded-md focus:outline-none"
+                              >
+                                <span className="block text-caption font-semibold text-ink truncate">
+                                  {item.name}
+                                </span>
+                                <span className="block text-[11px] text-ink-muted truncate">
+                                  {formatSearchCriteria(item)}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-pressed={Boolean(item.alerts_enabled)}
+                                aria-label={
+                                  item.alerts_enabled
+                                    ? `Disable alerts for ${item.name}`
+                                    : `Enable alerts for ${item.name}`
+                                }
+                                title={item.alerts_enabled ? 'Alerts on (click to pause)' : 'Alerts paused (click to enable)'}
+                                onClick={() => onToggleSavedSearchAlerts?.(item)}
+                                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline transition-colors disabled:opacity-50 ${
+                                  item.alerts_enabled
+                                    ? 'bg-primary-600/10 text-primary-700 dark:text-primary-300'
+                                    : 'bg-surface-raised text-ink-subtle hover:text-ink'
+                                }`}
+                              >
+                                {item.alerts_enabled ? (
+                                  <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                                ) : (
+                                  <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-label={`Delete saved search ${item.name}`}
+                                title="Delete saved search"
+                                onClick={() => onDeleteSavedSearch?.(item)}
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-error-ink hover:bg-error/10 transition-colors disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenSaveSearch}
+                disabled={atSavedSearchLimit}
+                aria-label="Save search"
+                title={
+                  atSavedSearchLimit
+                    ? `Limit of ${savedSearchesLimit} saved searches reached`
+                    : 'Save current search & alerts'
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-card border border-hairline bg-surface-raised px-2.5 text-xs font-semibold text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">Save</span>
+              </button>
+            </>
           )}
-        </button>
+
+          {/* Reset: icon-button, always visible; disabled with no active
+              filters. The count badge is the compact active-filter indication
+              (replaces the old per-filter pills + "Reset Filters" button row). */}
+          <button
+            type="button"
+            onClick={resetFilters}
+            disabled={activeFilterCount === 0}
+            title={activeFilterCount > 0 ? `Reset ${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}` : 'No active filters'}
+            aria-label="Reset filters"
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-raised text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <FilterX className="w-4 h-4" />
+            {activeFilterCount > 0 && (
+              <span
+                data-testid="filter-count-badge"
+                className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-pill bg-primary-600 text-white text-[10px] font-bold inline-flex items-center justify-center"
+              >
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   )

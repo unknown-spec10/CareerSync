@@ -8,11 +8,11 @@ Read endpoints aggregate existing models; write endpoints record an
 
 import logging
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 from ..api_deps import get_db
 from ..auth import require_role
@@ -27,11 +27,13 @@ from ..db import (
     HumanReview,
     InterviewSession,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobRecommendation,
     LearningPath,
     LiveSession,
     LLMParsedRecord,
+    SavedSearch,
     SecurityAttempt,
     SystemConfiguration,
     Upload,
@@ -46,6 +48,7 @@ from ..db.helpers import (
     latest_applicant_ids_for_users,
 )
 from ..schemas import AdminCreditAdjustment
+from ..services.job_alerts import dispatch_job_alerts_for_approved_job
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +96,8 @@ _DEPENDENT_ROW_LABELS = (
     ("credit_transactions", "credit transaction", "credit_transactions"),
     ("credit_usage_stats", "credit usage stat", "credit_usage_stats"),
     ("audit_entries", "audit entry", "audit_logs"),
+    ("saved_searches", "saved search", "saved_searches"),
+    ("job_alert_notifications", "job alert notification", "job_alert_notifications"),
 )
 
 _DEPENDENT_TABLES = frozenset(table for _, _, table in _DEPENDENT_ROW_LABELS)
@@ -220,6 +225,20 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
             )
     counts["audit_entries"] = (
         db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.user_id == user.id))
+        or 0
+    )
+    counts["saved_searches"] = (
+        db.scalar(
+            select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user.id)
+        )
+        or 0
+    )
+    counts["job_alert_notifications"] = (
+        db.scalar(
+            select(func.count())
+            .select_from(JobAlertNotification)
+            .where(JobAlertNotification.user_id == user.id)
+        )
         or 0
     )
     return counts
@@ -540,6 +559,13 @@ def admin_delete_user(
         )
 
     applicant = getattr(user, "applicant", None)
+    if force:
+        for model in (JobAlertNotification, SavedSearch):
+            db.execute(
+                delete(model)
+                .where(model.user_id == user.id)
+                .execution_options(synchronize_session=False)
+            )
     if force and applicant is not None:
         # These two tables have no ORM cascade from Applicant — only a DB-level
         # ON DELETE CASCADE. Delete them explicitly so force=true is complete
@@ -730,11 +756,15 @@ def _transition_job_from_pending(
 @router.post("/api/admin/jobs/{job_id}/approve")
 def admin_approve_job(
     job_id: int,
+    background_tasks: BackgroundTasks,
     current_user=Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
-    """Approve a pending job."""
+    """Approve a pending job and dispatch saved-search alerts in the background."""
     job = _transition_job_from_pending(db, job_id, "approved", current_user)
+    bind = db.get_bind()
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
+    background_tasks.add_task(dispatch_job_alerts_for_approved_job, job.id, session_factory)
     return {"id": job.id, "status": job.status}
 
 

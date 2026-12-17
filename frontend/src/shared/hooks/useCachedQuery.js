@@ -66,6 +66,7 @@ export const CACHE_KEYS = Object.freeze({
   user: Object.freeze({ key: 'user', ttlMs: 5 * 60_000 }),
   credits: Object.freeze({ key: 'credits', ttlMs: 30_000 }),
   applications: Object.freeze({ key: 'applications', ttlMs: 60_000 }),
+  notifications: Object.freeze({ key: 'notifications', ttlMs: 30_000 }),
 })
 
 /**

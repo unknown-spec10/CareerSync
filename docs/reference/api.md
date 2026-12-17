@@ -87,6 +87,13 @@ silently drift.
 |---|---|---|---|
 | `GET` | `/api/job/{job_id}` | `get_job_details` | - |
 | `GET` | `/api/jobs` | `get_jobs` | - |
+| `GET` | `/api/student/notifications` | `list_student_notifications` | user |
+| `POST` | `/api/student/notifications/read-all` | `mark_all_student_notifications_read` | user |
+| `POST` | `/api/student/notifications/{notification_id}/read` | `mark_student_notification_read` | user |
+| `GET` | `/api/student/saved-searches` | `list_saved_searches` | user |
+| `POST` | `/api/student/saved-searches` | `create_saved_search` | user |
+| `DELETE` | `/api/student/saved-searches/{search_id}` | `delete_saved_search` | user |
+| `PATCH` | `/api/student/saved-searches/{search_id}` | `update_saved_search` | user |
 
 ## Media
 
@@ -173,4 +180,4 @@ silently drift.
 
 ---
 
-**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**100 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
