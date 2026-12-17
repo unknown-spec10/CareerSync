@@ -33,6 +33,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
@@ -121,8 +122,6 @@ export default function JobsPage() {
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
-  const [resumes, setResumes] = useState([])
-  const [selectedUploadId, setSelectedUploadId] = useState('')
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
   const applyingIdsRef = useRef(new Set())
@@ -281,33 +280,9 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
-  useEffect(() => {
-    if (!isStudent || needsResume) {
-      setResumes([])
-      setSelectedUploadId('')
-      return
-    }
-    let cancelled = false
-    api
-      .get('/api/student/resumes')
-      .then((res) => {
-        if (cancelled) return
-        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
-        setResumes(list)
-        const primary = list.find((r) => r.is_primary) || list[0]
-        setSelectedUploadId(primary ? String(primary.id) : '')
-      })
-      .catch(() => {
-        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
-        if (!cancelled) {
-          setResumes([])
-          setSelectedUploadId('')
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [isStudent, needsResume])
+  const { resumes, selectedUploadId, setSelectedUploadId } = useStudentResumes({
+    enabled: isStudent && !needsResume,
+  })
 
   const handleOpenApplyReview = useCallback((jobOrId) => {
     const user = secureStorage.getItem('user')

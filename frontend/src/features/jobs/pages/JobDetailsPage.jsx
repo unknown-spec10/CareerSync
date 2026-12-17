@@ -12,6 +12,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { loadApplications } from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
 import ApplyReviewModal from '../components/ApplyReviewModal'
@@ -33,8 +34,6 @@ export default function JobDetailsPage() {
   const [skillsError, setSkillsError] = useState('')
   const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
-  const [resumes, setResumes] = useState([])
-  const [selectedUploadId, setSelectedUploadId] = useState('')
   const [isSaved, setIsSaved] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
   const [triageBusy, setTriageBusy] = useState(false)
@@ -202,33 +201,9 @@ export default function JobDetailsPage() {
 
   // Load active resumes for the resume picker on apply (optional enrichment —
   // failure falls back cleanly to the backend's primary-resume default).
-  useEffect(() => {
-    if (!isStudentSession) {
-      setResumes([])
-      setSelectedUploadId('')
-      return
-    }
-    let cancelled = false
-    api
-      .get('/api/student/resumes')
-      .then((res) => {
-        if (cancelled) return
-        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
-        setResumes(list)
-        const primary = list.find((r) => r.is_primary) || list[0]
-        setSelectedUploadId(primary ? String(primary.id) : '')
-      })
-      .catch(() => {
-        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
-        if (!cancelled) {
-          setResumes([])
-          setSelectedUploadId('')
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [isStudentSession])
+  const { resumes, selectedUploadId, setSelectedUploadId } = useStudentResumes({
+    enabled: isStudentSession,
+  })
 
   const handleOpenApplyModal = () => {
     const user = secureStorage.getItem('user')
