@@ -1,6 +1,6 @@
 import api, { clearApiReadCache } from '../api/api'
 import secureStorage from './secureStorage'
-import { clearAuthToken } from './authToken'
+import { clearAuthToken, setAuthToken } from './authToken'
 import { clearQueryCache } from '../hooks/useCachedQuery'
 
 /**
@@ -33,4 +33,31 @@ export const endSession = () => {
   delete api.defaults.headers.common['Authorization']
   clearQueryCache()
   clearApiReadCache()
+}
+
+/**
+ * The auth boundary for a sign-in: end whatever session was live before this
+ * one, then adopt the new credential.
+ *
+ * `endSession()` runs *before* the token is stored, so both caches (the shared
+ * query cache and the API client's read-through cache) are dropped while the
+ * previous identity is still the only one that could own an entry. Every read
+ * issued after this point is therefore answered by the new account, and a
+ * response that was in flight is discarded rather than adopted.
+ */
+export const openSession = (accessToken) => {
+  endSession()
+  setAuthToken(accessToken)
+  api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
+}
+
+/**
+ * Cross the session boundary and persist the authenticated user payload and
+ * login timestamp. Shared by password login, Google OAuth exchange, and email
+ * verification so every sign-in path uses one auth boundary.
+ */
+export const establishSession = (accessToken, user) => {
+  openSession(accessToken)
+  secureStorage.setItem('user', user)
+  secureStorage.setItem('login_time', Date.now())
 }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
 import { MONACO_LANG } from '../utils/interviewConfig'
 import { BASE_MONACO_OPTIONS, defineTheme, monaco } from '../utils/monacoSetup'
@@ -31,7 +31,13 @@ const LOADING_NODE = (
   </div>
 )
 
-const EditorPane = memo(function EditorPane({ language, code, onChange, onStatusChange }) {
+const EditorPane = memo(function EditorPane({
+  language,
+  code,
+  onChange,
+  onStatusChange,
+  readOnly = false,
+}) {
   const editorRef = useRef(null)
   const tabToggleRef = useRef(null)
   const disposablesRef = useRef([])
@@ -40,9 +46,21 @@ const EditorPane = memo(function EditorPane({ language, code, onChange, onStatus
   const [tabFocusMode, setTabFocusMode] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
 
+  const editorOptions = useMemo(
+    () => ({
+      ...EDITOR_OPTIONS,
+      readOnly,
+    }),
+    [readOnly]
+  )
+
   useEffect(() => {
     onStatusChangeRef.current = onStatusChange
   }, [onStatusChange])
+
+  useEffect(() => {
+    editorRef.current?.updateOptions?.({ readOnly })
+  }, [readOnly])
 
   useEffect(() => {
     return () => {
@@ -155,7 +173,7 @@ const EditorPane = memo(function EditorPane({ language, code, onChange, onStatus
           onChange={(v) => onChange(v ?? '')}
           beforeMount={defineTheme}
           onMount={handleEditorMount}
-          options={EDITOR_OPTIONS}
+          options={editorOptions}
           loading={LOADING_NODE}
         />
       </div>

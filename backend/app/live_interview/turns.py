@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 from contextlib import aclosing
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -212,7 +213,7 @@ def _commit_copilot_usage(sid: str, prompt: str, response: str, event_id: int) -
 async def interviewer_turn(
     session_id: str,
     body: TurnRequest,
-    db: DBSession = Depends(get_db),
+    db: Annotated[DBSession, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     session, problem = await asyncio.to_thread(_validate_turn_request, db, current_user, session_id)
@@ -294,7 +295,7 @@ async def interviewer_turn(
 async def copilot(
     session_id: str,
     body: CopilotRequest,
-    db: DBSession = Depends(get_db),
+    db: Annotated[DBSession, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
     # Keep the handle alive in this frame (and in stream's closure below) so

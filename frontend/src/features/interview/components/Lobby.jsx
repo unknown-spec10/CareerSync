@@ -67,7 +67,7 @@ const EXPECTATIONS = {
     {
       icon: PenLine,
       title: 'Notes, not code',
-      body: 'The scratchpad is yours: requirements, components, data flow. It is saved to the interviewer’s notes and graded with you.',
+      body: 'You have both a scratchpad and an architecture whiteboard for requirements, components, and data flow. Both are saved to the interviewer’s notes and reviewed in your debrief.',
     },
     {
       icon: ClipboardCheck,
@@ -555,7 +555,13 @@ export default function Lobby({
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   {label}
                   {iv.recommendedMode === id ? (
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">suggested</span>
+                    <span
+                      className={`text-[10px] uppercase tracking-[0.1em] ${
+                        mode === id ? 'text-primary-700 dark:text-primary-300' : 'text-ink-muted'
+                      }`}
+                    >
+                      suggested
+                    </span>
                   ) : null}
                 </button>
               ))}

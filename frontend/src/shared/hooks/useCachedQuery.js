@@ -66,6 +66,12 @@ export const CACHE_KEYS = Object.freeze({
   user: Object.freeze({ key: 'user', ttlMs: 5 * 60_000 }),
   credits: Object.freeze({ key: 'credits', ttlMs: 30_000 }),
   applications: Object.freeze({ key: 'applications', ttlMs: 60_000 }),
+  studentApplicant: Object.freeze({ key: 'studentApplicant', ttlMs: 2 * 60_000 }),
+  studentProfile: Object.freeze({ key: 'studentProfile', ttlMs: 2 * 60_000 }),
+  resumeScorecard: Object.freeze({ key: 'resumeScorecard', ttlMs: 2 * 60_000 }),
+  dashboardRecommendations: Object.freeze({ key: 'dashboardRecommendations', ttlMs: 60_000 }),
+  liveInterviewHistory: Object.freeze({ key: 'liveInterviewHistory', ttlMs: 60_000 }),
+  notifications: Object.freeze({ key: 'notifications', ttlMs: 30_000 }),
 })
 
 /**

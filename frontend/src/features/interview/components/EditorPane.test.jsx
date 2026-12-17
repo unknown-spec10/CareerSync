@@ -272,4 +272,19 @@ describe('EditorPane keyboard accessibility', () => {
     expect(mockState.keyDownDispose).toHaveBeenCalledTimes(1)
     expect(mockState.configDispose).toHaveBeenCalledTimes(1)
   })
+
+  it('passes readOnly option to Monaco and updates editor options when readOnly changes', () => {
+    const { rerender } = render(
+      <EditorPane language="python" code="print('hi')" onChange={vi.fn()} readOnly={false} />
+    )
+    expect(mockState.lastOptions.readOnly).toBe(false)
+
+    rerender(<EditorPane language="python" code="print('hi')" onChange={vi.fn()} readOnly={true} />)
+    expect(mockState.lastOptions.readOnly).toBe(true)
+    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({ readOnly: true })
+
+    rerender(<EditorPane language="python" code="print('hi')" onChange={vi.fn()} readOnly={false} />)
+    expect(mockState.lastOptions.readOnly).toBe(false)
+    expect(mockState.editor.updateOptions).toHaveBeenCalledWith({ readOnly: false })
+  })
 })

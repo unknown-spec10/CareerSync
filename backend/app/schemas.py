@@ -2,15 +2,16 @@
 Pydantic models for API request/response schemas
 """
 
-from datetime import datetime
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 # Auth schemas
-class UserRole(str, Enum):
+class UserRole(StrEnum):
     STUDENT = "student"
     EMPLOYER = "employer"
     ADMIN = "admin"
@@ -56,6 +57,24 @@ class UserRegisterResponse(UserResponse):
     verification_email_sent: bool = True
 
 
+class AccountDeleteRequest(BaseModel):
+    """Explicit re-authentication payload for self-service account deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str | None = Field(default=None, max_length=256)
+    confirm_email: str | None = Field(default=None, max_length=255)
+    confirmation_phrase: str | None = Field(default=None, max_length=64)
+
+
+class AccountDeletionCancelRequest(BaseModel):
+    """Token from the emailed cancellation link for a scheduled deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=256)
+
+
 # Job application schemas
 class JobApplicationCreate(BaseModel):
     job_id: int | None = None
@@ -73,16 +92,194 @@ class JobApplicationCreate(BaseModel):
         return cleaned or None
 
 
+STUDENT_APPLICATION_STATUSES = (
+    "applied",
+    "under_review",
+    "shortlisted",
+    "interviewing",
+    "offered",
+    "accepted",
+    "declined",
+    "rejected",
+    "withdrawn",
+)
+
+StudentApplicationStatus = Literal[
+    "applied",
+    "under_review",
+    "shortlisted",
+    "interviewing",
+    "offered",
+    "accepted",
+    "declined",
+    "rejected",
+    "withdrawn",
+]
+
+
+def _normalize_optional_text(value: str | None, *, max_length: int, label: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_length:
+        raise ValueError(f"{label} must be {max_length} characters or fewer")
+    return cleaned
+
+
+def _validate_external_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 1000:
+        raise ValueError("External URL must be 1000 characters or fewer")
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError("External URL must use http:// or https://")
+    return cleaned
+
+
+def _parse_optional_interview_date(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone(UTC).replace(tzinfo=None)
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
+            return datetime.strptime(cleaned, "%Y-%m-%d")
+        parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC).replace(tzinfo=None)
+        return parsed
+    return value
+
+
 class JobApplicationResponse(BaseModel):
     id: int
     applicant_id: int
-    job_id: int
+    job_id: int | None = None
     upload_id: int | None = None
     cover_letter: str | None = None
     status: str
     applied_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ExternalJobApplicationCreate(BaseModel):
+    """Create a student-tracked external job application (no internal Job row)."""
+
+    external_title: str = Field(..., min_length=1, max_length=255)
+    external_company: str = Field(..., min_length=1, max_length=255)
+    status: StudentApplicationStatus = "applied"
+    external_url: str | None = None
+    salary_range: str | None = None
+    interview_date: datetime | None = None
+    student_notes: str | None = None
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Job title must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Job title must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str) -> str:
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Company name must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Company name must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
+
+
+class StudentApplicationUpdate(BaseModel):
+    """Partial update for student tracking fields and external job metadata."""
+
+    status: StudentApplicationStatus | None = None
+    interview_date: datetime | None = None
+    salary_range: str | None = None
+    student_notes: str | None = None
+    external_title: str | None = None
+    external_company: str | None = None
+    external_url: str | None = None
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Job title must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Job title must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        if not cleaned:
+            raise ValueError("Company name must not be blank")
+        if len(cleaned) > 255:
+            raise ValueError("Company name must be 255 characters or fewer")
+        return cleaned
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
 
 
 # Resume library schemas
@@ -452,6 +649,84 @@ class StudentProfileResponse(BaseModel):
     parse_status: str | None = None
     parse_updated_at: str | None = None
     needs_review: bool = False
+    recommendations_refresh_needed: bool = False
+
+
+class ResumeGenerateOverrides(BaseModel):
+    """Optional per-version section overrides for tailored PDF generation."""
+
+    personal: StudentPersonalInfoInput | None = None
+    summary: str | None = Field(None, max_length=3000)
+    skills: list[str | dict[str, Any]] | None = Field(None, max_length=100)
+    education: list[StudentEducationEntry] | None = Field(None, max_length=20)
+    experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
+    projects: list[dict[str, Any]] | None = Field(None, max_length=30)
+    certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
+
+    @field_validator("skills", "projects", "certifications")
+    @classmethod
+    def _bound_override_items(cls, value):
+        if value is None:
+            return None
+
+        def check(item, depth=0):
+            if depth > 4:
+                raise ValueError("Override content is nested too deeply")
+            if isinstance(item, str):
+                if len(item) > 2000:
+                    raise ValueError("Override text exceeds 2000 characters")
+            elif isinstance(item, dict):
+                if len(item) > 50:
+                    raise ValueError("Override object has too many fields")
+                for key, nested in item.items():
+                    if len(str(key)) > 100:
+                        raise ValueError("Override field name is too long")
+                    check(nested, depth + 1)
+            elif isinstance(item, list):
+                if len(item) > 200:
+                    raise ValueError("Override list has too many items")
+                for nested in item:
+                    check(nested, depth + 1)
+            elif item is not None and not isinstance(item, (int, float, bool)):
+                raise ValueError("Unsupported override value type")
+
+        check(value)
+        return value
+
+
+class ResumeGenerateRequest(BaseModel):
+    """Request payload for POST /api/student/resumes/generate."""
+
+    template: str = Field("classic", max_length=32)
+    label: str | None = Field(None, max_length=120)
+    file_name: str | None = Field(None, max_length=120)
+    set_as_primary: bool | None = None
+    overrides: ResumeGenerateOverrides | None = None
+
+    @field_validator("template")
+    @classmethod
+    def _validate_template(cls, value: str) -> str:
+        cleaned = (value or "classic").strip().lower()
+        if cleaned not in {"classic", "technical", "clean_modern"}:
+            raise ValueError("Template must be one of: classic, technical, clean_modern")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def _normalize_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        return cleaned or None
+
+
+class LinkedInImportResponse(BaseModel):
+    """Response payload for POST /api/student/resumes/import-linkedin."""
+
+    status: str = "ok"
+    profile: StudentProfileResponse
+    imported_sections: list[str] = Field(default_factory=list)
+    generated_resume: ResumeItemResponse | None = None
 
 
 # Recommendation triage schemas

@@ -379,12 +379,15 @@ export default function AdminJobsPage() {
           </div>
         )}
 
-        {!loading && jobs.length > 0 && (
+        {jobs.length > 0 && (
           <AdminPagination
             page={page}
             pageSize={PAGE_SIZE}
             total={total}
-            onPageChange={(next) => setPage(Math.max(0, next))}
+            onPageChange={(next) => {
+              setLoading(true)
+              setPage(Math.max(0, next))
+            }}
             loading={loading}
           />
         )}

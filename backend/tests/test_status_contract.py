@@ -324,15 +324,7 @@ def _status_cases(env):
             STUDENT_ID,
             "pending",
             400,
-            "Invalid status. Students can only update status to: accepted, declined, or withdrawn",
-        ),
-        (
-            "patch",
-            f"/api/student/applications/{env['application'].id}/status",
-            STUDENT_ID,
-            "rejected",
-            400,
-            "Invalid status. Students can only update status to: accepted, declined, or withdrawn",
+            "Invalid status. Allowed values: applied, under_review, shortlisted, interviewing, offered, accepted, declined, rejected, withdrawn",
         ),
         (
             "patch",

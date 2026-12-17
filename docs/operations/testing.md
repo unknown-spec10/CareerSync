@@ -5,8 +5,10 @@
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
-on every pull request targeting `master` and every push to `master`: back-end Ruff checks and the
-pytest suite on Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
+on every pull request targeting `master` and every push to `master`: `repo-hygiene` (pre-commit
+`check-yaml`, `check-json`, `check-merge-conflict`, `detect-private-key`, plus `bash -n` and
+`shellcheck` across `deploy/cloudrun/*.sh`), back-end Ruff checks and the pytest suite on
+Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
 lint/Vitest/build. Run them locally before pushing to catch regressions early.
 
 ## Prerequisites
@@ -57,6 +59,13 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
     pytest tests/ -q --ignore=tests/test_api.py
   "
 
+# Repo hygiene hooks and Cloud Run shell validation (matches the CI repo-hygiene job)
+for hook in check-yaml check-json check-merge-conflict detect-private-key; do
+  pre-commit run "$hook" --all-files
+done
+for script in deploy/cloudrun/*.sh; do bash -n "$script"; done
+shellcheck deploy/cloudrun/*.sh
+
 # Container image builds (matches the CI Buildx jobs)
 docker build -t careersync-backend backend/
 docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
@@ -77,18 +86,19 @@ npm run build
 | `SECRET_KEY` (32+ chars) | JWT signing key | yes for stable tokens; without it `backend/app/auth.py` signs with a per-process ephemeral key |
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
-Last full measurement in the pinned venv on 2026-12-12 (Python 3.12.4,
-`backend/requirements-dev.txt`) was **1132 passed, 1 skipped**, exit 0 — one full run
+Last full measurement in the pinned venv on 2026-12-18 (Python 3.12.4,
+`backend/requirements-dev.txt`) was **1636 passed, 3 skipped**, exit 0 — one full run
 (wall clock moves with the ONNX model cache and machine load). Re-measure before
 quoting a number. Order-dependent failures used to appear in the threaded
 interview tests: two worker sessions shared one StaticPool connection, and one closing could
 roll back the other's `User`/`Applicant` lookup. Both suites now use file-backed SQLite
 engines with separate physical connections; the tests capture ids as plain strings before
 starting threads and assert that no worker crashed. Ten standalone runs per file, a 30-rep
-amplified harness, and the three full gates above were all clean. The skip is
+amplified harness, and the three full gates above were all clean. The skips are
 `tests/test_google_search.py::test_google_search_credentials`, a live Google Custom Search
-call that only runs when `RUN_LIVE_SEARCH=1` is set — it is an integration probe, not part of
-the gate.
+call that only runs when `RUN_LIVE_SEARCH=1` is set (an integration probe, not part of the
+gate), and two POSIX-bash checks in `tests/test_env_validation.py` that skip on Windows hosts
+but run on the Linux CI runner.
 
 The suite was red before this pass (seven failures). Six were tests that had drifted from the
 code, one was a live call that should never have been unconditional; fixing them exposed four
@@ -103,7 +113,7 @@ quoting.
 
 ## Backend suites
 
-About 127 files (126 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
+About 133 files (132 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
 excluded from the run); the exact count changes as regressions are added and should not be
 quoted without re-collecting. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
@@ -124,7 +134,7 @@ collects and passes.
 | `test_circuit_breaker.py` | Limiter state machine: CLOSED → OPEN → HALF_OPEN and recovery |
 | `test_confidence_scorer.py` | Per-section confidence weights that decide the parse verdict |
 | `test_config_constants.py` | `code_health.unused_constants()` and `unused_settings()` both report zero, so a module constant or a `Settings` field with no reader fails the gate instead of waiting for the next audit; and `embedding_tasks` writes the shared `PARSE_STATUS_PROCESSING` value rather than the literal |
-| `test_alembic_migrations.py` | Baseline/head consistency, blank-DB upgrade, schema parity with `create_all`, legacy convergence and stamping, a baseline-only file upgraded through later revisions, idempotent bootstrap, and refusal of a partial/foreign database |
+| `test_alembic_migrations.py` | Baseline/head consistency, blank-DB upgrade, schema parity with `create_all`, legacy convergence and stamping, a baseline-only file upgraded through later revisions, the 0011 multi-resume backfill, idempotent bootstrap, and refusal of a partial/foreign database |
 | `test_sqlite_pragmas.py` | WAL, NORMAL sync, foreign keys, 10 s busy timeout and MEMORY temp store; `wal_autocheckpoint=0` only when `LITESTREAM_REPLICA_URL` is configured |
 | `test_credit_caps_idempotency.py` | Daily/weekly caps enforced by the spend itself (including two concurrent threads), a refused cap leaves balance/counters untouched, and the same idempotency key spends once — sequentially and under a race |
 | `test_resume_docx_bounds.py` | DOCX ingestion refuses a declared zip bomb before expanding `word/document.xml` |
@@ -147,7 +157,7 @@ collects and passes.
 | `test_rate_limiter_db.py` | Limiter public API, behaviour with the database unavailable, module singletons |
 | `test_reco_calib.py` | Recompute replaces stale recommendation rows; the fixed display-score curve is monotonic, cross-run stable, and never forces the top entry to 100 |
 | `test_credit_attempt_charge.py` | Charge-before-work: spend on entry, refund on `Exception` and `BaseException`, `reserved`/`committed`/`released` settlement, the offline reconciler, and the route's own worker session |
-| `test_recommendation_real_db.py` | The whole pipeline against real SQL: seeded in-memory database, no mocked session, so a wrong column, join or visibility filter fails; the apply-time per-job writer leaves the cooldown clock alone and uses the display scale |
+| `test_recommendation_real_db.py` | The whole pipeline against real SQL: seeded in-memory database, no mocked session, so a wrong column, join or visibility filter fails; the on-demand single-job writer leaves the cooldown clock alone and uses the display scale |
 | `test_recommendation_fallback.py` | Offline explanation and employer analysis when the LLM fails; fallback flags persisted |
 | `test_recommendation_system.py` | Scorer math (TF-IDF, semantic, document, personalization, temporal) and aggregation |
 | `test_retrieval_rerank.py` | Retrieval filters (including the duration-based experience gate), top-k bound, diversity cap, gap signals, the `purpose` contract, jobs-only persistence, and one-explanation-per-entry |
@@ -158,10 +168,14 @@ collects and passes.
 
 | Suite | Protects |
 |---|---|
+| `test_account_deletion_export.py` | Self-service deletion schedules a 7-day grace period (immediate deactivation, emailed token, single-use cancellation, expiry rejection), purge runs on login and the admin purge endpoint with storage cleanup, ZIP export includes JSON/files and live-interview Notepad/whiteboard state, oversized files are skipped without loading them, and forced admin delete uses the shared storage cleanup |
 | `test_admin.py` | Student-only registration, idempotent admin seeding, admin guard matrix, audit-log filters/ordering/total, deactivate, job approve/reject, credit adjustment, and the downgrade burn in lifetime/admin spend |
 | `test_admin_atomicity.py` | Privileged writes (deactivate, job transition, forced delete) roll back when their audit row cannot be inserted; a stale ORM balance cannot overdraw an admin credit adjustment because the floor is a SQL predicate |
 | `test_admin_delete_cascade.py` | User delete guards: employer-with-jobs 409, applicant-with-dependent-rows 409 with counts and no partial delete, `force=true` cascade that spares the employer's job and other applicants; a `Base.metadata` FK walk keeps every users/applicants-owned table accounted for, including parsed records, embeddings, feedback and human reviews |
 | `test_auth_request_session.py` | `get_current_user` runs on the request's `Depends(get_db)` session: one request session and exactly one `SELECT users` for an authenticated GET (the app's `SessionLocal` is wrapped, so a second session fails the test), the lookup leaves no open transaction so an SSE route cannot pin the pooled connection, and invalid/unknown/deactivated/revoked tokens keep their 401/403 answers |
+| `test_external_applications.py` | External application create/list/update/delete, http(s)-only URL validation, self-service stage transitions, internal-vs-external metadata guards, ownership 404s and audit rows |
+| `test_saved_searches_and_alerts.py` | Saved-search CRUD/ownership/cap, alert dispatch parity with `GET /api/jobs` on job approval (synchronous, deduplicated), notification read/read-all endpoints and unread counts |
+| `test_pdf_resume_builder.py` | ATS PDF templates render extractable text, bounded overrides reject oversized/deep input, generated resumes store/preview/download in the library, LinkedIn import populates a new profile, merges into an existing one without replacing curated fields, and rejects non-PDF/unauthorised callers |
 | `test_auth_hardening.py` | OAuth exchange code bound to a second HttpOnly cookie — a code seen only in a URL cannot sign a victim in — plus no reset-code, password-hash or provider exception text in auth logs, preview-purpose tokens rejected on Bearer routes, and per-account reset codes that never collide on the unique column |
 | `test_preview_hardening.py` | A signed but malformed preview grant (non-integer `sub`) answers **401** instead of a `NameError`/500; a valid grant still serves, a session JWT in the URL is rejected, and the route binds the preview-specific dependency rather than the generic optional one. A `?download=1` request is **Bearer-only** (a URL preview grant is refused) and served as an `attachment`, while the iframe preview stays `inline` |
 | `test_ai_guru_route.py` | `GET /api/interview/ai-guru`: `no_sessions` while the profile is empty, the stored profile with its dimensions, caller ownership, student-only guard |
@@ -295,9 +309,9 @@ enrichment whose absence does not change what the page claims.
 sit next to the code they cover. The `@` alias to `src/` exists in this config only —
 application code uses relative imports.
 
-Last measured 2026-12-10: **64 files, 470 tests**, exit 0, on this 4-core/8 GB dev host with
-`npm test` running solo. The count includes the browser-QA fix wave's regression suites;
-re-measure before quoting a number. Wall-clock time varied with machine load (the run is parallelised with
+Last measured 2026-12-18: **109 files, 1025 tests**, exit 0, on this dev host with
+`npm test` running solo. The count includes the browser-QA fix waves and the PR #128-#177
+feature/regression suites; re-measure before quoting a number. Wall-clock time varied with machine load (the run is parallelised with
 `maxWorkers: 2`), so no fixed duration is promised; run the backend and frontend gates
 sequentially on this host. The 30-second `testTimeout`/`hookTimeout` in
 `frontend/vitest.config.mjs` is deliberate headroom for a loaded run. Counts and timing both
@@ -414,6 +428,8 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs pytest,
-  ESLint, Vitest, the Vite build, and both container health checks on pull requests and pushes
-  to `master`, but there are no local git hooks - run the commands locally before pushing.
+- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs `repo-hygiene`,
+  pytest, ESLint, Vitest, the Vite build, and both container health checks on pull requests and
+  pushes to `master`. Local hooks in `.pre-commit-config.yaml` are opt-in per clone
+  (`pre-commit install`, or run on demand with `pre-commit run --all-files`) — run the commands
+  locally before pushing.

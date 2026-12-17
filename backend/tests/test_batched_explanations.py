@@ -174,8 +174,10 @@ def test_attach_explanations_uses_single_helper_when_only_one_entry_uncached(mon
     assert out[4]["explanation_source"] == "opencode"
 
 
-def test_benchmark_ensure_recommendation_combines_apply_call_with_zero_pacing_wait(monkeypatch):
-    """Uncached apply precompute issues 1 generate_chat_completion call and 0 pacing sleeps."""
+def test_benchmark_ensure_recommendation_combines_single_job_call_with_zero_pacing_wait(
+    monkeypatch,
+):
+    """Uncached on-demand single-job scoring issues 1 generate_chat_completion call and 0 pacing sleeps."""
     sleep_durations = _isolate_opencode_with_pacing_spy(monkeypatch)
     applicant = _make_applicant(["Python", "Django"])
     job = _MockJob(201, "Senior Python Engineer", [{"name": "Python"}, {"name": "Kubernetes"}])
@@ -280,7 +282,7 @@ def test_batched_malformed_json_falls_back_cleanly_for_all_jobs(monkeypatch):
         assert entry["fallback_source"] == "explainer"
 
 
-def test_combined_apply_missing_employer_fields_preserves_candidate_explanation(monkeypatch):
+def test_combined_single_job_missing_employer_fields_preserves_candidate_explanation(monkeypatch):
     """Missing employer_reasons or employer_gaps falls back only employer fields."""
     _isolate_opencode_with_pacing_spy(monkeypatch)
     applicant = _make_applicant(["Python"])
@@ -315,7 +317,7 @@ def test_combined_apply_missing_employer_fields_preserves_candidate_explanation(
     assert rec.fallback_source == "employer_analysis"
 
 
-def test_combined_apply_missing_candidate_explanation_preserves_employer_analysis(monkeypatch):
+def test_combined_single_job_missing_candidate_explanation_preserves_employer_analysis(monkeypatch):
     """Missing candidate explanation falls back only candidate text while keeping employer fields."""
     _isolate_opencode_with_pacing_spy(monkeypatch)
     applicant = _make_applicant(["Python"])
@@ -367,11 +369,12 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
     )
     replies = iter([batch_json, combined_json])
 
-    def _fake_post(url, headers=None, json=None, timeout=None):
+    def _fake_post(self_session, url, headers=None, json=None, timeout=None):
         captured_bodies.append(json)
         return _FakeResponse(next(replies))
 
-    monkeypatch.setattr(router_module.requests, "post", _fake_post)
+    router_module.llm_router.close()
+    monkeypatch.setattr(router_module.requests.Session, "post", _fake_post)
 
     # 1. Recommendation refresh path (5 uncached jobs)
     mock_db = MagicMock()
@@ -382,12 +385,12 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
     assert captured_bodies[0]["reasoning_effort"] == "none"
     assert captured_bodies[0]["max_tokens"] == explainer_module._BATCH_EXPLANATION_MAX_TOKENS
 
-    # 2. Apply path (1 uncached job)
+    # 2. On-demand single-job path (1 uncached job)
     job = entries[0]["job"]
-    apply_db = MagicMock()
-    apply_db.scalars.return_value.first.side_effect = [None, applicant, job]
-    apply_db.scalars.return_value.all.return_value = [job]
-    apply_db.execute.return_value.all.return_value = []
+    single_job_db = MagicMock()
+    single_job_db.scalars.return_value.first.side_effect = [None, applicant, job]
+    single_job_db.scalars.return_value.all.return_value = [job]
+    single_job_db.execute.return_value.all.return_value = []
 
     with (
         patch("app.recommendation.ranking.Embedder"),
@@ -395,7 +398,7 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
         patch("app.recommendation.ranking.RankingContext"),
         patch("app.recommendation.ranking.score_pair", return_value={"final_score": 0.8}),
     ):
-        ranking_module.ensure_applicant_job_recommendation(applicant.id, job.id, apply_db)
+        ranking_module.ensure_applicant_job_recommendation(applicant.id, job.id, single_job_db)
 
     assert len(captured_bodies) == 2
     assert captured_bodies[1]["response_format"] == {"type": "json_object"}

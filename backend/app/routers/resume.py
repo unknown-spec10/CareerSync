@@ -2,10 +2,14 @@
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
 import asyncio
+import copy
 import io
+import json
 import logging
 import zipfile
+import zlib
 from pathlib import Path
+from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
@@ -25,6 +29,7 @@ from sqlalchemy.orm import Session
 from ..api_deps import get_db
 from ..auth import (
     get_current_user,
+    require_role,
 )
 from ..config import (
     ALLOWED_EXTENSIONS,
@@ -37,15 +42,29 @@ from ..config import (
     PARSE_STATUS_FAILED,
     settings,
 )
+from ..core.credit_service import CreditService
+from ..core.time import utcnow
 from ..db import (
+    Applicant,
     LLMParsedRecord,
+    User,
 )
+from ..db.helpers import latest_applicant_for_user
+from ..resume import profile_view
+from ..resume.ingest import (
+    DocxTooLargeError,
+    validate_docx_archive_bounded,
+)
+from ..resume.linkedin_import import parse_linkedin_pdf_bytes
+from ..resume.pdf_generator import VALID_TEMPLATES, generate_resume_pdf
 from ..resume.uploads import (
     ApplicantStorageMissing,
     UploadError,
     resolve_applicant_dir,
+    store_generated_resume,
     store_upload,
 )
+from ..schemas import LinkedInImportResponse
 from .deps import (
     DATA_ROOT,
     authorize_applicant_access,
@@ -77,21 +96,12 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
             return "not a DOCX (missing ZIP header)"
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                try:
-                    document = archive.getinfo("word/document.xml")
-                except KeyError:
-                    return "DOCX has no word/document.xml"
-                if document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES:
-                    return (
-                        f"DOCX document.xml expands to {document.file_size} bytes "
-                        f"(limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
-                    )
-                total = sum(info.file_size for info in archive.infolist())
-                if total > MAX_DOCX_UNCOMPRESSED_BYTES:
-                    return (
-                        f"DOCX parts expand to {total} bytes (limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
-                    )
-        except (zipfile.BadZipFile, OSError, RuntimeError):
+                validate_docx_archive_bounded(archive, max_bytes=MAX_DOCX_UNCOMPRESSED_BYTES)
+        except KeyError:
+            return "DOCX has no word/document.xml"
+        except DocxTooLargeError as exc:
+            return str(exc)
+        except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError):
             return "invalid DOCX archive"
         return None
 
@@ -119,20 +129,20 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
 async def upload_resume(
     request: Request,
     background_tasks: BackgroundTasks,
-    resume: UploadFile = File(...),
-    jee_rank: int | None = Form(None),
-    location: str | None = Form(None),
-    preferences: str | None = Form(None),
-    marksheets: list[UploadFile] | None = File(None),
-    upload_type: str = Form("resume"),  # "resume" or "marksheet"
-    twelfth_percentage: float | None = Form(None),
-    twelfth_board: str | None = Form(None),
-    twelfth_subjects: str | None = Form(None),  # JSON string
-    label: str | None = Form(None),
-    sync_profile: bool | None = Form(None),
-    set_as_primary: bool | None = Form(None),
+    resume: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
+    jee_rank: Annotated[int | None, Form()] = None,
+    location: Annotated[str | None, Form()] = None,
+    preferences: Annotated[str | None, Form()] = None,
+    marksheets: Annotated[list[UploadFile] | None, File()] = None,
+    upload_type: Annotated[str, Form()] = "resume",  # "resume" or "marksheet"
+    twelfth_percentage: Annotated[float | None, Form()] = None,
+    twelfth_board: Annotated[str | None, Form()] = None,
+    twelfth_subjects: Annotated[str | None, Form()] = None,  # JSON string
+    label: Annotated[str | None, Form()] = None,
+    sync_profile: Annotated[bool | None, Form()] = None,
+    set_as_primary: Annotated[bool | None, Form()] = None,
     current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
-    db: Session = Depends(get_db),
 ):
     logger.info(
         f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}"
@@ -246,13 +256,274 @@ async def upload_resume(
     )
 
 
+def _is_blank_value(value: object) -> bool:
+    return value is None or value == "" or value == [] or value == {}
+
+
+def _merge_override_item_key(section: str, item: object) -> str:
+    if section == "skills":
+        if isinstance(item, str):
+            return item.strip().lower()
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("skill") or item.get("title")
+            if isinstance(name, str) and name.strip():
+                return name.strip().lower()
+    if isinstance(item, str):
+        return item.strip().lower()
+    return json.dumps(item, sort_keys=True, default=str, ensure_ascii=False).lower()
+
+
+def _merge_linkedin_normalized(
+    existing: dict[str, Any],
+    imported: dict[str, Any],
+) -> dict[str, Any]:
+    """Fill gaps from a LinkedIn export without discarding existing profile data."""
+    merged: dict[str, Any] = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+
+    existing_personal = merged.get("personal")
+    personal_out: dict[str, Any] = (
+        dict(existing_personal) if isinstance(existing_personal, dict) else {}
+    )
+    imported_personal = imported.get("personal")
+    if isinstance(imported_personal, dict):
+        for field, value in imported_personal.items():
+            if _is_blank_value(personal_out.get(field)) and not _is_blank_value(value):
+                personal_out[field] = value
+    if personal_out:
+        merged["personal"] = personal_out
+
+    list_sections = {
+        "education",
+        "experience",
+        "skills",
+        "projects",
+        "certifications",
+        "awards",
+        "languages_spoken",
+        "publications",
+        "volunteer",
+    }
+    for section, imported_value in imported.items():
+        if section == "personal" or _is_blank_value(imported_value):
+            continue
+        existing_value = merged.get(section)
+        if section in list_sections:
+            existing_list = list(existing_value) if isinstance(existing_value, list) else []
+            seen = {_merge_override_item_key(section, item) for item in existing_list}
+            for item in imported_value if isinstance(imported_value, list) else [imported_value]:
+                key = _merge_override_item_key(section, item)
+                if key not in seen:
+                    existing_list.append(copy.deepcopy(item))
+                    seen.add(key)
+            if existing_list:
+                merged[section] = existing_list
+        elif _is_blank_value(existing_value):
+            merged[section] = copy.deepcopy(imported_value)
+    return merged
+
+
+@router.post("/api/student/resumes/import-linkedin", response_model=LinkedInImportResponse)
+async def import_linkedin_pdf(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
+    generate_pdf: Annotated[bool, Form()] = False,
+    template: Annotated[str, Form()] = "classic",
+    label: Annotated[str | None, Form()] = None,
+):
+    """Import a LinkedIn 'Save to PDF' export into the student's structured profile.
+
+    Extracts personal details, summary, education, experience, and skills with
+    the existing PDF text pipeline and populates ``LLMParsedRecord.normalized``.
+    When ``generate_pdf=true``, also renders and stores a clean ATS PDF resume
+    in the student's library.
+    """
+    from uuid import uuid4
+
+    from .profile import _build_student_profile_response, _serialize_resume_item, _split_location
+
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+
+    file_ext = Path(file.filename).suffix.lower()
+    if file_ext != ".pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="LinkedIn import only supports PDF files exported from LinkedIn.",
+        )
+
+    await validate_file_size(file, MAX_FILE_SIZE_MB)
+
+    content = await file.read()
+    rejection = _sniff_resume(content, ".pdf")
+    if rejection:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
+        )
+
+    resolved_template = (template or "classic").strip().lower()
+    if resolved_template not in VALID_TEMPLATES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Template must be one of: {', '.join(VALID_TEMPLATES)}",
+        )
+
+    try:
+        imported_normalized = await asyncio.to_thread(parse_linkedin_pdf_bytes, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    user = db.scalars(select(User).where(User.id == current_user.id).limit(1)).first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None:
+        new_applicant_id = f"app_{uuid4().hex}"
+        applicant = Applicant(
+            user_id=current_user.id,
+            applicant_id=new_applicant_id,
+            display_name=(user.name or "").strip() or f"Applicant {new_applicant_id[:8]}",
+        )
+        db.add(applicant)
+        db.flush()
+        CreditService(db).get_or_create_account(applicant.id)
+
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    parsed_personal = profile_view.personal(imported_normalized)
+    if parsed_personal.get("name"):
+        imported_name = str(parsed_personal["name"]).strip()[:200]
+        if imported_name:
+            if not (applicant.display_name or "").strip():
+                applicant.display_name = imported_name
+            if not (user.name or "").strip():
+                user.name = imported_name
+    if parsed_personal.get("location") and not (applicant.location_city or "").strip():
+        city, state = _split_location(str(parsed_personal["location"]))
+        if city:
+            applicant.location_city = city[:100]
+            applicant.location_state = state[:100] if state else None
+    if not parsed_personal.get("email") and user.email:
+        parsed_personal["email"] = user.email
+    if not parsed_personal.get("phone") and user.phone:
+        parsed_personal["phone"] = user.phone
+    imported_normalized["personal"] = parsed_personal
+
+    imported_sections: list[str] = []
+    if any(parsed_personal.get(k) for k in ("name", "email", "phone", "location", "linkedin_url")):
+        imported_sections.append("personal")
+    if imported_normalized.get("summary"):
+        imported_sections.append("summary")
+    if profile_view.education(imported_normalized):
+        imported_sections.append("education")
+    if profile_view.experience(imported_normalized):
+        imported_sections.append("experience")
+    if profile_view.skills(imported_normalized):
+        imported_sections.append("skills")
+    if imported_normalized.get("certifications"):
+        imported_sections.append("certifications")
+
+    now = utcnow()
+    parsed = applicant.parsed_record
+    existing_normalized = (
+        dict(parsed.normalized)
+        if parsed is not None and isinstance(parsed.normalized, dict)
+        else {}
+    )
+    merged_normalized = _merge_linkedin_normalized(existing_normalized, imported_normalized)
+    provenance = {
+        "source": "linkedin_pdf_import",
+        "imported_at": now.isoformat(),
+        "imported_sections": imported_sections,
+        "merged_into_existing": bool(existing_normalized),
+    }
+    if parsed is None:
+        parsed = LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output=provenance,
+            normalized=merged_normalized,
+            parse_status=PARSE_STATUS_ACCEPTED,
+            needs_review=False,
+            llm_provenance=provenance,
+            updated_at=now,
+        )
+        db.add(parsed)
+    else:
+        parsed.normalized = merged_normalized
+        parsed.raw_llm_output = provenance
+        parsed.parse_status = PARSE_STATUS_ACCEPTED
+        parsed.needs_review = False
+        existing_prov = (
+            dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
+        )
+        existing_prov.update(provenance)
+        parsed.llm_provenance = existing_prov
+        parsed.updated_at = now
+
+    applicant.updated_at = now
+    db.commit()
+    db.refresh(applicant)
+    db.refresh(parsed)
+
+    # Best-effort embedding refresh
+    try:
+        from ..recommendation.precompute import ensure_applicant_embeddings
+
+        ensure_applicant_embeddings(applicant, db)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Embedding refresh after LinkedIn import failed: %s", exc)
+
+    generated_item = None
+    if generate_pdf:
+        fallback_personal = {
+            "name": (user.name or "").strip() or (applicant.display_name or "").strip(),
+            "email": (user.email or "").strip(),
+            "phone": (user.phone or "").strip(),
+        }
+        pdf_bytes = await asyncio.to_thread(
+            generate_resume_pdf,
+            parsed,
+            template=resolved_template,
+            fallback_personal=fallback_personal,
+        )
+        resolved_label = (label or "").strip() or "LinkedIn Imported Resume"
+        try:
+            upload = await asyncio.to_thread(
+                store_generated_resume,
+                db=db,
+                applicant=applicant,
+                pdf_bytes=pdf_bytes,
+                file_name="linkedin_imported_resume.pdf",
+                data_root=DATA_ROOT,
+                label=resolved_label,
+                set_as_primary=True,
+            )
+            generated_item = _serialize_resume_item(upload, 0)
+        except UploadError as exc:
+            logger.warning("Skipping auto-generated PDF after LinkedIn import: %s", exc.detail)
+
+    profile_payload = _build_student_profile_response(applicant, parsed, user, db)
+    return LinkedInImportResponse(
+        status="ok",
+        profile=profile_payload,
+        imported_sections=imported_sections,
+        generated_resume=generated_item,
+    )
+
+
 @router.post("/parse/{applicant_id}")
 async def parse_applicant(
     applicant_id: str,
     request: Request,
     background_tasks: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
     sync: bool = False,
-    db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     from ..db import Applicant, LLMParsedRecord
@@ -393,7 +664,9 @@ async def parse_applicant(
 
 @router.get("/api/applicant/{applicant_id}")
 def get_applicant_details(
-    applicant_id: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)
+    applicant_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
 ):
     """Get detailed applicant information.
 

@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -56,6 +57,14 @@ export default function ResumeSection({
   hasActiveUploadStatus = false,
   onUpload,
   onOpenUploadModal,
+  onOpenBuilderModal,
+  onStartManualBuild,
+  onImportLinkedIn,
+  importingLinkedIn = false,
+  editing = false,
+  summaryDraft = '',
+  onSummaryChange,
+  onEditSuggestion,
   resumeLibrary = null,
   onRenameResume,
   onSetPrimaryResume,
@@ -213,7 +222,23 @@ export default function ResumeSection({
           </div>
           <h3 className="app-section-title">Resume</h3>
         </div>
-        {hasParsedResume && renderAddButton('Add Resume')}
+        {hasParsedResume && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenBuilderModal && (
+              <button
+                type="button"
+                onClick={onOpenBuilderModal}
+                disabled={uploadBusy || atCap}
+                title={atCap ? `Maximum of ${maxResumes} active resumes reached` : undefined}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>Export PDF</span>
+              </button>
+            )}
+            {renderAddButton('Add Resume')}
+          </div>
+        )}
       </div>
 
       {/* Master Profile Protection Banner */}
@@ -441,11 +466,24 @@ export default function ResumeSection({
                   <div>
                     <h4 className="text-caption font-semibold text-ink">No resume file attached</h4>
                     <p className="text-caption text-ink-muted mt-0.5">
-                      Upload a PDF, DOCX, or TXT file to enable resume preview, download, and full formatting checks.
+                      Generate an ATS-ready PDF directly from your CareerSync profile or upload an external PDF, DOCX, or TXT file.
                     </p>
                   </div>
                 </div>
-                {renderAddButton('Upload Resume')}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onOpenBuilderModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenBuilderModal}
+                      disabled={uploadBusy || atCap}
+                      className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>Export PDF</span>
+                    </button>
+                  )}
+                  {renderAddButton('Upload Resume')}
+                </div>
               </div>
             )}
 
@@ -482,12 +520,25 @@ export default function ResumeSection({
                 recommendations={recommendations}
                 onRetry={onScorecardRetry}
                 headingRef={scorecardHeadingRef}
+                onEditSuggestion={onEditSuggestion}
+                onExportTailoredPdf={onOpenBuilderModal}
               />
 
-              {resumeData?.summary && (
-                <div>
-                  <h4 className="font-bold text-ink mb-3">Summary</h4>
-                  <p className="text-body text-ink-muted">{resumeData.summary}</p>
+              {(editing || resumeData?.summary) && (
+                <div id="resume-summary" className="scroll-mt-24">
+                  <h4 className="font-bold text-ink mb-2">Summary</h4>
+                  {editing && onSummaryChange ? (
+                    <textarea
+                      rows={3}
+                      value={summaryDraft}
+                      onChange={(e) => onSummaryChange(e.target.value)}
+                      placeholder="Write a concise 2-3 sentence professional summary highlighting your target role, skills, and impact..."
+                      aria-label="Professional summary"
+                      className="app-textarea w-full text-body"
+                    />
+                  ) : (
+                    <p className="text-body text-ink-muted">{resumeData.summary}</p>
+                  )}
                 </div>
               )}
             </div>
@@ -507,9 +558,33 @@ export default function ResumeSection({
           <p className="text-body text-ink-muted mb-6">
             {hasResumeFile
               ? 'Parsing can take a moment. Upload again if it never finishes, or refresh this page.'
-              : 'Upload your resume (PDF, DOCX or TXT) to extract your skills, education and ATS scorecard.'}
+              : 'Upload your resume (PDF, DOCX or TXT), import a LinkedIn PDF, or build one directly in CareerSync.'}
           </p>
-          {renderAddButton('Upload Resume')}
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {renderAddButton('Upload Resume')}
+            {onStartManualBuild && (
+              <button
+                type="button"
+                onClick={onStartManualBuild}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>Build Resume</span>
+              </button>
+            )}
+            {onImportLinkedIn && (
+              <FileUploadButton
+                accept=".pdf"
+                onChange={onImportLinkedIn}
+                disabled={importingLinkedIn || uploadBusy}
+                aria-label="Import LinkedIn PDF"
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <FileText className="w-4 h-4" aria-hidden="true" />
+                <span>{importingLinkedIn ? 'Importing…' : 'Import LinkedIn PDF'}</span>
+              </FileUploadButton>
+            )}
+          </div>
         </div>
       )}
 

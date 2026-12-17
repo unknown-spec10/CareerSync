@@ -264,8 +264,7 @@ def main() -> int:
 
     with SessionLocal() as db:
         print(
-            "verify: users=%s jobs=%s applicants=%s"
-            % (
+            "verify: users={} jobs={} applicants={}".format(
                 db.execute(select(func.count()).select_from(metadata.tables["users"])).scalar(),
                 db.execute(select(func.count()).select_from(metadata.tables["jobs"])).scalar(),
                 db.execute(

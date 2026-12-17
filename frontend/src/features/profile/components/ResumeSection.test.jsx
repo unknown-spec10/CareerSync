@@ -127,4 +127,50 @@ describe('ResumeSection (Multi-Resume Library)', () => {
     expect(screen.getByText(/resume library \(10 of 10\)/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /add resume/i })).toBeDisabled()
   })
+
+  it('shows Export PDF for a manual profile with zero uploaded files', async () => {
+    const user = userEvent.setup()
+    const onOpenBuilderModal = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={{ resume_filename: null, summary: 'Manual profile summary.' }}
+          hasParsedResume
+          hasResumeFile={false}
+          onOpenUploadModal={vi.fn()}
+          onOpenBuilderModal={onOpenBuilderModal}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    const exportButtons = screen.getAllByRole('button', { name: /export pdf/i })
+    expect(exportButtons.length).toBeGreaterThanOrEqual(2)
+    await user.click(exportButtons[0])
+    expect(onOpenBuilderModal).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Build Resume in the empty state when no parsed profile exists', async () => {
+    const user = userEvent.setup()
+    const onStartManualBuild = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          onOpenUploadModal={vi.fn()}
+          onStartManualBuild={onStartManualBuild}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    await user.click(screen.getByRole('button', { name: /build resume/i }))
+    expect(onStartManualBuild).toHaveBeenCalledTimes(1)
+  })
 })

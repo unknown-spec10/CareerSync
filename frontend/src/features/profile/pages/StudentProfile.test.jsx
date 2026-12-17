@@ -150,7 +150,8 @@ describe('StudentProfile', () => {
     expect(api.get).toHaveBeenCalledWith('/api/student/profile')
   })
 
-  it('shows a rejected header upload inline instead of silently swallowing it', async () => {
+  it('shows a rejected header upload inline inside the modal instead of silently swallowing it', async () => {
+    const user = userEvent.setup()
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
         return Promise.reject({
@@ -162,81 +163,42 @@ describe('StudentProfile', () => {
 
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Resume to Library' })
+    const input = within(dialog).getByLabelText(/resume file/i)
     fireEvent.change(input, { target: { files: [new File(['x'], 'bad.png', { type: 'image/png' })] } })
+    fireEvent.submit(within(dialog).getByRole('button', { name: /add to library/i }).closest('form'))
 
-    const message = await screen.findByText('Invalid file type. Supported: PDF, DOCX, TXT')
+    const message = await within(dialog).findByText('Invalid file type. Supported: PDF, DOCX, TXT')
     expect(message.closest('[role="alert"]')).not.toBeNull()
-    // One channel only: the Resume section does not repeat the same message.
     expect(screen.getAllByText('Invalid file type. Supported: PDF, DOCX, TXT')).toHaveLength(1)
   })
 
-  const RATE_LIMIT_MESSAGE = 'Upload rate limit reached. Wait a minute and try again.'
-
-  function mockRateLimitedUpload() {
+  it('clears a rejected upload rate-limit alert when the upload modal is closed and reopened', async () => {
+    const user = userEvent.setup()
+    const RATE_LIMIT_MESSAGE = 'Upload rate limit reached. Wait a minute and try again.'
     api.post.mockImplementation((url) => {
       if (url === '/api/upload/resume') {
         return Promise.reject({
           response: { status: 429, data: { detail: RATE_LIMIT_MESSAGE } },
         })
       }
-      if (url === '/api/auth/profile/picture') {
-        return Promise.resolve({ data: { profile_picture_url: 'https://example.com/avatar.png' } })
-      }
-      if (url === '/api/student/resume/preview-token') {
-        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
-      }
       return Promise.reject(new Error(`unexpected POST ${url}`))
     })
-  }
 
-  async function latchRateLimitError() {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    fireEvent.change(input, {
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Resume to Library' })
+    fireEvent.change(within(dialog).getByLabelText(/resume file/i), {
       target: { files: [new File(['x'], 'too-many.pdf', { type: 'application/pdf' })] },
     })
-    expect(await screen.findByText(RATE_LIMIT_MESSAGE)).toBeInTheDocument()
-  }
+    fireEvent.submit(within(dialog).getByRole('button', { name: /add to library/i }).closest('form'))
+    expect(await within(dialog).findByText(RATE_LIMIT_MESSAGE)).toBeInTheDocument()
 
-  it('clears a latched upload rate-limit alert when the user starts editing', async () => {
-    const user = userEvent.setup()
-    mockRateLimitedUpload()
-    await latchRateLimitError()
-
-    await user.click(screen.getByRole('button', { name: /edit profile/i }))
-
-    await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
-    )
-  })
-
-  it('clears a latched upload rate-limit alert after an avatar upload', async () => {
-    mockRateLimitedUpload()
-    await latchRateLimitError()
-
-    const avatarInput = document.querySelector('input[type=file][accept="image/*"]')
-    fireEvent.change(avatarInput, {
-      target: { files: [new File(['x'], 'avatar.png', { type: 'image/png' })] },
-    })
-
-    await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
-    )
-  })
-
-  it('clears a latched upload rate-limit alert when the preview is opened', async () => {
-    const user = userEvent.setup()
-    mockRateLimitedUpload()
-    await latchRateLimitError()
-
-    await user.click(screen.getByRole('button', { name: /view preview/i }))
-
-    await waitFor(() =>
-      expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
-    )
-    expect(await screen.findByTitle('Resume Preview')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /close dialog/i }))
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    expect(screen.queryByText(RATE_LIMIT_MESSAGE)).not.toBeInTheDocument()
   })
 
   it('reads identity from the shared cache and never fetches credits itself', async () => {
@@ -472,17 +434,23 @@ describe('StudentProfile', () => {
       'token=tok-upload-1'
     )
 
-    // Upload a new resume -> scorecard refreshes once after parse settles & preview token resets.
-    const input = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    fireEvent.change(input, {
+    // Upload a new resume via header modal with master-profile sync -> scorecard refreshes once after parse settles & preview token resets.
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Resume to Library' })
+    fireEvent.change(within(dialog).getByLabelText(/resume file/i), {
       target: { files: [new File(['resume'], 'updated.pdf', { type: 'application/pdf' })] },
     })
+    await user.click(within(dialog).getByLabelText(/also update my master profile/i))
+    fireEvent.submit(within(dialog).getByRole('button', { name: /upload & update profile/i }).closest('form'))
 
     await waitFor(() => {
       expect(
         api.get.mock.calls.filter(([url]) => url === '/api/student/resume/scorecard')
       ).toHaveLength(2)
     })
+    expect(
+      await screen.findByText('Resume uploaded and your master profile has been updated.')
+    ).toBeInTheDocument()
     expect(screen.queryByTitle('Resume Preview')).not.toBeInTheDocument()
 
     // Reopening preview mints a new token.
@@ -897,6 +865,48 @@ describe('StudentProfile', () => {
       expect.anything(),
       expect.anything()
     )
+    expect(
+      await screen.findByText('Resume added to your library. Your master profile was not modified.')
+    ).toBeInTheDocument()
+  })
+
+  it('opens the unified ResumeUploadModal from the ProfileHeader Upload Resume button', async () => {
+    const user = userEvent.setup()
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({
+          data: {
+            applicant_id: parsedResume.applicant_id,
+            upload_id: 29,
+            label: 'Header CV',
+            is_primary: false,
+            profile_synced: false,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Resume to Library' })
+    expect(within(dialog).getByLabelText(/also update my master profile/i)).not.toBeChecked()
+    fireEvent.change(within(dialog).getByLabelText(/resume file/i), {
+      target: { files: [new File(['resume'], 'header_cv.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.submit(within(dialog).getByRole('button', { name: /add to library/i }).closest('form'))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Add Resume to Library' })).not.toBeInTheDocument()
+    })
+    const formData = api.post.mock.calls.find(([u]) => u === '/api/upload/resume')[1]
+    expect(formData.get('label')).toBe('header cv')
+    expect(formData.get('sync_profile')).toBe('false')
+    expect(
+      await screen.findByText('Resume added to your library. Your master profile was not modified.')
+    ).toBeInTheDocument()
   })
 
   const pickCalendarDate = async (user, trigger, { month, year, dayLabel }) => {
@@ -1239,8 +1249,7 @@ describe('StudentProfile', () => {
     expect(await screen.findByText(/78/)).toBeInTheDocument()
 
     // Upload Resume button is disabled while processing.
-    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    expect(uploadInput).toBeDisabled()
+    expect(screen.getByRole('button', { name: /upload resume/i })).toBeDisabled()
   })
 
   it('shows inline failed banners and keeps previous resume data visible when profile loads with parse_status failed', async () => {
@@ -1261,8 +1270,7 @@ describe('StudentProfile', () => {
     ).not.toBeNull()
 
     // Upload Resume button remains enabled so the student can upload a replacement file.
-    const uploadInput = document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
-    expect(uploadInput).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: /upload resume/i })).not.toBeDisabled()
   })
 
   it('registers --scroll-pad-bottom on an enclosing ScrollableRegion while editing and resets to 0px when edit mode closes', async () => {
@@ -1302,5 +1310,132 @@ describe('StudentProfile', () => {
 
     await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
     expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('0px')
+  })
+
+  it('triggers non-blocking POST /api/applicant/{id}/generate-recommendations and refreshes recommendations after it settles when recommendations_refresh_needed is true', async () => {
+    const user = userEvent.setup()
+    let resolveGenerate
+    api.post.mockImplementation((url) => {
+      if (url === `/api/applicant/${parsedResume.id}/generate-recommendations`) {
+        return new Promise((resolve) => {
+          resolveGenerate = resolve
+        })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'Go'],
+        recommendations_refresh_needed: true,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(1)
+    })
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    // Form exits edit mode and shows success toast without waiting for the follow-up POST.
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    // Follow-up POST fires without bypass_cooldown.
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/applicant/${parsedResume.id}/generate-recommendations`
+      )
+    })
+    // Recommendations reload waits until the follow-up POST settles.
+    expect(
+      api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+    ).toHaveLength(1)
+
+    await act(async () => {
+      resolveGenerate({ data: { status: 'success', job_recommendations_count: 5 } })
+    })
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
+  })
+
+  it('skips POST /api/applicant/{id}/generate-recommendations when recommendations_refresh_needed is false', async () => {
+    const user = userEvent.setup()
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'SQL'],
+        recommendations_refresh_needed: false,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
+    expect(api.post).not.toHaveBeenCalledWith(
+      expect.stringContaining('/generate-recommendations')
+    )
+  })
+
+  it('keeps the saved profile state intact and still succeeds when the follow-up generate-recommendations call rejects', async () => {
+    const user = userEvent.setup()
+    api.post.mockImplementation((url) => {
+      if (url === `/api/applicant/${parsedResume.id}/generate-recommendations`) {
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Recommendation engine unavailable' } },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'Rust'],
+        recommendations_refresh_needed: true,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    expect(screen.queryByText('Recommendation engine unavailable')).not.toBeInTheDocument()
+    expect(screen.queryByText('Failed to update profile')).not.toBeInTheDocument()
+    expect(screen.getByText('Rust')).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/applicant/${parsedResume.id}/generate-recommendations`
+      )
+    })
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
   })
 })
