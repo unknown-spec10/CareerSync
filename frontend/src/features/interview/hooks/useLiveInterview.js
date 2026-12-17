@@ -129,6 +129,17 @@ export default function useLiveInterview() {
   const remainingRef = useRef(2700)
   const deadlineMsRef = useRef(null)
   const clockListenersRef = useRef(new Set())
+  const turnStreamBufferRef = useRef(null)
+  const turnStreamSnapshotRef = useRef(null)
+  const turnStreamListenersRef = useRef(new Set())
+  const turnStreamRafRef = useRef(null)
+  const turnStreamRunIdRef = useRef(0)
+  const copilotStreamBufferRef = useRef(null)
+  const copilotStreamSnapshotRef = useRef(null)
+  const copilotStreamListenersRef = useRef(new Set())
+  const copilotStreamRafRef = useRef(null)
+  const copilotStreamRunIdRef = useRef(0)
+  const resetEpochRef = useRef(0)
   const phaseRef = useRef('INTRO')
   const languageRef = useRef('python')
   const codeRef = useRef('')
@@ -287,6 +298,84 @@ export default function useLiveInterview() {
 
   const getRemainingSec = useCallback(() => remainingRef.current, [])
 
+  const notifyTurnStream = useCallback(() => {
+    for (const listener of turnStreamListenersRef.current) listener()
+  }, [])
+
+  const clearTurnStream = useCallback(
+    (expectedRunId) => {
+      if (expectedRunId !== undefined && turnStreamRunIdRef.current !== expectedRunId) return
+      if (expectedRunId === undefined) turnStreamRunIdRef.current += 1
+      if (turnStreamRafRef.current != null) {
+        cancelAnimationFrame(turnStreamRafRef.current)
+        turnStreamRafRef.current = null
+      }
+      const hadSnapshot = turnStreamSnapshotRef.current !== null
+      turnStreamBufferRef.current = null
+      turnStreamSnapshotRef.current = null
+      if (hadSnapshot) notifyTurnStream()
+    },
+    [notifyTurnStream]
+  )
+
+  const scheduleTurnStreamFlush = useCallback(() => {
+    if (turnStreamRafRef.current != null) return
+    turnStreamRafRef.current = requestAnimationFrame(() => {
+      turnStreamRafRef.current = null
+      const buf = turnStreamBufferRef.current
+      turnStreamSnapshotRef.current = buf ? { ...buf } : null
+      notifyTurnStream()
+    })
+  }, [notifyTurnStream])
+
+  const subscribeTurnStream = useCallback((listener) => {
+    turnStreamListenersRef.current.add(listener)
+    return () => {
+      turnStreamListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getTurnStreamSnapshot = useCallback(() => turnStreamSnapshotRef.current, [])
+
+  const notifyCopilotStream = useCallback(() => {
+    for (const listener of copilotStreamListenersRef.current) listener()
+  }, [])
+
+  const clearCopilotStream = useCallback(
+    (expectedRunId) => {
+      if (expectedRunId !== undefined && copilotStreamRunIdRef.current !== expectedRunId) return
+      if (expectedRunId === undefined) copilotStreamRunIdRef.current += 1
+      if (copilotStreamRafRef.current != null) {
+        cancelAnimationFrame(copilotStreamRafRef.current)
+        copilotStreamRafRef.current = null
+      }
+      const hadSnapshot = copilotStreamSnapshotRef.current !== null
+      copilotStreamBufferRef.current = null
+      copilotStreamSnapshotRef.current = null
+      if (hadSnapshot) notifyCopilotStream()
+    },
+    [notifyCopilotStream]
+  )
+
+  const scheduleCopilotStreamFlush = useCallback(() => {
+    if (copilotStreamRafRef.current != null) return
+    copilotStreamRafRef.current = requestAnimationFrame(() => {
+      copilotStreamRafRef.current = null
+      const buf = copilotStreamBufferRef.current
+      copilotStreamSnapshotRef.current = buf ? { ...buf } : null
+      notifyCopilotStream()
+    })
+  }, [notifyCopilotStream])
+
+  const subscribeCopilotStream = useCallback((listener) => {
+    copilotStreamListenersRef.current.add(listener)
+    return () => {
+      copilotStreamListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getCopilotStreamSnapshot = useCallback(() => copilotStreamSnapshotRef.current, [])
+
   const clock = useCallback(() => {
     const remaining =
       deadlineMsRef.current != null
@@ -344,7 +433,11 @@ export default function useLiveInterview() {
       turnAbortRef.current = ac
       const candidateId = text ? ++idRef.current : null
       if (text) setTranscript((t) => [...t, { id: candidateId, role: 'candidate', text, ts: clock() }])
+      clearTurnStream()
+      const runId = turnStreamRunIdRef.current
+      const runEpoch = resetEpochRef.current
       let iviewId = 0
+      let iviewTs = ''
       let acc = ''
 
       const bargeInPayload = trigger === 'USER_MESSAGE' ? pendingBargeInRef.current : null
@@ -373,13 +466,10 @@ export default function useLiveInterview() {
                 acc += delta
                 if (iviewId === 0) {
                   iviewId = ++idRef.current
-                  const id = iviewId
-                  setTranscript((t) => [...t, { id, role: 'interviewer', text: acc, ts: clock() }])
-                } else {
-                  const id = iviewId
-                  const text2 = acc
-                  setTranscript((t) => t.map((x) => (x.id === id ? { ...x, text: text2 } : x)))
+                  iviewTs = clock()
                 }
+                turnStreamBufferRef.current = { id: iviewId, text: acc, ts: iviewTs }
+                scheduleTurnStreamFlush()
               } else if (event === 'sentence') {
                 tts.speakSentence(data.text || '')
               } else if (event === 'turn_complete') {
@@ -410,6 +500,11 @@ export default function useLiveInterview() {
           setPresence('listening')
         }
       } finally {
+        clearTurnStream(runId)
+        if (iviewId !== 0 && resetEpochRef.current === runEpoch) {
+          const finalTurn = { id: iviewId, role: 'interviewer', text: acc, ts: iviewTs }
+          setTranscript((t) => [...t, finalTurn])
+        }
         streamingRef.current = false
         if (!isSpeaking()) setPresence('listening')
         turnAbortRef.current = null
@@ -423,7 +518,17 @@ export default function useLiveInterview() {
         }
       }
     },
-    [bargeIn, clock, ensureTTS, enterWrapUp, isSpeaking, notify, setClockRemaining]
+    [
+      bargeIn,
+      clearTurnStream,
+      clock,
+      ensureTTS,
+      enterWrapUp,
+      isSpeaking,
+      notify,
+      scheduleTurnStreamFlush,
+      setClockRemaining,
+    ]
   )
 
   const runTurnRef = useRef(runTurn)
@@ -619,6 +724,8 @@ export default function useLiveInterview() {
       setNotice('')
       setCopilotNotice('')
       setAnnouncement('')
+      clearTurnStream()
+      clearCopilotStream()
       const restoredTranscript = (state.transcript || []).map((t) => ({
         id: ++idRef.current,
         role: t.role,
@@ -654,7 +761,7 @@ export default function useLiveInterview() {
         scheduleSnapshot()
       }
     },
-    [enterWrapUp, scheduleSnapshot, setClockRemaining]
+    [clearCopilotStream, clearTurnStream, enterWrapUp, scheduleSnapshot, setClockRemaining]
   )
 
   const pauseSession = useCallback(async () => {
@@ -966,6 +1073,9 @@ export default function useLiveInterview() {
     setCopilot((t) => [...t, { id: userMsgId, role: 'user', text: trimmed }])
     const ac = new AbortController()
     copilotAbortRef.current = ac
+    clearCopilotStream()
+    const runId = copilotStreamRunIdRef.current
+    const runEpoch = resetEpochRef.current
     let acc = ''
     let msgId = 0
     let rolledBack = false
@@ -987,14 +1097,9 @@ export default function useLiveInterview() {
               acc += data.delta || ''
               if (msgId === 0) {
                 msgId = ++idRef.current
-                const id = msgId
-                const text = acc
-                setCopilot((t) => [...t, { id, role: 'assistant', text, prompt: trimmed }])
-              } else {
-                const id = msgId
-                const text = acc
-                setCopilot((t) => t.map((m) => (m.id === id ? { ...m, text } : m)))
               }
+              copilotStreamBufferRef.current = { id: msgId, text: acc, prompt: trimmed }
+              scheduleCopilotStreamFlush()
             } else if (event === 'error') {
               rollbackIfPreStream()
               notifyCopilot(String(data.message ?? 'The AI assistant is unreachable right now.'))
@@ -1008,13 +1113,18 @@ export default function useLiveInterview() {
         notifyCopilot(getApiError(err, 'The AI assistant is unreachable right now.'))
       }
     } finally {
+      clearCopilotStream(runId)
+      if (msgId !== 0 && resetEpochRef.current === runEpoch) {
+        const finalMsg = { id: msgId, role: 'assistant', text: acc, prompt: trimmed }
+        setCopilot((t) => [...t, finalMsg])
+      }
       copilotBusyRef.current = false
       copilotAbortRef.current = null
       setCopilotBusy(false)
       lastActivityRef.current = Date.now()
     }
     return !rolledBack
-  }, [notifyCopilot])
+  }, [clearCopilotStream, notifyCopilot, scheduleCopilotStreamFlush])
 
   const copySnippet = useCallback(
     async (prompt, text) => {
@@ -1122,7 +1232,12 @@ export default function useLiveInterview() {
   }, [clearSnapshotTimer, ensureTTS, stopVoiceCapture])
 
   const reset = useCallback(() => {
+    resetEpochRef.current += 1
     clearSnapshotTimer()
+    turnAbortRef.current?.abort()
+    copilotAbortRef.current?.abort()
+    clearTurnStream()
+    clearCopilotStream()
     sessionRef.current = null
     endedRef.current = false
     pausedRef.current = false
@@ -1161,7 +1276,20 @@ export default function useLiveInterview() {
     setClockRemaining(2700, false)
     queuedRef.current = []
     setQueuedCount(0)
-  }, [clearSnapshotTimer, ensureTTS, setClockRemaining, stopVoiceCapture])
+  }, [clearCopilotStream, clearSnapshotTimer, clearTurnStream, ensureTTS, setClockRemaining, stopVoiceCapture])
+
+  useEffect(() => {
+    return () => {
+      if (turnStreamRafRef.current != null) {
+        cancelAnimationFrame(turnStreamRafRef.current)
+        turnStreamRafRef.current = null
+      }
+      if (copilotStreamRafRef.current != null) {
+        cancelAnimationFrame(copilotStreamRafRef.current)
+        copilotStreamRafRef.current = null
+      }
+    }
+  }, [])
 
   // Clock tick + 90s IDLE_TRIGGER (paused while any stream is active, while
   // paused or wrapped up, in INTRO/WRAP_UP, or while hidden) + unload guards
@@ -1271,6 +1399,10 @@ export default function useLiveInterview() {
     remainingSec: remainingRef.current,
     subscribeClock,
     getRemainingSec,
+    subscribeTurnStream,
+    getTurnStreamSnapshot,
+    subscribeCopilotStream,
+    getCopilotStreamSnapshot,
     presence,
     transcript,
     copilot,

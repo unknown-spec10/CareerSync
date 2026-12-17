@@ -1255,3 +1255,134 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     expect(expiredHook.current.wrapUp).toBe(true)
   })
 })
+
+describe('useLiveInterview frame-batched streaming stores', () => {
+  it('batches multiple interviewer tokens per animation frame and commits transcript once on completion', async () => {
+    const rafCallbacks = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      let emitEvent
+      let resolveStream
+      streamNamedSse.mockImplementationOnce(
+        (_name, _params, _body, { onEvent }) =>
+          new Promise((resolve) => {
+            emitEvent = onEvent
+            resolveStream = resolve
+          })
+      )
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      const listener = vi.fn()
+      const unsubscribe = result.current.subscribeTurnStream(listener)
+
+      act(() => {
+        result.current.send('Hello interviewer')
+      })
+
+      // Candidate turn is added, interviewer turn is NOT in transcript yet
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Emit 5 tokens in the same frame — only 1 rAF should be scheduled
+      act(() => {
+        emitEvent('token', { delta: 'Great ' })
+        emitEvent('token', { delta: 'question! ' })
+        emitEvent('token', { delta: 'Let us ' })
+        emitEvent('token', { delta: 'walk ' })
+        emitEvent('token', { delta: 'through it.' })
+      })
+      expect(rafCallbacks).toHaveLength(1)
+      expect(listener).toHaveBeenCalledTimes(0)
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Flush the single animation frame -> listener notified once with accumulated text
+      act(() => {
+        rafCallbacks.shift()(16)
+      })
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(result.current.getTurnStreamSnapshot()).toMatchObject({
+        text: 'Great question! Let us walk through it.',
+      })
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Complete stream -> clears stream snapshot and commits finalized turn once
+      await act(async () => {
+        emitEvent('turn_complete', { turn_id: '7', phase_ended: false })
+        resolveStream()
+        await Promise.resolve()
+      })
+
+      expect(result.current.getTurnStreamSnapshot()).toBeNull()
+      expect(result.current.transcript).toHaveLength(2)
+      expect(result.current.transcript[1]).toMatchObject({
+        role: 'interviewer',
+        text: 'Great question! Let us walk through it.',
+      })
+
+      unsubscribe()
+    } finally {
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
+  })
+
+  it('commits partial interviewer turn on abort and clears pending stream on reset', async () => {
+    const rafCallbacks = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      let emitEvent
+      let rejectStream
+      streamNamedSse.mockImplementationOnce(
+        (_name, _params, _body, { onEvent }) =>
+          new Promise((_resolve, reject) => {
+            emitEvent = onEvent
+            rejectStream = reject
+          })
+      )
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      act(() => {
+        result.current.send('Start explanation')
+      })
+      act(() => {
+        emitEvent('token', { delta: 'Partial reply before interrupt' })
+        rafCallbacks.shift()(16)
+      })
+      expect(result.current.getTurnStreamSnapshot()?.text).toBe('Partial reply before interrupt')
+
+      const abortErr = new Error('Aborted')
+      abortErr.name = 'AbortError'
+      await act(async () => {
+        rejectStream(abortErr)
+        await Promise.resolve()
+      })
+
+      expect(result.current.getTurnStreamSnapshot()).toBeNull()
+      expect(result.current.transcript).toHaveLength(2)
+      expect(result.current.transcript[1]).toMatchObject({
+        role: 'interviewer',
+        text: 'Partial reply before interrupt',
+      })
+    } finally {
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
+  })
+})

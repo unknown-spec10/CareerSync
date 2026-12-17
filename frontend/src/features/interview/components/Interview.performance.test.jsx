@@ -67,7 +67,10 @@ import useLiveInterview from '../hooks/useLiveInterview'
 import Interview from './Interview'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
+import Markdown, { splitMarkdownBlocks } from './Markdown'
 import ReactMarkdown from 'react-markdown'
+import api from '../../../shared/api/api'
+import { streamNamedSse } from '../../../shared/api/streamNamedSse'
 
 function makeTranscript(count) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -119,6 +122,8 @@ function LiveInterviewHarness({ initialState, onRender }) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  streamNamedSse.mockReset()
+  streamNamedSse.mockResolvedValue(undefined)
   setVisibilityState('visible')
 })
 
@@ -327,5 +332,369 @@ describe('Interview clock isolation and pane memoization', () => {
 
     expect(baselineParsesDuringTicks).toBe(900) // 30 ticks * 30 turns = O(N) per tick
     expect(optimizedParsesDuringTicks).toBe(0) // 0 parses per tick
+  })
+})
+
+function buildMultiBlockTokens(targetCount = 300) {
+  const sections = [
+    '## Complexity Overview\n\n',
+    'An LRU cache combines a hash map with a doubly linked list so every lookup and eviction runs in **O(1)** time.\n\n',
+    '- `get(key)` promotes the node to the head.\n- `put(key, value)` inserts at the head and evicts the tail when full.\n\n',
+    '| Operation | Time | Space |\n| --- | --- | --- |\n| get | O(1) | O(1) |\n| put | O(1) | O(1) |\n\n',
+    '```python\nclass Node:\n    def __init__(self, key, val):\n        self.key = key\n        self.val = val\n\n    def detach(self):\n        self.prev.next = self.next\n        self.next.prev = self.prev\n```\n\n',
+    'Make sure sentinel head and tail nodes are linked at initialization so edge cases around empty lists vanish cleanly.\n\n',
+    '~~~javascript\nfunction evictTail(tail) {\n  const lru = tail.prev;\n\n  lru.prev.next = tail;\n  tail.prev = lru.prev;\n  return lru.key;\n}\n~~~\n\n',
+  ]
+  const fullText = sections.join('')
+  const chunkSize = Math.max(1, Math.floor(fullText.length / targetCount))
+  const tokens = []
+  let pos = 0
+  while (pos < fullText.length && tokens.length < targetCount - 1) {
+    tokens.push(fullText.slice(pos, pos + chunkSize))
+    pos += chunkSize
+  }
+  if (pos < fullText.length) tokens.push(fullText.slice(pos))
+  while (tokens.length < targetCount) {
+    tokens.push(' note')
+  }
+  return { tokens, fullText: tokens.join('') }
+}
+
+describe('Frame-batched streaming store and block-level Markdown', () => {
+  it('benchmark: 300-token SSE stream keeps Interview root renders at 0, drops parsed chars from O(T^2) to O(T), and bounds scrollHeight reads by frame count', async () => {
+    vi.useFakeTimers()
+    const { tokens, fullText } = buildMultiBlockTokens(300)
+    expect(tokens).toHaveLength(300)
+
+    // 1. Baseline: per-token state update, full-string ReactMarkdown reparse, synchronous scrollHeight read
+    let baselineRootRenders = 0
+    let baselineScrollReads = 0
+    let pushBaselineToken
+    function UnbatchedStreamingBaseline() {
+      const [text, setText] = useState('')
+      baselineRootRenders += 1
+      pushBaselineToken = (delta) => setText((prev) => prev + delta)
+      useEffect(() => {
+        if (text) baselineScrollReads += 1
+      }, [text])
+      return (
+        <div>
+          <ReactMarkdown>{text}</ReactMarkdown>
+        </div>
+      )
+    }
+
+    reactMarkdownSpy.mockClear()
+    const baseline = render(<UnbatchedStreamingBaseline />)
+    const baselineInitialRenders = baselineRootRenders
+    reactMarkdownSpy.mockClear()
+    baselineScrollReads = 0
+
+    for (const delta of tokens) {
+      act(() => {
+        pushBaselineToken(delta)
+      })
+    }
+
+    const baselineMidStreamRenders = baselineRootRenders - baselineInitialRenders
+    const baselineParsedChars = reactMarkdownSpy.mock.calls.reduce(
+      (sum, [arg]) => sum + String(arg ?? '').length,
+      0
+    )
+    baseline.unmount()
+
+    // 2. Optimized: frame-batched external store + block-level Markdown + rAF-coalesced scroll
+    const rafQueue = []
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      rafQueue.push({ id, cb, cancelled: false })
+      return id
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      const entry = rafQueue.find((item) => item.id === id)
+      if (entry) entry.cancelled = true
+    })
+    const flushFrame = () => {
+      const batch = rafQueue.splice(0, rafQueue.length)
+      for (const item of batch) {
+        if (!item.cancelled) item.cb(performance.now())
+      }
+    }
+
+    let emitEvent
+    let resolveStream
+    streamNamedSse.mockImplementationOnce(
+      (_endpoint, _params, _body, { onEvent }) =>
+        new Promise((resolve) => {
+          emitEvent = onEvent
+          resolveStream = resolve
+        })
+    )
+
+    const harnessRenderSpy = vi.fn()
+    reactMarkdownSpy.mockClear()
+    const optimized = render(
+      <LiveInterviewHarness
+        initialState={makeActiveState(10)}
+        onRender={harnessRenderSpy}
+      />
+    )
+
+    try {
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      // Flush initial scroll rAF from mount
+      act(() => {
+        flushFrame()
+      })
+
+      const feedEl = screen.getByText(/Turn 1:/).closest('[data-scrollable-region]')
+      expect(feedEl).not.toBeNull()
+      let optimizedScrollReads = 0
+      Object.defineProperty(feedEl, 'scrollHeight', {
+        configurable: true,
+        get() {
+          optimizedScrollReads += 1
+          return 1200
+        },
+      })
+
+      // Start an interviewer turn
+      const input = screen.getByLabelText('Interview response')
+      fireEvent.change(input, { target: { value: 'Walk me through LRU eviction.' } })
+      await act(async () => {
+        fireEvent.submit(input.closest('form'))
+        await Promise.resolve()
+      })
+
+      // Flush the candidate-turn scroll rAF before measuring mid-stream tokens
+      act(() => {
+        flushFrame()
+      })
+
+      const rendersBeforeTokens = harnessRenderSpy.mock.calls.length
+      reactMarkdownSpy.mockClear()
+      optimizedScrollReads = 0
+
+      // Replay 300 tokens across 30 animation frames (10 tokens per frame)
+      const TOKENS_PER_FRAME = 10
+      const frameCount = Math.ceil(tokens.length / TOKENS_PER_FRAME)
+      for (let f = 0; f < frameCount; f++) {
+        const start = f * TOKENS_PER_FRAME
+        const end = Math.min(tokens.length, start + TOKENS_PER_FRAME)
+        act(() => {
+          for (let i = start; i < end; i++) {
+            emitEvent('token', { delta: tokens[i] })
+          }
+          // One animation frame flushes the stream store snapshot, and a second
+          // coalesces the scrollHeight update scheduled by the leaf effect.
+          flushFrame()
+          flushFrame()
+        })
+      }
+
+      const optimizedMidStreamRootRenders = harnessRenderSpy.mock.calls.length - rendersBeforeTokens
+      const optimizedParsedChars = reactMarkdownSpy.mock.calls.reduce(
+        (sum, [arg]) => sum + String(arg ?? '').length,
+        0
+      )
+      const optimizedMidStreamScrollReads = optimizedScrollReads
+
+      // Complete the stream and commit the finalized turn once
+      await act(async () => {
+        emitEvent('turn_complete', { turn_id: '42', phase_ended: false })
+        resolveStream()
+        await Promise.resolve()
+      })
+      act(() => {
+        flushFrame()
+      })
+
+      // Verify rendered content is committed cleanly
+      expect(screen.getByText('Complexity Overview')).toBeInTheDocument()
+      expect(screen.getByText(/sentinel head and tail nodes/i)).toBeInTheDocument()
+
+      // Before-and-after assertions:
+      // 1. Interview root renders drop from 300 (1 per token) to 0 during mid-stream tokens
+      expect(baselineMidStreamRenders).toBe(300)
+      expect(optimizedMidStreamRootRenders).toBe(0)
+
+      // 2. ReactMarkdown total parsed chars drop from O(T^2) to O(T)
+      expect(baselineParsedChars).toBeGreaterThan(fullText.length * 100)
+      expect(optimizedParsedChars).toBeLessThan(baselineParsedChars / 10)
+      expect(optimizedParsedChars).toBeLessThan(fullText.length * 10)
+
+      // 3. scrollHeight layout reads are bounded by frame count rather than token count
+      expect(baselineScrollReads).toBe(300)
+      expect(optimizedMidStreamScrollReads).toBeLessThanOrEqual(frameCount)
+      expect(optimizedMidStreamScrollReads).toBeGreaterThan(0)
+    } finally {
+      optimized.unmount()
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
+  })
+
+  it('matches single-pass ReactMarkdown DOM for multi-block Markdown with GFM tables, lists, and fenced code blocks', () => {
+    const complexReply = [
+      '# Cache Design',
+      '',
+      'Use a **hash map** and a *doubly linked list* for `O(1)` operations.',
+      '',
+      '- Lookup by key in O(1)',
+      '- Evict least-recently-used tail in O(1)',
+      '',
+      '| Method | Complexity | Notes |',
+      '| --- | --- | --- |',
+      '| `get` | O(1) | Moves node to head |',
+      '| `put` | O(1) | Evicts tail when at capacity |',
+      '',
+      '```python',
+      'class LRUCache:',
+      '    def __init__(self, cap):',
+      '        self.cap = cap',
+      '',
+      '    def get(self, key):',
+      '        return -1',
+      '```',
+      '',
+      '~~~js',
+      'const a = 1;',
+      '',
+      'const b = 2;',
+      '~~~',
+    ].join('\n')
+
+    // Ensure blank lines inside ``` and ~~~ fences are NOT split into broken blocks
+    const blocks = splitMarkdownBlocks(complexReply)
+    expect(blocks).toHaveLength(6)
+    expect(blocks[4]).toContain('self.cap = cap\n\n    def get')
+    expect(blocks[5]).toContain('const a = 1;\n\nconst b = 2;')
+
+    const onCopy = vi.fn()
+    const singlePass = render(<Markdown text={complexReply} onCopy={onCopy} />)
+    const singlePassBlocks = Array.from(singlePass.container.firstChild.children).map((el) => el.outerHTML)
+    singlePass.unmount()
+
+    const blockPass = render(<Markdown text={complexReply} onCopy={onCopy} streaming />)
+    const blockPassBlocks = Array.from(blockPass.container.firstChild.children).map((el) => el.outerHTML)
+    blockPass.unmount()
+
+    expect(blockPassBlocks).toEqual(singlePassBlocks)
+  })
+
+  it('hides CopilotPanel typing indicator on first streamed token and keeps CopyButton audit logging working mid-stream', async () => {
+    const rafQueue = []
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      rafQueue.push({ id, cb, cancelled: false })
+      return id
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      const entry = rafQueue.find((item) => item.id === id)
+      if (entry) entry.cancelled = true
+    })
+    const flushFrames = () => {
+      while (rafQueue.length > 0) {
+        const batch = rafQueue.splice(0, rafQueue.length)
+        for (const item of batch) {
+          if (!item.cancelled) item.cb(performance.now())
+        }
+      }
+    }
+
+    let emitCopilot
+    let resolveCopilot
+    streamNamedSse.mockImplementationOnce(
+      (_endpoint, _params, _body, { onEvent }) =>
+        new Promise((resolve) => {
+          emitCopilot = onEvent
+          resolveCopilot = resolve
+        })
+    )
+
+    function CopilotHarness() {
+      const iv = useLiveInterview()
+      useEffect(() => {
+        void iv.resumeFrom(makeActiveState(2))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+      return <CopilotPanel iv={iv} />
+    }
+
+    const { container, unmount } = render(<CopilotHarness />)
+    try {
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const input = screen.getByLabelText('Prompt for AI Assistant')
+      fireEvent.change(input, { target: { value: 'Show a Python heap snippet' } })
+      await act(async () => {
+        fireEvent.submit(input.closest('form'))
+        await Promise.resolve()
+      })
+
+      // Before first token arrives, typing indicator dots are shown
+      expect(container.querySelectorAll('.typing-dot').length).toBe(3)
+
+      // First block (fenced code block) streams in
+      act(() => {
+        emitCopilot('token', { delta: '```python\nimport heapq\n\nheapq.heappush(h, 1)\n```\n\n' })
+        flushFrames()
+      })
+
+      // Typing indicator disappears on first token
+      expect(container.querySelectorAll('.typing-dot').length).toBe(0)
+
+      // CopyButton works mid-stream on the completed code block and logs AI_ASSIST_USED
+      const copyBtn = screen.getByRole('button', { name: 'Copy' })
+      expect(copyBtn).toBeInTheDocument()
+      await act(async () => {
+        fireEvent.click(copyBtn)
+        await Promise.resolve()
+      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/live-interview/sess-perf/events',
+        expect.objectContaining({
+          events: [
+            expect.objectContaining({
+              type: 'AI_ASSIST_USED',
+              prompt: 'Show a Python heap snippet',
+              response_summary: 'import heapq\n\nheapq.heappush(h, 1)',
+              pasted: true,
+            }),
+          ],
+        })
+      )
+
+      // Stream a second paragraph — the completed code block must NOT be reparsed
+      reactMarkdownSpy.mockClear()
+      act(() => {
+        emitCopilot('token', { delta: 'This maintains the min-heap invariant.' })
+        flushFrames()
+      })
+      expect(reactMarkdownSpy).toHaveBeenCalledTimes(1)
+      expect(reactMarkdownSpy).toHaveBeenCalledWith('This maintains the min-heap invariant.')
+
+      // Finish stream and verify finalized message commits cleanly
+      await act(async () => {
+        resolveCopilot()
+        await Promise.resolve()
+      })
+      act(() => {
+        flushFrames()
+      })
+      expect(screen.getByText('This maintains the min-heap invariant.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+    } finally {
+      unmount()
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
   })
 })
