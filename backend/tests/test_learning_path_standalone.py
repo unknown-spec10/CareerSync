@@ -476,3 +476,174 @@ def test_manual_learning_path_rejects_contact_details_in_focus_skills(env):
         json={"focus_skills": ["SQL", "john@secret.com"]},
     )
     assert res.status_code == 422
+
+
+def test_manual_learning_path_auto_provisions_applicant_and_credits_without_resume(env):
+    """A newly signed-up student with no Applicant row can create a manual learning path."""
+    db = env["db"]
+    new_user = User(
+        id=9199,
+        email="brand.new.student@example.com",
+        name="Aarav Sharma",
+        password_hash="not-a-real-hash",
+        role="student",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(new_user)
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: new_user
+    app.dependency_overrides[get_current_user_optional] = lambda: new_user
+
+    with (
+        patch.object(
+            gen_mod,
+            "diagnose_goal_objectives",
+            side_effect=lambda focus_skills, target_role, experience_level, **kw: (
+                gen_mod.deterministic_goal_objectives(focus_skills, target_role, experience_level)
+            ),
+        ),
+        patch.object(gen_mod, "assemble_curriculum", side_effect=_fake_assemble_curriculum),
+    ):
+        res = env["client"].post(
+            "/api/learning-paths/generate",
+            json={
+                "target_role": "Backend Developer",
+                "experience_level": "junior",
+                "focus_skills": ["SQL", "REST APIs"],
+            },
+        )
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert isinstance(body["path_id"], int)
+    assert isinstance(body["applicant_id"], int)
+    assert body["already_exists"] is False
+
+    db.expire_all()
+    applicants = db.query(Applicant).filter_by(user_id=new_user.id).all()
+    assert len(applicants) == 1
+    assert applicants[0].id == body["applicant_id"]
+    assert applicants[0].parsed_record is None
+
+    accounts = db.query(CreditAccount).filter_by(applicant_id=applicants[0].id).all()
+    assert len(accounts) == 1
+    assert accounts[0].current_credits == 50  # 60 default - 10 cost
+
+    path = db.get(LearningPath, body["path_id"])
+    assert path is not None
+    assert path.applicant_id == applicants[0].id
+    assert path.generated_from == "manual"
+
+    # GET /api/student/applicant reflects that no parsed resume exists yet
+    applicant_res = env["client"].get("/api/student/applicant")
+    assert applicant_res.status_code == 200
+    assert applicant_res.json()["id"] == applicants[0].id
+    assert applicant_res.json()["has_parsed_resume"] is False
+
+    # Job mode still requires a parsed resume even after manual auto-provisioning
+    job_res = env["client"].post(
+        "/api/learning-paths/generate",
+        json={"job_id": env["approved_job"].id},
+    )
+    assert job_res.status_code == 404
+    assert "upload your resume" in job_res.json()["detail"].lower()
+
+
+def test_job_learning_path_returns_404_when_no_applicant_exists(env):
+    """Job mode rejects a student with no Applicant row with a clear 404 resume prompt."""
+    db = env["db"]
+    new_user = User(
+        id=9198,
+        email="no.applicant.job@example.com",
+        name="New Student",
+        password_hash="not-a-real-hash",
+        role="student",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(new_user)
+    db.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: new_user
+    app.dependency_overrides[get_current_user_optional] = lambda: new_user
+
+    res = env["client"].post(
+        "/api/learning-paths/generate",
+        json={"job_id": env["approved_job"].id},
+    )
+    assert res.status_code == 404
+    assert "upload your resume" in res.json()["detail"].lower()
+    db.expire_all()
+    assert db.query(Applicant).filter_by(user_id=new_user.id).count() == 0
+
+
+def test_manual_applicant_provisioning_handles_concurrent_integrity_error(env):
+    """Concurrent IntegrityError on uq_applicants_user_id rolls back and re-selects the row."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.learning.router import _get_or_create_manual_applicant
+
+    db = env["db"]
+    race_user = User(
+        id=9197,
+        email="race.student@example.com",
+        name="Race Student",
+        password_hash="not-a-real-hash",
+        role="student",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(race_user)
+    db.commit()
+
+    # Pre-insert the winning row in a separate session so rollback + re-select finds it.
+    other_session = TestingSessionLocal()
+    try:
+        winning_applicant = Applicant(
+            user_id=race_user.id,
+            applicant_id="app_winner_concurrent_01",
+            display_name="Race Student",
+        )
+        other_session.add(winning_applicant)
+        other_session.commit()
+        other_session.refresh(winning_applicant)
+        winner_id = winning_applicant.id
+    finally:
+        other_session.close()
+
+    real_latest = __import__(
+        "app.db.helpers", fromlist=["latest_applicant_for_user"]
+    ).latest_applicant_for_user
+    lookups = {"count": 0}
+
+    def _stale_then_real(session, user_id, **kwargs):
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            return None  # Simulate stale pre-race read
+        return real_latest(session, user_id, **kwargs)
+
+    real_flush = db.flush
+
+    def _fail_first_flush():
+        raise IntegrityError("INSERT INTO applicants", {}, Exception("UNIQUE constraint failed"))
+
+    with (
+        patch("app.learning.router.latest_applicant_for_user", side_effect=_stale_then_real),
+        patch.object(db, "flush", side_effect=_fail_first_flush) as flush_mock,
+    ):
+        # After rollback, CreditService.get_or_create_account calls db.flush() -> restore it
+        def _fail_once_then_real():
+            flush_mock.side_effect = real_flush
+            raise IntegrityError(
+                "INSERT INTO applicants", {}, Exception("UNIQUE constraint failed")
+            )
+
+        flush_mock.side_effect = _fail_once_then_real
+        resolved = _get_or_create_manual_applicant(race_user, db)
+
+    assert resolved.id == winner_id
+    db.expire_all()
+    assert db.query(Applicant).filter_by(user_id=race_user.id).count() == 1
+    assert db.query(CreditAccount).filter_by(applicant_id=winner_id).count() == 1

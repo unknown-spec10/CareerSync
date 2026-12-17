@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Briefcase, Loader2, Plus, X } from 'lucide-react'
+import { Briefcase, Loader2, Plus, Upload, X } from 'lucide-react'
 import api from '../../../shared/api/api'
+import secureStorage from '../../../shared/utils/secureStorage'
 import { loadCredits } from '../../../shared/api/queries'
 import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -37,7 +38,14 @@ const makeIdempotencyKey = () => {
   return `lp-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId }) {
+export default function CreateLearningPathDrawer({
+  isOpen,
+  onClose,
+  applicantId,
+  needsResume = false,
+  onApplicantResolved,
+  onUploadResume,
+}) {
   const navigate = useNavigate()
   const [mode, setMode] = useState('manual')
   const [targetRole, setTargetRole] = useState('Backend Developer')
@@ -55,7 +63,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   const idempotencyKeyRef = useRef(null)
 
   const { data: credits } = useCachedQuery(CACHE_KEYS.credits, loadCredits, {
-    enabled: Boolean(isOpen),
+    enabled: Boolean(isOpen && applicantId),
   })
 
   // Close on Escape unless a generation request is in flight.
@@ -70,9 +78,11 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isOpen, submitting, onClose])
 
+  const missingResumeForSavedJobs = !applicantId || needsResume
+
   // Load saved jobs on demand when the student switches to the Saved Job tab.
   useEffect(() => {
-    if (!isOpen || mode !== 'job' || !applicantId) return undefined
+    if (!isOpen || mode !== 'job' || missingResumeForSavedJobs) return undefined
     let alive = true
     setSavedJobsLoading(true)
     setSavedJobsError('')
@@ -115,7 +125,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     return () => {
       alive = false
     }
-  }, [isOpen, mode, applicantId])
+  }, [isOpen, mode, applicantId, missingResumeForSavedJobs])
 
   if (!isOpen) return null
 
@@ -197,6 +207,20 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     try {
       const { data } = await api.post('/api/learning-paths/generate', requestBody)
       idempotencyKeyRef.current = null
+      if (data?.applicant_id != null) {
+        secureStorage.setItem('db_applicant_id', String(data.applicant_id))
+        onApplicantResolved?.(data.applicant_id)
+      } else if (!applicantId) {
+        try {
+          const profileRes = await api.get('/api/student/applicant')
+          if (profileRes?.data?.id != null) {
+            secureStorage.setItem('db_applicant_id', String(profileRes.data.id))
+            onApplicantResolved?.(profileRes.data.id)
+          }
+        } catch {
+          // silent-ok: subsequent page load will resolve applicant id
+        }
+      }
       invalidate(CACHE_KEYS.credits)
       onClose()
       if (data?.path_id) {
@@ -431,7 +455,25 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
               <p className="text-caption text-ink-muted">
                 Choose a saved job to automatically turn its missing required skills into a targeted study plan.
               </p>
-              {savedJobsLoading ? (
+              {missingResumeForSavedJobs ? (
+                <div className="rounded-card border border-dashed border-hairline p-6 text-center">
+                  <Upload className="mx-auto mb-2.5 h-8 w-8 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                  <p className="mb-1 text-caption font-semibold text-ink">Resume required for saved-job paths</p>
+                  <p className="mb-4 text-micro text-ink-muted">
+                    Upload your resume so we can match your skills against saved jobs and identify skill gaps.
+                  </p>
+                  {onUploadResume && (
+                    <button
+                      type="button"
+                      onClick={onUploadResume}
+                      className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      Upload Resume
+                    </button>
+                  )}
+                </div>
+              ) : savedJobsLoading ? (
                 <div className="flex items-center justify-center py-8 text-ink-muted">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
                   <span className="text-caption">Loading saved jobs...</span>

@@ -922,7 +922,7 @@ def get_current_student_applicant(
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
     # recommendations use the most recent parsed resume/profile data.
-    applicant = latest_applicant_for_user(db, current_user.id)
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
     if not applicant:
         raise HTTPException(
             status_code=404, detail="Applicant profile not found. Please upload your resume."
@@ -934,6 +934,7 @@ def get_current_student_applicant(
         "location_city": getattr(applicant, "location_city"),
         "location_state": getattr(applicant, "location_state"),
         "country": getattr(applicant, "country"),
+        "has_parsed_resume": applicant.parsed_record is not None,
         "created_at": (
             getattr(applicant, "created_at").isoformat()
             if getattr(applicant, "created_at", None) is not None

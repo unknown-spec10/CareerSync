@@ -108,17 +108,64 @@ describe('MyLearningPathsPage', () => {
     expect(console.error).toHaveBeenCalled()
   })
 
-  it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
+  it('logs a handled 404 on the paths read at warn, not error, while keeping the inline alert', async () => {
+    seedApplicant()
     api.get.mockRejectedValue({
-      response: { status: 404, data: { detail: 'No applicant profile yet' } },
+      response: { status: 404, data: { detail: 'Applicant not found.' } },
     })
 
     renderPage()
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('No applicant profile yet')
+    expect(alert).toHaveTextContent('Applicant not found.')
     expect(console.error).not.toHaveBeenCalled()
     expect(console.warn).toHaveBeenCalled()
+  })
+
+  it('treats HTTP 404 from /api/student/applicant as a non-error onboarding state', async () => {
+    api.get.mockRejectedValue({
+      response: { status: 404, data: { detail: 'Applicant profile not found. Please upload your resume.' } },
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Build Your First Learning Path')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(console.error).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/upload your resume to also unlock saved-job skill-gap paths/i)
+    ).toBeInTheDocument()
+    // Header + empty state Create Learning Path buttons remain visible
+    expect(screen.getAllByRole('button', { name: /create learning path/i })).toHaveLength(2)
+    // Banner + empty state Upload Resume buttons are visible
+    expect(screen.getAllByRole('button', { name: /upload resume/i })).toHaveLength(2)
+  })
+
+  it('still shows ErrorNotice with a working Retry button on HTTP 500 from /api/student/applicant', async () => {
+    const user = userEvent.setup()
+    let calls = 0
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        calls += 1
+        return calls === 1
+          ? Promise.reject({ response: { status: 500, data: { detail: 'Internal server error' } } })
+          : Promise.resolve({ data: { id: 7 } })
+      }
+      if (url === '/api/learning-paths/applicant/7') {
+        return Promise.resolve({ data: [path] })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/could not load your learning paths/i)
+    expect(alert).toHaveTextContent('Internal server error')
+
+    await user.click(within(alert).getByRole('button', { name: /^retry$/i }))
+    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('does not report an aborted paths read as an error', async () => {
@@ -476,5 +523,127 @@ describe('MyLearningPathsPage', () => {
     expect(alert).toHaveTextContent(/insufficient credits/i)
     const upgradeLink = within(alert).getByRole('link', { name: /see plans/i })
     expect(upgradeLink).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('allows a pre-resume student to generate a manual learning path and stores db_applicant_id', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return Promise.reject({
+          response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({
+      data: { path_id: 105, already_exists: false, applicant_id: 42 },
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('Build Your First Learning Path')).toBeInTheDocument()
+    const createButtons = screen.getAllByRole('button', { name: /create learning path/i })
+    await user.click(createButtons[0])
+
+    const dialog = await screen.findByRole('dialog', { name: /create learning path/i })
+    const skillInput = within(dialog).getByLabelText(/add a skill/i)
+    await user.type(skillInput, 'System Design{Enter}')
+    await user.click(within(dialog).getByRole('button', { name: /generate learning path/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/learning-paths/generate', {
+        target_role: 'Backend Developer',
+        experience_level: 'mid-level',
+        focus_skills: ['System Design'],
+        idempotency_key: expect.any(String),
+      })
+    })
+    expect(sessionStorage.getItem('_secure_db_applicant_id')).toBe(enc('42'))
+    expect(await screen.findByText('LEARNING_PATH_DETAIL')).toBeInTheDocument()
+  })
+
+  it('shows an inline upload prompt on the Saved Job tab without a resume and opens ResumeUploadModal', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        return Promise.reject({
+          response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('Build Your First Learning Path')).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: /create learning path/i })[0])
+
+    const drawer = await screen.findByRole('dialog', { name: /create learning path/i })
+    await user.click(within(drawer).getByRole('tab', { name: /from a saved job/i }))
+
+    expect(within(drawer).getByText(/resume required for saved-job paths/i)).toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith(
+      expect.stringContaining('/api/recommendations/'),
+      expect.anything()
+    )
+
+    await user.click(within(drawer).getByRole('button', { name: /upload resume/i }))
+    expect(await screen.findByRole('dialog', { name: /upload resume/i })).toBeInTheDocument()
+  })
+
+  it('clears needsResume, stores db_applicant_id, and reloads learning paths after completing ResumeUploadModal', async () => {
+    let uploaded = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applicant') {
+        if (!uploaded) {
+          return Promise.reject({
+            response: { status: 404, data: { detail: 'Applicant profile not found.' } },
+          })
+        }
+        return Promise.resolve({ data: { id: 77, has_parsed_resume: true } })
+      }
+      if (url.startsWith('/api/student/profile')) {
+        return Promise.resolve({
+          data: {
+            id: 77,
+            applicant_id: 'app_77',
+            skills: [{ name: 'Python' }],
+            parse_status: 'accepted',
+          },
+        })
+      }
+      if (url === '/api/learning-paths/applicant/77') {
+        return Promise.resolve({ data: [path] })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        uploaded = true
+        return Promise.resolve({ data: { ok: true, applicant_id: 'app_77' } })
+      }
+      if (url === '/parse/app_77') {
+        return Promise.resolve({ data: { ok: true, status: 'parsed' } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('Build Your First Learning Path')).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: /upload resume/i })[0])
+
+    const uploadDialog = await screen.findByRole('dialog', { name: /upload resume/i })
+    const fileInput = within(uploadDialog).getByLabelText(/resume file/i)
+    const file = new File(['Python developer resume'], 'resume.pdf', { type: 'application/pdf' })
+    await user.upload(fileInput, file)
+    await user.click(within(uploadDialog).getByRole('button', { name: /upload & process/i }))
+
+    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
+    expect(sessionStorage.getItem('_secure_db_applicant_id')).toBe(enc('77'))
+    expect(
+      screen.queryByText(/upload your resume to also unlock saved-job skill-gap paths/i)
+    ).not.toBeInTheDocument()
   })
 })

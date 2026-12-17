@@ -2,12 +2,13 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, Search, X } from 'lucide-react'
+import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, Search, Upload, X } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import CreateLearningPathDrawer from '../components/CreateLearningPathDrawer'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -28,7 +29,9 @@ const MyLearningPathsPage = () => {
     const navigate = useNavigate()
     const [paths, setPaths] = useState([])
     const [applicantId, setApplicantId] = useState(() => secureStorage.getItem('db_applicant_id') || null)
+    const [needsResume, setNeedsResume] = useState(false)
     const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
+    const [uploadModalOpen, setUploadModalOpen] = useState(false)
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
@@ -59,6 +62,7 @@ const MyLearningPathsPage = () => {
         setLoadError('')
         try {
             let resolvedApplicantId = secureStorage.getItem('db_applicant_id')
+            let missingResume = false
 
             if (!resolvedApplicantId) {
                 try {
@@ -66,8 +70,17 @@ const MyLearningPathsPage = () => {
                     if (profileRes.data && profileRes.data.id) {
                         resolvedApplicantId = profileRes.data.id
                         secureStorage.setItem('db_applicant_id', String(resolvedApplicantId))
+                        if (profileRes.data.has_parsed_resume === false) {
+                            missingResume = true
+                        }
                     }
                 } catch (e) {
+                    if (e?.response?.status === 404) {
+                        setApplicantId(null)
+                        setNeedsResume(true)
+                        setPaths([])
+                        return
+                    }
                     logApiFailure("Profile fetch failed", e)
                     setLoadError(getApiError(e, 'Unable to load your learning paths'))
                     return
@@ -75,10 +88,13 @@ const MyLearningPathsPage = () => {
             }
 
             if (!resolvedApplicantId) {
-                setLoadError('Your applicant profile could not be found, so your learning paths could not be loaded.')
+                setApplicantId(null)
+                setNeedsResume(true)
+                setPaths([])
                 return
             }
             setApplicantId(resolvedApplicantId)
+            setNeedsResume(missingResume)
             const response = await api.get(`/api/learning-paths/applicant/${resolvedApplicantId}`)
             setPaths(Array.isArray(response.data) ? response.data : [])
         } catch (error) {
@@ -87,6 +103,21 @@ const MyLearningPathsPage = () => {
         } finally {
             setLoading(false)
         }
+    }
+
+    const refreshResume = async () => {
+        const res = await api.get(`/api/student/profile?t=${Date.now()}`)
+        const data = res?.data
+        if (data?.id != null) {
+            secureStorage.setItem('db_applicant_id', String(data.id))
+            setApplicantId(data.id)
+        }
+        return data
+    }
+
+    const refreshLearningPathsAfterUpload = async () => {
+        setNeedsResume(false)
+        await fetchPaths()
     }
 
     const handleMarkCompleted = async (e, pathId) => {
@@ -212,6 +243,29 @@ const MyLearningPathsPage = () => {
                 )}
             </div>
 
+            {needsResume && !loadError && (
+                <section
+                    aria-label="Resume upload prompt"
+                    className="mb-6 flex flex-col gap-3 rounded-panel border border-primary-200/80 bg-primary-50/80 px-5 py-3.5 dark:border-primary-500/30 dark:bg-primary-500/10 sm:flex-row sm:items-center sm:justify-between"
+                >
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-pill bg-primary-100 text-primary-700 dark:bg-primary-500/20 dark:text-primary-300">
+                            <Upload className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                        <p className="text-sm font-medium text-ink">
+                            Upload your resume to also unlock saved-job skill-gap paths and mock interview roadmaps.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setUploadModalOpen(true)}
+                        className="app-btn-secondary app-btn-sm shrink-0"
+                    >
+                        Upload Resume
+                    </button>
+                </section>
+            )}
+
             {loadError ? (
                 <ErrorNotice
                     title="Could not load your learning paths"
@@ -221,9 +275,13 @@ const MyLearningPathsPage = () => {
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
                     <Target className="w-16 h-16 text-ink-subtle mx-auto mb-4" />
-                    <h3 className="text-title text-ink mb-2">No Active Learning Paths Yet</h3>
+                    <h3 className="text-title text-ink mb-2">
+                        {needsResume ? 'Build Your First Learning Path' : 'No Active Learning Paths Yet'}
+                    </h3>
                     <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
-                        Complete mock practices to compile structured skill gap analyses and interactive roadmaps.
+                        {needsResume
+                            ? 'Choose a target role and focus skills to generate a custom study roadmap right away—no resume required.'
+                            : 'Complete mock practices to compile structured skill gap analyses and interactive roadmaps.'}
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-3">
                         <button
@@ -233,13 +291,23 @@ const MyLearningPathsPage = () => {
                         >
                             Create Learning Path
                         </button>
-                        <button
-                            type="button"
-                            onClick={() => navigate('/dashboard/interview')}
-                            className="app-btn-secondary"
-                        >
-                            Start Interview Practice
-                        </button>
+                        {needsResume ? (
+                            <button
+                                type="button"
+                                onClick={() => setUploadModalOpen(true)}
+                                className="app-btn-secondary"
+                            >
+                                Upload Resume
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/dashboard/interview')}
+                                className="app-btn-secondary"
+                            >
+                                Start Interview Practice
+                            </button>
+                        )}
                     </div>
                 </div>
             ) : (
@@ -482,6 +550,21 @@ const MyLearningPathsPage = () => {
                 isOpen={createDrawerOpen}
                 onClose={() => setCreateDrawerOpen(false)}
                 applicantId={applicantId}
+                needsResume={needsResume}
+                onApplicantResolved={(resolvedId) => setApplicantId(resolvedId)}
+                onUploadResume={() => {
+                    setCreateDrawerOpen(false)
+                    setUploadModalOpen(true)
+                }}
+            />
+            <ResumeUploadModal
+                isOpen={uploadModalOpen}
+                onClose={() => setUploadModalOpen(false)}
+                hasProfile={!needsResume}
+                refreshResume={refreshResume}
+                refreshRecommendations={refreshLearningPathsAfterUpload}
+                fileInputId="learning-paths-resume-file"
+                noValidate={true}
             />
             <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
         </div>

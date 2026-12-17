@@ -181,6 +181,9 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
             applicantCity = applicantData.location_city.trim().toLowerCase()
             setCandidateCity(applicantCity)
           }
+          if (applicantData?.has_parsed_resume === false) {
+            setNeedsResume(true)
+          }
           return applicantData
         })
 
@@ -192,7 +195,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         if (appDbId) {
           secureStorage.setItem('db_applicant_id', String(appDbId))
           setApplicantId(appDbId)
-          setNeedsResume(false)
+          setNeedsResume(applicantData?.has_parsed_resume === false)
         }
       } else {
         setNeedsResume(false)

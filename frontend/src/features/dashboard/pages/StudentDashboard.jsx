@@ -194,7 +194,10 @@ export default function StudentDashboard() {
 
   // A successful response with no body means "no profile yet"; a failed read
   // means we do not know, so the onboarding prompt stays hidden.
-  const hasProfile = !!applicantData && Object.keys(applicantData).length > 0
+  const hasProfile =
+    !!applicantData &&
+    Object.keys(applicantData).length > 0 &&
+    applicantData.has_parsed_resume !== false
   const totalRecommendations = recommendations.length + moreTotal
   const greetingName = (
     studentProfile?.personal_info?.name ||

@@ -8,16 +8,20 @@ keeps its original interview-prefixed path so the frontend API contract
 """
 
 import logging
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm import load_only
 from sqlalchemy.orm.attributes import flag_modified
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
+from ..core.credit_service import CreditService
 from ..db import Applicant, LearningPath
+from ..db.helpers import latest_applicant_for_user
 from ..live_interview.common import get_owned_live_session
 from ..schemas import (
     LearningPathGenerateRequest,
@@ -125,6 +129,61 @@ def trigger_generate_learning_path(
         )
 
 
+def _get_or_create_manual_applicant(current_user, db: DBSession) -> Applicant:
+    """Resolve or idempotently provision an Applicant + CreditAccount for manual paths."""
+    if not getattr(current_user, "is_active", True):
+        raise HTTPException(status_code=403, detail="Account is deactivated")
+
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if applicant is not None:
+        return applicant
+
+    new_applicant_id = f"app_{uuid4().hex}"
+    display_name = (
+        getattr(current_user, "name", None) or ""
+    ).strip() or f"Applicant {new_applicant_id[:8]}"
+    applicant = Applicant(
+        user_id=current_user.id,
+        applicant_id=new_applicant_id,
+        display_name=display_name,
+    )
+    try:
+        db.add(applicant)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        applicant = latest_applicant_for_user(db, current_user.id)
+        if applicant is None:
+            raise
+
+    try:
+        CreditService(db).get_or_create_account(applicant.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        applicant = latest_applicant_for_user(db, current_user.id)
+        if applicant is None:
+            raise
+    return applicant
+
+
+def _get_applicant_with_parsed_resume(current_user, db: DBSession) -> Applicant:
+    """Resolve an Applicant that has parsed resume data for job-based learning paths."""
+    if not getattr(current_user, "is_active", True):
+        raise HTTPException(status_code=403, detail="Account is deactivated")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None or applicant.parsed_record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Applicant profile not found. Please upload your resume to generate a "
+                "job-based learning path."
+            ),
+        )
+    return applicant
+
+
 @router.post("/generate")
 def trigger_standalone_learning_path(
     payload: LearningPathGenerateRequest,
@@ -137,8 +196,14 @@ def trigger_standalone_learning_path(
     Repeat requests for the same job return (or restore) the existing path without
     charging a second time.
     """
-    applicant = _get_applicant(current_user, db)
     mode = "job" if payload.job_id is not None else "manual"
+    if mode == "manual":
+        cleaned_skills = [s.strip() for s in (payload.focus_skills or []) if str(s or "").strip()]
+        if not cleaned_skills:
+            raise HTTPException(status_code=400, detail="Select at least 1 focus skill (up to 5).")
+        applicant = _get_or_create_manual_applicant(current_user, db)
+    else:
+        applicant = _get_applicant_with_parsed_resume(current_user, db)
 
     try:
         path = generate_standalone_learning_path(
@@ -154,6 +219,7 @@ def trigger_standalone_learning_path(
         response = {
             "path_id": path.get("path_id"),
             "already_exists": path.get("already_exists", False),
+            "applicant_id": applicant.id,
         }
         if "generation_source" in path:
             response["generation_source"] = path["generation_source"]
