@@ -29,34 +29,36 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
 
   return (
     <div
-      className={`toast-item flex items-center gap-3 rounded-card border px-4 py-3 ${colors[type]} shadow-soft-lg`}
+      className="toast-item overflow-hidden rounded-card bg-surface-raised shadow-soft-lg"
       onFocusCapture={() => setPaused(true)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false)
       }}
     >
-      <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-      <p className="flex-1 text-sm font-medium">{message}</p>
-      {action?.label && typeof action?.onClick === 'function' && (
+      <div className={`flex items-center gap-3 rounded-card border px-4 py-3 ${colors[type]}`}>
+        <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+        <p className="flex-1 text-sm font-medium">{message}</p>
+        {action?.label && typeof action?.onClick === 'function' && (
+          <button
+            type="button"
+            onClick={() => {
+              action.onClick()
+              onClose()
+            }}
+            className="flex-shrink-0 whitespace-nowrap rounded-card px-2 py-1 text-sm font-bold underline-offset-2 hover:underline focus:outline-none"
+          >
+            {action.label}
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => {
-            action.onClick()
-            onClose()
-          }}
-          className="flex-shrink-0 rounded-card px-2 py-1 text-xs font-bold underline-offset-2 hover:underline focus:outline-none"
+          onClick={onClose}
+          aria-label="Close notification"
+          className="flex-shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
         >
-          {action.label}
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
-      )}
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close notification"
-        className="flex-shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
-      >
-        <X className="h-4 w-4" aria-hidden="true" />
-      </button>
+      </div>
     </div>
   )
 }

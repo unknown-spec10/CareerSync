@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import StudentDashboard from './StudentDashboard'
 
@@ -568,6 +569,51 @@ describe('StudentDashboard — recommendation display', () => {
     expect(uploadBody.get('label')).toBe('Backend Intern CV')
     expect(uploadBody.get('sync_profile')).toBe('false')
     expect(api.post).not.toHaveBeenCalledWith('/parse/app_x', null, expect.anything())
+
+    expect(
+      await screen.findByText('Resume added to your library. Your master profile was not modified.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('View in Library').closest('button')).not.toBeNull()
+  })
+
+  it('navigates to /student/profile#resume when View in Library is clicked on the post-upload toast', async () => {
+    const user = userEvent.setup()
+    api.post.mockImplementation((url) => {
+      if (url === '/api/upload/resume') {
+        return Promise.resolve({
+          data: { status: 'ok', applicant_id: 'app_x', upload_id: 9, profile_synced: false },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+
+    let latestLocation = null
+    function LocationCapture() {
+      latestLocation = useLocation()
+      return <div>Profile Resume Destination</div>
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/student/dashboard']}>
+        <Routes>
+          <Route path="/student/dashboard" element={<StudentDashboard />} />
+          <Route path="/student/profile" element={<LocationCapture />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await screen.findByText(/Welcome back/)
+    await user.click(screen.getByRole('button', { name: /upload new resume/i }))
+    fireEvent.change(document.querySelector('#resume-file'), {
+      target: { files: [new File(['resume'], 'backend_cv.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: /add to library/i }).closest('form'))
+
+    const viewLibraryBtn = (await screen.findByText('View in Library')).closest('button')
+    fireEvent.click(viewLibraryBtn)
+    expect(await screen.findByText('Profile Resume Destination')).toBeInTheDocument()
+    expect(latestLocation?.pathname).toBe('/student/profile')
+    expect(latestLocation?.hash).toBe('#resume')
   })
 })
 
