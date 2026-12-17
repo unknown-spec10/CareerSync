@@ -1,17 +1,22 @@
 """Tests for PATCH /api/student/profile (manual onboarding and inline editing)."""
 
+import concurrent.futures
 import datetime as dt
+import tempfile
 import threading
-import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool, StaticPool
 
-from app.auth import get_current_user, get_current_user_optional
+import app.api_deps as api_deps
+import app.db as app_db
+import app.embedding_tasks as embedding_tasks
+from app.auth import create_access_token, get_current_user, get_current_user_optional
 from app.core.time import utcnow
 from app.db import (
     Applicant,
@@ -25,7 +30,6 @@ from app.db import (
 )
 from app.main import app, get_db
 from app.routers.deps import rate_limiting_storage
-from app.routers.profile import _recommendation_lock
 
 DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -150,10 +154,11 @@ def test_manual_profile_creation_upserts_applicant_credits_and_parsed_record(
     assert body["needs_review"] is False
     assert body["llm_provenance"]["manual_edit"] is True
     assert body["llm_provenance"]["source"] == "manual"
+    assert body["recommendations_refresh_needed"] is True
 
-    # Synchronous refresh helpers were called inside the request lifecycle.
-    mock_embed.assert_called_once()
-    mock_recs.assert_called_once_with(None, body["id"])
+    # Embedding precompute and recommendation generation are decoupled from PATCH.
+    mock_embed.assert_not_called()
+    mock_recs.assert_not_called()
 
     # Verify DB rows in a fresh session (confirms commit).
     fresh = TestingSessionLocal()
@@ -327,17 +332,11 @@ def test_patch_student_profile_rejects_non_student_and_invalid_payloads(make_cli
     assert script_payload.status_code == 400
 
 
-def test_patch_student_profile_succeeds_when_refresh_helpers_raise(make_client):
+def test_patch_student_profile_succeeds_when_cooldown_check_raises(make_client):
     client = make_client(2001)
-    with (
-        patch(
-            "app.recommendation.precompute.ensure_applicant_embeddings",
-            side_effect=RuntimeError("encoder offline"),
-        ),
-        patch(
-            "app.embedding_tasks.generate_recommendations_task",
-            side_effect=RuntimeError("scoring error"),
-        ),
+    with patch(
+        "app.routers.recommendations.cooldown_state",
+        side_effect=RuntimeError("cooldown query error"),
     ):
         response = client.patch(
             "/api/student/profile",
@@ -345,7 +344,9 @@ def test_patch_student_profile_succeeds_when_refresh_helpers_raise(make_client):
         )
 
     assert response.status_code == 200
-    assert response.json()["skills"] == ["SQL", "TypeScript"]
+    body = response.json()
+    assert body["skills"] == ["SQL", "TypeScript"]
+    assert body["recommendations_refresh_needed"] is False
 
 
 def test_manual_profile_with_empty_skills_omits_parsed_resume_fallback_summary(make_client):
@@ -446,8 +447,10 @@ def test_patch_student_profile_skips_recommendation_refresh_during_active_cooldo
         )
 
     assert response.status_code == 200, response.text
-    assert response.json()["summary"] == "Updated summary during active cooldown"
-    mock_embed.assert_called_once()
+    body = response.json()
+    assert body["summary"] == "Updated summary during active cooldown"
+    assert body["recommendations_refresh_needed"] is False
+    mock_embed.assert_not_called()
     mock_recs.assert_not_called()
 
     cd1 = client.post(f"/api/applicant/{applicant.id}/generate-recommendations")
@@ -510,8 +513,9 @@ def test_patch_student_profile_refreshes_recommendations_after_cooldown_expires(
         )
 
     assert response.status_code == 200, response.text
-    mock_embed.assert_called_once()
-    mock_recs.assert_called_once_with(None, applicant.id)
+    assert response.json()["recommendations_refresh_needed"] is True
+    mock_embed.assert_not_called()
+    mock_recs.assert_not_called()
 
 
 def test_patch_student_profile_enforces_per_user_rate_limit(make_client):
@@ -563,29 +567,147 @@ def test_patch_student_profile_enforces_list_size_caps(make_client, payload):
     assert response.status_code == 422, response.text
 
 
-def test_profile_recommendation_lock_serializes_same_applicant():
-    lock_a = _recommendation_lock(9001)
-    lock_b = _recommendation_lock(9001)
-    lock_other = _recommendation_lock(9002)
-    assert lock_a is lock_b
-    assert lock_a is not lock_other
+def test_patch_student_profile_checks_out_at_most_one_session(db_session):
+    """Regression test: PATCH /api/student/profile must hold at most 1 simultaneous SessionLocal."""
+    lock = threading.Lock()
+    state = {"active": 0, "peak": 0, "total": 0}
 
-    state = {"active": 0, "max_active": 0}
-    state_guard = threading.Lock()
+    def instrumented_session_local():
+        session = TestingSessionLocal()
+        with lock:
+            state["active"] += 1
+            state["total"] += 1
+            state["peak"] = max(state["peak"], state["active"])
 
-    def worker():
-        with _recommendation_lock(9003):
-            with state_guard:
-                state["active"] += 1
-                state["max_active"] = max(state["max_active"], state["active"])
-            time.sleep(0.05)
-            with state_guard:
-                state["active"] -= 1
+        original_close = session.close
+        closed = False
 
-    threads = [threading.Thread(target=worker) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+        def tracked_close():
+            nonlocal closed
+            if not closed:
+                closed = True
+                with lock:
+                    state["active"] = max(0, state["active"] - 1)
+            return original_close()
 
-    assert state["max_active"] == 1
+        session.close = tracked_close
+        return session
+
+    def override_get_current_user():
+        return db_session.query(User).filter(User.id == 2001).first()
+
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_user_optional] = override_get_current_user
+
+    try:
+        with (
+            patch.object(app_db, "SessionLocal", instrumented_session_local),
+            patch.object(api_deps, "SessionLocal", instrumented_session_local),
+            patch.object(embedding_tasks, "SessionLocal", instrumented_session_local),
+        ):
+            client = TestClient(app)
+            response = client.patch(
+                "/api/student/profile",
+                json={"skills": ["Python", "FastAPI"], "summary": "Single-session save"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["recommendations_refresh_needed"] is True
+    assert state["peak"] <= 1, f"Peak simultaneous SessionLocal sessions exceeded 1: {state}"
+    assert state["total"] == 1, f"Expected exactly 1 SessionLocal checkout per request: {state}"
+
+
+def test_four_concurrent_profile_patches_succeed_within_seven_connection_pool():
+    """Four concurrent PATCH requests must succeed without exhausting a 7-connection pool."""
+    with tempfile.TemporaryDirectory(prefix="careersync_pool_test_") as tmpdir:
+        db_path = Path(tmpdir) / "pool_test.db"
+        pool_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 5.0},
+            poolclass=QueuePool,
+            pool_size=3,
+            max_overflow=4,
+            pool_timeout=2.0,
+        )
+        Base.metadata.create_all(bind=pool_engine)
+        pool_session_local = sessionmaker(autocommit=False, autoflush=False, bind=pool_engine)
+
+        tokens: list[str] = []
+        seed_db = pool_session_local()
+        try:
+            for idx in range(4):
+                user = User(
+                    id=3100 + idx,
+                    email=f"pool-student-{idx}@example.com",
+                    password_hash="fakehash",
+                    role="student",
+                    name=f"Pool Student {idx}",
+                    is_active=True,
+                    is_verified=True,
+                )
+                seed_db.add(user)
+                seed_db.flush()
+                applicant = Applicant(
+                    user_id=user.id,
+                    applicant_id=f"app_{idx + 1:032x}",
+                    display_name=user.name,
+                )
+                seed_db.add(applicant)
+                seed_db.flush()
+                seed_db.add(
+                    LLMParsedRecord(
+                        applicant_id=applicant.id,
+                        raw_llm_output={"source": "manual"},
+                        normalized={"personal": {"name": user.name}, "skills": ["Python"]},
+                        parse_status="accepted",
+                        needs_review=False,
+                    )
+                )
+                tokens.append(create_access_token({"sub": str(user.id), "role": "student"}))
+            seed_db.commit()
+        finally:
+            seed_db.close()
+
+        conn_lock = threading.Lock()
+        conn_state = {"active": 0, "peak": 0}
+
+        @event.listens_for(pool_engine, "checkout")
+        def _on_checkout(*_args):
+            with conn_lock:
+                conn_state["active"] += 1
+                conn_state["peak"] = max(conn_state["peak"], conn_state["active"])
+
+        @event.listens_for(pool_engine, "checkin")
+        def _on_checkin(*_args):
+            with conn_lock:
+                conn_state["active"] = max(0, conn_state["active"] - 1)
+
+        barrier = threading.Barrier(4)
+
+        def send_patch(idx: int) -> tuple[int, bool]:
+            client = TestClient(app, raise_server_exceptions=False)
+            barrier.wait()
+            resp = client.patch(
+                "/api/student/profile",
+                headers={"Authorization": f"Bearer {tokens[idx]}"},
+                json={"summary": f"Concurrent edit {idx}"},
+            )
+            return resp.status_code, resp.json().get("recommendations_refresh_needed", False)
+
+        app.dependency_overrides.clear()
+        try:
+            with (
+                patch.object(app_db, "SessionLocal", pool_session_local),
+                patch.object(api_deps, "SessionLocal", pool_session_local),
+                patch.object(embedding_tasks, "SessionLocal", pool_session_local),
+            ):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+                    results = list(executor.map(send_patch, range(4)))
+        finally:
+            pool_engine.dispose()
+
+        assert results == [(200, True)] * 4
+        assert conn_state["peak"] <= 4, f"Expected <=4 checked-out connections, got {conn_state}"

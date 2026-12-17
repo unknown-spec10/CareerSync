@@ -449,6 +449,7 @@ class StudentProfileResponse(BaseModel):
     parse_status: str | None = None
     parse_updated_at: str | None = None
     needs_review: bool = False
+    recommendations_refresh_needed: bool = False
 
 
 # Recommendation triage schemas

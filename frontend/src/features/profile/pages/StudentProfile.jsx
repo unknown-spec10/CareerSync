@@ -363,8 +363,25 @@ export default function StudentProfile() {
         skills: activeSkills,
       }))
 
-      if (savedData?.applicant_id && typeof savedData.applicant_id === 'string') {
-        overview.refreshRecommendations(savedData.applicant_id)
+      const applicantKey =
+        savedData?.applicant_id && typeof savedData.applicant_id === 'string'
+          ? savedData.applicant_id
+          : null
+
+      if (savedData?.recommendations_refresh_needed === true && savedData?.id != null) {
+        void api
+          .post(`/api/applicant/${savedData.id}/generate-recommendations`)
+          .catch((err) => {
+            // silent-ok: profile save already committed; follow-up refresh is best-effort
+            logApiFailure('Background recommendation refresh failed:', err)
+          })
+          .finally(() => {
+            if (applicantKey) {
+              overview.refreshRecommendations(applicantKey)
+            }
+          })
+      } else if (applicantKey) {
+        overview.refreshRecommendations(applicantKey)
       }
     } catch (err) {
       logApiFailure('Error updating profile:', err)
