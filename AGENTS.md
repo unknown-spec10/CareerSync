@@ -42,8 +42,9 @@ python scripts/init_db.py                                          # DESTRUCTIVE
 ```
 
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
-`npm run audit:feedback`, `npm run audit:failures`, `npm run build`, `npm run preview`,
-`npm run test:e2e`.
+`npm run audit:feedback`, `npm run audit:failures` (uses 4 concurrent workers by default;
+override with `--concurrency=<n>` or `AUDIT_CONCURRENCY=<n>`, e.g. `--concurrency=1` for
+serial debugging), `npm run build`, `npm run preview`, `npm run test:e2e`.
 
 Release gate checks (identical to `.github/workflows/release-cloudrun.yml`, which shares
 `.github/workflows/_verify-backend.yml` with `.github/workflows/ci.yml`). Install
@@ -79,7 +80,7 @@ npm ci
 npm run lint
 npm test
 npm run audit:feedback
-npm run audit:failures
+npm run audit:failures                   # default 4 workers; override via -- --concurrency=<n> or AUDIT_CONCURRENCY=<n>
 npm run build
 # In one terminal: npm run preview -- --host 127.0.0.1 --port 4173
 # In another terminal:
