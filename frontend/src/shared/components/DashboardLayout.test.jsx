@@ -860,3 +860,80 @@ describe('DashboardLayout — mobile navigation wallet parity', () => {
     expect(profileLink).toHaveAttribute('href', '/student/profile')
   })
 })
+
+describe('DashboardLayout — server-backed job alert notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    api.post.mockResolvedValue({ data: { updated: 1 } })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('merges unread job alerts into the bell popover, marks read on open, and navigates to /job/:id on click', async () => {
+    const alerts = [
+      {
+        id: 41,
+        job_id: 99,
+        saved_search_id: 7,
+        title: 'New match: Frontend Engineer',
+        body: 'Acme Robotics · remote — matches "Remote React"',
+        is_read: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/notifications') {
+        return Promise.resolve({ data: { notifications: alerts, unread_count: 1 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    // 1 derived Quota Available + 1 unread job alert = 2 unread
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    await act(async () => bell.click())
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/student/notifications/read-all')
+    )
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+
+    const panel = document.getElementById('notifications-panel')
+    const alertRow = within(panel).getByRole('button', { name: /new match: frontend engineer/i })
+    expect(alertRow).toHaveTextContent('Acme Robotics')
+    expect(within(panel).getByRole('button', { name: /quota available/i })).toBeInTheDocument()
+
+    await act(async () => alertRow.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/job/99')
+  })
+
+  it('does not fetch student notifications for an admin session', async () => {
+    const adminUser = { id: 9, email: 'admin@example.com', role: 'admin', name: 'Admin' }
+    seedSession(adminUser)
+    mockStudentServer({ me: adminUser })
+
+    renderLayoutWithPath('/admin/dashboard')
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+    const notifCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/notifications')
+    expect(notifCalls).toHaveLength(0)
+  })
+})

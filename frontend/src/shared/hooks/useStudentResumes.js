@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import api from '../api/api'
 
 /**
@@ -23,6 +23,11 @@ export function useStudentResumes({ enabled = true } = {}) {
   const [resumes, setResumes] = useState([])
   const [selectedUploadId, setSelectedUploadId] = useState('')
 
+  const selectDefault = useCallback((list) => {
+    const primary = list.find((r) => r.is_primary) || list[0]
+    setSelectedUploadId(primary ? String(primary.id) : '')
+  }, [])
+
   useEffect(() => {
     if (!enabled) {
       setResumes([])
@@ -34,8 +39,7 @@ export function useStudentResumes({ enabled = true } = {}) {
       .then(({ resumes: list }) => {
         if (cancelled) return
         setResumes(list)
-        const primary = list.find((r) => r.is_primary) || list[0]
-        setSelectedUploadId(primary ? String(primary.id) : '')
+        selectDefault(list)
       })
       .catch(() => {
         // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
@@ -47,7 +51,18 @@ export function useStudentResumes({ enabled = true } = {}) {
     return () => {
       cancelled = true
     }
-  }, [enabled])
+  }, [enabled, selectDefault])
 
-  return { resumes, selectedUploadId, setSelectedUploadId }
+  const refresh = useCallback(async () => {
+    if (!enabled) return
+    try {
+      const { resumes: list } = await fetchStudentResumes()
+      setResumes(list)
+      selectDefault(list)
+    } catch {
+      // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+    }
+  }, [enabled, selectDefault])
+
+  return { resumes, selectedUploadId, setSelectedUploadId, refresh }
 }

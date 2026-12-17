@@ -71,6 +71,7 @@ export const CACHE_KEYS = Object.freeze({
   resumeScorecard: Object.freeze({ key: 'resumeScorecard', ttlMs: 2 * 60_000 }),
   dashboardRecommendations: Object.freeze({ key: 'dashboardRecommendations', ttlMs: 60_000 }),
   liveInterviewHistory: Object.freeze({ key: 'liveInterviewHistory', ttlMs: 60_000 }),
+  notifications: Object.freeze({ key: 'notifications', ttlMs: 30_000 }),
 })
 
 /**

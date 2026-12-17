@@ -31,7 +31,7 @@ function installBrowserDialog() {
 }
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -122,6 +122,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     api.post.mockResolvedValue({ data: {} })
     api.patch.mockResolvedValue({ data: {} })
+    api.delete.mockResolvedValue({ data: {} })
   })
 
   afterEach(() => {
@@ -884,12 +885,14 @@ describe('JobsPage — job listing & application contract', () => {
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
 
     // Removed: card title, subtitle, auto-update hint, skills field, and the
-    // old second button row (exactly one button — the reset icon — remains
-    // inside the sticky bar).
+    // old second button row. Student toolbar keeps the compact trailing actions
+    // (Saved searches picker, Save search, and Reset filters) in one track.
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
     expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText(/skills \(react, python\)/i)).not.toBeInTheDocument()
-    expect(within(toolbar).getAllByRole('button')).toHaveLength(1)
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(3)
+    expect(within(toolbar).getByRole('button', { name: 'Saved searches' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: 'Save search' })).toBeInTheDocument()
 
     // Single keyword input covers titles, companies, and skills.
     expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toBeInTheDocument()
@@ -1986,5 +1989,117 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     expect(await screen.findByText('React Developer')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+  })
+
+  it('saves, reapplies, toggles alerts on, and deletes a student saved search', async () => {
+    const restoreDialog = installBrowserDialog()
+    const savedList = [
+      {
+        id: 10,
+        name: 'Kolkata Remote',
+        q: 'React',
+        location: 'Kolkata',
+        work_type: 'remote',
+        sort: 'title',
+        alerts_enabled: true,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: savedList, limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({
+          data: {
+            saved_search: { id: 11, ...body },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.patch.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches/10') {
+        return Promise.resolve({
+          data: {
+            saved_search: { ...savedList[0], ...body },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.delete.mockResolvedValue({ data: { deleted: true, id: 10 } })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      expect(await screen.findByTestId('saved-searches-count')).toHaveTextContent('1')
+
+      // Open Saved searches menu and apply existing saved search
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const menu = screen.getByTestId('saved-searches-menu')
+      await user.click(within(menu).getByRole('button', { name: /^kolkata remote/i }))
+
+      expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toHaveValue('React')
+      expect(screen.getByPlaceholderText(/^location$/i)).toHaveValue('Kolkata')
+      expect(screen.getByLabelText(/work type filter/i)).toHaveValue('remote')
+      expect(screen.getByLabelText(/sort jobs/i)).toHaveValue('title')
+
+      // Save current search with a new name
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.clear(nameInput)
+      await user.type(nameInput, 'React Alert')
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/student/saved-searches',
+          expect.objectContaining({
+            name: 'React Alert',
+            q: 'React',
+            location: 'Kolkata',
+            work_type: 'remote',
+            sort: 'title',
+            alerts_enabled: true,
+          })
+        )
+      )
+      expect(screen.getByTestId('saved-searches-count')).toHaveTextContent('2')
+
+      // Toggle alerts off and delete the original saved search
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const updatedMenu = screen.getByTestId('saved-searches-menu')
+      await user.click(within(updatedMenu).getByRole('button', { name: 'Disable alerts for Kolkata Remote' }))
+      await waitFor(() =>
+        expect(api.patch).toHaveBeenCalledWith('/api/student/saved-searches/10', { alerts_enabled: false })
+      )
+
+      await user.click(within(updatedMenu).getByRole('button', { name: 'Delete saved search Kolkata Remote' }))
+      await waitFor(() =>
+        expect(api.delete).toHaveBeenCalledWith('/api/student/saved-searches/10')
+      )
+      expect(screen.getByTestId('saved-searches-count')).toHaveTextContent('1')
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('hides saved-search controls for non-student sessions', async () => {
+    sessionStorage.clear()
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    expect(screen.queryByRole('button', { name: 'Saved searches' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save search' })).not.toBeInTheDocument()
   })
 })

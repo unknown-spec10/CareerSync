@@ -42,12 +42,14 @@ from app.db import (  # noqa: E402
     HumanReview,
     InterviewSession,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobRecommendation,
     LearningPath,
     LiveProblem,
     LiveSession,
     LLMParsedRecord,
+    SavedSearch,
     Upload,
     User,
     UserFeedback,
@@ -254,6 +256,13 @@ def _seed_student_activity(env):
                 user_id=STUDENT_ID,
                 details={},
             ),
+            SavedSearch(user_id=STUDENT_ID, name="Remote React", q="react", work_type="remote"),
+            JobAlertNotification(
+                user_id=STUDENT_ID,
+                job_id=job_id,
+                title="New match: Role",
+                body="Acme · remote",
+            ),
         ]
     )
     db.commit()
@@ -287,6 +296,8 @@ def _seed_student_activity(env):
         "credit_transactions": 1,
         "credit_usage_stats": 1,
         "audit_entries": 1,
+        "saved_searches": 1,
+        "job_alert_notifications": 1,
     }
 
 
@@ -335,6 +346,10 @@ def _dependent_counts(db, applicant_id, user_id):
         if account_ids
         else 0,
         "audit_entries": db.query(AuditLog).filter(AuditLog.user_id == user_id).count(),
+        "saved_searches": db.query(SavedSearch).filter(SavedSearch.user_id == user_id).count(),
+        "job_alert_notifications": db.query(JobAlertNotification)
+        .filter(JobAlertNotification.user_id == user_id)
+        .count(),
     }
 
 

@@ -168,3 +168,18 @@ export const loadLiveInterviewHistory = async () => {
     throw readFailure(err, 'Failed to load your interview history')
   }
 }
+
+/** GET /api/student/notifications — persisted in-app job alert feed for students. */
+export const loadNotifications = async () => {
+  try {
+    const response = await api.get('/api/student/notifications')
+    const data = response.data
+    const notifications = Array.isArray(data?.notifications) ? data.notifications : []
+    const unread_count = typeof data?.unread_count === 'number'
+      ? data.unread_count
+      : notifications.filter((item) => !item.is_read).length
+    return { notifications, unread_count }
+  } catch (err) {
+    throw readFailure(err, 'Failed to load your notifications')
+  }
+}
