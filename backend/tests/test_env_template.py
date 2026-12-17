@@ -6,7 +6,7 @@
 * it named no ``DB_BACKEND``/``SQLITE_PATH``, so the copy took the ``postgres`` default with
   no ``PG_*`` values filled in,
 * it assigned numeric settings (and ``JWT_ALGORITHM``) an empty string, which pydantic
-  rejects and python-jose refuses to sign with, and
+  rejects and PyJWT refuses to sign with, and
 * it blanked keys whose code default is not empty — browser CORS, the OAuth/backend URLs, the
   embedding model label, the LLM base URL, the storage backend, the skill-taxonomy paths —
   replacing a working default with ``""``.
@@ -165,8 +165,8 @@ def test_template_boots_and_signs_with_no_postgres() -> None:
         "s = config.settings\n"
         "assert s.DB_BACKEND.lower() == 'sqlite', s.DB_BACKEND\n"
         "assert s.PG_DSN.startswith('sqlite:///'), s.PG_DSN\n"
-        "from jose import jwt\n"
-        # Blank JWT_ALGORITHM is not a default: python-jose rejects the empty algorithm on
+        "import jwt\n"
+        # Blank JWT_ALGORITHM is not a default: PyJWT rejects the empty algorithm on
         # every sign and verify, so a copied template could not issue a token.
         "jwt.encode({'sub': 'template-check'}, 'k' * 32, algorithm=s.JWT_ALGORITHM)\n"
         "print(s.PG_DSN)\n"
