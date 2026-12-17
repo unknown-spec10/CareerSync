@@ -104,6 +104,9 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
 bash -n deploy/cloudrun/deploy.sh
 shellcheck deploy/cloudrun/deploy.sh
 
+# GitHub Actions SHA-pinning check (matching CI and pre-commit)
+python backend/scripts/check_workflow_pinning.py
+
 # Container builds (same targets as .github/workflows/ci.yml)
 docker build -t careersync-backend backend/
 docker build --build-arg VITE_API_URL=http://localhost:8000 -t careersync-web frontend/
