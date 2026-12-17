@@ -555,7 +555,13 @@ export default function Lobby({
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   {label}
                   {iv.recommendedMode === id ? (
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">suggested</span>
+                    <span
+                      className={`text-[10px] uppercase tracking-[0.1em] ${
+                        mode === id ? 'text-primary-700 dark:text-primary-300' : 'text-ink-muted'
+                      }`}
+                    >
+                      suggested
+                    </span>
                   ) : null}
                 </button>
               ))}

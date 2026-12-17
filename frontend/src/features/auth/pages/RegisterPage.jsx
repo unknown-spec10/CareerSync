@@ -173,7 +173,7 @@ export default function RegisterPage() {
         {/* Footer */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-white/70 text-caption">
-            <Sparkles className="w-4 h-4 text-primary-400" />
+            <Sparkles className="w-4 h-4 text-primary-300" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>
@@ -231,7 +231,7 @@ export default function RegisterPage() {
               {verificationEmailSent ? (
                 <div className="text-center" role="status">
                   <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                    <CheckCircle className="w-8 h-8 text-success" />
+                    <CheckCircle className="w-8 h-8 text-success-ink" />
                   </div>
                   <h2 className="font-display text-title-lg font-bold tracking-[-0.02em] text-ink mb-2">Check Your Email</h2>
                   <p className="text-body text-ink-muted">

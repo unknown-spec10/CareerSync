@@ -59,7 +59,7 @@ export default function ScorecardSection({
                 tabIndex={-1}
                 className="text-title text-ink flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               >
-                <Award className="w-5 h-5 text-warning" aria-hidden="true" />
+                <Award className="w-5 h-5 text-warning-ink" aria-hidden="true" />
                 ATS Resume Grader
               </h4>
               <p className="text-caption text-ink-muted mt-1">Checks your resume&apos;s keywords, structure, and ATS readability.</p>
