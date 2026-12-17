@@ -2,9 +2,10 @@ import { memo, useEffect, useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 
-const { reactMarkdownSpy, statementRenderSpy } = vi.hoisted(() => ({
+const { reactMarkdownSpy, statementRenderSpy, interviewRenderSpy } = vi.hoisted(() => ({
   reactMarkdownSpy: vi.fn(),
   statementRenderSpy: vi.fn(),
+  interviewRenderSpy: vi.fn(),
 }))
 
 vi.mock('react-markdown', async () => {
@@ -29,9 +30,27 @@ vi.mock('./Statement', async () => {
   return { default: TrackedStatement }
 })
 
+vi.mock('./Interview', async () => {
+  const actual = await vi.importActual('./Interview')
+  const RealInterview = actual.default
+  return {
+    default: function TrackedInterview(props) {
+      interviewRenderSpy()
+      return RealInterview(props)
+    },
+  }
+})
+
 vi.mock('./EditorPane', () => ({
-  default: memo(function MockEditorPane({ code }) {
-    return <div data-testid="mock-editor">{code}</div>
+  default: memo(function MockEditorPane({ code, onChange }) {
+    return (
+      <textarea
+        data-testid="mock-editor"
+        aria-label="Mock code editor"
+        value={code}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+    )
   }),
 }))
 
@@ -64,13 +83,13 @@ vi.mock('../hooks/useAudioRecorder', () => ({
 }))
 
 import useLiveInterview from '../hooks/useLiveInterview'
+import { streamNamedSse } from '../../../shared/api/streamNamedSse'
 import Interview from './Interview'
 import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import Markdown, { splitMarkdownBlocks } from './Markdown'
-import ReactMarkdown from 'react-markdown'
 import api from '../../../shared/api/api'
-import { streamNamedSse } from '../../../shared/api/streamNamedSse'
+import ReactMarkdown from 'react-markdown'
 
 function makeTranscript(count) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -81,7 +100,15 @@ function makeTranscript(count) {
   }))
 }
 
-function makeActiveState(turnCount = 30) {
+function makeCopilotLog(pairCount) {
+  return Array.from({ length: pairCount }, (_, idx) => ({
+    ts: `01:${String(idx).padStart(2, '0')}`,
+    prompt: `Question ${idx + 1}: how does structure ${idx + 1} behave?`,
+    response: `Answer ${idx + 1}: use \`O(1)\` lookup with **hash map** #${idx + 1}.`,
+  }))
+}
+
+function makeActiveState(turnCount = 30, overrides = {}) {
   return {
     status: 'active',
     session_id: 'sess-perf',
@@ -98,7 +125,9 @@ function makeActiveState(turnCount = 30) {
     remaining_sec: 2700,
     duration_sec: 2700,
     transcript: makeTranscript(turnCount),
+    copilot_log: [],
     execution_enabled: false,
+    ...overrides,
   }
 }
 
@@ -124,6 +153,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   streamNamedSse.mockReset()
   streamNamedSse.mockResolvedValue(undefined)
+  window.localStorage.clear()
   setVisibilityState('visible')
 })
 
@@ -335,30 +365,358 @@ describe('Interview clock isolation and pane memoization', () => {
   })
 })
 
-function buildMultiBlockTokens(targetCount = 300) {
-  const sections = [
-    '## Complexity Overview\n\n',
-    'An LRU cache combines a hash map with a doubly linked list so every lookup and eviction runs in **O(1)** time.\n\n',
-    '- `get(key)` promotes the node to the head.\n- `put(key, value)` inserts at the head and evicts the tail when full.\n\n',
-    '| Operation | Time | Space |\n| --- | --- | --- |\n| get | O(1) | O(1) |\n| put | O(1) | O(1) |\n\n',
-    '```python\nclass Node:\n    def __init__(self, key, val):\n        self.key = key\n        self.val = val\n\n    def detach(self):\n        self.prev.next = self.next\n        self.next.prev = self.prev\n```\n\n',
-    'Make sure sentinel head and tail nodes are linked at initialization so edge cases around empty lists vanish cleanly.\n\n',
-    '~~~javascript\nfunction evictTail(tail) {\n  const lru = tail.prev;\n\n  lru.prev.next = tail;\n  tail.prev = lru.prev;\n  return lru.key;\n}\n~~~\n\n',
-  ]
-  const fullText = sections.join('')
-  const chunkSize = Math.max(1, Math.floor(fullText.length / targetCount))
-  const tokens = []
-  let pos = 0
-  while (pos < fullText.length && tokens.length < targetCount - 1) {
-    tokens.push(fullText.slice(pos, pos + chunkSize))
-    pos += chunkSize
-  }
-  if (pos < fullText.length) tokens.push(fullText.slice(pos))
-  while (tokens.length < targetCount) {
-    tokens.push(' note')
-  }
-  return { tokens, fullText: tokens.join('') }
-}
+describe('Interview typing isolation, debounced draft writes, and panel memoization', () => {
+  it('triggers zero workspace, Markdown, and Statement renders over 20 keystrokes in EditorPane and debounces localStorage writes', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    const harnessRenderSpy = vi.fn()
+    try {
+      render(
+        <LiveInterviewHarness
+          initialState={makeActiveState(30, { copilot_log: makeCopilotLog(5) })}
+          onRender={harnessRenderSpy}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      // Open Split view so Statement and EditorPane are both mounted alongside InterviewerPanel
+      fireEvent.click(screen.getByRole('button', { name: 'Split' }))
+      const editor = await screen.findByTestId('mock-editor')
+
+      vi.useFakeTimers()
+
+      // First keystroke transitions saveStatus from 'saved' -> 'idle'
+      fireEvent.change(editor, { target: { value: 'a' } })
+      expect(editor).toHaveValue('a')
+
+      const rendersAfterFirstEdit = harnessRenderSpy.mock.calls.length
+      const interviewRendersAfterFirstEdit = interviewRenderSpy.mock.calls.length
+      reactMarkdownSpy.mockClear()
+      statementRenderSpy.mockClear()
+      setItemSpy.mockClear()
+
+      let value = 'a'
+      for (let i = 0; i < 20; i++) {
+        value += String.fromCharCode(97 + (i % 26))
+        fireEvent.change(editor, { target: { value } })
+      }
+
+      expect(editor).toHaveValue(value)
+      expect(harnessRenderSpy.mock.calls.length).toBe(rendersAfterFirstEdit)
+      expect(interviewRenderSpy.mock.calls.length).toBe(interviewRendersAfterFirstEdit)
+      expect(reactMarkdownSpy).toHaveBeenCalledTimes(0)
+      expect(statementRenderSpy).toHaveBeenCalledTimes(0)
+      expect(setItemSpy).toHaveBeenCalledTimes(0)
+
+      // Debounced localStorage write fires once after 300ms
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      expect(setItemSpy).toHaveBeenCalledWith(
+        'careersync:live-draft:sess-perf',
+        expect.stringContaining(value)
+      )
+    } finally {
+      setItemSpy.mockRestore()
+    }
+  })
+
+  it('triggers zero workspace, Markdown, and Statement renders over 20 keystrokes in ScratchpadPane and flushes on pagehide', async () => {
+    vi.useFakeTimers()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    const harnessRenderSpy = vi.fn()
+    try {
+      render(
+        <LiveInterviewHarness
+          initialState={makeActiveState(30, {
+            mode: 'discussion',
+            language: 'notes',
+            initial_code: {},
+            code: 'initial notes',
+          })}
+          onRender={harnessRenderSpy}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Split' }))
+      const scratchpad = screen.getByLabelText('Design notes')
+
+      // Initial edit transitions saveStatus 'saved' -> 'idle'
+      fireEvent.change(scratchpad, { target: { value: 'n' } })
+
+      const rendersAfterFirstEdit = harnessRenderSpy.mock.calls.length
+      const interviewRendersAfterFirstEdit = interviewRenderSpy.mock.calls.length
+      reactMarkdownSpy.mockClear()
+      statementRenderSpy.mockClear()
+      setItemSpy.mockClear()
+
+      let notes = 'n'
+      for (let i = 0; i < 20; i++) {
+        notes += String.fromCharCode(97 + (i % 26))
+        fireEvent.change(scratchpad, { target: { value: notes } })
+      }
+
+      expect(scratchpad).toHaveValue(notes)
+      expect(harnessRenderSpy.mock.calls.length).toBe(rendersAfterFirstEdit)
+      expect(interviewRenderSpy.mock.calls.length).toBe(interviewRendersAfterFirstEdit)
+      expect(reactMarkdownSpy).toHaveBeenCalledTimes(0)
+      expect(statementRenderSpy).toHaveBeenCalledTimes(0)
+      expect(setItemSpy).toHaveBeenCalledTimes(0)
+
+      // pagehide flushes pending local draft immediately before the 300ms window
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'))
+      })
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      expect(setItemSpy).toHaveBeenCalledWith(
+        'careersync:live-draft:sess-perf',
+        expect.stringContaining(notes)
+      )
+    } finally {
+      setItemSpy.mockRestore()
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('triggers zero workspace, Markdown, and Statement renders over 20 keystrokes in InterviewerPanel and CopilotPanel composers', async () => {
+    const harnessRenderSpy = vi.fn()
+
+    render(
+      <LiveInterviewHarness
+        initialState={makeActiveState(30, { copilot_log: makeCopilotLog(5) })}
+        onRender={harnessRenderSpy}
+      />
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }))
+
+    // 1) InterviewerPanel composer: 20 keystrokes
+    const interviewerInput = screen.getByLabelText('Interview response')
+    const baseHarnessRenders = harnessRenderSpy.mock.calls.length
+    const baseInterviewRenders = interviewRenderSpy.mock.calls.length
+    reactMarkdownSpy.mockClear()
+    statementRenderSpy.mockClear()
+
+    let reply = ''
+    for (let i = 0; i < 20; i++) {
+      reply += String.fromCharCode(97 + (i % 26))
+      fireEvent.change(interviewerInput, { target: { value: reply } })
+    }
+
+    expect(interviewerInput).toHaveValue(reply)
+    expect(harnessRenderSpy.mock.calls.length).toBe(baseHarnessRenders)
+    expect(interviewRenderSpy.mock.calls.length).toBe(baseInterviewRenders)
+    expect(reactMarkdownSpy).toHaveBeenCalledTimes(0)
+    expect(statementRenderSpy).toHaveBeenCalledTimes(0)
+
+    // 2) Switch to AI Assistant tab and type 20 characters in CopilotPanel composer
+    fireEvent.click(screen.getByRole('tab', { name: /AI Assistant/i }))
+    const copilotInput = screen.getByLabelText('Prompt for AI Assistant')
+    const copilotBaseHarnessRenders = harnessRenderSpy.mock.calls.length
+    const copilotBaseInterviewRenders = interviewRenderSpy.mock.calls.length
+    reactMarkdownSpy.mockClear()
+    statementRenderSpy.mockClear()
+
+    let prompt = ''
+    for (let i = 0; i < 20; i++) {
+      prompt += String.fromCharCode(65 + (i % 26))
+      fireEvent.change(copilotInput, { target: { value: prompt } })
+    }
+
+    expect(copilotInput).toHaveValue(prompt)
+    expect(harnessRenderSpy.mock.calls.length).toBe(copilotBaseHarnessRenders)
+    expect(interviewRenderSpy.mock.calls.length).toBe(copilotBaseInterviewRenders)
+    expect(reactMarkdownSpy).toHaveBeenCalledTimes(0)
+    expect(statementRenderSpy).toHaveBeenCalledTimes(0)
+  })
+
+  it('preserves unsent drafts across sidebar tab switches and restores rolled-back drafts without overwriting new input', async () => {
+    render(
+      <LiveInterviewHarness
+        initialState={makeActiveState(2, { copilot_log: makeCopilotLog(1) })}
+      />
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // Type in Interviewer composer, switch to AI Assistant, type there, and switch back
+    const interviewerInput = screen.getByLabelText('Interview response')
+    fireEvent.change(interviewerInput, { target: { value: 'Unsent interviewer reply' } })
+
+    fireEvent.click(screen.getByRole('tab', { name: /AI Assistant/i }))
+    const copilotInput = screen.getByLabelText('Prompt for AI Assistant')
+    fireEvent.change(copilotInput, { target: { value: 'Unsent copilot prompt' } })
+
+    fireEvent.click(screen.getByRole('tab', { name: /Interviewer/i }))
+    expect(screen.getByLabelText('Interview response')).toHaveValue('Unsent interviewer reply')
+
+    fireEvent.click(screen.getByRole('tab', { name: /AI Assistant/i }))
+    expect(screen.getByLabelText('Prompt for AI Assistant')).toHaveValue('Unsent copilot prompt')
+
+    // Pre-stream copilot failure restores prompt when composer is empty
+    streamNamedSse.mockRejectedValueOnce(
+      Object.assign(new Error('HTTP 429'), {
+        status: 429,
+        response: { status: 429, data: { detail: 'Please wait 2s between copilot messages.' } },
+      })
+    )
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText('Prompt for AI Assistant').closest('form'))
+      await Promise.resolve()
+    })
+    expect(screen.getByLabelText('Prompt for AI Assistant')).toHaveValue('Unsent copilot prompt')
+
+    // Switch back to Interviewer and verify HTTP 429 restores draft when empty
+    fireEvent.click(screen.getByRole('tab', { name: /Interviewer/i }))
+    streamNamedSse.mockRejectedValueOnce(
+      Object.assign(new Error('HTTP 429'), {
+        status: 429,
+        response: { status: 429, data: { detail: 'Please wait 2s between interviewer turns.' } },
+      })
+    )
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText('Interview response').closest('form'))
+      await Promise.resolve()
+    })
+    expect(screen.getByLabelText('Interview response')).toHaveValue('Unsent interviewer reply')
+
+    // Rollback must NOT overwrite newly typed text in Interviewer composer
+    let rejectTurn
+    streamNamedSse.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectTurn = reject })
+    )
+    act(() => {
+      fireEvent.submit(screen.getByLabelText('Interview response').closest('form'))
+    })
+    fireEvent.change(screen.getByLabelText('Interview response'), {
+      target: { value: 'Fresh reply in progress' },
+    })
+    await act(async () => {
+      rejectTurn(
+        Object.assign(new Error('HTTP 429'), {
+          status: 429,
+          response: { status: 429, data: { detail: 'Please wait 2s between interviewer turns.' } },
+        })
+      )
+      await Promise.resolve()
+    })
+    expect(screen.getByLabelText('Interview response')).toHaveValue('Fresh reply in progress')
+  })
+
+  it('benchmark: drops workspace renders, ReactMarkdown calls, and localStorage writes over 20 keystrokes with 30 turns and 10 copilot messages', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      // Baseline simulation: root useState for code + unmemoized 30 transcript turns & 10 copilot messages + per-keystroke localStorage write
+      const turns = makeTranscript(30)
+      const copilotMsgs = Array.from({ length: 10 }, (_, idx) => ({
+        id: 100 + idx,
+        text: `Copilot response ${idx + 1} with \`code\` and **bold**.`,
+      }))
+      const baselineWorkspaceRenderSpy = vi.fn()
+
+      function UnoptimizedTypingBaseline() {
+        const [code, setCode] = useState('')
+        baselineWorkspaceRenderSpy()
+        return (
+          <div>
+            <textarea
+              data-testid="baseline-editor"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value)
+                window.localStorage.setItem('baseline-draft', e.target.value)
+              }}
+            />
+            {turns.map((turn) => (
+              <ReactMarkdown key={turn.id}>{turn.text}</ReactMarkdown>
+            ))}
+            {copilotMsgs.map((msg) => (
+              <ReactMarkdown key={msg.id}>{msg.text}</ReactMarkdown>
+            ))}
+          </div>
+        )
+      }
+
+      const baseline = render(<UnoptimizedTypingBaseline />)
+      baselineWorkspaceRenderSpy.mockClear()
+      reactMarkdownSpy.mockClear()
+      setItemSpy.mockClear()
+
+      const baselineEditor = screen.getByTestId('baseline-editor')
+      let baselineCode = ''
+      for (let i = 0; i < 20; i++) {
+        baselineCode += 'x'
+        fireEvent.change(baselineEditor, { target: { value: baselineCode } })
+      }
+      const baselineRenders = baselineWorkspaceRenderSpy.mock.calls.length
+      const baselineMarkdownCalls = reactMarkdownSpy.mock.calls.length
+      const baselineStorageWrites = setItemSpy.mock.calls.length
+      baseline.unmount()
+
+      // Optimized implementation: external stores + memoized panels + 300ms debounced localStorage writes
+      const optimizedHarnessRenderSpy = vi.fn()
+      reactMarkdownSpy.mockClear()
+      setItemSpy.mockClear()
+
+      const optimized = render(
+        <LiveInterviewHarness
+          initialState={makeActiveState(30, { copilot_log: makeCopilotLog(5) })}
+          onRender={optimizedHarnessRenderSpy}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const optimizedEditor = await screen.findByTestId('mock-editor')
+      vi.useFakeTimers()
+
+      // Initial edit transitions saveStatus 'saved' -> 'idle'
+      fireEvent.change(optimizedEditor, { target: { value: 'x' } })
+
+      optimizedHarnessRenderSpy.mockClear()
+      interviewRenderSpy.mockClear()
+      reactMarkdownSpy.mockClear()
+      setItemSpy.mockClear()
+
+      let optimizedCode = 'x'
+      for (let i = 0; i < 20; i++) {
+        optimizedCode += 'x'
+        fireEvent.change(optimizedEditor, { target: { value: optimizedCode } })
+      }
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+
+      const optimizedHarnessRenders = optimizedHarnessRenderSpy.mock.calls.length
+      const optimizedInterviewRenders = interviewRenderSpy.mock.calls.length
+      const optimizedMarkdownCalls = reactMarkdownSpy.mock.calls.length
+      const optimizedStorageWrites = setItemSpy.mock.calls.length
+      optimized.unmount()
+
+      expect(baselineRenders).toBe(20)
+      expect(baselineMarkdownCalls).toBe(800) // 20 keystrokes * (30 transcript + 10 copilot)
+      expect(baselineStorageWrites).toBe(20)
+
+      expect(optimizedHarnessRenders).toBe(0)
+      expect(optimizedInterviewRenders).toBe(0)
+      expect(optimizedMarkdownCalls).toBe(0)
+      expect(optimizedStorageWrites).toBe(1)
+    } finally {
+      setItemSpy.mockRestore()
+    }
+  })
+})
 
 describe('Frame-batched streaming store and block-level Markdown', () => {
   it('benchmark: 300-token SSE stream keeps Interview root renders at 0, drops parsed chars from O(T^2) to O(T), and bounds scrollHeight reads by frame count', async () => {

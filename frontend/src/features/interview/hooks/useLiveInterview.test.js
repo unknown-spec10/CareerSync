@@ -886,7 +886,7 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     window.localStorage.clear()
   })
 
-  it('persists code with 2s debounced CODE_SNAPSHOT and recovers unsaved localStorage draft immediately on reload', async () => {
+  it('persists code with 300ms debounced localStorage draft and 2s debounced CODE_SNAPSHOT and recovers unsaved draft on reload', async () => {
     vi.useFakeTimers()
     try {
       api.post.mockResolvedValue({ data: { ok: true } })
@@ -900,7 +900,15 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
         result.current.onCodeChange('def is_allowed(u): return True')
       })
 
-      // Draft is immediately stored under session-scoped localStorage key before 2s debounce fires.
+      // Local draft write is debounced by 300ms to avoid per-keystroke localStorage writes.
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      expect(api.post).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+
+      // Draft is persisted under session-scoped localStorage key before 2s CODE_SNAPSHOT fires.
       expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('def is_allowed')
       expect(api.post).not.toHaveBeenCalled()
 
@@ -930,6 +938,70 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
       expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
       expect(reloaded.current.saveStatus).toBe('saved')
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes pending localStorage draft immediately on pagehide, selectLanguage, pauseSession, and failed endInterview', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      // 1) pagehide flushes pending draft before 300ms debounce window
+      act(() => {
+        result.current.onCodeChange('pagehide_code = 1')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      window.dispatchEvent(new Event('pagehide'))
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('pagehide_code = 1')
+
+      // 2) selectLanguage flushes pending draft for the previous language
+      window.localStorage.clear()
+      act(() => {
+        result.current.onCodeChange('py_before_switch = 2')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      act(() => {
+        result.current.selectLanguage('javascript')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('py_before_switch = 2')
+
+      // 3) pauseSession flushes pending local draft even if snapshot fails
+      window.localStorage.clear()
+      api.post
+        .mockRejectedValueOnce(new Error('snapshot failed'))
+        .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'paused', remaining_sec: 1500 } })
+        .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'active', remaining_sec: 1500 } })
+      act(() => {
+        result.current.onCodeChange('const beforePause = 3')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      await act(async () => {
+        await result.current.pauseSession()
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('const beforePause = 3')
+
+      await act(async () => {
+        await result.current.resumeSession()
+      })
+
+      // 4) endInterview flushes pending local draft before /end so network failures preserve it
+      window.localStorage.clear()
+      api.post.mockRejectedValueOnce(new Error('end failed'))
+      act(() => {
+        result.current.onCodeChange('const beforeEnd = 4')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      await act(async () => {
+        await expect(result.current.endInterview()).rejects.toThrow('end failed')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('const beforeEnd = 4')
+    } finally {
+      fetchSpy.mockRestore()
       vi.useRealTimers()
     }
   })

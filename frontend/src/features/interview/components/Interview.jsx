@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX, WifiOff, X } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
@@ -83,6 +83,40 @@ const RemainingTimeValue = memo(function RemainingTimeValue({
   )
   const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return <span className="font-mono text-body font-medium text-ink tabular-nums ml-1">{mmss(remainingSec)}</span>
+})
+
+const CodeWorkspaceInput = memo(function CodeWorkspaceInput({
+  discussion,
+  language,
+  subscribeCode,
+  getCode,
+  fallbackCode,
+  onCodeChange,
+  disabled = false,
+}) {
+  const subscribe = subscribeCode || noopSubscribe
+  const codeKey = discussion ? 'notes' : language
+  const getSnapshot = useCallback(
+    () => (subscribeCode && getCode ? getCode(codeKey) : fallbackCode),
+    [subscribeCode, getCode, codeKey, fallbackCode]
+  )
+  const code = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  if (discussion) {
+    return <ScratchpadPane code={code} onChange={onCodeChange} disabled={disabled} />
+  }
+
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center font-mono text-caption text-ink-muted">
+          loading editor…
+        </div>
+      }
+    >
+      <EditorPane language={language} code={code} onChange={onCodeChange} readOnly={disabled} />
+    </Suspense>
+  )
 })
 
 function PaneDivider({ label, value, min, max, onValue, className = '' }) {
@@ -429,12 +463,108 @@ export default function Interview({
     }
   }
 
-  if (!isReadyWorkspace) {
-    const isLoading = effectiveState === 'loading'
-    const isError = effectiveState === 'error'
-    const isAbandoned = unavailableReason === 'abandoned'
-    const hasOtherActive = Boolean(otherActiveSession?.session_id)
+  const isLoading = effectiveState === 'loading'
+  const isError = effectiveState === 'error'
+  const isAbandoned = unavailableReason === 'abandoned'
+  const hasOtherActive = Boolean(otherActiveSession?.session_id)
 
+  const fallbackDraft = iv.subscribeDraft ? '' : iv.draft
+  const interviewerIv = useMemo(
+    () => ({
+      presence: iv.presence,
+      transcript: iv.transcript,
+      voiceStatus: iv.voiceStatus,
+      listening: iv.listening,
+      paused: iv.paused,
+      wrapUp: iv.wrapUp,
+      ended: iv.ended,
+      interactionLocked: iv.interactionLocked,
+      lockReason: iv.lockReason,
+      micOn: iv.micOn,
+      activity: iv.activity,
+      notice: iv.notice,
+      queuedCount: iv.queuedCount,
+      interim: iv.interim,
+      toggleMic: iv.toggleMic,
+      send: iv.send,
+      subscribeDraft: iv.subscribeDraft,
+      getDraft: iv.getDraft,
+      setDraft: iv.setDraft,
+      draft: fallbackDraft,
+      subscribeTurnStream: iv.subscribeTurnStream,
+      getTurnStreamSnapshot: iv.getTurnStreamSnapshot,
+    }),
+    [
+      iv.presence,
+      iv.transcript,
+      iv.voiceStatus,
+      iv.listening,
+      iv.paused,
+      iv.wrapUp,
+      iv.ended,
+      iv.interactionLocked,
+      iv.lockReason,
+      iv.micOn,
+      iv.activity,
+      iv.notice,
+      iv.queuedCount,
+      iv.interim,
+      iv.toggleMic,
+      iv.send,
+      iv.subscribeDraft,
+      iv.getDraft,
+      iv.setDraft,
+      fallbackDraft,
+      iv.subscribeTurnStream,
+      iv.getTurnStreamSnapshot,
+    ]
+  )
+
+  const fallbackCopilotDraft = iv.subscribeCopilotDraft ? '' : iv.copilotDraft
+  const copilotIv = useMemo(
+    () => ({
+      copilot: iv.copilot,
+      copilotBusy: iv.copilotBusy,
+      copilotNotice: iv.copilotNotice,
+      setCopilotNotice: iv.setCopilotNotice,
+      paused: iv.paused,
+      wrapUp: iv.wrapUp,
+      ended: iv.ended,
+      interactionLocked: iv.interactionLocked,
+      lockReason: iv.lockReason,
+      activity: iv.activity,
+      copySnippet: iv.copySnippet,
+      askCopilot: iv.askCopilot,
+      subscribeCopilotDraft: iv.subscribeCopilotDraft,
+      getCopilotDraft: iv.getCopilotDraft,
+      setCopilotDraft: iv.setCopilotDraft,
+      copilotDraft: fallbackCopilotDraft,
+      subscribeCopilotStream: iv.subscribeCopilotStream,
+      getCopilotStreamSnapshot: iv.getCopilotStreamSnapshot,
+    }),
+    [
+      iv.copilot,
+      iv.copilotBusy,
+      iv.copilotNotice,
+      iv.setCopilotNotice,
+      iv.paused,
+      iv.wrapUp,
+      iv.ended,
+      iv.interactionLocked,
+      iv.lockReason,
+      iv.activity,
+      iv.copySnippet,
+      iv.askCopilot,
+      iv.subscribeCopilotDraft,
+      iv.getCopilotDraft,
+      iv.setCopilotDraft,
+      fallbackCopilotDraft,
+      iv.subscribeCopilotStream,
+      iv.getCopilotStreamSnapshot,
+    ]
+  )
+
+  if (!isReadyWorkspace) {
     return (
       <div
         className="h-full overflow-hidden flex flex-col bg-canvas relative"
@@ -897,28 +1027,21 @@ export default function Interview({
                 active={showEditor}
                 className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas"
               >
-                {discussion ? (
-                  <ScratchpadPane
-                    code={iv.codeByLang.notes || ''}
-                    onChange={iv.onCodeChange}
-                    disabled={isLocked}
-                  />
-                ) : (
-                  <Suspense
-                    fallback={
-                      <div className="flex flex-1 items-center justify-center font-mono text-caption text-ink-muted">
-                        loading editor…
-                      </div>
-                    }
-                  >
-                    <EditorPane
-                      language={iv.language}
-                      code={iv.codeByLang[iv.language]}
-                      onChange={iv.onCodeChange}
-                      readOnly={isLocked}
-                    />
-                  </Suspense>
-                )}
+                <CodeWorkspaceInput
+                  discussion={discussion}
+                  language={iv.language}
+                  subscribeCode={iv.subscribeCode}
+                  getCode={iv.getCode}
+                  fallbackCode={
+                    iv.subscribeCode
+                      ? ''
+                      : discussion
+                        ? iv.codeByLang?.notes || ''
+                        : iv.codeByLang?.[iv.language] ?? ''
+                  }
+                  onCodeChange={iv.onCodeChange}
+                  disabled={isLocked}
+                />
               </TabPanel>
             </div>
           </Tabs>
@@ -1082,14 +1205,14 @@ export default function Interview({
               active={sidebarTab === 'interviewer' || discussion}
               className="flex-1 flex flex-col min-h-0 overflow-hidden"
             >
-              <InterviewerPanel iv={iv} />
+              <InterviewerPanel iv={interviewerIv} />
             </TabPanel>
             <TabPanel
               value="assistant"
               active={sidebarTab === 'assistant' && !discussion}
               className="flex-1 flex flex-col min-h-0 overflow-hidden"
             >
-              <CopilotPanel iv={iv} />
+              <CopilotPanel iv={copilotIv} />
             </TabPanel>
           </Tabs>
         </aside>
