@@ -384,3 +384,110 @@ def test_ensure_applicant_job_recommendation_batch_fetches_count(db, monkeypatch
     _assert_single_grouped_count_on_job_applications(statements)
     assert rec is not None
     assert rec.score_breakdown["opportunity_multiplier"] == pytest.approx(expected_mult, abs=1e-3)
+
+
+def test_ensure_applicant_job_recommendation_warm_cache_queries_only_id_and_updated_at(
+    db, monkeypatch
+):
+    """Warm TF-IDF cache checks freshness using only (Job.id, Job.updated_at)."""
+    applicant, jobs = _seed(db)
+    target_job = jobs[0]
+
+    monkeypatch.setattr(Embedder, "embed", _fake_embed)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
+    monkeypatch.setattr(
+        ranking_module, "generate_combined_match_explanations", _offline_combined_match
+    )
+
+    # Cold call builds the TF-IDF corpus using only the 5 corpus columns.
+    with _capture_sql(db.get_bind()) as cold_statements:
+        retrieval_module.get_tfidf_scorer(db)
+
+    cold_jobs_selects = [
+        s for s in cold_statements if s.lstrip().upper().startswith("SELECT") and "FROM jobs" in s
+    ]
+    assert len(cold_jobs_selects) == 2
+    assert "jobs.id, jobs.updated_at" in cold_jobs_selects[0]
+    assert "jobs.description" not in cold_jobs_selects[0]
+    for col in (
+        "jobs.id",
+        "jobs.title",
+        "jobs.description",
+        "jobs.required_skills",
+        "jobs.optional_skills",
+    ):
+        assert col in cold_jobs_selects[1]
+    assert "jobs.employer_id" not in cold_jobs_selects[1]
+    assert "jobs.rejection_reason" not in cold_jobs_selects[1]
+
+    db.expire_all()
+
+    # Warm call must only query (Job.id, Job.updated_at) for active jobs.
+    with _capture_sql(db.get_bind()) as warm_statements:
+        rec = ranking_module.ensure_applicant_job_recommendation(applicant.id, target_job.id, db)
+
+    assert rec is not None
+    active_job_scans = [
+        s
+        for s in warm_statements
+        if s.lstrip().upper().startswith("SELECT") and "FROM jobs" in s and "jobs.id = ?" not in s
+    ]
+    assert len(active_job_scans) == 1, f"expected 1 freshness scan, got: {active_job_scans}"
+    assert "jobs.id, jobs.updated_at" in active_job_scans[0]
+    assert "jobs.description" not in active_job_scans[0]
+    assert "jobs.title" not in active_job_scans[0]
+
+
+def test_ensure_applicant_job_recommendation_releases_transaction_during_llm_call(db, monkeypatch):
+    """No DB transaction is open while generate_combined_match_explanations executes."""
+    applicant, jobs = _seed(db)
+    target_job = jobs[0]
+    second_job = jobs[1]
+
+    # Pre-seed an existing recommendation without employer_reasons to test the update path too.
+    t0 = utcnow() - datetime.timedelta(hours=4)
+    db.add(
+        JobRecommendation(
+            applicant_id=applicant.id,
+            job_id=second_job.id,
+            score=75.0,
+            computed_at=t0,
+            engine_version="v2",
+        )
+    )
+    db.commit()
+
+    monkeypatch.setattr(Embedder, "embed", _fake_embed)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_cache", None)
+    monkeypatch.setattr(retrieval_module, "_tfidf_scorer_jobs_hash", None)
+
+    in_tx_observations: list[bool] = []
+
+    def _checking_combined_match(applicant_arg, job_arg, breakdown, db=None):
+        in_tx_observations.append(db_session.in_transaction())
+        assert db is None, "LLM explanation helper must not receive an active session"
+        return _offline_combined_match(applicant_arg, job_arg, breakdown, db=None)
+
+    db_session = db
+    monkeypatch.setattr(
+        ranking_module, "generate_combined_match_explanations", _checking_combined_match
+    )
+
+    # 1. Insert path (ad-hoc row keeps computed_at=None)
+    rec_new = ranking_module.ensure_applicant_job_recommendation(applicant.id, target_job.id, db)
+    assert rec_new is not None
+    assert rec_new.computed_at is None
+    assert rec_new.explain and "employer_reasons" in rec_new.explain
+
+    # 2. Update path (preserves existing computed_at)
+    rec_updated = ranking_module.ensure_applicant_job_recommendation(
+        applicant.id, second_job.id, db
+    )
+    assert rec_updated is not None
+    assert rec_updated.computed_at == t0
+    assert rec_updated.explain and "employer_reasons" in rec_updated.explain
+
+    assert in_tx_observations == [False, False], (
+        f"Expected db.in_transaction() to be False during LLM calls, got {in_tx_observations}"
+    )

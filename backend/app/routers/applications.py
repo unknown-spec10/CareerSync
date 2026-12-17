@@ -47,12 +47,10 @@ def apply_to_job(
 ):
     """Student applies to a job.
 
-    Deliberately a synchronous handler: the recommendation pre-compute below can call
-    the explanation provider (two 6s-timeout calls), and an ``async def`` with no
-    ``await`` would run that work on the event loop, blocking every concurrent
-    request. Starlette offloads a plain ``def`` to its threadpool. The request
-    session stays on one sequential path, so it is not passed to
-    ``asyncio.to_thread`` (SQLAlchemy sessions must not be used concurrently).
+    Deliberately a synchronous handler: Starlette offloads a plain ``def`` to its
+    threadpool so synchronous SQLAlchemy calls never block the async event loop.
+    The request session stays on one sequential path (SQLAlchemy sessions must not
+    be used concurrently).
     """
 
     # Public-visibility predicate, shared with the listings: approved *and* unexpired.
@@ -155,6 +153,10 @@ def apply_to_job(
     feedback = UserFeedback(applicant_id=applicant.id, job_id=job_id, action_type="apply")
     db.add(feedback)
 
+    # Capture log fields before commit expires ORM instances.
+    applicant_display_name = applicant.display_name
+    job_title = job.title
+
     try:
         db.commit()
     except IntegrityError:
@@ -165,22 +167,5 @@ def apply_to_job(
         raise HTTPException(status_code=409, detail="You have already applied to this job")
     db.refresh(application)
 
-    # Pre-compute recommendation for immediate employer dashboard visibility.
-    # Best-effort: the application is already committed, so a failure here must not
-    # fail the request — but it is logged with its traceback so a scoring defect does
-    # not hide behind the routine "recommendation will be computed on demand" path.
-    try:
-        from ..recommendation.ranking import ensure_applicant_job_recommendation
-
-        ensure_applicant_job_recommendation(applicant.id, job_id, db)
-    except Exception:
-        logger.error(
-            "Pre-compute recommendation failed for applicant_id=%s job_id=%s; the "
-            "application is committed and the recommendation will be computed on demand.",
-            applicant.id,
-            job_id,
-            exc_info=True,
-        )
-
-    logger.info(f"Student {applicant.display_name} applied to job {job.title}")
+    logger.info(f"Student {applicant_display_name} applied to job {job_title}")
     return application
