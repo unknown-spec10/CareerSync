@@ -461,4 +461,52 @@ describe('MyApplicationsPage — board layout contract', () => {
     resolvePatch({ data: { success: true } })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
+
+  it('appends the submitted resume label to recent activity metadata rows when available', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                id: 1,
+                application_id: 21,
+                job_id: 42,
+                job_title: 'Recommendation Systems Engineer',
+                company: 'Meta',
+                status: 'shortlisted',
+                applied_at: '2026-08-05T12:00:00Z',
+                upload_id: 9,
+                resume_label: 'ML & Systems Resume',
+                resume_filename: 'aarav_ml_resume.pdf',
+              },
+              {
+                id: 2,
+                application_id: 22,
+                job_id: 43,
+                job_title: 'Legacy Role',
+                company: 'OldCorp',
+                status: 'applied',
+                applied_at: '2026-08-04T12:00:00Z',
+                upload_id: null,
+                resume_label: null,
+                resume_filename: null,
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderApplications()
+
+    await screen.findByText('Recent Activity')
+    const metaLink = screen.getByRole('link', { name: /interview stage with meta/i })
+    expect(within(metaLink).getByText(/Resume: ML & Systems Resume/)).toBeInTheDocument()
+    expect(within(metaLink).getByTitle('aarav_ml_resume.pdf')).toBeInTheDocument()
+
+    const legacyLink = screen.getByRole('link', { name: /applied to legacy role at oldcorp/i })
+    expect(within(legacyLink).queryByText(/Resume:/)).not.toBeInTheDocument()
+  })
 })

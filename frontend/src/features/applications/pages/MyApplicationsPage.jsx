@@ -94,7 +94,25 @@ export default function MyApplicationsPage() {
         }
         const date = app.applied_at || app.created_at
         const timeStr = date ? new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
-        return { ...app, col, Icon: icons[col], colorClass: colors[col], description: descriptions[col], timeStr }
+        const resumeLabel = typeof app.resume_label === 'string' ? app.resume_label.trim() : ''
+        const resumeFilename = typeof app.resume_filename === 'string' ? app.resume_filename.trim() : ''
+        const displayResume = resumeLabel || resumeFilename
+        const metadataStr = [timeStr, displayResume ? `Resume: ${displayResume}` : '']
+          .filter(Boolean)
+          .join(' · ')
+        const resumeTooltip =
+          resumeFilename && resumeFilename !== displayResume ? resumeFilename : displayResume || undefined
+        return {
+          ...app,
+          col,
+          Icon: icons[col],
+          colorClass: colors[col],
+          description: descriptions[col],
+          timeStr,
+          displayResume,
+          metadataStr,
+          resumeTooltip,
+        }
       })
   }, [applications])
 
@@ -229,14 +247,19 @@ export default function MyApplicationsPage() {
                     {recentActivity.map((item, idx) => {
                       const rowContent = (
                         <>
-                          <div className="flex items-center gap-4">
+                          <div className="flex items-center gap-4 min-w-0">
                             <div className={`w-8 h-8 rounded-pill flex items-center justify-center flex-shrink-0 ${item.colorClass}`}>
                               <item.Icon className="w-4 h-4" />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <p className="text-caption text-ink">{item.description}</p>
-                              {item.timeStr && (
-                                <p className="text-caption text-ink-subtle">{item.timeStr}</p>
+                              {item.metadataStr && (
+                                <p
+                                  className="text-caption text-ink-subtle truncate"
+                                  title={item.resumeTooltip}
+                                >
+                                  {item.metadataStr}
+                                </p>
                               )}
                             </div>
                           </div>

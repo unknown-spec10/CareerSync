@@ -314,4 +314,84 @@ describe('ApplicationTracker — status-change boundary', () => {
       within(applied).queryByText('Excited to contribute to your Python platform team.')
     ).not.toBeInTheDocument()
   })
+
+  it('displays submitted resume label between status and cover letter toggle with filename tooltip on hover', () => {
+    const withResume = [
+      {
+        id: 1,
+        application_id: 101,
+        job_id: 21,
+        job_title: 'Recommendation Systems Engineer',
+        company: 'Meta',
+        status: 'shortlisted',
+        cover_letter: 'Tailored note for Meta.',
+        upload_id: 5,
+        resume_label: 'ML & Systems Resume',
+        resume_filename: 'aarav_ml_systems_2026.pdf',
+      },
+    ]
+
+    renderTracker({ applications: withResume })
+
+    const interviewing = lane('Interviewing')
+    const statusEl = within(interviewing).getByText('Shortlisted')
+    const resumeTextEl = within(interviewing).getByText('Resume: ML & Systems Resume')
+    const coverLetterBtn = within(interviewing).getByRole('button', { name: /view cover letter/i })
+
+    expect(resumeTextEl.closest('[title]')).toHaveAttribute('title', 'aarav_ml_systems_2026.pdf')
+    expect(statusEl.compareDocumentPosition(resumeTextEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(resumeTextEl.compareDocumentPosition(coverLetterBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('falls back to resume_filename when resume_label is empty, preserves archived labels, and omits row for legacy no-upload cards', () => {
+    const mixedApps = [
+      {
+        id: 1,
+        application_id: 102,
+        job_id: 22,
+        job_title: 'Infra Engineer',
+        company: 'Google',
+        status: 'applied',
+        upload_id: 6,
+        resume_label: '',
+        resume_filename: 'infra_sre_resume.pdf',
+      },
+      {
+        id: 2,
+        application_id: 103,
+        job_id: 23,
+        job_title: 'Archived Resume Role',
+        company: 'Stripe',
+        status: 'interviewing',
+        upload_id: 7,
+        resume_label: 'Archived Backend Resume (2025)',
+        resume_filename: 'archived_backend_2025.pdf',
+      },
+      {
+        id: 3,
+        application_id: 104,
+        job_id: 24,
+        job_title: 'Legacy Role',
+        company: 'OldCorp',
+        status: 'offered',
+        upload_id: null,
+        resume_label: null,
+        resume_filename: null,
+      },
+    ]
+
+    renderTracker({ applications: mixedApps })
+
+    const applied = lane('Applied')
+    const fallbackEl = within(applied).getByText('Resume: infra_sre_resume.pdf')
+    expect(fallbackEl.closest('[title]')).toHaveAttribute('title', 'infra_sre_resume.pdf')
+
+    const interviewing = lane('Interviewing')
+    const archivedEl = within(interviewing).getByText('Resume: Archived Backend Resume (2025)')
+    expect(archivedEl.closest('[title]')).toHaveAttribute('title', 'archived_backend_2025.pdf')
+
+    const offered = lane('Offered')
+    expect(within(offered).getByText('Legacy Role')).toBeInTheDocument()
+    expect(within(offered).queryByText(/^Resume:/)).not.toBeInTheDocument()
+  })
 })
