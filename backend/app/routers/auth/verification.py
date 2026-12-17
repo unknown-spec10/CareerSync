@@ -63,27 +63,40 @@ def verify_code(
     verify_key = f"verify:{email}"
 
     user = db.scalars(select(User).where(User.email == email)).first()
+
+    if _code_attempts_exceeded(db, verify_key):
+        # Lockout window reached — invalidate the code for unverified users so
+        # a fresh resend is required. Never mutate already-verified accounts.
+        if (
+            user is not None
+            and not user.is_verified  # type: ignore
+            and (
+                getattr(user, "verification_token", None) is not None
+                or getattr(user, "verification_token_created_at", None) is not None
+            )
+        ):
+            user.verification_token = None  # type: ignore
+            user.verification_token_created_at = None  # type: ignore
+            db.commit()
+        raise HTTPException(
+            status_code=429, detail="Too many incorrect attempts. Request a new verification code."
+        )
+
     if not user:
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     # A verified address answers the same generic 400 as an unknown one: a 200
     # here was an account-existence oracle.
     if user.is_verified:  # type: ignore
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
-
-    if _code_attempts_exceeded(db, verify_key):
-        # Lockout window reached — invalidate the code so a fresh resend is required.
-        user.verification_token = None  # type: ignore
-        user.verification_token_created_at = None  # type: ignore
-        db.commit()
-        raise HTTPException(
-            status_code=429, detail="Too many incorrect attempts. Request a new verification code."
-        )
 
     # Compare against stored verification_token (repurposed to store code)
     stored = getattr(user, "verification_token", None)
     created_at = getattr(user, "verification_token_created_at", None)
     if not stored or not created_at:
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     # Stored token is in format CODE-randomsuffix; compare only the CODE part
@@ -96,6 +109,7 @@ def verify_code(
         raise generic_error
 
     if is_code_expired(created_at, settings.VERIFICATION_CODE_TTL_MINUTES or 30):
+        _record_failed_code_attempt(db, verify_key)
         raise generic_error
 
     _clear_code_attempts(db, verify_key)

@@ -101,6 +101,113 @@ def test_verify_code_lockout_after_five_failures(env):
     assert user.verification_token is None
 
 
+def test_verify_code_uniform_lockout_across_account_states(env):
+    """Six failed attempts must produce identical [400]*5 + [429] responses for
+    unverified, already-verified, and nonexistent emails, without mutating
+    already-verified users on lockout."""
+    from app.routers.deps import rate_limiting_storage
+
+    verified_user = User(
+        id=42,
+        email="verified@example.com",
+        password_hash="x",
+        role="student",
+        name="Verified",
+        is_active=True,
+        is_verified=True,
+        verification_token="kept-token",
+        verification_token_created_at=utcnow(),
+    )
+    env["db"].add(verified_user)
+    env["db"].commit()
+
+    client = TestClient(app)
+    for email in ("codes@example.com", "verified@example.com", "nonexistent@example.com"):
+        rate_limiting_storage.clear()
+        responses = [
+            client.post("/api/auth/verify-code", json={"email": email, "code": "000000"})
+            for _ in range(6)
+        ]
+        statuses = [r.status_code for r in responses]
+        assert statuses == [400, 400, 400, 400, 400, 429], (email, statuses)
+        assert responses[-1].json()["detail"] == (
+            "Too many incorrect attempts. Request a new verification code."
+        )
+
+    env["db"].refresh(verified_user)
+    assert verified_user.is_verified is True
+    assert verified_user.verification_token == "kept-token"
+
+
+def test_verify_code_mixed_case_and_expired_or_missing_token_lockout(env):
+    """Mixed-case probes share one normalized counter, and expired or
+    missing-token failure branches also count toward the per-email lockout."""
+    from app.routers.deps import rate_limiting_storage
+
+    expired_user = User(
+        id=43,
+        email="expired@example.com",
+        password_hash="x",
+        role="student",
+        name="Expired",
+        is_active=True,
+        is_verified=False,
+        verification_token="123456-expired1",
+        verification_token_created_at=utcnow() - dt.timedelta(hours=2),
+    )
+    no_token_user = User(
+        id=44,
+        email="notoken@example.com",
+        password_hash="x",
+        role="student",
+        name="NoToken",
+        is_active=True,
+        is_verified=False,
+        verification_token=None,
+        verification_token_created_at=None,
+    )
+    env["db"].add_all([expired_user, no_token_user])
+    env["db"].commit()
+
+    client = TestClient(app)
+
+    # Mixed-case probes against a nonexistent email share one counter.
+    rate_limiting_storage.clear()
+    mixed_variants = [
+        "Ghost@Example.com",
+        "ghost@example.com",
+        "GHOST@EXAMPLE.COM",
+        "  ghost@Example.com  ",
+        "gHoSt@eXaMpLe.CoM",
+        "ghost@example.com",
+    ]
+    mixed_statuses = [
+        client.post("/api/auth/verify-code", json={"email": variant, "code": "000000"}).status_code
+        for variant in mixed_variants
+    ]
+    assert mixed_statuses == [400, 400, 400, 400, 400, 429]
+
+    # Expired code (even with matching code string) counts toward lockout.
+    rate_limiting_storage.clear()
+    expired_statuses = [
+        client.post(
+            "/api/auth/verify-code", json={"email": "expired@example.com", "code": "123456"}
+        ).status_code
+        for _ in range(6)
+    ]
+    assert expired_statuses == [400, 400, 400, 400, 400, 429]
+
+    # Unverified user with no stored token counts toward lockout.
+    rate_limiting_storage.clear()
+    no_token_statuses = [
+        client.post(
+            "/api/auth/verify-code", json={"email": "notoken@example.com", "code": "000000"}
+        ).status_code
+        for _ in range(6)
+    ]
+    assert no_token_statuses == [400, 400, 400, 400, 400, 429]
+
+
 def test_resend_verification_no_enumeration(env):
     client = TestClient(app)
     known = client.post("/api/auth/resend-verification", json={"email": "codes@example.com"})
